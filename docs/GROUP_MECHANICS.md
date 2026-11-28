@@ -166,7 +166,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 **Critical security limitation**
 - A remote wipe command **cannot be guaranteed** to run on an offline, compromised, modified or attacker-controlled device. A device can refuse the command, preserve backups, copy data or never reconnect.
 - Therefore, scramble is a **best-effort deletion request**, never a confidentiality guarantee.
-- Future encryption key rotation can prevent access to **future** messages but cannot retroactively erase messages already copied.
+- Future encryption key rotation can prevent access to **future** messages but cannot retroactively erase messages already copied. **One qualification (twenty-first review, planner decision, 28 November 2026):** after a removal, the removed member can still read the revocation, the scramble command and the age material sent under the old generation, including forwarders' copies sent after the key change, and nothing else.
 
 **Decided (user, 26 November 2026)**
 - A scramble can be triggered in two ways:

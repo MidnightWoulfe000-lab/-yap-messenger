@@ -1,6 +1,6 @@
 # Proposal: group encryption
 
-**Status: revised after review; do not implement yet.** A Codex design review on 26 November 2026 found 16 problems. A second Codex review on 27 November 2026 found 6 more, a third found 4 and a fourth found 2; all are answered here too. This version answers all of them (see the [review](../audit/2026-11-26-group-encryption-v1-codex-review.md) and the [response](../audit/2026-11-26-group-encryption-v1-response.md)), but the changes need a second review, and part of finding 7 waits for the mesh design. Codex's fifth review of the v3.1 update (28 November 2026) led to further changes in §§3.2 and 3.11 (catch-up sessions, replay list, batch handling), and Codex's sixth review (28 November 2026) to more in §§3.2, 3.6, 3.11, 6 and 7 (saved catch-up record, set-up work order); Codex's seventh review (28 November 2026) led to further changes in §§3.2 and 3.11 (order of selection, charges, friend-bootstrap pre-keys); Codex's eighth review (28 November 2026) led to a further change in §3.2 (which monthly bundle a friend request pins and how long its keys are kept), and Codex's ninth review (28 November 2026) to more in §3.2 and §3.11 (one bundle rule and release point, the receive table), and Codex's tenth review (28 November 2026) to more in §3.2 and §3.11 (pins counted on their own, the `ACK` independent of the outer budget); Codex's eleventh review (28 November 2026) to a further change in §3.11 (opening work, custody that never depends on recognition), and Codex's twelfth review (28 November 2026) to more in §3.11 (custody independent of decryption, public batch checks, last copies by class), and Codex's thirteenth review (28 November 2026) to more in §§3.4, 3.6 and 3.11 (a creation time in every piece, record retention, retry versus terminal), and Codex's fourteenth review (28 November 2026) to more in §§3.4, 3.7, 3.9 and 5 (the creation-time field in every layout, the exact age rule, the 28-day reissue, sizes labelled as the old layout), and the fifteenth review, by Gemini (28 November 2026), to §3.6 and a new §5a (inner formats, the re-keyed accepted-piece record), and the sixteenth review, also by Gemini (28 November 2026), to §3.2 (the signed bundle encoding), §3.4 and §5a (content type, event discriminants); the seventeenth review, also by Gemini (28 November 2026), to §3.2 only (where the pinned libsignal tree sits, outside the repository), and the eighteenth review, by Codex (28 November 2026), to §3.4 (the exact group label), §3.6 (re-sent group keys, erasure and the write-ahead log), §3.10 (who keeps or dissolves a temporary group) and §5a (temporary-group bootstrap fields, the temporary-groups setting); the nineteenth review, by Codex (28 November 2026), to §3.6 (reissue comparison data, the hand-over processing cap, the erasure checkpoint recovery) and §5a (the group text body, the carrier for aged items), and the twentieth review, by Codex (28 November 2026), to §3.4 and §3.6 (old-generation labels after a removal, the cap after decryption), §3.10 and §5a (founder consent checks, the second founder's `JoinRequest` in `YGX1` kind 2); these also need another review.
+**Status: revised after review; do not implement yet.** A Codex design review on 26 November 2026 found 16 problems. A second Codex review on 27 November 2026 found 6 more, a third found 4 and a fourth found 2; all are answered here too. This version answers all of them (see the [review](../audit/2026-11-26-group-encryption-v1-codex-review.md) and the [response](../audit/2026-11-26-group-encryption-v1-response.md)), but the changes need a second review, and part of finding 7 waits for the mesh design. Codex's fifth review of the v3.1 update (28 November 2026) led to further changes in §§3.2 and 3.11 (catch-up sessions, replay list, batch handling), and Codex's sixth review (28 November 2026) to more in §§3.2, 3.6, 3.11, 6 and 7 (saved catch-up record, set-up work order); Codex's seventh review (28 November 2026) led to further changes in §§3.2 and 3.11 (order of selection, charges, friend-bootstrap pre-keys); Codex's eighth review (28 November 2026) led to a further change in §3.2 (which monthly bundle a friend request pins and how long its keys are kept), and Codex's ninth review (28 November 2026) to more in §3.2 and §3.11 (one bundle rule and release point, the receive table), and Codex's tenth review (28 November 2026) to more in §3.2 and §3.11 (pins counted on their own, the `ACK` independent of the outer budget); Codex's eleventh review (28 November 2026) to a further change in §3.11 (opening work, custody that never depends on recognition), and Codex's twelfth review (28 November 2026) to more in §3.11 (custody independent of decryption, public batch checks, last copies by class), and Codex's thirteenth review (28 November 2026) to more in §§3.4, 3.6 and 3.11 (a creation time in every piece, record retention, retry versus terminal), and Codex's fourteenth review (28 November 2026) to more in §§3.4, 3.7, 3.9 and 5 (the creation-time field in every layout, the exact age rule, the 28-day reissue, sizes labelled as the old layout), and the fifteenth review, by Gemini (28 November 2026), to §3.6 and a new §5a (inner formats, the re-keyed accepted-piece record), and the sixteenth review, also by Gemini (28 November 2026), to §3.2 (the signed bundle encoding), §3.4 and §5a (content type, event discriminants); the seventeenth review, also by Gemini (28 November 2026), to §3.2 only (where the pinned libsignal tree sits, outside the repository), and the eighteenth review, by Codex (28 November 2026), to §3.4 (the exact group label), §3.6 (re-sent group keys, erasure and the write-ahead log), §3.10 (who keeps or dissolves a temporary group) and §5a (temporary-group bootstrap fields, the temporary-groups setting); the nineteenth review, by Codex (28 November 2026), to §3.6 (reissue comparison data, the hand-over processing cap, the erasure checkpoint recovery) and §5a (the group text body, the carrier for aged items), and the twenty-first review, by Codex (28 November 2026, group only), to §3.3, §3.6, §4 and §5a (the group ID invitation, the narrowed old-generation exception, its confidentiality wording, durable completion of a join request), and the twentieth review, by Codex (28 November 2026), to §3.4 and §3.6 (old-generation labels after a removal, the cap after decryption), §3.10 and §5a (founder consent checks, the second founder's `JoinRequest` in `YGX1` kind 2); these also need another review.
 
 **Status: proposal for review. Not implemented. No security audit.** Per `AGENTS.md`,
 encryption is not built from assumptions. The project owner has decided the
@@ -235,9 +235,12 @@ and sizes that count the bundle use 1,784, not 1,775.
    commitment to the bundle sent over the local link). It holds no group key and
    no group ID. It is single use and expires (choice 3).
 2. **In-person pairing.** Both phones scan and confirm, as for contacts. The
-   result is a one-to-one session marked for this group only (choice 4).
-3. **Join request.** Over that session, the inviter sends the group ID and the
-   joiner signs a `JoinRequest` with their bundle and sends it in a `YGJ1` kind 1 (§5a,
+   result is a one-to-one session marked for this group only (choice 4). **The inviter
+   records at QR time that this session is for that group**, and its **first message on
+   the session** is a `YGJ1` kind 2, invitation, carrying the group ID (§5a, twenty-first
+   review A1). The joiner records the binding when it arrives.
+3. **Join request.** Over that session, the joiner signs a `JoinRequest` for **the
+   bound group ID** with their bundle and sends it in a `YGJ1` kind 1 (§5a,
    twentieth review A4). The inviter (the sponsor)
    publishes the `Propose` event. The candidate's request never travels in the
    clear.
@@ -317,8 +320,8 @@ and sizes that count the bundle use 1,784, not 1,775.
     pushed out by the 8-generation limit). **When a removal replaces the key, the
     pre-removal generation's labels stay indexed until that retention ends**, so a
     continuing member can still recognise and forward the removal's control messages
-    (§3.6, "Group scramble"). After the removal, a message under that generation is
-    accepted **only if it is `YGM1` kind 3 (the revocation), kind 7 or kind 8**, and
+    (§3.6, "Group scramble"). After the removal, only the narrow set of messages in §3.6
+    ("Group scramble", the old-generation exception) is accepted under that generation,
     **never from the removed member's own sender key**; everything else under it is
     refused, with no state change. The removed member's own entries are dropped at once.
   - **After decryption** the receiver recomputes the tag from the authenticated
@@ -420,19 +423,34 @@ it can decrypt the revocation and the command even if they arrive after the new 
 gone out. **The key change is not delayed waiting for delivery.** A member who forwards
 the command adds its hop and re-sends it under the same rules as kind 7 (§5a), as an
 exception to "sends only with the new key", **under that earlier generation**, so the
-removed phone can still read it. **Label rule** (twentieth review A1): the pre-removal
-generation's labels stay indexed until its normal retention ends (§3.4), so a continuing
-member that receives the removal first can still open, age and forward a command that
-arrives later; after the removal only kinds 3, 7 and 8 are accepted under that
-generation, and never from the removed member's own sender key. Each forwarder uses the
+removed phone can still read it. **The old-generation exception, exactly** (twentieth review A1, narrowed by the
+twenty-first review A2, planner decision). The pre-removal generation's labels stay
+indexed until its normal retention ends (§3.4), so a continuing member that receives the
+removal first can still open, age and forward a command that arrives later. After a
+removal, a message under **the generation that removal replaced** is accepted only if,
+once libsignal has authenticated it and **its body has been validated**, it is one of:
+- `YGM1` **kind 3 whose signed event is that removal's revocation**;
+- **kind 8 whose revocation hash is that removal**;
+- **kind 7 whose item hash is the hash of that removal's kind 8 command**
+  (`ScrambleCommand::hash()`).
+
+**It is never accepted from the removed member's own sender key.** Each retained
+generation **records which removal replaced it**, and that record is the link; with
+several removals, each generation answers only to its own removal. A kind 3, 7 or 8 that
+references an event the receiver does not have yet (the revocation, or the command) is
+**refused and can come again later**. The body is always validated: **the kind number
+alone never decides**, so an old-generation kind 3 carrying an unrelated `Propose`, or a
+kind 7 for an unrelated objection proposal, is refused. Each forwarder uses the
 generation **it** was using before that removal, one per removal. This is best effort: a
 forwarder that never held that generation, or whose copy has been deleted (24 hours, or
 pushed out by the 8-generation limit), cannot forward, and its copy of the command
 may simply not arrive; the locally derived wipe on a verified revocation is the primary
 behaviour, and this adds no delay to the key change and keeps no secret longer. The
 general promise that messages sent after a removal are unreadable to the removed member
-(section 4) is qualified for these three control messages, which are sent **before** the
-key change under a key the removed member already holds. The target still checks the signed revocation in its own
+(section 4 and GROUP_MECHANICS §6) is qualified: **after a removal, the removed member can
+still read the revocation, the scramble command and the age material sent under the old
+generation, including forwarders' copies sent after the key change, and nothing else.**
+The target still checks the signed revocation in its own
 synced log, and the 24-hour expiry still applies. Removal by an admin never triggers
 scramble.
 
@@ -476,8 +494,9 @@ messages unreadable. Instead a receiver bounds its own work:
 - a piece whose digest **exactly equals a saved digest** (including a re-wrapped copy)
   never calls libsignal and so never uses up any allowance (see "Repeated pieces" below);
 - if a sender's own creation times show it breaking its budget, the app warns.
-  It still installs the newest generation, because a hostile member can only
-  waste the work above, which is bounded.
+  Among the hand-overs it acts on it still installs the newest generation, because a
+  hostile member can only waste the work above, which is bounded; a fifth hand-over in an
+  hour is dropped as above, whatever its generation (twenty-first review B1).
 
 At worst a hostile member makes each receiver process 4 pieces an hour from
 them.
@@ -1191,7 +1210,10 @@ Narrowed after the Codex review (findings 5, 11 and 12).
 - message and governance content from non-member phones carrying it, and from
   internet relays;
 - messages sent after a removal (once the removal has reached the sender's phone)
-  from the removed member;
+  from the removed member, **with one qualified exception**: after a removal, the removed
+  member can still read the revocation, the scramble command and the age material sent
+  under the old generation, including forwarders' copies sent after the key change, and
+  nothing else (3.6, twenty-first review A2);
 - messages sent before a newcomer joined, from that newcomer;
 - old **ciphertext**, on a phone seized later, whose keys have really been
   erased (3.6). It does not protect chat history kept on the phone.
@@ -1250,8 +1272,8 @@ it: **not an independent review**.
    - changes justified by the group log are never refused; the weekly change is
      limited to one per sender in any 6 days, and recovery to one per sender
      per hour, each limit separate (3.6, Codex findings 10 and, from the second
-     review, 2). These bind senders. Receivers never refuse the newest
-     generation for its rate; they act on at most 4 hand-overs per sender per hour,
+     review, 2). These bind senders. Receivers do not refuse the newest
+     generation for its rate, except that a hand-over over the hourly cap is dropped; they act on at most 4 hand-overs per sender per hour,
      counted after decryption, drop the rest with no acknowledgement, and warn when a
      sender breaks its budget (fourth review, 2; twentieth review A2);
    - at most 4 new sessions accepted from one member per day, after a cheap
@@ -1463,6 +1485,30 @@ group ID, its signature is invalid, or there are trailing bytes. It is always a 
 piece**, never in a batch. Largest plaintext: 13 (tag, creation, kind) + 16 + 2 + 1,930
 (an extended `JoinRequest`) = **1,961 bytes**, and 8,223 at the stated 8,192-byte bound
 on the request: either way far inside one envelope. Vectors in B13.
+
+**`YGJ1` kind 2, invitation** (twenty-first review A1, planner decision): sent from the
+inviter to the joiner as the **first message on the in-person session** after it is made
+(§3.3 step 2), a pairwise libsignal message (content type `0x01`), a single piece. Body:
+the group ID (16), nothing else (29 bytes with the common prefix). The inviter records
+at QR time that the session is for that group; **the joiner records the binding when kind
+2 arrives**, and a **second kind 2 on the same session with a different group ID is
+refused**. The joiner signs its `JoinRequest` for that group ID and answers with kind 1,
+whose group ID **must equal the bound group**. **The inviter resends kind 2 until kind 1
+arrives**, each resend a new libsignal message with a new creation time (an exact
+repeat would be a libsignal duplicate) and the same group ID, within the pairing
+attempt's existing 10-minute window. After that the attempt fails and the screen says
+"Try joining again". The same applies to an ordinary group's second founder, with the
+first founder sending kind 2. **Durable completion of kind 1** (twenty-first review A3):
+accepting a valid kind 1 **atomically saves the verified request's exact bytes** in a
+durable record keyed by (group ID, candidate member key), **together with the libsignal
+session advance**. The follow-on operation (publishing the `Propose`, or embedding the
+request in `Genesis` as `second`) is an ordinary work record that resumes after a restart
+from the saved bytes. The record lives until that operation completes, **at most 24
+hours**, then is deleted. An exact resend is libsignal's duplicate and needs nothing
+more; a **different kind 1 for the same key while one is pending, or after completion, is
+refused**. A bad signature or group mismatch is terminal: nothing is saved and no reply is
+sent. Storage below the floor is retryable: the message is dropped before libsignal runs
+and the joiner resends a new one within the window (local storage §5).
 
 **The age rule and signed events.** The 32-day rule in local storage §5 applies to
 the creation time of the carrying `YGM1` or `YGR1`, **not to the signed log events

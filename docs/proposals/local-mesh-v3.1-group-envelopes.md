@@ -1,7 +1,7 @@
 # Local mesh v3.1: group messages, message routes and friend names
 
 **Status: revised after two reviews, then updated after Codex's fifth to fourteenth and Gemini's fifteenth to seventeenth reviews (28 November
-2026; the seventeenth removed the nearby clock note from Part 3's clock rule; the twentieth, by Codex, recorded the owner's decision to start gates 1, 4 and 5 and aligned the Gate 6 line with the old-generation label rule; the nineteenth, by Codex, added regression lines to the gate checklists; the eighteenth, by Codex, fixed `WANT` and `ACK` framing in §1.4, the starting-week note in §3.4, and the gate checklists (explicit vector assignments, B15, Gate 6 wording); the fifteenth added the gate checklists and the sixteenth extended them; the fourteenth labelled the size table as measured on the old layout; the thirteenth added the own quota and the low-storage switch scope to "What the limits really are" and §3.9; the tenth changed only the gates note, the eleventh nothing, and the twelfth the privacy summaries in §1.3 and §3.9); do not implement yet and it needs another review.** Codex reviewed this
+2026; the seventeenth removed the nearby clock note from Part 3's clock rule; the twenty-first, by Codex (group only), widened the Gate 6 vectors for the old-generation exception and `YGJ1`; the twentieth, by Codex, recorded the owner's decision to start gates 1, 4 and 5 and aligned the Gate 6 line with the old-generation label rule; the nineteenth, by Codex, added regression lines to the gate checklists; the eighteenth, by Codex, fixed `WANT` and `ACK` framing in §1.4, the starting-week note in §3.4, and the gate checklists (explicit vector assignments, B15, Gate 6 wording); the fifteenth added the gate checklists and the sixteenth extended them; the fourteenth labelled the size table as measured on the old layout; the thirteenth added the own quota and the low-storage switch scope to "What the limits really are" and §3.9; the tenth changed only the gates note, the eleventh nothing, and the twelfth the privacy summaries in §1.3 and §3.9); do not implement yet and it needs another review.** Codex reviewed this
 proposal and [rotating address labels](rotating-address-labels.md) twice on 27 November
 2026: five High and nine Medium findings the first time, nine High and six Medium the
 second. This revision answers the second review and records the owner's decisions of
@@ -1104,10 +1104,17 @@ stands; these are what each gate must also cover:
   label, class 2, group associated data, never batched), the scramble ordering
   (revocation, then command, then new keys) and the removed phone decrypting both under
   the retained earlier generation, including when they arrive after the new keys, with
-  the pre-removal generation's labels still indexed and only kinds 3, 7 and 8 accepted
-  under it, never from the removed member's own sender key (twentieth review A1), and that `DeviceKey` equals the
-  member key as an invariant; vectors for `YGJ1` kind 1 (wrong group ID, bad signature,
-  trailing bytes, an ordinary second founder and a sponsor's joiner; twentieth review A4); and real-phone radio, timing, battery and route
+  the pre-removal generation's labels still indexed and only the removal's own revocation
+  (kind 3), its kind 8 command and that command's kind 7 age items accepted under it,
+  never from the removed member's own sender key, two removals with distinct forwarding
+  generations, and refusal of an unrelated kind 3 or 7 (twentieth and twenty-first
+  review A1, A2), and that `DeviceKey` equals the
+  member key as an invariant; vectors for `YGJ1` kinds 1 and 2 (wrong group ID, bad signature,
+  trailing bytes, a second kind 2 with another group ID, an ordinary second founder and a
+  sponsor's joiner; twentieth and twenty-first review A1, A4), and **(twenty-first review
+  A3, B6)** the `YGJ1` row: a crash after the session advance and before the `Propose` or
+  `Genesis`, a different kind 1 for the same key, the 24-hour end, and storage below the
+  floor; and real-phone radio, timing, battery and route
   reporting (B14). The eighteenth review adds `WANT` bit-order and `ACK` length vectors
   here (§1.4), and the low-storage own-only table (local storage §5).
 - **B15 (gates 4, 5 and 6, eighteenth review):** codec and migration integration, end to
