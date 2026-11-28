@@ -167,3 +167,59 @@ fn harness_sanity() {
     println!("{r:?}");
     assert_eq!(r.hook_calls, 0, "no commit, so no hook");
 }
+
+/// The whole section 5 matrix, asserting: 4 configurations x 2 databases x 7 operations.
+#[test]
+fn full_matrix_passes() {
+    let work = scratch("matrix");
+    let outcomes = run_matrix(&work, &KEY);
+    assert_eq!(outcomes.len(), 56, "the matrix must have 56 outcomes");
+    assert_all_pass(&outcomes);
+    // Every commit case reached the hook exactly once, and every case began on an empty log.
+    assert!(outcomes.iter().all(|o| o.checkpoint_ok && o.log_empty_ok));
+    assert!(outcomes.iter().filter(|o| o.op.expects_commit()).all(|o| o.hook_calls == 1 && o.frames_by_hook > 0));
+    assert!(outcomes.iter().filter(|o| !o.op.expects_commit()).all(|o| o.hook_calls == 0));
+}
+
+fn small_outcome(estimate: usize) -> Outcome {
+    let work = scratch("forced");
+    run_case_with(&work, &KEY, Op::InsertSession, Variant::Fresh, Config { cache_spill: true, cache_size_pages: None }, Some(estimate))
+}
+
+/// Harness check: an estimate forced far too small makes the comparison fail, and
+/// `assert_all_pass` turns that into a failing test. This test EXPECTS the panic: if the harness
+/// ever stopped catching a failed comparison, this test would fail.
+#[test]
+#[should_panic(expected = "outcomes failed")]
+fn forced_too_small_estimate_fails_the_assertion() {
+    let o = small_outcome(10); // the real insert appends about 134 frames
+    assert!(!o.frames_ok && !o.peak_ok, "frames and peak must both be reported as over");
+    assert_all_pass(&[o]);
+}
+
+/// The same, shown without a panic: the pass flags themselves.
+#[test]
+fn forced_failures_clear_pass() {
+    let good = small_outcome(272);
+    assert!(good.pass(), "control: the real estimate passes");
+    assert!(!small_outcome(10).pass());
+    // Set-up conditions are part of pass(): a non-empty starting log, an unsuccessful checkpoint,
+    // a missing hook call and a hook/file mismatch each fail the outcome.
+    for (name, bad) in [
+        ("log not empty at start", Outcome { log_empty_ok: false, ..good.clone() }),
+        ("checkpoint not successful", Outcome { checkpoint_ok: false, ..good.clone() }),
+        ("hook not called", Outcome { hook_ok: false, hook_calls: 0, ..good.clone() }),
+        ("hook and file disagree", Outcome { cross_check_ok: false, ..good.clone() }),
+    ] {
+        assert!(!bad.pass(), "{name} must fail the outcome");
+    }
+}
+
+/// The checkpoint/empty-log flags are computed from what happened, not constants.
+#[test]
+fn setup_flags_come_from_the_run() {
+    let o = small_outcome(272);
+    assert_eq!(o.checkpoint_result, (0, 0, 0));
+    assert_eq!(o.log_len_at_start, 0);
+    assert!(o.checkpoint_ok && o.log_empty_ok);
+}

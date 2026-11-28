@@ -1,0 +1,5 @@
+﻿exit=0
+
+56 of 56 outcomes passed
+forced_exit=1
+FAILED: expected 56 outcomes, got 57; duplicate x2: (InsertSession, Fresh, true, Some(-64))

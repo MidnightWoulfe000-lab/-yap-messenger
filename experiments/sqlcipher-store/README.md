@@ -74,6 +74,7 @@ A phone build of the design needs one of two decisions the design should make ex
 
 ### Measurement rules from §5 (`src/lib.rs`, `cargo run --release`)
 
+- **What counts as a pass** (`Outcome::pass()`): the truncating checkpoint returned `(0, 0, 0)` (not busy, nothing left in the log) **and** the log file was 0 bytes at the start; the hook ran the right number of times; the hook's count equals the log file's length; frames appended and peak extra space are both within the estimate. (Earlier versions did not include the first two, and the runner printed FAIL but exited 0; both fixed after the ninth review.)
 - Each operation gets **its own directory and its own connection**. On that connection the harness runs
   `PRAGMA wal_checkpoint(TRUNCATE)` itself, checks that it returned `(0, 0, 0)` and that the log file is 0 bytes,
   and only then installs the hook.
@@ -89,6 +90,25 @@ A phone build of the design needs one of two decisions the design should make ex
   session-size rows added, then most deleted, leaving several hundred free pages).
 - **Estimate** = sum of each row's maximum rounded up to 4,096-byte pages, doubled, plus 16. Row maxima: 512 KiB
   session (128 pages → 272), 64 KiB envelope (16 pages → 48), two sessions (528).
+
+### An incomplete run cannot leave an old passing report (tenth review)
+
+`src/report.rs` writes `results/measurements.md` as follows. The first thing every run does, before any set-up or measurement, is replace the file with an **INCOMPLETE: run in progress** marker. A passing report is written only after the matrix is checked to be **exactly** the 56 expected (operation, cache_spill, cache_size, fresh/used) tuples, each once, with no extras. A panic leaves the marker (the process exits 101); an operation error, a missing or duplicated row or an extra row leaves a FAILED report; a failing outcome exits 1 after the report is written. `assert_all_pass` refuses an empty slice. Regression tests (`tests/report.rs`, 7 tests):
+
+- a missing row after an earlier successful run leaves a FAILED file, not the old pass;
+- an operation error and a panic mid-run leave a FAILED report or the marker, not the old pass;
+- a duplicated tuple with the total still 56 (one doubled, one missing) is refused;
+- an extra outcome (57) is refused; an empty slice is refused (by `assert_all_pass`, by the matrix check and by the report);
+- the marker is in place when the run's first line executes;
+- control: an exact, passing matrix does write a passing report.
+
+These tests use one real outcome cloned into every tuple, so they check the bookkeeping, not the measurements (the real matrix is `full_matrix_passes`). With `YAP_GATE1_FORCE_FAIL=1` the runner reported `expected 56 outcomes, got 57; duplicate x2`, left a FAILED report and exited 1.
+
+### The harness is shown to catch failures
+
+- `cargo test` now runs the **whole matrix** (`full_matrix_passes`: exactly 56 outcomes, all asserted).
+- `forced_too_small_estimate_fails_the_assertion` forces the estimate to 10 pages for a real 134-frame insert and **expects the test to panic**; it passes only because the harness reports the failure. `forced_failures_clear_pass` checks a control (real estimate passes) and that a non-empty starting log, an unsuccessful checkpoint, a missing hook call and a hook/file mismatch each make an outcome fail. `setup_flags_come_from_the_run` checks the checkpoint and log values are real.
+- The runner's exit codes are recorded in `results/emulator-report-stdout.md` (the emulator run: normal exit 0 with 56 of 56; with `YAP_GATE1_FORCE_FAIL=1` exit 1 and a FAILED report). The report rules are described in the next section.
 
 ### Results (all 4 configurations × 2 databases × 7 cases = 56 runs; **56 PASS, 0 FAIL**)
 
@@ -159,14 +179,14 @@ truncated without moving data; a database with free pages in the middle would co
 
 Run on the existing `yap_test` emulator (`emulator-5556`, Android 9, API 28, ABI `x86_64`, "Android SDK built for x86_64"), by pushing the cross-compiled x86_64 test binary with `adb push` into `/data/local/tmp` and running it there. **An emulator is not a real phone**: it is x86_64 (the arm64-v8a build was not run), uses the host's CPU and disk, and says nothing about real-device timing, flash behaviour or vendor changes.
 
-Results: the 5 tests **passed, 0 failed**; the full measurement matrix (`yap-sqlcipher-store` release binary, stdout in `results/emulator-report-stdout.md`) gave **56 PASS, 0 FAIL**, with the same frame counts and peaks as desktop (e.g. insert 512 KiB: 134 frames; two-row update: 262). The build there reports `TEMP_STORE=3`, `cipher_provider = libtomcrypt`. So the raw-key, HMAC/integrity, WAL, FULL and WAL-hook checks do work on Android x86_64. The harness's work folder is a path baked in at build time (a Windows path) and became an odd relative folder under `/data/local/tmp`; harmless. Storage was the emulator's disk image, not flash.
+Results (re-run after the ninth-review fixes): `cargo test`: **9 + 7 = 16 passed, 0 failed**, including the full 56-outcome matrix, the expected-failure test and the report tests (`results/emulator-test-output.txt`); the runner binary (`results/emulator-report-stdout.md`) gave **56 of 56 PASS, exit code 0** (`results/emulator-report-exit.txt`), with the same frame counts and peaks as desktop (e.g. insert 512 KiB: 134 frames; two-row update: 262). The build there reports `TEMP_STORE=3`, `cipher_provider = libtomcrypt`. So the raw-key, HMAC/integrity, WAL, FULL and WAL-hook checks do work on Android x86_64. The harness's work folder is a path baked in at build time (a Windows path) and became an odd relative folder under `/data/local/tmp`; harmless. Storage was the emulator's disk image, not flash.
 
 ## Run it
 
 ```
 cargo build -p yap-sqlcipher-ltc-sys   # builds SQLCipher + LibTomCrypt into lib/<target>/ (first)
-cargo test --release -- --test-threads=1
-cargo run --release                    # rewrites results/measurements.md and results/settings.txt
+cargo test --release -- --test-threads=1   # 9 + 7 tests (the full 56-outcome matrix and the report tests)
+cargo run --release                    # rewrites results/measurements.md and settings.txt; exits 1 on any failure; leaves an INCOMPLETE marker if it dies
 powershell -File build-android.ps1     # both Android ABIs (needs the NDK)
 ```
 

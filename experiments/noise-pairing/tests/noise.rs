@@ -175,34 +175,60 @@ fn message_one_is_refused_if_changed_truncated_or_extended() {
     }
 }
 
-#[test]
-fn message_two_is_refused_if_changed_or_truncated() {
+/// A fresh matching pair: returns that pair's own waiting initiator (it has written message 1
+/// and expects message 2) and the message 2 its responder produced for it.
+fn pair_waiting_for_message_two() -> (snow::HandshakeState, Vec<u8>) {
     let (_, _, psk, pro) = pair();
     let mut i = build(true, &psk, &pro);
     let mut r = build(false, &psk, &pro);
     let mut m = [0u8; 65_535];
     let mut out = [0u8; 65_535];
-    let n = i.write_message(&[], &mut m).unwrap();
-    r.read_message(&m[..n], &mut out).unwrap();
+    let n1 = i.write_message(&[], &mut m).unwrap();
+    r.read_message(&m[..n1], &mut out).unwrap();
     let n2 = r.write_message(&[], &mut m).unwrap();
     assert_eq!(n2, 48);
-    let good = m[..n2].to_vec();
-    let rebuild = || {
-        // Replays message 1 to get a fresh initiator waiting for message 2.
-        let mut i = build(true, &psk, &pro);
-        let mut tmp = [0u8; 65_535];
-        i.write_message(&[], &mut tmp).unwrap();
-        i
-    };
-    // The ephemeral keys differ per run, so this checks refusal of damaged input only.
-    for len in [0usize, 16, 32, 47] {
-        assert!(rebuild().read_message(&good[..len], &mut out).is_err(), "truncated to {len}");
+    (i, m[..n2].to_vec())
+}
+
+/// Each damaged message 2 goes to the initiator it was made for, so the only thing wrong is
+/// the damage. The unchanged control in the same set-up must succeed, or these would prove nothing.
+#[test]
+fn message_two_is_refused_if_changed_or_truncated() {
+    let mut out = [0u8; 65_535];
+
+    // Control: the unchanged message 2 completes the handshake.
+    let (mut i, m2) = pair_waiting_for_message_two();
+    i.read_message(&m2, &mut out).expect("control: unchanged message 2 must be accepted");
+    assert!(i.is_handshake_finished());
+
+    // Truncated and lengthened.
+    for len in [0usize, 1, 16, 31, 32, 33, 47] {
+        let (mut i, m2) = pair_waiting_for_message_two();
+        assert!(i.read_message(&m2[..len], &mut out).is_err(), "truncated to {len}");
     }
+    for extra in [1usize, 100] {
+        let (mut i, mut m2) = pair_waiting_for_message_two();
+        m2.extend(std::iter::repeat(0u8).take(extra));
+        assert!(i.read_message(&m2, &mut out).is_err(), "extended by {extra}");
+    }
+    // Every bit of every byte flipped (384 cases), each on its own fresh pair.
     for pos in 0..48 {
-        let mut bad = good.clone();
-        bad[pos] ^= 0x80;
-        assert!(rebuild().read_message(&bad, &mut out).is_err(), "byte {pos}");
+        for bit in 0..8 {
+            let (mut i, mut m2) = pair_waiting_for_message_two();
+            m2[pos] ^= 1 << bit;
+            assert!(i.read_message(&m2, &mut out).is_err(), "bit {bit} of byte {pos} accepted");
+        }
     }
+    // A well-formed message 2 from a different pair (valid for its own initiator) is refused
+    // by this one.
+    let (mut i, _) = pair_waiting_for_message_two();
+    let (_, other) = pair_waiting_for_message_two();
+    assert!(i.read_message(&other, &mut out).is_err(), "another pair's message 2");
+    // A refused message does not finish the handshake.
+    let (mut i, mut m2) = pair_waiting_for_message_two();
+    m2[40] ^= 1;
+    let _ = i.read_message(&m2, &mut out);
+    assert!(!i.is_handshake_finished());
 }
 
 /// `snow` accepts a non-empty payload on message 1 (49+ bytes) from a party that holds the

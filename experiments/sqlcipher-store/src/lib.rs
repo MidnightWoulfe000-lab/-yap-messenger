@@ -15,6 +15,8 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
+pub mod report;
+
 // LibTomCrypt's Windows random source (CryptGenRandom) lives in advapi32.
 #[cfg(windows)]
 #[link(name = "advapi32")]
@@ -292,12 +294,63 @@ pub struct Outcome {
     pub peak_ok: bool,
     pub hook_ok: bool,
     pub cross_check_ok: bool,
+    /// The truncating checkpoint reported success: not busy, and no frames left in the log.
+    pub checkpoint_ok: bool,
+    /// The log file was 0 bytes when the operation started.
+    pub log_empty_ok: bool,
 }
 
 impl Outcome {
+    /// Every condition of section 5, including the set-up ones (a successful truncating
+    /// checkpoint and an empty log at the start).
     pub fn pass(&self) -> bool {
-        self.frames_ok && self.peak_ok && self.hook_ok && self.cross_check_ok
+        self.checkpoint_ok
+            && self.log_empty_ok
+            && self.hook_ok
+            && self.cross_check_ok
+            && self.frames_ok
+            && self.peak_ok
     }
+
+    pub fn describe(&self) -> String {
+        format!(
+            "{} / {:?} / spill={} cache={:?}: checkpoint_ok={} log_empty_ok={} hook_ok={} (calls {}) cross_check_ok={} frames_ok={} (hook {} file {}) peak_ok={} (sampled {} polled {}) estimate={}",
+            self.op.label(), self.variant, self.config.cache_spill, self.config.cache_size_pages,
+            self.checkpoint_ok, self.log_empty_ok, self.hook_ok, self.hook_calls, self.cross_check_ok,
+            self.frames_ok, self.frames_by_hook, self.frames_by_file, self.peak_ok,
+            self.peak_extra_pages_sampled, self.peak_extra_pages_polled, self.estimate_pages
+        )
+    }
+}
+
+/// Panics, listing every failing outcome, unless all outcomes pass. An empty slice is refused.
+pub fn assert_all_pass(outcomes: &[Outcome]) {
+    assert!(!outcomes.is_empty(), "no outcomes: an empty run proves nothing, so it is refused");
+    let failed: Vec<String> = outcomes.iter().filter(|o| !o.pass()).map(|o| o.describe()).collect();
+    assert!(failed.is_empty(), "{} of {} outcomes failed:\n{}", failed.len(), outcomes.len(), failed.join("\n"));
+}
+
+/// The four cache configurations of section 5 (spill on/off x small/default cache).
+pub fn configs() -> [(&'static str, Config); 4] {
+    [
+        ("cache_spill ON, cache_size -64 (64 KiB = 16 pages)", Config { cache_spill: true, cache_size_pages: Some(-64) }),
+        ("cache_spill OFF, cache_size -64 (64 KiB = 16 pages)", Config { cache_spill: false, cache_size_pages: Some(-64) }),
+        ("cache_spill ON, default cache_size (-2000)", Config { cache_spill: true, cache_size_pages: None }),
+        ("cache_spill OFF, default cache_size (-2000)", Config { cache_spill: false, cache_size_pages: None }),
+    ]
+}
+
+/// The whole matrix: 4 configurations x 2 databases x 7 operations = 56 outcomes.
+pub fn run_matrix(work: &Path, key: &[u8; 32]) -> Vec<Outcome> {
+    let mut all = Vec::new();
+    for (_, cfg) in configs() {
+        for variant in [Variant::Fresh, Variant::Used] {
+            for op in Op::ALL {
+                all.push(run_case(work, key, op, variant, cfg));
+            }
+        }
+    }
+    all
 }
 
 const SCHEMA: &str = "
@@ -349,6 +402,12 @@ fn prepare(path: &Path, key: &[u8; 32], variant: Variant) {
 
 /// One run: its own directory, its own connection, a truncating checkpoint first.
 pub fn run_case(work: &Path, key: &[u8; 32], op: Op, variant: Variant, config: Config) -> Outcome {
+    run_case_with(work, key, op, variant, config, None)
+}
+
+/// As `run_case`, but `estimate_override` replaces the estimate (pages). Used to prove that the
+/// harness reports a failure when a comparison really fails.
+pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, config: Config, estimate_override: Option<usize>) -> Outcome {
     let dir = work.join(format!(
         "{:?}-{:?}-spill{}-cache{:?}",
         op, variant, config.cache_spill as u8, config.cache_size_pages
@@ -459,7 +518,7 @@ pub fn run_case(work: &Path, key: &[u8; 32], op: Op, variant: Variant, config: C
     let hook_calls = calls.load(Ordering::SeqCst);
     let frames_by_hook = frames.load(Ordering::SeqCst);
     let frames_by_file = if end.wal >= WAL_HEADER { ((end.wal - WAL_HEADER) / FRAME_BYTES) as i64 } else { 0 };
-    let est = estimate(&op.row_maxima());
+    let est = estimate_override.unwrap_or_else(|| estimate(&op.row_maxima()));
     let to_pages = |bytes: u64| ((bytes as i64 + PAGE as i64 - 1) / PAGE as i64).max(0);
     let extra = |p: &Peaks| to_pages(p.total.load(Ordering::Relaxed).saturating_sub(baseline.total()));
     let peak_extra_pages_sampled = extra(&sampled);
@@ -493,6 +552,8 @@ pub fn run_case(work: &Path, key: &[u8; 32], op: Op, variant: Variant, config: C
         peak_ok,
         hook_ok,
         cross_check_ok,
+        checkpoint_ok: checkpoint_result == (0, 0, 0),
+        log_empty_ok: log_len_at_start == 0,
     }
 }
 
