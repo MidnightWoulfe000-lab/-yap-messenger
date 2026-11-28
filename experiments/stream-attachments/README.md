@@ -99,3 +99,14 @@ cargo test
 cargo run                          # prints the size table
 powershell -File build-android.ps1 # builds both Android ABIs (needs the NDK)
 ```
+
+## Added: wire layouts and vectors (gate 5, B9; second run, 28 November 2026)
+
+`src/wire.rs` and `tests/wire.rs` add the `YAM1` manifest codec (attachments-v1 section 1; also the `YEP1` kind `05`
+body and `YGM1` kind 2 payload, which are the same bytes), the `0x02` attachment piece with its content-type byte and
+where-allowed rule (group section 5a), and the group label (group section 3.4). Vectors are in `vectors/`
+(rewrite with `YAP_WRITE_VECTORS=1 cargo test --test wire`). `cargo test`: **20 passed, 0 failed** on desktop
+(15 earlier + 5 new). Not run on Android or an emulator. The group label vector is a regression pin, not an independent
+known answer. **Not done:** outer-wrapper vectors (the proposal's outer kinds `0x01`/`0x02`/`0x03` do not match
+`experiments/outer-layer-vectors`, which uses `0x01`/`0x02` only; a decision is needed first), and the storage-backed
+range, reset, publication, cleanup and quota tests (need gate 1's store). Open questions are in the planner's notes.

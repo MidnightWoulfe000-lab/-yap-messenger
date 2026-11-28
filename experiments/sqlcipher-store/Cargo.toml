@@ -3,6 +3,7 @@ name = "yap-sqlcipher-store"
 version = "0.0.0"
 edition = "2024"
 publish = false
+default-run = "yap-sqlcipher-store"
 license = "GPL-3.0-only"
 description = "Gate 1 feasibility check for local-storage-v1 section 5; not linked into the Yap app"
 

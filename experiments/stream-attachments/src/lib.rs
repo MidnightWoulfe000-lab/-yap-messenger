@@ -7,6 +7,8 @@
 
 use aead_stream::{DecryptorBE32, EncryptorBE32};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
+pub mod wire;
+
 use sha2::{Digest, Sha256};
 
 pub const SEGMENT: usize = 65_536;

@@ -1,7 +1,7 @@
 # Proposal: local storage for your own messages, keys and groups
 
 **Status: draft for review; do not implement.** Revised after Codex's fifth to seventeenth reviews of the
-v3.1 update (28 November 2026; the fifteenth to seventeenth were by Gemini, not Codex; the eleventh to sixteenth changed §5, and the seventeenth dropped the nearby clock query from §8 rule 3; the twenty-first, by Codex (group only), added the join request row and the third split operation in §4 and §5; the twentieth, by Codex, moved the hand-over cap after decryption in §4 and §5; the nineteenth, by Codex, added the erasure-pending marker, the reissue comparison data and the hand-over processing count in §3 and §5, and corrected the `TEMP_STORE` and arm64 wording; the eighteenth, by Codex, added §2a (stored formats), the session namespaces in §3, the key-erasure checkpoint in §5, the low-storage table in §5 and the re-sent group key row) and needs another review. Per `AGENTS.md` this changes how keys and
+v3.1 update (28 November 2026; the fifteenth to seventeenth were by Gemini, not Codex; the eleventh to sixteenth changed §5, and the seventeenth dropped the nearby clock query from §8 rule 3; the twenty-second, by Codex (group only), scoped the join request record to the pairing attempt and stored the group binding with the pairing attempt; the twenty-first, by Codex (group only), added the join request row and the third split operation in §4 and §5; the twentieth, by Codex, moved the hand-over cap after decryption in §4 and §5; the nineteenth, by Codex, added the erasure-pending marker, the reissue comparison data and the hand-over processing count in §3 and §5, and corrected the `TEMP_STORE` and arm64 wording; the eighteenth, by Codex, added §2a (stored formats), the session namespaces in §3, the key-erasure checkpoint in §5, the low-storage table in §5 and the re-sent group key row) and needs another review. Per `AGENTS.md` this changes how keys and
 messages are encrypted and saved on the phone, so it must be reviewed before any code is
 written. It ships in the same update as [local mesh v3.1](local-mesh-v3.1-group-envelopes.md)
 (owner, 27 November 2026). Every phone is re-paired in that update, so nothing is
@@ -165,7 +165,7 @@ end-to-end check. Measured sizes and page costs stay with gate 1 (B1).
 | `prekeys` | One-time, signed and post-quantum prekeys | snapshot |
 | `contacts` | Per contact: identity, name, sender hint, pair-secret week state, recognition switch | snapshot |
 | `sessions` | One libsignal session per **contact**, keyed by the contact's identity, at most 512 KiB each (never shared with a group session, even when the same person is both) | snapshot |
-| `pairing` | Pairing attempts from Confirmed until their resume window ends: reserved pre-keys, `psk`, handshake hash, roles, commitment and cached bootstrap bytes; earlier states are memory only and a restart cancels them (encrypted pairing §3) | snapshot |
+| `pairing` | Pairing attempts from Confirmed until their resume window ends: reserved pre-keys, `psk`, handshake hash, roles, commitment and cached bootstrap bytes; for a group join also the **group binding** (group, attempt, peer, role, deadline and invitation progress, saved in the same transaction as the session changes; twenty-second review A1; for a joiner before the first `06`, the state "group join, not yet bound", recorded at the QR scan and resumable like a bound one, twenty-fourth review A1; the peer's 101-byte `03` record is saved too); earlier states are memory only and a restart cancels them (encrypted pairing §3) | snapshot |
 | `friend_requests` | Friend requests sent and received through groups, with their cached accepts (encrypted pairing §5) | new |
 | `history` | Per contact or group, in order: messages, status, route, attachment references | snapshot, 512 limit |
 | `outbox` | Unsent envelopes with copy counts and reservations (mesh v3.1 §1.4) | snapshot, 448/64 limits, host memory |
@@ -285,7 +285,7 @@ counted before writing**, with room kept back for what must never be refused.
     refused, and gate 1 must show that no valid operation is intrinsically oversized.
   - *Two-stage operations, with a saved input.* Only three kinds may be split, each
     with a durable intent: **cleanup** (as in §7), **a join request** (`YGJ1` kind 1,
-    below, twenty-first review A3), and **a group piece carrying inner
+    below, twenty-first review A3, scoped to the attempt by the twenty-second review A2), and **a group piece carrying inner
     contact material** (friend bootstrap): stage 1 decrypts the group piece, commits
     the group session change and saves the inner bytes as a pending input in the same
     transaction; stage 2 processes those saved bytes against the contact session and
@@ -618,7 +618,11 @@ counted before writing**, with room kept back for what must never be refused.
      `creation > now + 2 days` (the clock rule's threshold). A completion record is
      deleted only when `now > creation + 32 days`, so it is never deleted while its
      message could still be accepted, and the future check stops a wrong sender clock
-     keeping records beyond 34 days from receipt. **The sender's side:** a pending
+     keeping records beyond 34 days from receipt. **One explicit exception** (twenty-second
+     review A2; repeated request bytes are compared only while the request is pending, and
+     the terminal outcome governs late copies, twenty-third review B1): the **join request** record and its completion evidence (`YGJ1` kind 1,
+     below) are scoped to a pairing attempt and live for the attempt's 10-minute deadline
+     plus 24 hours, not 32 days. **The sender's side:** a pending
      piece (for example the newest hand-over waiting for an acknowledgement, group
      §3.7) that reaches 28 days old is **reissued**: the same content is encrypted
      again as a new libsignal message with a new creation time and sent instead. A
@@ -642,7 +646,7 @@ counted before writing**, with room kept back for what must never be refused.
      | Small attachment piece (content type `0x02`) | Its **staging-range commit** (attachments §2, storage §7a); no libsignal layer | until the attachment is Published or deleted | the pre-manifest buffer or tier is full | the range is outside the manifest, or conflicts with a range already received with different bytes |
      | Temporary-group offer, accept, decline, invite (`YGX1`) | The offer record, which is idempotent; the only replies are the defined accept or decline | until the offer's own deadline | tier not available | authentication fails; the age rule; the offer is no longer open |
      | Friend request, accept | The request record and cached accept (pairing §5) | 30 days after the request's signed expiry | allowance or tier not available | expired; signature or route binding fails |
-     | Join request (`YGJ1` kind 1, pairwise, carrying a separately signed `JoinRequest`) | Atomically with the libsignal session advance, the **verified request's exact bytes** in a durable record keyed by (group ID, candidate member key). The follow-on (publishing the `Propose`, or embedding it in `Genesis` as `second`) is an ordinary work record that resumes from the saved bytes. No reply | until the follow-on completes, at most 24 hours, then deleted | storage below the floor: dropped before libsignal runs, and the joiner resends within the pairing window | bad signature or group mismatch (nothing saved, no reply); a different kind 1 for the same key while one is pending or after completion; the attempt's 10-minute window has ended |
+     | Join request (`YGJ1` kind 1, pairwise over `PAIR_DATA` type `07`, carrying a separately signed `JoinRequest`) | Atomically with the libsignal session advance, the **verified request's exact bytes** in a durable record keyed by **(group ID, candidate member key, attempt ID)**. The follow-on (publishing the `Propose`, or embedding it in `Genesis` as `second`) is an ordinary work record that resumes from the saved bytes and **must publish before the attempt deadline**, and only as a governance-valid event (a sponsor removed first cancels it; twenty-third review B2); if the attempt is cancelled or expires first, the job is cancelled, never published later. The bytes are deleted when it publishes or is cancelled; **completion evidence** (group, candidate, attempt ID, outcome) is kept for 24 hours after the deadline. No reply | the attempt's 10-minute deadline for the job; evidence 24 hours after it (an exception to the 32-day rule) | storage below the floor: dropped before libsignal runs, and the joiner resends within the deadline | bad signature, group mismatch or a candidate key that is not the paired peer (nothing saved, no reply); a different request within the same attempt; a late copy after the evidence exists; the attempt ended. A **new paired attempt** is a new key and is accepted, so rejoining works |
      | Friend bootstrap, stage 1 (group piece carrying kind 03/04) | The accepted-piece record of the group piece, plus the saved inner input, in one commit ("Two-stage operations") | as a group piece | tier not available | group piece fails |
      | Friend bootstrap, stage 2 (kind 03/04 on the contact session) | The route-bound bootstrap record and cached kind 04 (pairing §5), committed with the contact session; the saved input is deleted in the same commit | 30 days after the request's signed expiry | tier not available | expired; route binding fails |
 

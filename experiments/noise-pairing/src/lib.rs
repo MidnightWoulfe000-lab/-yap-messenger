@@ -5,6 +5,8 @@
 //! The proposal's wording is followed literally; where it can be read two ways the
 //! choice made here is marked `READING:` and listed in the README.
 
+pub mod pair;
+
 use hkdf::Hkdf;
 use sha2::Sha256;
 use snow::{Builder, HandshakeState, TransportState};

@@ -39,3 +39,11 @@ The vectors fix the nonce so the output is repeatable. In use the nonce is 24
 random bytes from the operating system's secure random source
 (`policy::random_nonce`), new for every message. Fixed nonces must never be
 used outside tests.
+
+## v3.1 set (added 28 November 2026)
+
+`vectors.txt` above is **v1 (current core)**: the 68-byte binding and two outer kinds, unchanged.
+[`vectors-v3.1.txt`](vectors-v3.1.txt) is the v3.1 set, built with a local 70-byte header (`src/v31.rs`; `core/` is
+not changed): outer kinds `0x01` group, `0x02` inbox, `0x03` contact, the content-type byte (`0x01` message, `0x02`
+attachment piece, `0x02` refused under an inbox key and in a batch), and the binding order from mesh v3.1 §1.1. Magic
+is read as `YAP\x02`. Regenerate with `cargo run -- --v3.1 > vectors-v3.1.txt`. Desktop `cargo test`: 24 passed.

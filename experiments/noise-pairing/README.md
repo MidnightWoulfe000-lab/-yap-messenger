@@ -94,3 +94,13 @@ Result: **12 passed, 0 failed** (same as desktop).
 cargo test
 powershell -File build-android.ps1   # builds both Android ABIs (needs the NDK)
 ```
+
+## Added: PAIR_DATA, signed bytes, weeks, dispatch (gate 4, B8; second run, 28 November 2026)
+
+`src/pair.rs` and `tests/pair.rs` add: `PAIR_DATA` types `01`-`05` and their phase table (types `06` and `07` are left
+out on purpose and are unknown types here); the `Yap pairing confirm v2` signed bytes (the bytes only, the libsignal
+signature is not run); the starting-week rule and its boundary cases; `PAIR_FIND` dispatch (33-byte body, at most 3
+lookup values, 2 retained attempts, 4 bound links, one handshake start per 10 seconds, 48-byte gate); queue hand-off;
+and a Ready-responder restart that resumes with a real `snow` handshake from saved state only. `cargo test`: **28
+passed, 0 failed** on desktop (12 earlier + 16 new). Not run on Android, an emulator or a phone (arm64 and real-device
+runs are still owed). The saved-state byte format is for this experiment only. Open questions are in the planner's notes.

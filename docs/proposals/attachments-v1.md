@@ -91,7 +91,10 @@ big-endian:
 | MIME type, ASCII | length |
 
 Lengths are checked with checked arithmetic, and a manifest with trailing bytes, an
-unknown kind or size class, or a length over its limit is refused. In a group it is
+unknown kind or size class, or a length over its limit is refused. **Also refused** (build
+question 2, owner approved): a thumbnail on anything but a photo, a non-zero voice length on
+anything but a voice note, and size class 1 with an encrypted size over 262,144. An empty
+name or MIME type is allowed. In a group it is
 the payload of `YGM1` kind 2 ([group encryption](group-encryption-v1.md) §5a). In a
 one-to-one chat it is the body of **`YEP1` kind `05`**, the next free kind after `01`
 text, `02` receipt, `03` bootstrap and `04` bootstrap acknowledgement
@@ -115,7 +118,9 @@ that does not match the hash in the manifest is refused, whoever sent it.
   prepared file of at most 262,080 bytes (four segments' tags fit in the rest). A photo is
   resized to at most 1,600 pixels on its longest side and compressed to fit. A voice
   note is at most **60 seconds**, recorded as Opus at 16 kbit/s (about 120 KB).
-- **Pieces.** The encrypted file is cut into at most 5 pieces of up to 60 KiB, by byte
+- **Pieces.** 60 KiB is **61,440 bytes**; a **zero-length piece is refused**, and once the
+  manifest is known a piece whose stated total differs from the manifest's encrypted size is
+  refused (build question 3, owner approved). The encrypted file is cut into at most 5 pieces of up to 60 KiB, by byte
   offset, independently of the 64 KiB segments. Each piece travels in its own envelope,
   addressed with the same label as a message from that sender would be (rotating
   address labels §3, or the sender's group label) and wrapped with the outer layer.

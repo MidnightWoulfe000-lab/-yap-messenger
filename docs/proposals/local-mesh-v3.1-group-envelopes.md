@@ -1,7 +1,7 @@
 # Local mesh v3.1: group messages, message routes and friend names
 
 **Status: revised after two reviews, then updated after Codex's fifth to fourteenth and Gemini's fifteenth to seventeenth reviews (28 November
-2026; the seventeenth removed the nearby clock note from Part 3's clock rule; the twenty-first, by Codex (group only), widened the Gate 6 vectors for the old-generation exception and `YGJ1`; the twentieth, by Codex, recorded the owner's decision to start gates 1, 4 and 5 and aligned the Gate 6 line with the old-generation label rule; the nineteenth, by Codex, added regression lines to the gate checklists; the eighteenth, by Codex, fixed `WANT` and `ACK` framing in §1.4, the starting-week note in §3.4, and the gate checklists (explicit vector assignments, B15, Gate 6 wording); the fifteenth added the gate checklists and the sixteenth extended them; the fourteenth labelled the size table as measured on the old layout; the thirteenth added the own quota and the low-storage switch scope to "What the limits really are" and §3.9; the tenth changed only the gates note, the eleventh nothing, and the twelfth the privacy summaries in §1.3 and §3.9); do not implement yet and it needs another review.** Codex reviewed this
+2026; the seventeenth removed the nearby clock note from Part 3's clock rule; the twenty-second, by Codex (group only), added the `PAIR_DATA` join, attempt-scoped completion and merged-removal cases to the Gate 6 vectors; the twenty-first, by Codex (group only), widened the Gate 6 vectors for the old-generation exception and `YGJ1`; the twentieth, by Codex, recorded the owner's decision to start gates 1, 4 and 5 and aligned the Gate 6 line with the old-generation label rule; the nineteenth, by Codex, added regression lines to the gate checklists; the eighteenth, by Codex, fixed `WANT` and `ACK` framing in §1.4, the starting-week note in §3.4, and the gate checklists (explicit vector assignments, B15, Gate 6 wording); the fifteenth added the gate checklists and the sixteenth extended them; the fourteenth labelled the size table as measured on the old layout; the thirteenth added the own quota and the low-storage switch scope to "What the limits really are" and §3.9; the tenth changed only the gates note, the eleventh nothing, and the twelfth the privacy summaries in §1.3 and §3.9); do not implement yet and it needs another review.** Codex reviewed this
 proposal and [rotating address labels](rotating-address-labels.md) twice on 27 November
 2026: five High and nine Medium findings the first time, nine High and six Medium the
 second. This revision answers the second review and records the owner's decisions of
@@ -145,7 +145,7 @@ Two new bytes go into the authenticated part of the header:
 
 | Offset | Bytes | Field |
 | --- | --- | --- |
-| 0 | 4 | magic and version (version goes up by one) |
+| 0 | 4 | magic and version (version goes up by one). **Magic `YAP\x02`**: the planner's reading of "version goes up by one", approved by the owner for the vectors; not stated before |
 | 4 | 1 | routing class |
 | 5 | 1 | starting copies |
 | 6 | 16 | message ID |
@@ -1111,10 +1111,33 @@ stands; these are what each gate must also cover:
   review A1, A2), and that `DeviceKey` equals the
   member key as an invariant; vectors for `YGJ1` kinds 1 and 2 (wrong group ID, bad signature,
   trailing bytes, a second kind 2 with another group ID, an ordinary second founder and a
-  sponsor's joiner; twentieth and twenty-first review A1, A4), and **(twenty-first review
-  A3, B6)** the `YGJ1` row: a crash after the session advance and before the `Propose` or
-  `Genesis`, a different kind 1 for the same key, the 24-hour end, and storage below the
-  floor; and real-phone radio, timing, battery and route
+  sponsor's joiner; twentieth and twenty-first review A1, A4), and **(twenty-first and
+  twenty-second review A2, B6)** the `YGJ1` row: a crash after the session advance and
+  before the `Propose` or `Genesis`, a different request in one attempt, a fresh encryption
+  of the same request, a new attempt and rejoining, an attempt that expires before the job
+  publishes (cancelled, never published later), a late copy within the 24-hour evidence,
+  and storage below the floor; **(twenty-second review A1, B8)** the `PAIR_DATA` types `06`
+  and `07`: after the bootstrap only, resumed links, a `07` before `06`, group content while
+  unbound, either role as inviter, a restart keeping the binding, a replacing attempt, and a
+  candidate that is not the paired peer; **(twenty-second review A3)** a voted removal's
+  proposal and carrying votes under the old generation, a missing vote refused and
+  retried, and **several removals merged into one key change** (the generation's set of
+  proposals); **(twenty-third review A1, A2, B1 to B3)** encoder and decoder vectors for all
+  `PAIR_DATA` types (libsignal type byte `2` and `3`, no content-type byte, a length that
+  does not cover the message), both inviter and identity orders, Ready-to-group resume by
+  either phone and after a restart, two replacing attempts, candidate and peer mismatch,
+  wrong group, an early `07`, same and changed group ID in invitations, exact replay against
+  fresh encryption, storage refusal and deadline races; a removed sponsor before the
+  follow-on runs (no publish), the publish, cancel and evidence transaction with a restart on
+  either side, and the final deadline check; removal sets with real vote logs: merged and
+  distinct removals, 129 removals of recurring identities (oldest dropped, one entry per
+  identity, a rejoined identity dropping its entry), missing-parent rollback, evidence
+  order, key and label deletion, the carried-vote wipe guard, and ordinary incremental
+  storage of proposals and votes below the threshold; **(twenty-fourth review A1, B1, B3)** the
+  first `06` lost, and a crash before its acceptance, in **both identity orders** (the unbound
+  Ready initiator included), then resume and binding by the first accepted `06`; **129
+  distinct identities still removed** (real overflow, oldest dropped) against **129 removals
+  of one recurring identity** (replacement and rejoin, no overflow); and real-phone radio, timing, battery and route
   reporting (B14). The eighteenth review adds `WANT` bit-order and `ACK` length vectors
   here (§1.4), and the low-storage own-only table (local storage §5).
 - **B15 (gates 4, 5 and 6, eighteenth review):** codec and migration integration, end to

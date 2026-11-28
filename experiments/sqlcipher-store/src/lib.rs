@@ -16,6 +16,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 pub mod report;
+pub mod schema;
 
 // LibTomCrypt's Windows random source (CryptGenRandom) lives in advapi32.
 #[cfg(windows)]

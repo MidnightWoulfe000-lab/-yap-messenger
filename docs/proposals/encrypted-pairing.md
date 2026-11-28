@@ -1,6 +1,6 @@
 # Proposal: encrypted pairing
 
-**Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini and the eighteenth by Codex; the sixteenth added the exact request, accept and route-binding layouts; the eighteenth added the `PAIR_DATA` message table, the `Yap pairing confirm v2` signed bytes, the starting-week rule and the session namespaces) of the
+**Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini and the eighteenth by Codex; the sixteenth added the exact request, accept and route-binding layouts; the twenty-second added `PAIR_DATA` types `06` and `07` for a group join; the eighteenth added the `PAIR_DATA` message table, the `Yap pairing confirm v2` signed bytes, the starting-week rule and the session namespaces) of the
 v3.1 update (28 November 2026; the thirteenth aligned the bootstrap retention with local storage §5, and the eleventh and twelfth changed nothing here) and needs another review. Per `AGENTS.md` this is a
 cryptographic protocol change and must be reviewed before any code is written. It answers finding 5
 of the [second Codex review](../audit/2026-11-27-local-mesh-v3.1-second-review.md) of
@@ -124,7 +124,10 @@ incoming `PAIR_FIND` in two small lists:
 Opening a new QR does not remove retained attempts. A `PAIR_FIND` body is exactly 33
 bytes (version 1, then 32 bytes); any other length or version is ignored before
 lookup. A match is on all 32 bytes, against at most 3 values, and **binds that link to
-exactly one attempt**. A `PAIR_HANDSHAKE` on a link with no bound attempt is dropped
+exactly one attempt**; a later `PAIR_FIND` for another attempt on that link is refused and
+the first binding is kept. The commitment is the **bundle hash of the scanned QR**, scoped
+to the attempt. **Incoming finds have no cap of their own**: each costs a length check and
+at most three 32-byte compares, with no cryptography (build questions 6, 7 and 9, owner approved) A `PAIR_HANDSHAKE` on a link with no bound attempt is dropped
 without any cryptographic work. On a bound link only that attempt's `psk` is tried,
 and the attempt's state picks which handshake runs: the original (prologue as above)
 if it is Scanned, the resume (§3) if it is Confirmed or later. Handshake messages carry
@@ -185,26 +188,40 @@ After the handshake, every pairing message is a Noise transport message on that 
 | Handshake | Noise handshake under way | Cancel |
 | Exchange | Bundles, secret and week exchanged | Cancel |
 | Confirmed | Both confirmations valid; contact saved as "finishing" | Resume (below) |
-| Ready | Responder: kind 03 accepted. Initiator: kind 04 received | Nothing to do |
+| Ready (**bootstrap Ready**) | Responder: kind 03 accepted. Initiator: kind 04 received | Contact pairing: nothing to do. **Group join: the join is not complete** (below); either phone holding the saved, still-pending join resumes it, **including a joiner not yet bound by a first `06`** (twenty-third and twenty-fourth review A1) |
 
 - **Cancel** deletes the attempt, its reserved pre-keys, any "finishing" contact and
   every queued pairing packet in one transaction. Nothing from a cancelled attempt is
   ever sent later.
-- **The resume window** runs to the attempt's ten-minute deadline, **whatever either
+- **The resume window** runs to the attempt's ten-minute deadline, **counted from the
+  moment the QR is displayed** (build question 8, owner approved), **whatever either
   phone's state**, including after it is Ready. Until then each phone keeps, saved so
   it survives a restart: the `psk`, the original handshake hash, both identity keys and
   their roles, both discovery values (the local commitment it answers to and the remote
   commitment it sends in `PAIR_FIND`), and the exact cached bootstrap bytes it
   may need to resend (the initiator's kind 03, the responder's kind 04). At the
-  deadline all of these are erased, whatever the state.
-- **Resume:** within the window, a phone that is not Ready, or a Ready responder asked
-  again, finds the other with `PAIR_FIND` on any local link and runs a fresh Noise
+  deadline all of these are erased, whatever the state. **Each phone also saves the
+  peer's `03` confirmation record (101 bytes)**; after a restart only an **exact repeat**
+  of it is accepted, and a different one aborts the attempt (build question 10, owner approved).
+- **Resume:** within the window, a phone that is not Ready, a Ready responder asked
+  again, **or either phone (whichever identity is smaller, whichever is the inviter) that
+  holds a saved, still-pending group join** (twenty-third review A1, owner and planner
+  decision), finds the other with `PAIR_FIND` on any local link and runs a fresh Noise
   handshake with the same `psk`, the same roles (the smaller identity key is still the
   initiator) and the prologue `"Yap pairing v2 resume"` followed by the original
   handshake hash and both identity keys in order. Then it sends whatever bootstrap step
   is missing, using the exact cached bytes as today's retry rules require. After a
   successful resume handshake, the attempt's queue moves to that link. Bootstrap
-  retries go only through the pairing queue, never the normal outbox.
+  retries go only through the pairing queue, never the normal outbox. **The other phone
+  accepts a resume for a group join when it holds the matching pending attempt**, keyed on
+  the **original attempt, the peer and the QR role**, inside the ten-minute deadline. **A
+  retained, authenticated attempt that has reached bootstrap Ready may be resumed to finish
+  a group join even before the first `06` has bound the joiner** (twenty-fourth review A1,
+  owner decision, option A: resume). The group is bound **only by the first accepted `06`**;
+  the resume does not need it. After binding, the same-group check and the refusal of a
+  changed group apply as stated below. Peer and attempt authentication, the deadline and
+  replacement cancellation are unchanged. Roles and the prologue stay as above, so the
+  resume handshake does not depend on who initiates it.
 - **At the deadline,** a phone that is not Ready cancels and shows "Pairing didn't
   finish. Scan each other again."
 - **One side Ready, the other cancelled.** This can happen if the responder accepted
@@ -215,7 +232,10 @@ After the handshake, every pairing message is a Noise transport message on that 
   re-pairing replaces the contact. Neither phone can know for certain that the other
   committed its last step; this rule makes the gap visible instead of hiding it.
 - **Restart:** a restart before Confirmed cancels the attempt. After Confirmed, the
-  saved resume state lets either phone resume within the window.
+  saved resume state lets either phone resume within the window, and **a saved attempt
+  with a pending group join is recovered and resumed by the same rule**, **including a
+  crash before the first `06` was accepted**, when the joiner's saved state is still "group
+  join, not yet bound" (twenty-third and twenty-fourth review A1).
 
 All pairing packets stay in a queue bound to the attempt's current authenticated link:
 the first one, or the link of the latest successful resume handshake (rotating address
@@ -241,13 +261,56 @@ not match the phase below aborts the attempt** (Cancel, as in §3).
 | --- | --- | --- | --- | --- |
 | `01` | Bundle | both | bundle length (2, must be 1,883), the public bundle, name length (2, at most 64), UTF-8 display name | Exchange, once per side, before anything else |
 | `02` | Secret | initiator only | pair secret (32), starting week (8, unsigned big-endian) | Exchange, once, after the initiator has received the responder's `01` |
-| `03` | Confirmation | both | the confirmation signature as the endpoint contract's `YPC1` record (signer identity 33, signature 64), over the §3 signed bytes | Exchange, after both `01` and the `02`; later an exact repeat is accepted and changes nothing |
-| `04` | Bootstrap | initiator only | length (2), the exact cached kind 03 bytes | After Confirmed; repeated exactly on resume |
-| `05` | Bootstrap reply | responder only | length (2), the exact cached kind 04 bytes | After the responder has accepted `04`; repeated exactly on resume |
+| `03` | Confirmation | both | the confirmation signature as the endpoint contract's `YPC1` record (the 4-byte tag `YPC1`, signer identity 33, signature 64: **101 bytes**, as `endpoint/src/pairing.rs` builds it), over the §3 signed bytes | Exchange, after both `01` and the `02`; later an exact repeat is accepted and changes nothing |
+| `04` | Bootstrap | initiator only | length (2, **not zero**; no cap beyond Noise's limit), the exact cached kind 03 bytes | After Confirmed; repeated exactly on resume |
+| `05` | Bootstrap reply | responder only | length (2, **not zero**; no cap beyond Noise's limit), the exact cached kind 04 bytes | After the responder has accepted `04`; repeated exactly on resume |
+| `06` | Group invitation | inviter only | length (2), **one serialised pairwise libsignal message** whose decrypted plaintext is the `YGJ1` kind 2 bytes (group encryption §5a) | A group join only, and only **after the bootstrap (`04`/`05`) has completed in the same attempt**; repeated on resume |
+| `07` | Join request | joiner only | length (2), **one serialised pairwise libsignal message** whose decrypted plaintext is the `YGJ1` kind 1 bytes | After `06` has been accepted, once per verified request; repeated on resume |
 
 A responder never sends `02` or `04`, and an initiator never sends `05`; receiving one
 aborts the attempt. On a resumed link only `03` (an exact repeat), `04` and `05` are
-accepted. The display name travels in `01`, as §2 says it now does.
+accepted, and, **for a group join, `06` and `07` as well** (twenty-second review A1).
+
+**Group join over this link** (twenty-second review A1, planner decision). The invitation
+and the join request travel here, not as group pieces: a group piece needs the recipient's
+inbox key and the group ID, which the unbound joiner does not have yet (group encryption
+§3.3). `06` and `07` carry the `YGJ1` bytes as one pairwise libsignal message each, on
+the session the bootstrap just made, inside the Noise transport message. **Exact nesting**
+(twenty-third review A1, owner and planner decision): `06` or `07`, a 2-byte length, then the
+serialised libsignal message; **the length covers that whole message**. The message uses the
+**existing ciphertext form of the endpoint contract**: its first byte is the libsignal
+message type (`2` established, `3` prekey), then the library's bytes; the receiver
+dispatches on that byte, and any other value is refused. No new framing is introduced.
+Its decrypted plaintext is **the `YGJ1` bytes directly: there is no content-type byte on
+this route**, because the Noise type byte already says what the message is (the content-type
+byte of group encryption §5a belongs to the outer wrapper, which this route does not use).
+A 29-byte `YGJ1` field sent without libsignal encryption is refused. The original
+bootstrap's cached-byte replay rules (`04`/`05`) are unchanged, and each resend of the
+invitation is a **fresh encryption** (group encryption §5a). **Bootstrap Ready and group join
+complete are different things.** Bootstrap Ready is the table's Ready state. The group join
+is complete only when the sponsor's follow-on has published before the deadline (group
+encryption §5a), or cancelled at the deadline; until then a saved, still-pending join stays resumable by either phone inside the deadline, and
+the Ready row's "nothing to do" does not apply to it. Joining a group **never creates a
+contact**. The messages are allowed
+**only after the pairing bootstrap (`04`/`05`) has completed in the same attempt**, under
+the **same 10-minute attempt deadline**, and on resumed links too. **Either identity-order
+role may be the inviter**: the role comes from **who showed the group QR, recorded at QR
+time**, not from which phone is the initiator. A `07` before `06`, or any group content while
+the attempt is unbound **other than `06` itself, which is the transition that binds it**,
+**aborts the attempt**. **Before the first `06`, the
+joiner's saved state, recorded from the QR scan, is "group join, not yet bound"**; the first
+accepted `06` binds the group, and only then does a second `06` with a different group get
+refused. **The binding** (group, attempt, peer, role,
+deadline and invitation progress) is saved in the pairing attempt record **in the same
+transaction as the session changes**, so a restart keeps it and cannot accept another group's
+`06` on that session. A new attempt with the same peer **replaces** an unfinished earlier
+one. The inviter checks that the `JoinRequest`'s candidate key **equals the paired peer's
+identity** (the member key is the identity key without its leading `0x05`). After success the
+session becomes that group's pairwise session, as group encryption §3.3 says. If the attempt
+is cancelled or reaches its deadline before the join finishes, it fails and the joiner's
+screen says "Try joining again". **For the joiner's screen** (twenty-fourth review B1): the
+sponsor publishing is the **sponsor-side completion**; there is **no join-request reply**;
+and publication is **not admission**. The display name travels in `01`, as §2 says it now does.
 
 ### 4. The pairing file is removed
 

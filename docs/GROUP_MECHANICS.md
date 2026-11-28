@@ -13,7 +13,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 
 ## 2. Creating a room
 
-**Agreed direction**
+**Agreed direction** (the "room key" and "still open" statements on the next lines are **historical**, superseded by the note under "Security qualification / open", twenty-third review editorial point)
 - A member creates a room and invites another person through a QR code.
 - The QR invitation carries room-joining information, discussed as a **room key**.
 - **Group invite QRs change over time, as personal QRs do** (user, 26 November 2026), so an old photo of an invite stops working. How often they change, and whether an invite is one-use, is still open.
@@ -21,6 +21,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 - Room membership must subsequently be verified rather than inferred from physical proximity or a Bluetooth connection.
 
 **Security qualification / open**
+- **Superseded for the v3.1 design (twenty-second review, planner decision, 28 November 2026):** the invite QR holds **no group key and no group ID**; it is one-use and expires after 10 minutes; the group ID reaches the joiner in an invitation sent over the in-person pairing link after pairing completes (group encryption §3.3 and §5a, `YGJ1`). The statements below record the earlier discussion.
 - The phrase “room key” was used in discussion. A QR code that contains a shared decryption secret may give anyone who photographs it access to the room. The final QR format, invitation expiry, one-use semantics, authenticated key exchange and whether it contains a secret or only a capability are **not yet decided**.
 - The founder's exact powers, room recovery rules and whether a room can ever have a sole member after creation remain **open**.
 
@@ -149,6 +150,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 - Which membership list counts when the group is split (§8). A majority of all members cannot be reached inside a small isolated subset, which fails safe but means that subset cannot revoke anyone.
 - ~~Whether the threshold uses the group's size when the vote starts or when it ends, if members join or leave during the vote.~~ **Decided (proposed by Claude, accepted by user, 26 November 2026):** the size when the vote starts.
 - **A group holds at most 128 members for now** (user, 26 November 2026).
+- **Removal evidence kept per replaced key generation** (owner decision, option A, 28 November 2026; group encryption §3.6): at most one entry per removed identity, only while that identity is still removed (a rejoined identity drops its entry; a later removal of the same identity replaces the earlier one). At most 128 entries; beyond that the oldest are dropped, and the wipe and old-generation control for those are lost. This is best effort, like the other stated losses.
 - With group revoking switched off, how a confiscated device (§7) is dealt with.
 - Whether a sponsor has any special responsibility. (The target cannot vote: decided above.)
 - Distinction between suspending a member and expelling a member.

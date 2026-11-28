@@ -1,6 +1,6 @@
 # Proposal: group encryption
 
-**Status: revised after review; do not implement yet.** A Codex design review on 26 November 2026 found 16 problems. A second Codex review on 27 November 2026 found 6 more, a third found 4 and a fourth found 2; all are answered here too. This version answers all of them (see the [review](../audit/2026-11-26-group-encryption-v1-codex-review.md) and the [response](../audit/2026-11-26-group-encryption-v1-response.md)), but the changes need a second review, and part of finding 7 waits for the mesh design. Codex's fifth review of the v3.1 update (28 November 2026) led to further changes in §§3.2 and 3.11 (catch-up sessions, replay list, batch handling), and Codex's sixth review (28 November 2026) to more in §§3.2, 3.6, 3.11, 6 and 7 (saved catch-up record, set-up work order); Codex's seventh review (28 November 2026) led to further changes in §§3.2 and 3.11 (order of selection, charges, friend-bootstrap pre-keys); Codex's eighth review (28 November 2026) led to a further change in §3.2 (which monthly bundle a friend request pins and how long its keys are kept), and Codex's ninth review (28 November 2026) to more in §3.2 and §3.11 (one bundle rule and release point, the receive table), and Codex's tenth review (28 November 2026) to more in §3.2 and §3.11 (pins counted on their own, the `ACK` independent of the outer budget); Codex's eleventh review (28 November 2026) to a further change in §3.11 (opening work, custody that never depends on recognition), and Codex's twelfth review (28 November 2026) to more in §3.11 (custody independent of decryption, public batch checks, last copies by class), and Codex's thirteenth review (28 November 2026) to more in §§3.4, 3.6 and 3.11 (a creation time in every piece, record retention, retry versus terminal), and Codex's fourteenth review (28 November 2026) to more in §§3.4, 3.7, 3.9 and 5 (the creation-time field in every layout, the exact age rule, the 28-day reissue, sizes labelled as the old layout), and the fifteenth review, by Gemini (28 November 2026), to §3.6 and a new §5a (inner formats, the re-keyed accepted-piece record), and the sixteenth review, also by Gemini (28 November 2026), to §3.2 (the signed bundle encoding), §3.4 and §5a (content type, event discriminants); the seventeenth review, also by Gemini (28 November 2026), to §3.2 only (where the pinned libsignal tree sits, outside the repository), and the eighteenth review, by Codex (28 November 2026), to §3.4 (the exact group label), §3.6 (re-sent group keys, erasure and the write-ahead log), §3.10 (who keeps or dissolves a temporary group) and §5a (temporary-group bootstrap fields, the temporary-groups setting); the nineteenth review, by Codex (28 November 2026), to §3.6 (reissue comparison data, the hand-over processing cap, the erasure checkpoint recovery) and §5a (the group text body, the carrier for aged items), and the twenty-first review, by Codex (28 November 2026, group only), to §3.3, §3.6, §4 and §5a (the group ID invitation, the narrowed old-generation exception, its confidentiality wording, durable completion of a join request), and the twentieth review, by Codex (28 November 2026), to §3.4 and §3.6 (old-generation labels after a removal, the cap after decryption), §3.10 and §5a (founder consent checks, the second founder's `JoinRequest` in `YGX1` kind 2); these also need another review.
+**Status: revised after review; do not implement yet.** A Codex design review on 26 November 2026 found 16 problems. A second Codex review on 27 November 2026 found 6 more, a third found 4 and a fourth found 2; all are answered here too. This version answers all of them (see the [review](../audit/2026-11-26-group-encryption-v1-codex-review.md) and the [response](../audit/2026-11-26-group-encryption-v1-response.md)), but the changes need a second review, and part of finding 7 waits for the mesh design. Codex's fifth review of the v3.1 update (28 November 2026) led to further changes in §§3.2 and 3.11 (catch-up sessions, replay list, batch handling), and Codex's sixth review (28 November 2026) to more in §§3.2, 3.6, 3.11, 6 and 7 (saved catch-up record, set-up work order); Codex's seventh review (28 November 2026) led to further changes in §§3.2 and 3.11 (order of selection, charges, friend-bootstrap pre-keys); Codex's eighth review (28 November 2026) led to a further change in §3.2 (which monthly bundle a friend request pins and how long its keys are kept), and Codex's ninth review (28 November 2026) to more in §3.2 and §3.11 (one bundle rule and release point, the receive table), and Codex's tenth review (28 November 2026) to more in §3.2 and §3.11 (pins counted on their own, the `ACK` independent of the outer budget); Codex's eleventh review (28 November 2026) to a further change in §3.11 (opening work, custody that never depends on recognition), and Codex's twelfth review (28 November 2026) to more in §3.11 (custody independent of decryption, public batch checks, last copies by class), and Codex's thirteenth review (28 November 2026) to more in §§3.4, 3.6 and 3.11 (a creation time in every piece, record retention, retry versus terminal), and Codex's fourteenth review (28 November 2026) to more in §§3.4, 3.7, 3.9 and 5 (the creation-time field in every layout, the exact age rule, the 28-day reissue, sizes labelled as the old layout), and the fifteenth review, by Gemini (28 November 2026), to §3.6 and a new §5a (inner formats, the re-keyed accepted-piece record), and the sixteenth review, also by Gemini (28 November 2026), to §3.2 (the signed bundle encoding), §3.4 and §5a (content type, event discriminants); the seventeenth review, also by Gemini (28 November 2026), to §3.2 only (where the pinned libsignal tree sits, outside the repository), and the eighteenth review, by Codex (28 November 2026), to §3.4 (the exact group label), §3.6 (re-sent group keys, erasure and the write-ahead log), §3.10 (who keeps or dissolves a temporary group) and §5a (temporary-group bootstrap fields, the temporary-groups setting); the nineteenth review, by Codex (28 November 2026), to §3.6 (reissue comparison data, the hand-over processing cap, the erasure checkpoint recovery) and §5a (the group text body, the carrier for aged items), and the twenty-second review, by Codex (28 November 2026, group only), to §3.3, §3.4, §3.6 and §5a (the group invitation and join request carried over the pairing link, completion scoped to the attempt, voted-removal evidence and merged removals), and the twenty-first review, by Codex (28 November 2026, group only), to §3.3, §3.6, §4 and §5a (the group ID invitation, the narrowed old-generation exception, its confidentiality wording, durable completion of a join request), and the twentieth review, by Codex (28 November 2026), to §3.4 and §3.6 (old-generation labels after a removal, the cap after decryption), §3.10 and §5a (founder consent checks, the second founder's `JoinRequest` in `YGX1` kind 2); these also need another review.
 
 **Status: proposal for review. Not implemented. No security audit.** Per `AGENTS.md`,
 encryption is not built from assumptions. The project owner has decided the
@@ -35,7 +35,8 @@ read them.
 - **When someone is kicked, everyone changes keys.** Every remaining member
   makes a new sending key and hands it to the others, but not to the person who
   was kicked. Anything they already received they keep; anything sent after the
-  change they cannot read.
+  change they cannot read, **except the removal evidence, the wipe command and the age
+  material sent under the old generation, which they can still read (§4)**.
 - **A new member gets current keys only**, so they cannot read messages from
   before they joined.
 - **The invite QR holds no keys.** It starts the same in-person pairing Yap uses
@@ -236,12 +237,18 @@ and sizes that count the bundle use 1,784, not 1,775.
    no group ID. It is single use and expires (choice 3).
 2. **In-person pairing.** Both phones scan and confirm, as for contacts. The
    result is a one-to-one session marked for this group only (choice 4). **The inviter
-   records at QR time that this session is for that group**, and its **first message on
-   the session** is a `YGJ1` kind 2, invitation, carrying the group ID (§5a, twenty-first
-   review A1). The joiner records the binding when it arrives.
-3. **Join request.** Over that session, the joiner signs a `JoinRequest` for **the
-   bound group ID** with their bundle and sends it in a `YGJ1` kind 1 (§5a,
-   twentieth review A4). The inviter (the sponsor)
+   records at QR time that this session is for that group.** After the pairing
+   bootstrap has completed in the same attempt, the inviter sends a `YGJ1` kind 2,
+   invitation, carrying the group ID, **over the in-person Noise link** as `PAIR_DATA`
+   type `06`, not as a group piece (encrypted pairing §3; twenty-second review A1). The
+   joiner records the binding when it arrives. **Either phone holding the saved, still-pending
+   join may resume it inside the deadline, whichever identity is smaller and whichever is the
+   inviter**, **including a joiner the first `06` has not yet bound** (it holds "group join, not
+yet bound" from the QR scan, and the group is bound only by the first accepted `06`;
+twenty-third and twenty-fourth review A1, owner decision; encrypted pairing §3).
+3. **Join request.** The joiner signs a `JoinRequest` for **the
+   bound group ID** with their bundle and sends it in a `YGJ1` kind 1 as `PAIR_DATA`
+   type `07` (§5a, twentieth review A4; twenty-second review A1). The inviter (the sponsor)
    publishes the `Propose` event. The candidate's request never travels in the
    clear.
 4. **Admission** follows the built rules (`Admit`, or `AdminAdd` in a normal
@@ -344,10 +351,11 @@ and sizes that count the bundle use 1,784, not 1,775.
     requires a nonce never to repeat under one key; at 24 random bytes a repeat
     is negligible.)
   - **Key:** HKDF-SHA256 with, as input, the sender's label key for a group
-    message (`0x01`) or the **recipient's inbox key** for a one-to-one piece
-    (`0x02`, see 3.11), the salt
+    message (`0x01`), the **recipient's inbox key** for a one-to-one piece
+    (`0x02`, see 3.11) or the contact's key for a one-to-one libsignal message (`0x03`), the salt
     `Yap outer layer v1`, and as info: the kind (1 byte: `0x01` for a group
-    message, `0x02` for a one-to-one piece), the
+    message, `0x02` for an inbox-key piece, `0x03` for a contact message; the three outer kinds,
+    twenty-fourth review, build question 1), the
     group ID (16), the sender's member key (32), the recipient's member key (32,
     zeros for group messages) and the hour number (8, big-endian); 32 bytes
     out. Naming sender
@@ -389,6 +397,10 @@ and sizes that count the bundle use 1,784, not 1,775.
   critical or high problems. Its code is
   a reference for the vectors only, not the app's implementation.
 
+  **`YGJ1` does not use this layer** (twenty-second review A1): the invitation and the
+  join request travel inside the in-person Noise link (`PAIR_DATA` types `06` and `07`),
+  with no outer wrapper, group label or inbox key, because the joiner has no inbox key yet.
+
   This layer is new and **needs its own review before it is relied on**; until then, the privacy claims in section 4 hold only without
   it.
 
@@ -413,7 +425,8 @@ A change of keys is either:
 **Group scramble: send before the key change** (owner decision, 28 November 2026;
 nineteenth review A2). When a removal **by group vote** passes in a group with group
 scramble on, the phone that sends the removal sends, **in this order**: (1) the signed
-revocation event (`YGM1` kind 3), then (2) the scramble command (`YGM1` kind 8, §5a),
+**removal evidence** (`YGM1` kind 3: the proposal and the votes that carry it, below), then
+(2) the scramble command (`YGM1` kind 8, §5a),
 both as **ordinary group messages under the generation in use before the removal**
 (sender key, the sender's group label, outer kind `0x01`, class 2, the normal group
 associated data, a single piece, never batched); and only then (3) hands over the new
@@ -428,17 +441,46 @@ twenty-first review A2, planner decision). The pre-removal generation's labels s
 indexed until its normal retention ends (§3.4), so a continuing member that receives the
 removal first can still open, age and forward a command that arrives later. After a
 removal, a message under **the generation that removal replaced** is accepted only if,
-once libsignal has authenticated it and **its body has been validated**, it is one of:
-- `YGM1` **kind 3 whose signed event is that removal's revocation**;
-- **kind 8 whose revocation hash is that removal**;
-- **kind 7 whose item hash is the hash of that removal's kind 8 command**
+once libsignal has authenticated it and **its body has been validated**, it is one of
+(twenty-second review A3, planner decision):
+- `YGM1` **kind 3 carrying the removal proposal P** (`ProposeRevoke`) **or a
+  `VoteRevoke` that references P**: P and the votes that carry it past its threshold are
+  the allowed evidence, each a signed governance event sent as a kind 3, and each must
+  reference P;
+- **kind 8 whose revocation hash is P's hash**, as `scramble.rs` and `state.rs` use it
+  today (the revocation of a voted removal is identified by its proposal's hash);
+- **kind 7 whose item hash is the hash of that P's kind 8 command**
   (`ScrambleCommand::hash()`).
 
+**The target wipes only when its own synced log shows P carried**, using the existing
+carried-vote check (`ScrambleGuard`); a correctly signed copy of P alone, or a kind 3 that
+is merely well formed, never wipes. Evidence with **missing parents or votes is refused
+and can come again later**. If the target never receives enough evidence within the
+retention, **the wipe is lost** (a stated limit). **Ordinary storage is unaffected**
+(twenty-third review B3): individually valid proposals and votes are stored incrementally
+on the normal receive path, and support below the threshold is kept, so votes can
+accumulate. The refusal for missing votes applies **only to evidence under a generation
+that an already-known removal replaced**, and a missing parent follows the parent-wait
+rule of local storage §5.
+
 **It is never accepted from the removed member's own sender key.** Each retained
-generation **records which removal replaced it**, and that record is the link; with
-several removals, each generation answers only to its own removal. A kind 3, 7 or 8 that
-references an event the receiver does not have yet (the revocation, or the command) is
-**refused and can come again later**. The body is always validated: **the kind number
+generation **records the set of removal proposals its single key change covered**; the
+one-key-change rule is kept: several removals handled together still produce one change.
+**The set is bounded** (twenty-third review A2, owner decision, option A): per replaced
+generation, **at most one entry per removed identity, and only for identities still
+removed**. An identity that rejoined drops its entry, and a later removal of the same
+identity replaces the earlier entry with the newest proposal. The set holds **at most 128
+entries**; if it would exceed 128, the **oldest entries are dropped**, and the wipe and
+old-generation control for those dropped removals are **lost**: the same best-effort loss
+as above, accepted in the twenty-second review (C3). No key generation is made per
+historical removal, and the current-member checks and retention caps are unchanged. Kinds
+3, 7 and 8 under a generation are accepted **for any proposal in its set**, each
+generation answering only to its own set. A kind 3, 7 or 8
+that references an event the receiver does not have yet (the proposal, a vote, or the
+command) is **refused and can come again later**. A refusal for missing referenced material is decided **without
+recording the message**: it is evaluated in a transaction that is rolled back, so no received
+iteration or record is committed and the same ciphertext can come again (twenty-second review
+B3). The body is always validated: **the kind number
 alone never decides**, so an old-generation kind 3 carrying an unrelated `Propose`, or a
 kind 7 for an unrelated objection proposal, is refused. Each forwarder uses the
 generation **it** was using before that removal, one per removal. This is best effort: a
@@ -608,7 +650,9 @@ modified.
 - Each side changes keys for the removals it sees, as above.
 - On reconnecting, a phone that learns a removal it had not seen changes keys
   once after it has processed all the new events, not once per event. This
-  avoids a storm of changes after a long split.
+  avoids a storm of changes after a long split. The replaced generation's set of
+  removals is bounded as in §3.6 (one entry per identity still removed, at most 128,
+  oldest dropped), so a long absence with much churn cannot grow it without limit.
 - A newcomer admitted on the other side gets the current sending keys of every
   member who learns of them, with no key change.
 - **Resynchronising** (Codex finding 9). A member who missed a hand-over also
@@ -1224,6 +1268,10 @@ Narrowed after the Codex review (findings 5, 11 and 12).
 - the window during a split before a removal reaches the other side (3.7);
 - delayed messages under a generation the receiver never received before a higher one
   arrived: they are lost (3.6, eighteenth review A6);
+- a scramble wipe, if the target never receives enough removal evidence (the proposal
+  and its carrying votes) within the retention: it is lost (3.6, twenty-second review A3);
+- the wipe and old-generation control for removals dropped from a replaced generation's
+  set when it holds more than 128 (3.6, twenty-third review A2);
 - against someone who copied a member's phone, until that member's one-to-one
   sessions recover or they re-pair (3.6). The weekly key change alone does not
   end it;
@@ -1319,7 +1367,7 @@ widths are part of the format, and the stated maxima bound them.
 | `YGT1` | Not used (the generation hint is `YGR1` kind 1) | none |
 | `YGF1` | Friendship over a one-to-one group session | 1 request, 2 accept, 3 bootstrap carrier for kind 03/04 |
 | `YGX1` | Temporary-group offers | 1 offer, 2 accept, 3 decline, 4 invite nearby |
-| `YGJ1` | Join request to a sponsor or first founder | 1 join request |
+| `YGJ1` | Group join over the in-person pairing link (`PAIR_DATA` `06`/`07`) | 1 join request, 2 invitation |
 
 **`YGH1` body** (fields as defined in §5 item 4 before this section):
 
@@ -1474,41 +1522,72 @@ starts with the temporary group ID (16) and the original group ID (16), then:
 - **kind 4, invite nearby:** the signed `InviteNearby` event (length 2, then at most
   8,192), after which the invited person answers with kind 2.
 
-**`YGJ1`** (twentieth review A4, planner decision), a pairwise libsignal message
-(content type `0x01`) sent over the **one-to-one session made by the in-person pairing
-and marked for this group only** (§3.3 steps 2 and 3). **Kind 1, join request:** group ID
-(16), then the joiner's signed `JoinRequest` (length 2, at most 8,192). The joiner sends
-it to the sponsor, who publishes the `Propose` event. An **ordinary group's second founder**
-sends the same kind 1 to the first founder, who embeds the `JoinRequest` in `Genesis` as
-`second`. The receiver refuses it if the `JoinRequest`'s group ID differs from the outer
-group ID, its signature is invalid, or there are trailing bytes. It is always a **single
-piece**, never in a batch. Largest plaintext: 13 (tag, creation, kind) + 16 + 2 + 1,930
-(an extended `JoinRequest`) = **1,961 bytes**, and 8,223 at the stated 8,192-byte bound
-on the request: either way far inside one envelope. Vectors in B13.
+**`YGJ1`** (twentieth review A4; carriage and completion revised by the twenty-second
+review A1 and A2, planner decisions) is carried **over the in-person Noise link** as
+`PAIR_DATA` types `06` (kind 2) and `07` (kind 1) of [encrypted pairing](encrypted-pairing.md)
+§3, **not as a group piece**: each is `06` or `07`, a 2-byte length covering the whole
+serialised libsignal message (type byte `2` or `3`, then library bytes, as the endpoint
+contract), whose decrypted plaintext is the `YGJ1` bytes with the common prefix **directly:
+no content-type byte on this route and no outer wrapper** (twenty-third review A1). The
+content-type byte described under "Small attachment pieces" below belongs to the outer
+wrapper only. Either phone with a saved, still-pending join may resume it inside the
+deadline, **also before the first `06` has bound the joiner**; the same-group check and the
+refusal of a changed group apply only after binding (encrypted pairing §3, twenty-fourth
+review A1). The sponsor publishing is the sponsor-side completion; there is no join-request
+reply, and publication is not admission. They are allowed
+only after the bootstrap (`04`/`05`) has completed in the same attempt, under the same
+10-minute attempt deadline, on resumed links too; either identity-order role may be the
+inviter (the role comes from who showed the group QR); a `07` before `06`, or group
+content while unbound, aborts the attempt.
 
-**`YGJ1` kind 2, invitation** (twenty-first review A1, planner decision): sent from the
-inviter to the joiner as the **first message on the in-person session** after it is made
-(§3.3 step 2), a pairwise libsignal message (content type `0x01`), a single piece. Body:
-the group ID (16), nothing else (29 bytes with the common prefix). The inviter records
-at QR time that the session is for that group; **the joiner records the binding when kind
-2 arrives**, and a **second kind 2 on the same session with a different group ID is
-refused**. The joiner signs its `JoinRequest` for that group ID and answers with kind 1,
-whose group ID **must equal the bound group**. **The inviter resends kind 2 until kind 1
-arrives**, each resend a new libsignal message with a new creation time (an exact
-repeat would be a libsignal duplicate) and the same group ID, within the pairing
-attempt's existing 10-minute window. After that the attempt fails and the screen says
-"Try joining again". The same applies to an ordinary group's second founder, with the
-first founder sending kind 2. **Durable completion of kind 1** (twenty-first review A3):
-accepting a valid kind 1 **atomically saves the verified request's exact bytes** in a
-durable record keyed by (group ID, candidate member key), **together with the libsignal
-session advance**. The follow-on operation (publishing the `Propose`, or embedding the
-request in `Genesis` as `second`) is an ordinary work record that resumes after a restart
-from the saved bytes. The record lives until that operation completes, **at most 24
-hours**, then is deleted. An exact resend is libsignal's duplicate and needs nothing
-more; a **different kind 1 for the same key while one is pending, or after completion, is
-refused**. A bad signature or group mismatch is terminal: nothing is saved and no reply is
-sent. Storage below the floor is retryable: the message is dropped before libsignal runs
-and the joiner resends a new one within the window (local storage §5).
+**Kind 2, invitation** (inviter to joiner, `06`): the group ID (16), nothing else (29
+bytes with the common prefix). The inviter records at QR time that the attempt is for that
+group; **the joiner records the binding when it arrives**, and a **second kind 2 with a
+different group ID in the same attempt is refused**. The binding is saved in the pairing
+attempt record with the session changes (encrypted pairing §3), so a restart keeps it.
+The inviter resends kind 2 until kind 1 arrives, each resend a **new** libsignal message
+with a new creation time and the same group ID, within the attempt's 10-minute deadline.
+After that the attempt fails and the screen says "Try joining again". The same applies
+to an ordinary group's second founder, with the first founder sending kind 2.
+
+**Kind 1, join request** (joiner to inviter, `07`): the group ID (16), which **must equal
+the bound group**, then the joiner's signed `JoinRequest` (length 2, at most 8,192). The
+inviter (the sponsor, or the first founder for an ordinary group's second founder)
+refuses it if the request's group ID differs from the outer one, its signature is invalid,
+its **candidate key does not equal the paired peer's identity** (member key = identity
+without the leading `0x05`), or there are trailing bytes. Largest plaintext: 13 (tag,
+creation, kind) + 16 + 2 + 1,930 (an extended `JoinRequest`) = **1,961 bytes**, and 8,223
+at the stated 8,192-byte bound on the request: far inside one Noise message (65,535).
+Vectors in B13.
+
+**Durable completion of kind 1, scoped to the attempt** (twenty-second review A2).
+Accepting a valid kind 1 **atomically saves the verified request's exact bytes** in a
+durable record keyed by **(group ID, candidate member key, attempt ID)**, together with the
+libsignal session advance. The attempt ID is the pairing attempt's own identifier (the QR's
+attempt nonce). Within one attempt: an exact ciphertext duplicate is libsignal's duplicate;
+a **fresh encryption of the same verified request is accepted with no new effect**; a
+**different request is refused**. These comparisons of repeated request bytes apply
+**while the request is pending** (the saved bytes exist); once the job publishes or is
+cancelled the bytes are deleted, and **the terminal outcome in the completion evidence
+governs any late copy** (twenty-third review B1). A **new paired attempt is a new key**, so fresh material
+is accepted: **rejoining (§3.8) works unchanged**, with a fresh fallback inbox. The
+follow-on operation (publishing the `Propose`, or embedding the request in `Genesis` as
+`second`) is an ordinary work record that resumes after a restart from the saved bytes and
+**must publish before the attempt deadline**. **It publishes only a governance-valid event**
+(twenty-third review B2): if the sponsor was removed, or otherwise lacks authority, before the
+follow-on runs, the job is cancelled; the `Log::insert` returning a hash is not enough, because
+it can store a governance-invalid event with an invalid flag. The authority and the
+deadline are checked again inside the same transaction as the publish, cancel and evidence
+write. **If the attempt is cancelled or expires
+first, the saved job is cancelled and never published later**, and the joiner is told
+"Try joining again". The saved request bytes are **deleted when the job publishes or is
+cancelled**. Small completion evidence (group, candidate, attempt ID, outcome) is kept for
+**24 hours after the attempt deadline**, so a late copy is refused. This is an **explicit
+exception to the general 32-day completion retention** in local storage §5, and the record
+is independent of carrier rows and of pairing-link cleanup. A bad signature or group
+mismatch is terminal: nothing is saved and no reply is sent. Storage below the floor is
+retryable: the message is dropped before libsignal runs and the joiner resends a new one
+within the deadline (local storage §5).
 
 **The age rule and signed events.** The 32-day rule in local storage §5 applies to
 the creation time of the carrying `YGM1` or `YGR1`, **not to the signed log events
