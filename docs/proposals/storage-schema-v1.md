@@ -147,7 +147,7 @@ sweeps; no hint index exists: the envelope's `sender_hint` is 16 random bytes pe
 | Column | Type | Max | Notes |
 | --- | --- | --- | --- |
 | `contact` | BLOB | 33 | the contact's identity; one session per contact (§3) |
-| `record` | BLOB | **524,288** | stated: libsignal session record, 512 KiB |
+| `record` | BLOB | **524,288** | libsignal session record, 512 KiB, **enforced by the adapter**: a larger record is refused and the transaction rolls back (owner decision, 28 November 2026, below) |
 | `updated_ms` | INTEGER | 8 | |
 
 Max row 524,329. The estimate rule gives 278 pages for one such row (§5). Archived sessions
@@ -756,13 +756,16 @@ pinned libsignal and reported as a **measurement**, never adopted as a limit. Re
 
 ## 6. Measured results (step 2, 28 November 2026)
 
-Full tables: `experiments/sqlcipher-store/results/schema-measurements.md` (desktop `x86_64-pc-windows-msvc`) and `emulator-schema-measurements.md` (an x86_64 Android emulator, Android version not recorded for that run; `yap_test` is API 35; `TEMP_STORE=3`, LibTomCrypt 1.18.2; run on the schema as it was before the outbox, carrier and epoch changes); libsignal sizes in `experiments/libsignal-record-sizes/results/record-sizes.md` (desktop only). Not a real phone, not arm64 (built, not run), not real flash, not an audit.
+**Owner decisions, 28 November 2026.** (1) The app's `SessionStore` adapter refuses any commit that would store a libsignal session or sender-key record over 512 KiB; the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its serialised bytes are not edited. Cost: a contact whose session passes the bound stops delivering until the session is replaced. *Open note, not a decision:* no per-contact set-up limit exists yet (`FINDINGS.md` point 4). (2) The sender-key hand-over accept has its own allowance of **352 pages**, just above the measured worst case of 344. Every other allowance stays as it is. The harness checks both (`oversized_session_and_sender_key_records_are_refused_and_roll_back`; the hand-over cases compare against 352).
 
-- Schema created on SQLCipher 4.20.0: **45 endpoint tables, 4 carrier tables**. `cipher_integrity_check` returned no rows and `integrity_check` was `ok` on the filled databases.
-- **548 single-table runs** (every table, insert, update and delete, Fresh and Used, two cache settings): none over its section 5 estimate. Desktop and emulator agree; whole-operation page counts are identical.
+Full tables: `experiments/sqlcipher-store/results/schema-measurements.md` (desktop `x86_64-pc-windows-msvc`) and `emulator-schema-measurements.md` (an x86_64 Android emulator, the `yap_test` AVD, Android 15, API 35; `TEMP_STORE=3`, LibTomCrypt 1.18.2). **The changed schema (outbox, carrier, epoch changes) has not been measured on an emulator yet:** the emulator file describes the earlier schema and is out of date; libsignal sizes in `experiments/libsignal-record-sizes/results/record-sizes.md` (desktop only). Not a real phone, not arm64 (built, not run), not real flash, not an audit.
+
+- Current desktop run (`x86_64-windows`, SQLite 3.54.1, SQLCipher 4.20.0, LibTomCrypt 1.18.2, 115 s): schema created with **46 endpoint tables, 5 carrier tables**. `cipher_integrity_check` returned no rows and `integrity_check` was `ok` on the filled databases.
+- Every measured operation stayed within its section 5 estimate (result: PASS). The earlier "548 single-table runs" and "desktop and emulator agree" statements described the old schema and are not claimed for the current one.
 - libsignal record maxima (answer to question 5): identity public 33, private 32, one-time pre-key 71, signed pre-key 137, Kyber pre-key 4,812. A **session record exceeds the stated 512 KiB**: 156,589 bytes with one 2,000-key gap, 909,514 after five archived set-ups, **6,179,989** at libsignal's 40 archived states. Writing that costs 1,692 pages. A sender-key record reached **389,790** bytes (5 chains, 2,000-key gaps). Yap must enforce its own size limit, or the 512 KiB figure does not hold.
-- Over a class allowance (not over the estimate): hand-over accept 344 pages (essential 320); epoch rollover of 12,000 shares 345 (essential 320); a 64-entry offer reserved from the outbox 1,143 and on the carrier 1,129 (1,024), because updating a small column rewrites the whole 64 KiB row. Copy counts and flags likely belong in a side table.
+- Over a class allowance in the current desktop run: only the hand-over accept, 344 pages (rolled back 333) against essential 320. It is now measured against its own 352-page allowance and fits (344 and 333; the report was re-run after the change). The epoch rollover is now batched: one 2,000-share batch costs 61 pages. A 64-entry offer reserved from the outbox costs 27 pages and on the carrier 22 (limit 1,024).
 - Fixed-size cleanup: 200 history rows in one batch cost 262 pages; one 512 KiB session delete 137.
+- Not measurable under the bound: writing a 6,179,989-byte session cost 1,692 pages and a 19,131,707-byte one 4,954; under owner decision 1 such records are refused, not written.
 - The write-ahead log was reused after a passive checkpoint; installing the hook set `wal_autocheckpoint` to 0 and no automatic checkpoint ran.
 
 ---

@@ -40,7 +40,7 @@ fn txn(f: impl Fn(&Ctx) + 'static, commit: bool) -> Box<dyn Fn(&Ctx)> {
 }
 
 fn compounds() -> Vec<Compound> {
-    use Class::{Cleanup, Essential, Ordinary};
+    use Class::{Cleanup, Essential, HandOver, Ordinary};
     let mut v: Vec<Compound> = Vec::new();
     let mut add = |name: &'static str, db: Db, class: Class, rows: Vec<(&'static str, usize)>, commit: bool, f: Box<dyn Fn(&Ctx)>| {
         v.push(Compound { name, db, class, rows, commit, run: f });
@@ -80,7 +80,7 @@ fn compounds() -> Vec<Compound> {
         c.upd("rate_counters", 0);
         c.upd("meta", 0);
     };
-    add("accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox)", Db::Endpoint, Essential, ho_rows.clone(), true, txn(ho, true));
+    add("accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox)", Db::Endpoint, HandOver, ho_rows.clone(), true, txn(ho, true));
     add("accept a sender-key hand-over with a TYPICAL sender-key state (600 bytes), 512 KiB session", Db::Endpoint, Essential,
         vec![("group_sessions", 1), ("group_keys", 2), ("group_accepted", 1), ("group_accepted_highest", 1), ("group_pending_counts", 1), ("group_inboxes", 1), ("rate_counters", 1), ("meta", 1)], true,
         txn(|c| {
@@ -96,7 +96,7 @@ fn compounds() -> Vec<Compound> {
             c.upd("rate_counters", 0);
             c.upd("meta", 0);
         }, true));
-    add("accept a sender-key hand-over, ROLLED BACK", Db::Endpoint, Essential, ho_rows, false, txn(ho, false));
+    add("accept a sender-key hand-over, ROLLED BACK", Db::Endpoint, HandOver, ho_rows, false, txn(ho, false));
     add("receive group message (sender-key state, history, received record)", Db::Endpoint, Ordinary,
         vec![("group_keys", 1), ("history", 1), ("group_received", 1), ("meta", 2), ("rate_counters", 1)], true,
         txn(|c| { c.upd("group_keys", 0); c.ins("history", INS); c.ins("group_received", INS); c.upd("meta", 0); c.upd("meta", live(2)); c.upd("rate_counters", 0); }, true));

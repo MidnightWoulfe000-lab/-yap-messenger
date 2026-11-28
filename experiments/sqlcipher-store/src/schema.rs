@@ -412,6 +412,8 @@ pub fn template(work: &Path, key: &[u8; 32], db: Db, fill: Fill, only: Option<&s
 pub enum Class {
     Ordinary,
     Essential,
+    /// Sender-key hand-over accept only: owner decision 28 November 2026, 352 pages (measured worst case 344).
+    HandOver,
     Cleanup,
     Carrier,
 }
@@ -421,12 +423,14 @@ impl Class {
         match self {
             Class::Ordinary | Class::Cleanup | Class::Carrier => 1024,
             Class::Essential => 320,
+            Class::HandOver => 352,
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             Class::Ordinary => "ordinary 1,024",
             Class::Essential => "essential 320",
+            Class::HandOver => "hand-over 352",
             Class::Cleanup => "cleanup 1,024",
             Class::Carrier => "carrier 1,024",
         }
@@ -625,4 +629,20 @@ pub fn run_case(
         frames_ok,
         peak_ok,
     }
+}
+
+/// Stand-in for the app's `SessionStore` adapter rule (owner decision, 28 November 2026): a libsignal
+/// session or sender-key record over 512 KiB is refused, the transaction rolls back, and nothing is stored.
+pub fn store_record_checked(conn: &mut Connection, table: &str, record: &[u8]) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let sql = match table {
+        "sessions" => "INSERT OR REPLACE INTO sessions(contact, record, updated_ms) VALUES (x'01', ?1, 0)",
+        "group_keys" => "INSERT OR REPLACE INTO group_keys(group_id, member, generation, own, distribution_id, signing_public, sender_key_state, label_key, installed_ms) VALUES (x'01', x'02', 1, 0, x'03', x'04', ?1, x'05', 0)",
+        _ => return Err(format!("unknown table {table}")),
+    };
+    tx.execute(sql, [record]).map_err(|e| e.to_string())?;
+    if record.len() > rec::SESSION {
+        return Err(format!("record of {} bytes is over 524,288; rolled back", record.len())); // tx dropped: rollback
+    }
+    tx.commit().map_err(|e| e.to_string())
 }

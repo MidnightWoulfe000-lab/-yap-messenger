@@ -167,9 +167,9 @@ Run on the Used database (every table preloaded, then every third row deleted), 
 | send one-to-one text (session, history, 64 KiB outbox envelope) | ordinary 1,024 | 594638 | 164 | 324 | 314 | yes | yes |
 | receive receipt (session, history status, outbox row removed) | essential 320 | 594456 | 165 | 320 | 314 | yes | yes |
 | complete contact pairing (new session, contact, delete attempt, 2 pre-keys, queue) | essential 320 | 796803 | 221 | 424 | 414 | yes | yes |
-| accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox) | essential 320 | 1370479 | 344 | 714 | 700 | yes | **OVER** |
+| accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox) | hand-over 352 | 1370479 | 344 | 714 | 700 | yes | yes |
 | accept a sender-key hand-over with a TYPICAL sender-key state (600 bytes), 512 KiB session | essential 320 | 1370479 | 244 | 714 | 700 | yes | yes |
-| accept a sender-key hand-over, ROLLED BACK | essential 320 | 1370479 | 333 | 714 | 700 | yes | **OVER** |
+| accept a sender-key hand-over, ROLLED BACK | hand-over 352 | 1370479 | 333 | 714 | 700 | yes | yes |
 | receive group message (sender-key state, history, received record) | ordinary 1,024 | 394569 | 111 | 224 | 214 | yes | yes |
 | accept a catch-up set-up (session, replay record, 64 KiB saved reply, charges) | essential 320 | 655879 | 178 | 352 | 344 | yes | yes |
 | friend bootstrap stage 1 (group session, accepted record, 64 KiB saved input) | essential 320 | 655947 | 176 | 348 | 344 | yes | yes |
@@ -198,11 +198,6 @@ Run on the Used database (every table preloaded, then every third row deleted), 
 | carrier: reserve a 64-entry offer (64 state-row updates, 64 reservations) | carrier 1,024 | 13248 | 22 | 272 | 24 | yes | yes |
 | carrier: promote an own-only row to the carrier quota | carrier 1,024 | 170 | 7 | 20 | 18 | yes | yes |
 
-**Operations over their class allowance** (a finding about the layout or the class, not a harness failure):
-
-- accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox) (344 pages, essential 320)
-- accept a sender-key hand-over, ROLLED BACK (333 pages, essential 320)
-
 ## A session record at the largest size observed (not the stated 512 KiB)
 
 `experiments/libsignal-record-sizes` built a session of 6179989 bytes by giving libsignal 43 set-ups, each followed by a gap of 2,000 skipped message keys (libsignal keeps 40 archived states). The stated limit is 524,288. The row below shows what writing that record costs in pages, with no estimate failure raised, because it is a finding about the limit, not a bug in the harness.
@@ -226,5 +221,5 @@ Receive-style commit (512 KiB session update plus a history row), 20 times with 
 
 ## Result
 
-- elapsed 152 s
+- elapsed 115 s
 - **PASS**: every measured operation stayed within its section 5 estimate; set-up checks passed.

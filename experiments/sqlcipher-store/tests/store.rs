@@ -223,3 +223,27 @@ fn setup_flags_come_from_the_run() {
     assert_eq!(o.log_len_at_start, 0);
     assert!(o.checkpoint_ok && o.log_empty_ok);
 }
+
+/// Owner decision 28 November 2026: a session or sender-key record over 512 KiB is refused and
+/// rolls back; one of exactly 512 KiB is accepted.
+#[test]
+fn oversized_session_and_sender_key_records_are_refused_and_roll_back() {
+    use yap_sqlcipher_store::schema::{store_record_checked, ENDPOINT_SQL};
+    let work = scratch("size-bound");
+    let mut conn = open(&work.join("bound.db"), &KEY).unwrap();
+    conn.execute_batch(ENDPOINT_SQL).unwrap();
+    for (table, col) in [("sessions", "record"), ("group_keys", "sender_key_state")] {
+        let count = |c: &rusqlite::Connection| -> i64 { c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap() };
+        let over = vec![7u8; 524_288 + 1];
+        assert!(store_record_checked(&mut conn, table, &over).is_err(), "{table}: 512 KiB + 1 must be refused");
+        assert_eq!(count(&conn), 0, "{table}: refusal must roll back");
+        let exact = vec![7u8; 524_288];
+        store_record_checked(&mut conn, table, &exact).unwrap_or_else(|e| panic!("{table}: exactly 512 KiB must be accepted: {e}"));
+        let len: i64 = conn.query_row(&format!("SELECT length({col}) FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(len, 524_288);
+        // An oversized replacement leaves the accepted record untouched.
+        assert!(store_record_checked(&mut conn, table, &over).is_err());
+        let len: i64 = conn.query_row(&format!("SELECT length({col}) FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(len, 524_288, "{table}: old record must survive a refused replacement");
+    }
+}

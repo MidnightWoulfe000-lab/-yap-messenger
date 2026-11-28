@@ -266,7 +266,9 @@ counted before writing**, with room kept back for what must never be refused.
   rounded up to whole pages of the pinned page size (usable bytes per page, not 4,096: SQLCipher reserves 80 bytes of each page, so 4,016 of 4,096 are usable), doubled, plus 16 pages for
   indexes and accounting. With 4,016 usable bytes (Codex's ninth-review arithmetic): one
   512 KiB row is `2 × ceil(524,288 / 4,016) + 16` = **278** pages, two such rows are
-  **540** (over the essential allowance of 320), and a 64 KiB row is **50**. A real
+  **540** (over the essential allowance of 320), and a 64 KiB row is **50**.
+  **Owner decision, 28 November 2026 (oversized records):** libsignal can build session records far over 512 KiB (measured up to 19.1 MB). The app's `SessionStore` adapter refuses any commit that would store a session or sender-key record over 512 KiB: the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its bytes are not edited. The cost is that a contact whose session grows past the bound stops delivering until re-pairing. *Open note, not a decision:* no per-contact set-up limit exists yet, so nothing yet stops a contact reaching the bound.
+  **Owner decision, 28 November 2026 (hand-over accept):** the sender-key hand-over accept has its own allowance of **352** pages, just above the measured worst case of 344. Every other allowance is unchanged. A real
   operation adds its other rows too. These figures replace the earlier 272, 528 and 48.
 
   **Record and operation contract** (eighth review finding 3).
@@ -324,7 +326,7 @@ counted before writing**, with room kept back for what must never be refused.
   - the hook always returns success: it is an observer, and a commit it reports has
     already happened.
   - **First run** (28 November 2026, `experiments/sqlcipher-store/`, desktop and
-    Android x86_64 emulator, Android 9; not a real phone): 56 of 56 measured runs
+    Android x86_64 emulator, the yap_test AVD, Android 15, API 35; not a real phone): 56 of 56 measured runs
     passed with about 2x headroom, on **seven cases only**. Not yet tested, and still
     gate 1 work: history rows, sender-key state, group state, retirement, and a full
     session plus history, WAL reuse across several commits, and real flash. This is a
@@ -334,6 +336,7 @@ counted before writing**, with room kept back for what must never be refused.
   | --- | --- | --- |
   | Ordinary (messages, carried envelopes, state) | 1,024 (4 MiB) | its tier line above |
   | Essential (receipts, key changes, governance, pairing, accounting) | 320 (1.25 MiB, enough to rewrite one maximum-size session) | 1 GB + 32 MB |
+  | Sender-key hand-over accept (own class, owner decision 28 November 2026) | 352 (measured worst case 344) | 1 GB + 32 MB |
   | Cleanup batch (deleting retired data, marking files to delete) | 1,024 | 64 MB free in all |
   | Checkpoint and reclamation | `incremental_vacuum(256)` steps | 64 MB free in all |
 
