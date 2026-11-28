@@ -1,7 +1,7 @@
 # Proposal: rotating message address labels
 
-**Status: revised after two reviews, then touched again after Codex's fifth and sixth reviews of
-the v3.1 update (28 November 2026); do not implement yet and it needs another review.** Per `AGENTS.md` this changes
+**Status: revised after two reviews, then touched again after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini, the eighteenth by Codex) of
+the v3.1 update (28 November 2026; the sixteenth added the content type byte to §5; the eighteenth changed the starting week in §1 and pointed §3 and §4 to the exact group label); do not implement yet and it needs another review.** Per `AGENTS.md` this changes
 how envelopes are addressed (a cryptographic protocol change), so it must be reviewed
 before any code is written. Tracks audit finding 1b. Codex reviewed it twice on 27
 November 2026 together with [local mesh v3.1](local-mesh-v3.1-group-envelopes.md); this
@@ -60,11 +60,22 @@ secret is installed with the contact when the bootstrap finishes and the phone i
 Ready (encrypted pairing §3), so a Ready phone already holds it. A phone that
 validated the confirmations but is not yet Ready holds nothing it can use. No later message is needed to install it, and
 today's empty first session message (kind 03) and its cached reply stay as they are.
-The initiator also sends the **starting week number**, the week of its own working
-clock, and both confirmations sign it together with the secret, so the two phones
-always agree which week the secret belongs to, even if they pair either side of a week
-boundary. A phone refuses to pair if the starting week is not its own current week or
-the one either side. Each phone stores the secret with that starting week.
+The initiator also sends the **starting week number**, and both confirmations sign it
+together with the secret, so the two phones always agree which week the secret belongs
+to, even if they pair either side of a week boundary. **The starting week is the week
+containing the initiator's working time minus 5 minutes** (eighteenth review A5), not
+simply the week of its clock. Each phone stores the secret with that starting week and
+at once **steps forward** to the week of its own working time, never backwards, so it
+holds a secret for its own current week. That guarantees it: the initiator's current
+week is never earlier than the starting week, and the other phone's is not earlier
+either unless its clock is more than 5 minutes behind the initiator's. A phone refuses
+to pair, with "Check your clock" (nothing is saved and nothing is sent), if the starting
+week is **later than its own current week**, and, for pairing in person, if it is more
+than one week earlier than its own current week. Without the 5-minute step back, a
+responder one minute before a week boundary and an initiator one minute after it would
+have no secret for the responder's own first envelopes and probes. For a friend request
+(encrypted pairing §5) only the first refusal applies, because a request may wait up to
+seven days.
 
 **Each week.** Weeks are numbered from the Unix epoch:
 
@@ -153,7 +164,9 @@ tag   = HMAC-SHA256(labelKey, "dest" || direction || epoch)[0..16]
 `labelKey` comes from the week of the same `created_ms` (§1). `direction` is `0x01`
 when the sender's identity key is the smaller of the two (comparing the canonical
 33-byte identity keys as unsigned bytes), `0x02` otherwise, so the two directions of a
-conversation never share a label.
+conversation never share a label. **Group labels** have no direction and use their own
+domain string; their exact derivation is in
+[group encryption](group-encryption-v1.md) §3.4 (eighteenth review A2).
 
 The header's `destination` field carries `tag`. The `sender_hint` field becomes 16
 random bytes per envelope: the tag already tells the recipient which contact sent it.
@@ -164,7 +177,8 @@ Each phone keeps an in-memory table of expected tags: for every contact, the
 incoming-direction tag for every epoch from 25 hours before its current hour to 1 hour
 after it, inclusive (27 epochs), each made with the right week's secret. At 128
 contacts that is 3,456 entries (about 54 KiB of tags before map overhead). Group labels
-are a separate table.
+are a separate table, derived as in
+[group encryption](group-encryption-v1.md) §3.4 (eighteenth review A2).
 
 - **When it changes.** Entries for a contact are added as soon as pairing completes and
   removed as soon as the contact is removed, not at the next hourly rebuild. A
@@ -186,7 +200,11 @@ checks, and today's check against creation times in the future, still apply.
 ### 5. The outer wrapper for one-to-one messages
 
 Every one-to-one libsignal message (chat and receipts) is wrapped once more before it
-goes in the envelope, with the outer layer from group encryption §3.4:
+goes in the envelope, with the outer layer from group encryption §3.4. **The first
+plaintext byte inside the wrapper is the content type** (sixteenth review A4): `0x01`
+for a libsignal message (everything here) and `0x02` for an attachment piece (group
+encryption §5a), and `0x02` is allowed under this contact outer key (kind `0x03`) but
+refused under an inbox key:
 - **Cipher:** XChaCha20-Poly1305 with a random 24-byte nonce, format
   `"YGO1" || nonce || ciphertext and tag`.
 - **Key:** HKDF-SHA256 with the same week's `labelKey` that made the envelope's label
@@ -287,6 +305,8 @@ the label table here.
   fails.
 
 ## Implementation steps (after approval)
+
+*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
 
 1. Endpoint (Rust): pair secret per contact from encrypted pairing, weekly step and
    deletion; derived keys; tag derivation; header construction; outer wrapper.

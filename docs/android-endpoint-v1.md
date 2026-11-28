@@ -75,7 +75,10 @@ The authenticated plaintext is `YEP1`, the 68-byte immutable Header binding, and
 - kind `01`, a four-byte UTF-8 byte length and 1–4096 bytes of valid text; or
 - kind `02`, the original 16-byte message ID, with no trailing bytes;
 - kind `03`, an empty encrypted session bootstrap; or
-- kind `04`, the bootstrap's 16-byte ID, an encrypted bootstrap acknowledgement.
+- kind `04`, the bootstrap's 16-byte ID, an encrypted bootstrap acknowledgement;
+- kind `05` (proposed, not built: attachments v1), a `YAM1` attachment manifest
+  ([attachments](proposals/attachments-v1.md) §1), self-delimiting, with no trailing
+  bytes.
 
 Reject unknown kinds, trailing bytes, bad UTF-8 and binding mismatches before
 committing staged state. Select one session by the previously verified hint;

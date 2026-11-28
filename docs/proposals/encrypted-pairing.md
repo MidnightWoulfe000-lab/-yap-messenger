@@ -1,7 +1,7 @@
 # Proposal: encrypted pairing
 
-**Status: draft for review; do not implement.** Revised after Codex's fifth, sixth, seventh and eighth reviews of the
-v3.1 update (28 November 2026) and needs another review. Per `AGENTS.md` this is a
+**Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini and the eighteenth by Codex; the sixteenth added the exact request, accept and route-binding layouts; the eighteenth added the `PAIR_DATA` message table, the `Yap pairing confirm v2` signed bytes, the starting-week rule and the session namespaces) of the
+v3.1 update (28 November 2026; the thirteenth aligned the bootstrap retention with local storage §5, and the eleventh and twelfth changed nothing here) and needs another review. Per `AGENTS.md` this is a
 cryptographic protocol change and must be reviewed before any code is written. It answers finding 5
 of the [second Codex review](../audit/2026-11-27-local-mesh-v3.1-second-review.md) of
 27 November 2026, and ships in the same update as
@@ -148,7 +148,13 @@ After the handshake, every pairing message is a Noise transport message on that 
 1. Each phone sends its public bundle. It must match the bundle hash in the QR, as
    today.
 2. The initiator sends the 32-byte random pair secret and the starting week (rotating
-   address labels §1).
+   address labels §1: the week containing the initiator's working time minus 5 minutes).
+   A phone whose own current week is **earlier** than that starting week, or more than
+   one week later, refuses and cancels with "Check your clock"; otherwise it steps
+   forward to its own current week, so both phones can send in their own current week
+   at once (eighteenth review A5). There is no separate 5-minute clock comparison in this
+   step: the 5-minute step back in the starting week is what lets a responder up to 5
+   minutes behind the initiator still hold a secret for its own week.
 3. Each phone sends its signed confirmation. Today's confirmation signs the two
    complete bundles; it now also signs the Noise handshake hash (32 bytes, Noise's
    channel binding value, saved before switching to transport messages), the starting
@@ -156,6 +162,17 @@ After the handshake, every pairing message is a Noise transport message on that 
    confirmation therefore covers this channel, this week and this pair secret, and
    cannot be replayed into another. Equal identities, a QR that does not match, a
    second pair secret and a confirmation from another attempt are refused.
+   **The exact signed bytes** (eighteenth review A3). Today's context `Yap pairing
+   confirmation v1` plus a NUL signs only the two bundles, and a signature made under it
+   must never be accepted as covering the new fields, so the new confirmation has its
+   **own domain string**, `Yap pairing confirm v2` followed by one NUL byte (a domain
+   string, not new cryptography; the signature is still libsignal's identity signing).
+   The signed bytes are, in this order: that string and NUL; the two complete public
+   bundles in lexicographic order of their identity keys, each prefixed with a 4-byte
+   big-endian length (as today); the Noise handshake hash (32); the starting week (8,
+   unsigned big-endian); and SHA-256 of (`Yap pair secret v1`, one NUL byte, the pair
+   secret) (32). Every part has a fixed width or a length prefix, so no two different
+   inputs give the same bytes. A v1 confirmation is refused in this update.
 4. Bootstrap, as today, but inside the channel: the initiator starts PQXDH and sends the
    first libsignal message (kind 03), and the responder answers with its exact cached
    acknowledgement (kind 04).
@@ -214,6 +231,24 @@ oldest retained one; a `PAIR_HANDSHAKE` on an unbound link; wrong-length frames.
 
 Transport messages are limited to Noise's 65,535 bytes; a public bundle is 1,883 bytes.
 
+**The application messages inside `PAIR_DATA`** (eighteenth review A3). Every Noise
+transport message carries exactly one application message: a **1-byte type**, then fixed
+fields, with every variable length a 2-byte big-endian number. A message with trailing
+bytes, a length that does not fit, or an unknown type is refused, and **a type that does
+not match the phase below aborts the attempt** (Cancel, as in §3).
+
+| Type | Name | Sent by | Fields after the type | Accepted in |
+| --- | --- | --- | --- | --- |
+| `01` | Bundle | both | bundle length (2, must be 1,883), the public bundle, name length (2, at most 64), UTF-8 display name | Exchange, once per side, before anything else |
+| `02` | Secret | initiator only | pair secret (32), starting week (8, unsigned big-endian) | Exchange, once, after the initiator has received the responder's `01` |
+| `03` | Confirmation | both | the confirmation signature as the endpoint contract's `YPC1` record (signer identity 33, signature 64), over the §3 signed bytes | Exchange, after both `01` and the `02`; later an exact repeat is accepted and changes nothing |
+| `04` | Bootstrap | initiator only | length (2), the exact cached kind 03 bytes | After Confirmed; repeated exactly on resume |
+| `05` | Bootstrap reply | responder only | length (2), the exact cached kind 04 bytes | After the responder has accepted `04`; repeated exactly on resume |
+
+A responder never sends `02` or `04`, and an initiator never sends `05`; receiving one
+aborts the attempt. On a resumed link only `03` (an exact repeat), `04` and `05` are
+accepted. The display name travels in `01`, as §2 says it now does.
+
 ### 4. The pairing file is removed
 
 Today a bundle can also travel in an explicitly shared pairing file. It cannot be made
@@ -229,45 +264,101 @@ without meeting, through the group's own encrypted connection between them.
 1. A taps "Add as friend" on B in the group's member list. A's phone sends B a
    **friend request** as a group piece (group encryption §3.11), over their existing
    one-to-one group session: a random request ID, A's display name, a random 32-byte
-   pair secret, the starting week, a **created** time (A's working time, local storage
+   pair secret, the starting week (the week containing A's working time minus 5 minutes,
+   rotating address labels §1), a **created** time (A's working time, local storage
    §8) and an **expires** time exactly 7 days later. A signs the format version, request
-   ID, both identity keys, display name, starting week, created, expires and SHA-256 of
-   `"Yap friend secret v1\0"` followed by the pair secret, so it cannot be moved to
+   ID, both identity keys, display name, starting week, created, expires, SHA-256 of
+   `"Yap friend secret v1\0"` followed by the pair secret, and, if A will be the
+   responder, the **named bundle**: its `YGK1` record, which contains its bundle ID, with
+   its length (exact layout below; ninth review finding 4). So it cannot be moved to
    another pair or changed. It does not sign a group: the request belongs to the pair,
    and a group is only the route it travels by (fifth review finding 6). B accepts it
    only through a group that, in B's own copy of the log, has both A and B as current
    members; otherwise it is ignored.
 2. B sees "<A> from <group> wants to add you as a friend" (the group it first arrived
-   through) and accepts or ignores it. Accepting sends a signed **accept** (format
-   version, request ID, both identity keys, B's display name and the request's expires
-   time) as a piece back to A, through any group they both still share. B saves A as a
+   through) and accepts or ignores it. B ignores a request whose starting week is later
+   than B's own current week (eighteenth review A5), and on accepting steps the secret
+   forward to its own current week. Accepting sends a signed **accept** (format
+   version, request ID, both identity keys, B's display name, the request's expires
+   time and, if B will be the responder, B's named bundle as above)
+   as a piece back to A, through any group they both still share. B saves A as a
    "finishing" contact with that secret and week.
+
+   **Exact layouts** (sixteenth review A3). All integers big-endian. An identity key is
+   33 bytes (libsignal's serialised form, as in the endpoint contract). The starting
+   week is an unsigned 64-bit number of weeks since the Unix epoch (rotating address
+   labels §1), 8 bytes.
+
+   *Request* (signed by the requester's identity key):
+
+   | Field | Bytes |
+   | --- | --- |
+   | version, value 1 | 1 |
+   | request ID | 16 |
+   | requester identity key | 33 |
+   | recipient identity key | 33 |
+   | display name length (at most 64) | 1 |
+   | display name, UTF-8 | length |
+   | starting week | 8 |
+   | created, milliseconds | 8 |
+   | expires, milliseconds | 8 |
+   | pair secret | 32 |
+   | bundle flag: 0 none, 1 present | 1 |
+   | if present: bundle length (2), then the `YGK1` bundle (group encryption §3.2) | 2 + length |
+   | signature | 64 |
+
+   The **signature input** is the ASCII string `Yap friend request v1` followed by one
+   zero byte, then every field above in order, except that the pair secret is replaced
+   by SHA-256 of (`Yap friend secret v1`, one zero byte, then the secret), and without
+   the signature itself.
+
+   *Accept* (signed by the recipient's identity key): version (1), request ID (16),
+   requester identity key (33), recipient identity key (33), display name length (1)
+   and UTF-8 name (at most 64), expires (8), bundle flag (1) and, if present, bundle
+   length (2) and the `YGK1` bundle, then the signature (64) over the ASCII string
+   `Yap friend accept v1` followed by one zero byte, then those fields in order.
+
+   *Route binding* (the start of the authenticated plaintext of kind 03 and kind 04 on
+   this route): the 23 ASCII bytes `Yap friend bootstrap v1` with no terminator, then
+   the request ID (16), then the request's expires (8, big-endian milliseconds). A
+   `YGF1` kind 1 or 2 carries the request or accept exactly as above.
 
    **Which bundle the contact set-up uses** (seventh review finding 7, revised for
    eighth review finding 5). Both phones know from the start which of them will be the
    responder (the larger identity key). The responder **names its bundle in its own
    signed message**: in the request if the requester is the responder, in the accept
    otherwise. That message carries the responder's current monthly bundle in full (the
-   same signed bytes as in the group log, about 1.9 KB), so the initiator never depends
+   same signed bytes as in the group log: a `YGK1` record of 1,784 bytes), so the initiator never depends
    on a possibly stale log. **From the moment the responder signs that message, it
    pins that bundle:** its private pre-keys and used-base-key record are kept until the
-   request's signed expiry by the responder's working time plus 2 days (the clock
-   rule's allowed skew), even if the monthly bundle is replaced meanwhile (group
-   encryption §3.2). Because the pin is made before the initiator can learn the bundle,
+   **retention end**, which is the request's signed expiry by the responder's working
+   time plus 2 days (the clock rule's allowed skew), even if the monthly bundle is
+   replaced meanwhile (group encryption §3.2). The retention end is separate from
+   the **protocol expiry**: after the signed expiry nothing more is accepted for the
+   request, whatever is still kept; the extra 2 days only cover a peer whose clock is
+   ahead. Because the pin is made before the initiator can learn the bundle,
    the initiator can never use an unpinned one. The initiator builds kind 03 only from
    the named bundle, after checking its signature. If the responder no longer has the
    named bundle's keys (a reset), it refuses kind 03, and the request ends at expiry
-   with "Friend request didn't finish". A crossed request keeps only the winner's
-   named bundle pinned; when a request is cancelled or expires, its pin is released
-   unless another live request names the same bundle. At most 25 pending requests can
-   each pin one bundle. No new key exchange is involved: this only keeps an existing
+   with "Friend request didn't finish". **One release rule:** a pin is released only at
+   its retention end, never earlier: not at the signed expiry, not when the request is
+   cancelled on this phone (the other phone is not told of a cancellation, so the
+   promise stands), and not when it loses a crossed-request comparison. A bundle is
+   deleted once no pin holds it and its ordinary 24-hour grace is over. **Pins are
+   counted on their own** (tenth review): a pin outlives its request when the request
+   is cancelled or loses a crossed comparison, so the limit is on pins, not on pending
+   requests. A phone holds at most **25 pins** at once; while all 25 are in use it
+   refuses to sign a new request or accept that would need a pin ("Too many friend
+   requests in progress. Try again later"), and never releases a pin early to make
+   room. Pins are saved records in their own right, counted in the storage quota. No new key exchange is involved: this only keeps an existing
    pre-key longer. Tests: a request made just before a monthly replacement and not yet
    received by the responder; an initiator with a stale group log; the largest allowed
    clock difference; crossed requests; cancellation on one phone; kind 04 lost and a
    restart; the last shared group lost.
 3. When A receives the accept, it saves B the same way. The two then set up their own
-   one-to-one contact session from each other's bundles in the group log (the smaller
-   identity key initiates), with bootstrap messages travelling as group pieces. When
+   one-to-one contact session (the smaller identity key initiates) from the
+   **responder's named bundle** in the signed request or accept, never from a bundle
+   looked up in the group log, with bootstrap messages travelling as group pieces. When
    bootstrap finishes, both are Ready and use rotating labels like any contact.
 4. **Lost messages:** A resends the same request (same signed bytes) at most once every
    6 hours until it gets an accept or the request expires; B answers a repeated request
@@ -275,7 +366,10 @@ without meeting, through the group's own encrypted connection between them.
    not §3's ten-minute window: the initiator keeps its exact kind 03 bytes and resends
    them until it receives kind 04, then stops (it is Ready); the responder, **even
    after it is Ready**, keeps its exact cached kind 04 and answers a repeated kind 03
-   with it until the request expires (sixth review finding 6).
+   with it until the request expires (sixth review finding 6). The request record, the
+   cached accept and the cached kind 04 are then **kept until 30 days after the
+   request's signed expiry**, only so that a replay is recognised and refused (local
+   storage §5 table); after expiry they are never answered.
 
    **How bootstrap travels on this route.** Today's kind 03 and kind 04 are bound to a
    mesh envelope that expires in 24 hours, so their exact bytes cannot simply be
@@ -355,7 +449,12 @@ Other members cannot read a friend request (it is a one-to-one piece), and stran
 see only group labels. Leaving or being removed from the group does not end the
 friendship. A friend request never travels outside the group's connection, and the
 contact session it creates is separate from the group session (choice 4 of the group
-proposal still holds: joining a group does not make anyone contacts by itself).
+proposal still holds: joining a group does not make anyone contacts by itself). **The two
+sessions live in different places** (eighteenth review A7): contact sessions are keyed
+by the contact's identity, and group sessions by (group ID, member identity) for every
+member, contact or not (local storage §3). The friend's contact session starts empty
+beside the group session, and each is retired on its own, so a person who is a contact
+and shares several groups has one contact session and one group session per group.
 
 ## What this does and does not protect
 
@@ -421,6 +520,8 @@ proposal still holds: joining a group does not make anyone contacts by itself).
   or the latest resumed one), never to a carrier or to the internet relay.
 
 ## Implementation steps (after approval)
+
+*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
 
 1. Endpoint (Rust): QR v2, `psk`, the Noise handshake and transport, confirmations
    covering the handshake hash and pair secret.

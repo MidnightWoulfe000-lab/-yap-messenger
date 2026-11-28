@@ -289,7 +289,7 @@ A disconnected subset **cannot discover revocations that happened elsewhere unti
 - Does the new temporary group use the standard first-two-member exemption and approval/objection rules, or a special isolated-room bootstrap?
 - How can the subset check for a locally known revocation, and how does it handle suspects or conflicting local governance information?
 - ~~On reconnect, does the temporary group remain as a separate conversation, get archived or offer a carefully verified return to the original room?~~ **Decided (user, 26 November 2026):** on reconnect, the temporary group can be **kept** (as a separate conversation) or **dissolved**. It is never merged into the original room. **Do not silently merge members, keys or histories.**
-- Who makes the keep/dissolve choice: each member for their own copy, the creator of the temporary group, or a group vote. What "dissolve" does to its local history.
+- ~~Who makes the keep/dissolve choice: each member for their own copy, the creator of the temporary group, or a group vote. What "dissolve" does to its local history.~~ **Decided (owner, 28 November 2026):** each member decides for their own phone only. There is no vote and the creator has no special power. **Dissolve** means the existing leave operation plus deleting that temporary group's local history and pending sends on that phone. **Keep** means staying, and the group carries on for whoever keeps it.
 - What happens if several isolated subsets each create a different temporary group?
 - How are pending messages and room history handled during the split and after reconciliation?
 

@@ -1,6 +1,6 @@
 # Proposal: group encryption
 
-**Status: revised after review; do not implement yet.** A Codex design review on 26 November 2026 found 16 problems. A second Codex review on 27 November 2026 found 6 more, a third found 4 and a fourth found 2; all are answered here too. This version answers all of them (see the [review](../audit/2026-11-26-group-encryption-v1-codex-review.md) and the [response](../audit/2026-11-26-group-encryption-v1-response.md)), but the changes need a second review, and part of finding 7 waits for the mesh design. Codex's fifth review of the v3.1 update (28 November 2026) led to further changes in §§3.2 and 3.11 (catch-up sessions, replay list, batch handling), and Codex's sixth review (28 November 2026) to more in §§3.2, 3.6, 3.11, 6 and 7 (saved catch-up record, set-up work order); Codex's seventh review (28 November 2026) led to further changes in §§3.2 and 3.11 (order of selection, charges, friend-bootstrap pre-keys); Codex's eighth review (28 November 2026) led to a further change in §3.2 (which monthly bundle a friend request pins and how long its keys are kept); these also need another review.
+**Status: revised after review; do not implement yet.** A Codex design review on 26 November 2026 found 16 problems. A second Codex review on 27 November 2026 found 6 more, a third found 4 and a fourth found 2; all are answered here too. This version answers all of them (see the [review](../audit/2026-11-26-group-encryption-v1-codex-review.md) and the [response](../audit/2026-11-26-group-encryption-v1-response.md)), but the changes need a second review, and part of finding 7 waits for the mesh design. Codex's fifth review of the v3.1 update (28 November 2026) led to further changes in §§3.2 and 3.11 (catch-up sessions, replay list, batch handling), and Codex's sixth review (28 November 2026) to more in §§3.2, 3.6, 3.11, 6 and 7 (saved catch-up record, set-up work order); Codex's seventh review (28 November 2026) led to further changes in §§3.2 and 3.11 (order of selection, charges, friend-bootstrap pre-keys); Codex's eighth review (28 November 2026) led to a further change in §3.2 (which monthly bundle a friend request pins and how long its keys are kept), and Codex's ninth review (28 November 2026) to more in §3.2 and §3.11 (one bundle rule and release point, the receive table), and Codex's tenth review (28 November 2026) to more in §3.2 and §3.11 (pins counted on their own, the `ACK` independent of the outer budget); Codex's eleventh review (28 November 2026) to a further change in §3.11 (opening work, custody that never depends on recognition), and Codex's twelfth review (28 November 2026) to more in §3.11 (custody independent of decryption, public batch checks, last copies by class), and Codex's thirteenth review (28 November 2026) to more in §§3.4, 3.6 and 3.11 (a creation time in every piece, record retention, retry versus terminal), and Codex's fourteenth review (28 November 2026) to more in §§3.4, 3.7, 3.9 and 5 (the creation-time field in every layout, the exact age rule, the 28-day reissue, sizes labelled as the old layout), and the fifteenth review, by Gemini (28 November 2026), to §3.6 and a new §5a (inner formats, the re-keyed accepted-piece record), and the sixteenth review, also by Gemini (28 November 2026), to §3.2 (the signed bundle encoding), §3.4 and §5a (content type, event discriminants); the seventeenth review, also by Gemini (28 November 2026), to §3.2 only (where the pinned libsignal tree sits, outside the repository), and the eighteenth review, by Codex (28 November 2026), to §3.4 (the exact group label), §3.6 (re-sent group keys, erasure and the write-ahead log), §3.10 (who keeps or dissolves a temporary group) and §5a (temporary-group bootstrap fields, the temporary-groups setting); the nineteenth review, by Codex (28 November 2026), to §3.6 (reissue comparison data, the hand-over processing cap, the erasure checkpoint recovery) and §5a (the group text body, the carrier for aged items), and the twentieth review, by Codex (28 November 2026), to §3.4 and §3.6 (old-generation labels after a removal, the cap after decryption), §3.10 and §5a (founder consent checks, the second founder's `JoinRequest` in `YGX1` kind 2); these also need another review.
 
 **Status: proposal for review. Not implemented. No security audit.** Per `AGENTS.md`,
 encryption is not built from assumptions. The project owner has decided the
@@ -157,7 +157,35 @@ Members of a group are not necessarily contacts, so they need a way to open a
 one-to-one session with each other without meeting. Each member publishes a
 **signed pre-key bundle** in the group log: a signed pre-key and a signed
 post-quantum (Kyber) last-resort pre-key. Measured with the pinned library, a
-bundle is about 1,775 bytes, so it fits within the 8,192-byte event limit.
+bundle is 1,775 bytes of key material (4 + 33 + 4 + 33 + 64 + 4 + 1,569 + 64), so it
+fits within the 8,192-byte event limit.
+
+**Encoding of a signed bundle** (sixteenth review A2). One record, all integers
+big-endian, with the exact serialised widths of the pinned libsignal
+(the pinned libsignal tree at `../.tools/libsignal-v0.104.0/rust/protocol`, relative to the repository root: it sits **outside the repository**, one folder above it, so a reader needs their own copy of that release to check these widths; an identity key and an EC public key are
+33 bytes with their type byte, a Kyber 1024 public key is 1,568 + 1 = 1,569 bytes as
+`kem.rs` states, signatures are 64 bytes, key IDs and the registration ID are `u32`),
+with no one-time pre-key:
+
+| Field | Bytes |
+| --- | --- |
+| tag `YGK1` | 4 |
+| purpose: 1 catch-up, 2 monthly | 1 |
+| bundle ID | 4 |
+| registration ID | 4 |
+| identity key | 33 |
+| signed pre-key ID | 4 |
+| signed pre-key public key | 33 |
+| signed pre-key signature | 64 |
+| Kyber pre-key ID | 4 |
+| Kyber public key | 1,569 |
+| Kyber pre-key signature | 64 |
+
+The total is **1,784 bytes**: the 1,775 bytes measured earlier plus the tag, purpose and
+bundle ID (9). The measurement figure is therefore correct as key material; wherever a
+"signed bundle" travels (`JoinRequest.catch_up_bundle`, the monthly bundle event, `YGC1`
+kinds 1 and 2, and the named bundle in friend requests and accepts) it is this record,
+and sizes that count the bundle use 1,784, not 1,775.
 
 - The joiner's bundle travels in their `JoinRequest`. A new event lets a member
   replace their bundle, for example on a schedule.
@@ -177,8 +205,10 @@ bundle is about 1,775 bytes, so it fits within the 8,192-byte event limit.
   calls the store. **One extension** (seventh and eighth reviews): a monthly
   bundle that a friend request has pinned ([encrypted pairing](encrypted-pairing.md)
   §5) keeps its private pre-keys and used-base-key record until that pin is
-  released: at most the request's signed expiry plus 2 days of allowed clock skew,
-  for at most 25 pending requests. *Cost, stated:* recorded monthly set-ups can
+  released, which is exactly at the pin's retention end (the request's signed expiry
+  plus 2 days of allowed clock skew, ninth review finding 4). At most 25 pins exist
+  at once, counted separately from pending requests, since a pin outlives a cancelled
+  or losing request (pairing §5). *Cost, stated:* recorded monthly set-ups can
   carry sender-key hand-overs, unlike catch-up's restricted first payload, so keeping
   a monthly pre-key longer also lengthens how long a later capture of the phone could
   open those recorded set-ups. The capture/deletion experiment (§3.11, gate 3 in [gates before integration](local-mesh-v3.1-group-envelopes.md#gates-before-integration)) covers retained monthly keys as well as catch-up keys, and §4's claims about old
@@ -207,7 +237,8 @@ bundle is about 1,775 bytes, so it fits within the 8,192-byte event limit.
 2. **In-person pairing.** Both phones scan and confirm, as for contacts. The
    result is a one-to-one session marked for this group only (choice 4).
 3. **Join request.** Over that session, the inviter sends the group ID and the
-   joiner signs a `JoinRequest` with their bundle. The inviter (the sponsor)
+   joiner signs a `JoinRequest` with their bundle and sends it in a `YGJ1` kind 1 (§5a,
+   twentieth review A4). The inviter (the sponsor)
    publishes the `Propose` event. The candidate's request never travels in the
    clear.
 4. **Admission** follows the built rules (`Admit`, or `AdminAdd` in a normal
@@ -237,6 +268,15 @@ bundle is about 1,775 bytes, so it fits within the 8,192-byte event limit.
   a random 128-bit message ID, the sending key's distribution ID, and the hashes
   of the governance events the sender had seen (its log heads). The receiver
   rejects a message whose header does not match how it was received.
+- **Every group piece's libsignal plaintext also carries its creation time**
+  (thirteenth review finding 1), because an outer wrapper can be replaced and its
+  dates prove nothing about the inner message. The field is an 8-byte unsigned
+  big-endian time in milliseconds straight after the 4-byte tag (§5, item 4). With
+  `now` the receiver's working time, a piece is refused when `now > creation + 32
+  days`, or when `creation > now + 2 days`: the exact rule, with its equality
+  and future check, is in local storage §5, "The field and the rule, exactly". The
+  completion records, and what is retried or terminal for each inner type, are in the
+  table there. This only adds a field to Yap's own plaintext.
 - The heads let a receiver see which group state the sender was in. A receiver
   accepts a message only from a member who is active in its own current state
   (choice 2).
@@ -245,16 +285,55 @@ bundle is about 1,775 bytes, so it fits within the 8,192-byte event limit.
 - **Address label.** The envelope needs a label so members can spot their group's
   mail without trying to decrypt everything. Each member's phone makes a random
   32-byte label key and hands it over together with its sending key. Labels
-  rotate every hour from that key, as in the
-  [rotating address labels](rotating-address-labels.md) proposal. A receiver
+  rotate every hour from that key. A receiver
   works out the current label for each member: at most 127 cheap calculations
-  an hour.
+  an hour. **The exact derivation** (eighteenth review A2):
+
+  ```
+  hour = floor(created_ms / 3_600_000)                       (unsigned 64-bit, big-endian)
+  tag  = HMAC-SHA256(groupLabelKey,
+                     "Yap group label v1" || 0x00 || group ID (16) || hour)[0..16]
+  ```
+
+  `groupLabelKey` is the sender's random 32-byte label key for that generation, the
+  same key that feeds the outer layer below. There is **no direction byte**: a group
+  envelope has one destination and many recipients, so the sender's own key already
+  separates one member's labels from another's. The domain string and the group ID
+  keep a group label from ever equalling a pair label (which are made from a pair
+  secret, with the string `dest`) or the label of another group. The truncation (16
+  bytes) and the HMAC are the same as for pair labels
+  ([rotating address labels](rotating-address-labels.md) §3, which points here for
+  groups); nothing new is introduced. The header's `destination` carries `tag`.
+  - **What a receiver indexes.** For every member active in its state, for **every
+    retained generation** of that member's keys (up to 8 and 24 hours, "Keeping old
+    keys" in §3.6), the tag for every hour from 25 hours before the receiver's current
+    hour to 1 hour after it, inclusive (27 hours), the same window as pair labels. So
+    a delayed message under a retained older generation still matches. Each entry
+    holds the group, the sender and the generation.
+  - **Collisions.** If entries share a tag, up to 4 are kept and tried in turn; more
+    than 4 is treated as no match, as for pair labels.
+  - **When entries go** (twentieth review A1). A generation's entries are removed when its
+    retention ends (24 hours after a newer generation replaces it, or earlier if it is
+    pushed out by the 8-generation limit). **When a removal replaces the key, the
+    pre-removal generation's labels stay indexed until that retention ends**, so a
+    continuing member can still recognise and forward the removal's control messages
+    (§3.6, "Group scramble"). After the removal, a message under that generation is
+    accepted **only if it is `YGM1` kind 3 (the revocation), kind 7 or kind 8**, and
+    **never from the removed member's own sender key**; everything else under it is
+    refused, with no state change. The removed member's own entries are dropped at once.
+  - **After decryption** the receiver recomputes the tag from the authenticated
+    creation time, the group and the sender's key for the generation that decrypted,
+    and refuses the envelope if it differs from the header's `destination`.
+  - Test vectors for this derivation belong to Gate 5 (B9) and its composition review
+    to Gate 3 (B7).
 - **Outer layer** (Codex finding 5, specified after the second review).
   Libsignal leaves some fields readable: a group message shows its distribution
   ID, chain ID and step number, a one-to-one message its ratchet key, and a
   session set-up message the sender's identity key. Any relay could follow
   those across label changes, so the whole libsignal message is encrypted once
-  more before it goes in the envelope:
+  more before it goes in the envelope. Its plaintext begins with a 1-byte **content
+  type**: `0x01` a libsignal message, `0x02` an attachment piece (§5a, sixteenth review
+  A4):
   - **Cipher:** XChaCha20-Poly1305 from the maintained RustCrypto
     `chacha20poly1305` crate, pinned like libsignal. Its 24-byte nonces are
     **chosen at random** for every message, so there is no counter to store or
@@ -328,6 +407,35 @@ A change of keys is either:
 - **recovery:** a fresh generation for receivers that fell too far behind
   (below).
 
+**Group scramble: send before the key change** (owner decision, 28 November 2026;
+nineteenth review A2). When a removal **by group vote** passes in a group with group
+scramble on, the phone that sends the removal sends, **in this order**: (1) the signed
+revocation event (`YGM1` kind 3), then (2) the scramble command (`YGM1` kind 8, §5a),
+both as **ordinary group messages under the generation in use before the removal**
+(sender key, the sender's group label, outer kind `0x01`, class 2, the normal group
+associated data, a single piece, never batched); and only then (3) hands over the new
+generation. The removed phone still holds that earlier generation, and receivers keep
+earlier generations for reading (8 generations, 24 hours, "Keeping old keys" below), so
+it can decrypt the revocation and the command even if they arrive after the new keys have
+gone out. **The key change is not delayed waiting for delivery.** A member who forwards
+the command adds its hop and re-sends it under the same rules as kind 7 (§5a), as an
+exception to "sends only with the new key", **under that earlier generation**, so the
+removed phone can still read it. **Label rule** (twentieth review A1): the pre-removal
+generation's labels stay indexed until its normal retention ends (§3.4), so a continuing
+member that receives the removal first can still open, age and forward a command that
+arrives later; after the removal only kinds 3, 7 and 8 are accepted under that
+generation, and never from the removed member's own sender key. Each forwarder uses the
+generation **it** was using before that removal, one per removal. This is best effort: a
+forwarder that never held that generation, or whose copy has been deleted (24 hours, or
+pushed out by the 8-generation limit), cannot forward, and its copy of the command
+may simply not arrive; the locally derived wipe on a verified revocation is the primary
+behaviour, and this adds no delay to the key change and keeps no secret longer. The
+general promise that messages sent after a removal are unreadable to the removed member
+(section 4) is qualified for these three control messages, which are sent **before** the
+key change under a key the removed member already holds. The target still checks the signed revocation in its own
+synced log, and the 24-hour expiry still applies. Removal by an admin never triggers
+scramble.
+
 When a phone processes a removal, it makes a new sending key under a new random
 distribution ID and hands it over, with a new label key, to every member active
 in its state. It never sends it to the removed member. From then on it sends
@@ -349,14 +457,24 @@ hand-over carries:
 fourth review). Delayed hand-overs can arrive together after a mesh delay even
 from a sender who kept to its budget, and refusing the newest would leave its
 messages unreadable. Instead a receiver bounds its own work:
-- it processes at most 4 hand-over pieces per sender per hour, by its own
-  clock;
-- pieces over that wait in a queue that keeps, per sender, only the newest
-  pending generation, saved in the encrypted store so it survives a restart. A
-  newer piece replaces an older one waiting; the older one's delayed messages
-  may then be lost;
-- a generation it has already accepted, including a re-wrapped copy, never
-  uses up any allowance (see "Repeated pieces" below);
+- **the cap applies after decryption** (twentieth review A2). A hand-over is inside the
+  same one-to-one libsignal channel as acknowledgements, resynchronisation, friendship
+  and catch-up messages, and the receiver cannot tell which it is before libsignal has
+  decrypted it. So decrypting pairwise messages stays bounded by the **existing outer
+  and inner rate limits** (local storage §5), and the cap counts **hand-overs acted
+  on**: at most 4 per sender per hour, by its own clock. The count is committed in the
+  same transaction as the session change, so it survives a restart;
+- **a decrypted hand-over over the cap is dropped with no acknowledgement**, and its
+  session change is **committed with it**, so the chain never rolls back. It is not
+  installed and no record is made. An exact resend is a libsignal duplicate and is
+  refused, so the generation comes back only through the sender's reissue (3.7) or the
+  receiver's own recovery request ("A receiver that falls too far behind", below). There
+  is **no queue**, and nothing is chosen "newest" from pieces whose generation has not
+  been read. Among hand-overs acted on, the rules below decide: the highest generation
+  is installed, and a lower one with no record is dropped. Each piece's session change,
+  input and record are committed together;
+- a piece whose digest **exactly equals a saved digest** (including a re-wrapped copy)
+  never calls libsignal and so never uses up any allowance (see "Repeated pieces" below);
 - if a sender's own creation times show it breaking its budget, the app warns.
   It still installs the newest generation, because a hostile member can only
   waste the work above, which is bounded.
@@ -369,29 +487,81 @@ accepted a message once, it refuses the identical message again
 (`DuplicatedMessage`). So a re-sent or re-wrapped hand-over, whose libsignal
 message inside is unchanged, cannot simply be decrypted again to find its
 generation. Instead, when a receiver accepts a piece, it saves, in the same
-commit, a record of: the sender, the SHA-256 of the exact libsignal message,
-the group, the generation and the acknowledgement it sent. When a piece
+commit, a record **keyed on (sender, group, generation)** (fifteenth review A3):
+the set of accepted hand-over digests (SHA-256 of the exact libsignal message) for
+that generation, at most 4 since a reissue (3.7) comes every 28 days, and the
+acknowledgement it sent. When a piece
 arrives later, the receiver first removes the outer layer, which proves it
 came from someone holding the recipient's inbox key (3.11). If the digest of the libsignal
-message inside matches a record for that sender, it resends the stored
-acknowledgement, at most once an hour per piece, and does not call libsignal.
-Otherwise it decrypts as normal. A `DuplicatedMessage` error with no matching
+message inside **exactly equals a saved digest** for that sender, it resends the stored
+acknowledgement, at most once an hour per piece, and does not call libsignal. **Only an
+exact saved digest may take this fast path** (eighteenth review A6). Any other piece,
+including one that claims a known generation, is decrypted by libsignal first, because
+the generation is inside the libsignal plaintext and the outer layer proves only that
+the sender knew the group's inbox key, not who sent it. Its result, the session and
+reply state are committed together, and the authenticated generation is read
+**inside that same transaction**, before it commits, never as a step afterwards:
+- **The same generation reissued.** The record for (sender, group, generation) keeps,
+  besides the digests and the acknowledgement, **non-secret comparison data** (nineteenth
+  review A1): the distribution ID (16), the generation (4) and the sender's sender-key
+  **signing public key** (33), 53 bytes in all. All three are public, and no hash of
+  any secret is kept. These three fields **define "the same hand-over"**; the label key
+  and inbox material follow from the hand-over and are not compared. A fresh
+  (non-digest) piece is authenticated by libsignal as usual. **If its distribution
+  ID, generation and signing public key equal the record's**, it is re-acknowledged
+  from the record and **nothing is installed again**. Its digest is added to the set.
+  **When the set already holds 4 digests, the new digest replaces the oldest** and
+  the piece is re-acknowledged; it is never reinstalled. **This works after the
+  generation's keys have been erased** (for example a day-28 reissue of a generation
+  that a newer one replaced): the comparison needs only the record, so no erased secret
+  distribution material is kept for it.
+- **A different hand-over for a recorded generation** (any of the three fields
+  differs from the record) is **refused with no acknowledgement**: the record is kept and
+  the piece is logged. If the generation is still installed, the installed key is
+  kept as well.
+- **A generation lower than the sender's highest installed, with no record,** is
+  **dropped and deliberately lost**: the libsignal step stays committed (it cannot be
+  undone), nothing is installed and no acknowledgement is sent. Delayed messages under
+  that never-received generation cannot be read.
+- Otherwise a higher generation is installed as usual.
+
+The receiver keeps, for the
+whole membership, each sender's **highest generation installed** (8 bytes per
+sender); a hand-over for a generation at or below it with no record is dropped and
+never installed again, even after its record has been deleted. **This state belongs to
+one membership:** if the receiver or the sender leaves and rejoins, it starts again
+from none, because rejoining gives fresh sender keys.
+A `DuplicatedMessage` error with no matching
 record is never treated as proof of acceptance; the piece is dropped and
-logged. Records are kept as long as their generation is.
+logged, with no reply. **A record is kept until `now > latest accepted creation + 32 days`**
+(local storage §5), independent of the generation cache and of when a generation
+retires (thirteenth review finding 1; local storage §5, "What handled means"), so
+deleting one can never let an old piece be processed again.
 
 **Keeping old keys.** Old sending keys, its own and others', are kept for 24
 hours, so slow messages can still be read, with at most 8 generations per
 member. A generation only becomes a member's current one if its number is
-higher than the current one; a delayed older generation is kept for reading
-only. If a member goes past 8 within a day, the oldest is deleted early and
+higher than the current one; a delayed older generation **that was already installed**
+is kept for reading only. An older generation that was **never received** before a
+higher one was installed is not kept: it is dropped and lost (see "Repeated pieces"; owner decision,
+28 November 2026, eighteenth review A6). If a member goes past 8 within a day, the oldest is deleted early and
 messages still in flight under it are lost. That loss is accepted and shown.
 
 **Erasure** (Codex finding 12). Deleting a generation deletes its chain key, the
 skipped message keys libsignal kept for out-of-order messages, and any copy of
 its distribution message. A distribution message is not kept after it has been
-processed. The encrypted store's snapshots and journals are rewritten so the old
-keys do not survive in them. Flash storage cannot promise physical erasure, so
-the claim is limited to what section 4 says.
+processed. **After a key-erasure step** (deleting a generation's keys, a retired
+contact's or group's secrets, or a deleted pair secret), the phone runs a **truncating
+checkpoint of the database's write-ahead log within 60 seconds while the app is
+running**, and retries it every minute while readers block it or an I/O error stops it.
+A durable "erasure pending" marker, set in the same transaction as the deletion, makes
+the next start run it too (local storage §5, "After a key-erasure step"; eighteenth
+review A8, nineteenth review A3). **Until that checkpoint succeeds, the deleted key may still sit in the
+database's working file** and can be read by anyone who holds the store key. After it
+succeeds, the live copy is gone; older copies on flash may remain, and SQLCipher pages
+written before the deletion can still be read from an old copy of the file by someone
+who also has the store key. This is **not secure flash erasure**, and the claim is
+limited to what section 4 says. Gate 3 measures how long the exposure lasts.
 
 **A receiver that falls too far behind** (Codex finding 8). Resending the same
 distribution message does not help: at the pinned revision, processing one for
@@ -430,7 +600,11 @@ modified.
   generation number of their sending key. A phone that is behind asks for the
   missing hand-over. A pending hand-over is kept until it is acknowledged or the
   recipient stops being a member; when a newer generation exists, only the
-  newest is resent.
+  newest is resent. **A pending hand-over that reaches 28 days old is reissued**:
+  the same content is encrypted again as a new libsignal message with a new creation
+  time and sent instead (fourteenth review finding 1; local storage §5). It is the
+  same generation, so it uses no generation budget, and the receiver's per-generation
+  record treats it as the same hand-over.
 - **Accepted limit:** while a removal has not yet reached one side, members there
   still hand keys to, and send to, the removed person. They can read that side's
   messages until the removal arrives. This is the same gap as the decided rule
@@ -446,7 +620,9 @@ scramble removed them.
 
 ### 3.9 Cost, and the alternative considered
 
-**Measured sizes** with the pinned libsignal, using the program in
+**Measured sizes, on the layout before the creation-time field**
+(fourteenth review; each piece is now 8 bytes longer inside libsignal's plaintext, and
+the figures are remeasured when the encoder is, in gate 1), with the pinned libsignal, using the program in
 [`experiments/sender-key-sizes/`](../../experiments/sender-key-sizes/README.md)
 (one desktop run on 28 November 2026, no mesh). It encodes the hand-over as laid
 out in section 5, and adds the bytes each piece carries outside libsignal: its
@@ -786,9 +962,11 @@ Rules:
   keep it. Labels must be unique within one batch's directory; a repeated label makes
   the batch invalid, refused whole.
 - **Total work per envelope** (fifth review finding 10): at most **32 outer decryptions
-  per envelope in all**, counting both the opening before the `ACK` (step 3 below) and
-  any on the worker (step 7). A piece whose outer layer opened is kept opened, in
-  memory, for the worker, and is never opened twice. When the 32 are used up: if at
+  per opening attempt**, counting both the opening before the `ACK` (step 3 below)
+  and any on the worker (step 7). A piece whose outer layer opened is not opened
+  again in the same run; after a crash, opening may start again from the carrier
+  row, so an envelope can see up to 32 more trials per crash (local storage §5, "A
+  trial is not journalled"). When the 32 are used up: if at
   least one piece opened, the phone keeps the envelope and processes the pieces that
   opened; if none did, the envelope counts as not for this phone.
 - **The receive order** for any class 2 envelope, also referred to by local mesh v3.1
@@ -797,20 +975,43 @@ Rules:
   outer-layer opening above; (4) keep, drop or own message; (5) commit the carrier
   store or seen record; (6) mesh `ACK`; (7) later, on the worker, inner libsignal
   processing; (8) later still, the piece acknowledgement. Nothing in (7) or (8) changes
-  the `ACK` already sent.
+  the `ACK` already sent. Outer tries in steps 3 and 7 are charged and limited as in
+  local storage §5's receive table (ninth and tenth reviews). The `ACK` in step 6
+  never depends on whether outer tries are left, and neither does custody: an
+  envelope kept in step 4 by its destination label is carried exactly as it would be
+  without recognition, with only a local own mark, and opened in step 7 when tries
+  are available; a directory-only batch that opened nothing is handled as not for
+  this phone. Step 5 commits the carrier row first; the endpoint's small work record
+  follows the `ACK` and is rebuilt at start if missing (local storage §5, eleventh
+  review). So neither the `ACK` nor later offers reveal which labels a phone
+  recognises, except in the stated nearly-full-storage case.
 - An envelope kept because its destination matched a **current group label** is kept
-  without opening (step 3 is skipped). What happens next depends on what it is
-  (fifth review finding 10):
-  - an **ordinary group message** (one sender-key ciphertext): if the member fails to
-    decrypt it under that sender's key in step 7, it deletes its carried copy;
-  - a **batch** (`YGB1`, a directory of separately wrapped pieces, with no
-    whole-batch encryption): kept or deleted on the container alone. If the directory
-    breaks any rule above, the carried copy is deleted. If it is valid, the batch is
-    carried for its lifetime whatever happens to this member's own piece: there may
-    be none in a smaller retry batch, or this member's may fail while another's is
-    good.
-  So a copied group label can make members carry junk until step 7 for a message, and
-  for a batch only one whose directory is valid.
+  without opening (step 3 is skipped). **Its custody never depends on what this
+  member's decryption finds** (twelfth review finding 1): otherwise a member could
+  send junk under a group label and learn, from later `WANT` answers or onward
+  offers, which phones dropped it. So:
+  - **A missing sender or generation is a retry, not a terminal failure** (thirteenth
+    review): a piece whose sender or generation is not yet known from the log leaves
+    its work record Queued, to be tried again when the log or key arrives, until the
+    piece is too old or the carrier row ends.
+  - an **ordinary group message** (one sender-key ciphertext) that this member fails
+    to decrypt in step 7 only loses its local own mark and work record; the carried
+    copy stays under the ordinary carrier rules, exactly as on a phone that never
+    recognised it;
+  - a **batch** (`YGB1`): its directory rules above are **public structural checks**
+    that every phone, member or stranger, applies at intake in step 1, so an invalid
+    directory is refused by everyone alike. A valid batch is then carried for its
+    lifetime whatever happens to this member's own piece.
+
+  *Stated cost:* a copied group label can make members, like strangers, carry junk
+  until it expires or is evicted, within the carrier's caps.
+- **Last copies, by class** (twelfth review finding 1). A **one-to-one recipient**
+  keeps a last copy as an own row and does not offer it onwards, as v3.1 §1.3 says. A
+  **group member** that receives a last copy becomes a last-copy holder and offers it
+  onwards to other phones (v3.1 §1.3), which keeps member-to-member carrying working;
+  the already accepted disclosure that re-offering reveals group membership (v3.1
+  §1.4) applies here and is the one exception to "custody never depends on
+  recognition" outside the nearly-full-storage case.
 - Tests: a copied label in an invalid batch; a valid outer layer with invalid inner
   content; a collision candidate that opens only on a later key; a current-label batch
   with no piece for this member; a directory with a repeated label; and 33 matching
@@ -840,9 +1041,9 @@ The kind `0x02` vectors in
 [`experiments/outer-layer-vectors/`](../../experiments/outer-layer-vectors/README.md)
 change to use the recipient's inbox key, and piece-label vectors are added.
 
-**Temporary groups** (3.10) are new groups: every member makes new fallback and current
-inboxes for them, carried in their acceptance; nothing is reused from the original
-group.
+**Temporary groups** (3.10) are new groups: every member makes a new fallback inbox and
+catch-up bundle for them, carried in their `AcceptOffer` (§5a), and a new current inbox
+as for any member; nothing is reused from the original group.
 
 **Tests also required:** two members who both missed each other's key changes for 30
 days, and for 8 rapid changes, still catch up through fallback inboxes; a set-up
@@ -885,7 +1086,9 @@ group has lost contact with most members; move to a temporary group with the
 people nearby? Accepting is the person's own explicit consent, as §9 requires.
 
 **Starting it.** The temporary group starts when 2 people have accepted; their
-phones sign its first event, as the two founders of any group do. Each later
+phones sign its first event, as the two founders of any group do: the one with the smaller
+member key authors `Genesis`, and the other's signed acceptance is carried inside it
+(§5a, nineteenth review A4). Each later
 acceptance admits that person without a vote, because the offer only goes to
 active members of the original group. Every phone checks that against its own
 current state of the original group (Codex finding 14): a removal the phone
@@ -919,7 +1122,13 @@ Proposed mechanics:
   dissolved as on reconnecting.
 
 **Reconnecting.** Decided: each temporary group can be kept as a separate chat or
-dissolved, and is never merged into the original.
+dissolved, and is never merged into the original. **Who decides** (owner, 28 November
+2026; eighteenth review A10): **each member, for their own phone only.** There is no vote
+and the creator has no special power. **Dissolve** means the existing leave operation
+(§3.6 and the leave rules) **plus deleting that temporary group's local history and
+pending sends on that phone**; nothing is sent to anyone else beyond what leaving
+already sends. **Keep** means staying. The temporary group carries on for whoever keeps
+it, so one member dissolving never ends it for the others.
 
 **Limit.** A member removed elsewhere is still an active member as far as the
 cut-off part knows, so they receive the offer like anyone else. A QR scan would
@@ -962,11 +1171,15 @@ elsewhere, and never call the temporary group safe.
   event that admitted them, which changes if they left and rejoined), the
   settings and the offer it answers. It cannot be reused for another formation
   or merge.
-- **New events.** The temporary group's first event records the original
+- **New events.** The temporary group's first event (`Genesis`) records the original
   group's ID and the log heads of the phone that made the offer (seen only by
-  members, since it is encrypted). `AcceptOffer`, signed by the person
+  members, since it is encrypted); the exact fields are in §5a (eighteenth review A4).
+  `AcceptOffer`, signed by the person
   accepting, is valid only if they are active in the original group both at
-  those heads and in the checking phone's own current state (finding 14).
+  those heads and in the checking phone's own current state (finding 14). It also
+  carries the accepter's **fresh fallback inbox key and fresh catch-up bundle**, so the
+  rest of the temporary group can reach and catch up the accepter without touching any
+  secret of the original group (§5a).
   `InviteNearby`, from any member, offers the group to a late arrival, who then
   sends `AcceptOffer`.
 
@@ -987,6 +1200,8 @@ Narrowed after the Codex review (findings 5, 11 and 12).
 - anything a member already read or copied, including a kicked member's copies;
 - chat history stored on a phone that is seized unlocked;
 - the window during a split before a removal reaches the other side (3.7);
+- delayed messages under a generation the receiver never received before a higher one
+  arrived: they are lost (3.6, eighteenth review A6);
 - against someone who copied a member's phone, until that member's one-to-one
   sessions recover or they re-pair (3.6). The weekly key change alone does not
   end it;
@@ -1013,27 +1228,15 @@ it: **not an independent review**.
    and 9:* the recipient acknowledges each piece over their session, naming the
    generation. The sender resends unacknowledged pieces, batched, until they are
    acknowledged or the recipient stops being a member, resending only the
-   newest generation. A receiver answers a repeat of a piece it already
+   newest generation (reissued at 28 days old, 3.7). A receiver answers a repeat of a piece it already
    accepted from its saved record, without libsignal (3.6, "Repeated pieces"). Members compare generations over their one-to-one
    sessions when they reconnect (3.7). A receiver too far behind gets a fresh
    generation rather than a resend (3.6).
 4. **Encodings.** *Proposed layouts.* Every field has a fixed size or a length
    limit, and each kind starts with its own tag. A hash covers a tag naming its
    purpose as well as the bytes.
-   - Hand-over piece (revised after the second review): `YGH1`, group ID (16),
-     recipient's member key (32), generation number (4), the hour the generation
-     was created (8, sender's clock; used for budgets and warnings only),
-     kind (1: justified,
-     weekly or recovery), the governance events it answers (count of at most
-     16, then 32 each; none unless justified), distribution ID (16), label key
-     (32), the new inbox key (32, 3.11), the distribution message (length-prefixed, at most 256 bytes).
-   - Acknowledgement: `YGA1`, group ID (16), the hand-over sender's member key
-     (32), generation number (4).
-   - Group message header, inside the encryption: `YGM1`, group ID (16), sender
-     member key (32), message ID (16), distribution ID (16), log heads (count of
-     at most `MAX_PARENTS`, then 32 each), kind (1), payload.
-
-   Exact limits and test vectors come with the code review.
+   - **Every inner layout is `tag | creation | kind | body`** and is defined in §5a,
+     which controls. Exact limits and test vectors come with the code review.
 5. **Storage.** *Proposed:* the SQLCipher store of the
    [local storage proposal](local-storage-v1.md), extended with a
    sender-key store (staged commits stay as in the
@@ -1048,9 +1251,9 @@ it: **not an independent review**.
      limited to one per sender in any 6 days, and recovery to one per sender
      per hour, each limit separate (3.6, Codex findings 10 and, from the second
      review, 2). These bind senders. Receivers never refuse the newest
-     generation for its rate; they process at most 4 pieces per sender per hour,
-     keep only the newest waiting, and warn when a sender breaks its budget
-     (fourth review, 2);
+     generation for its rate; they act on at most 4 hand-overs per sender per hour,
+     counted after decryption, drop the rest with no acknowledgement, and warn when a
+     sender breaks its budget (fourth review, 2; twentieth review A2);
    - at most 4 new sessions accepted from one member per day, after a cheap
      membership check (3.2, Codex finding 13);
    - libsignal lets a message skip up to 25,000 chain steps
@@ -1065,6 +1268,292 @@ it: **not an independent review**.
 
 Also still open: the review in 3.10, which depends on the local mesh design, and
 an independent review of the whole design.
+
+### 5a. Inner formats
+
+*Proposed, fifteenth review A2.* Every group inner payload, the plaintext of one
+libsignal message, is
+
+```
+tag (4) | creation (8, unsigned big-endian milliseconds) | kind (1) | body
+```
+
+All integers and lengths are big-endian. Every length is checked with checked
+arithmetic against what remains. A receiver refuses an unknown tag, an unknown kind,
+a body that is shorter or longer than its layout, and any trailing bytes. The age
+rule on `creation` is in local storage §5. Where the prose elsewhere already defines
+a field the body takes it from there. Every body below is now specified (the last
+ones by the planner after the fifteenth review) and needs review with the rest.
+Variable-length items use a 1-byte count and a 2-byte big-endian length; these
+widths are part of the format, and the stated maxima bound them.
+
+| Tag | Use | Kinds |
+| --- | --- | --- |
+| `YGH1` | Hand-over | 1 justified, 2 weekly, 3 recovery |
+| `YGA1` | Piece acknowledgement | none (kind 0) |
+| `YGM1` | Group message | 1 text, 2 attachment manifest, 3 governance event, 4 heartbeat, 5 reachability challenge, 6 reachability answer, 7 aged item, 8 group scramble command |
+| `YGC1` | Catch-up | 1 step 2 set-up payload (signed bundle and log heads), 2 step 3 reply |
+| `YGR1` | Resynchronisation | 1 generation exchange, 2 request, 3 reply |
+| `YGT1` | Not used (the generation hint is `YGR1` kind 1) | none |
+| `YGF1` | Friendship over a one-to-one group session | 1 request, 2 accept, 3 bootstrap carrier for kind 03/04 |
+| `YGX1` | Temporary-group offers | 1 offer, 2 accept, 3 decline, 4 invite nearby |
+| `YGJ1` | Join request to a sponsor or first founder | 1 join request |
+
+**`YGH1` body** (fields as defined in §5 item 4 before this section):
+
+| Field | Bytes |
+| --- | --- |
+| group ID | 16 |
+| recipient's member key | 32 |
+| generation number | 4 |
+| the hour the generation was created (sender's clock; budgets and warnings only; **not** the creation time above) | 8 |
+| count of governance events answered (at most 16; none unless kind 1) | 1 |
+| each event hash answered | 32 each |
+| distribution ID | 16 |
+| label key | 32 |
+| new inbox key (3.11) | 32 |
+| distribution message length | 2 |
+| distribution message (at most 256) | length |
+
+**`YGA1` body:** group ID (16), the hand-over sender's member key (32), generation
+number (4). Kind 0.
+
+**`YGM1` body:**
+
+| Field | Bytes |
+| --- | --- |
+| group ID | 16 |
+| sender's member key | 32 |
+| message ID (random 128 bits) | 16 |
+| distribution ID | 16 |
+| count of log heads (at most `MAX_PARENTS`) | 1 |
+| each log head | 32 each |
+| payload (the rest of the plaintext, meaning set by the kind) | remainder |
+
+For kind 3 the payload is one signed governance event in its own encoding. Kind 1 is
+**exactly the `YEP1` text body of the [endpoint contract](../android-endpoint-v1.md)**
+(nineteenth review A5): a 4-byte big-endian length, then 1 to 4,096 bytes of valid
+UTF-8, and nothing after them. Empty text, invalid UTF-8, a length that does not match
+and trailing bytes are refused. Kind 2 is the `YAM1` manifest of
+[attachments](attachments-v1.md) §1. The remaining payloads
+(3.10), written by the planner after the fifteenth review:
+- **kind 4, heartbeat:** empty (a zero-length payload). The `YGM1` itself is the
+  heartbeat; its creation time says when it was sent.
+- **kind 5, reachability challenge:** a 16-byte random challenge.
+- **kind 6, reachability answer:** the 16-byte challenge being answered, then the
+  challenger's member key (32). An answer counts only if its challenge was sent by
+  this phone within the last 30 seconds (3.10).
+- **kind 7, aged item** (eighteenth review A3 (e); the carrier for the existing age
+  counter of `groups/src/age.rs`, used by objection windows, GROUP_MECHANICS §3 and §6):
+  item hash (32), hop count (1, at most `MAX_HOPS`, 64), then each hop: holder's member
+  key (32), `held_ms` (8, unsigned big-endian), signature (64): **104 bytes per hop**.
+  The maximum body is 32 + 1 + 64 × 104 = **6,689 bytes**. The signatures and the chain
+  are exactly the existing `yap-groups/v1/age-hop` and `yap-groups/v1/age-chain`
+  contexts in `age.rs`, unchanged (the hop's index is part of what it signs, but is not
+  sent: it is its position in the list). A receiver refuses more than 64 hops, any hop
+  with a bad signature, and trailing bytes. A hop's time counts only if its holder is a
+  member in the receiver's own state (as `verified_age_ms` already does).
+- **kind 8, group scramble command** (eighteenth review A3 (e); the carrier for
+  `groups/src/scramble.rs`): command ID (16), target key (32), group ID (16),
+  revocation hash (32), hop count (1, at most 64), then the hops as in kind 7 (104 bytes
+  each). Its **item hash is not sent**: it is `ScrambleCommand::hash()` over the ID,
+  the target, the trigger tag `2` (group revocation), the group ID and the revocation
+  hash, as `scramble.rs` defines it, so the hops sign that value. The maximum body is
+  96 + 1 + 64 × 104 = **6,753 bytes**. The target wipes **only after verifying the
+  signed revocation in its own synced log** (a revocation by group vote, in a group with
+  group scramble on), and drops the command once its verified age reaches the existing
+  24 hours (`SCRAMBLE_LIFETIME_MS`); `ScrambleGuard` already refuses a repeated ID.
+  **The target key** is `DeviceKey` in the code, a separate 32-byte type that no event
+  in the log introduces any more (the device events 8 and 9 were removed with the one
+  device per person clean-up). Under one device per person it can only be the target's
+  member key, but `groups/` does not say so yet; that is to be confirmed when `groups/`
+  is changed.
+- **Kind 7 is an ordinary group message** (nineteenth review A2). It is encrypted with the
+  sender's **sender key** (libsignal group mode, not an inbox session), addressed to the
+  **sender's group label** (§3.4), under outer kind `0x01` with the normal group associated
+  data (`Header::binding()`), in a **class 2** envelope (local mesh v3.1 §1.1). It is a
+  single message in its own envelope, **never inside a `YGB1` batch**: its longest body
+  is over the 4,096-byte batch piece limit, and with the `YGM1` header (94 + 32H bytes, at
+  most 606) and libsignal's overhead it still fits inside one envelope. It reaches every
+  member like a text. **A member that holds or forwards an aged item adds its own hop
+  and re-sends it as a new kind 7 under its own sender key**; the original sender's
+  signed hops are unchanged. (An earlier draft called this a "class 1" single piece
+  "like kind 3": that was wrong. Kind 3, a governance event, is also an ordinary group
+  message, §3.5, so it is class 2 under the group label too. Class 1 single pieces
+  are for one recipient, such as acknowledgements and `YGR1`, and use a piece label and a
+  recipient session.)
+- **Kind 8 is an ordinary group message too** (owner decision, 28 November 2026; nineteenth
+  review A2): sender key, the sender's group label, outer kind `0x01`, **class 2**, the
+  normal group associated data, a single piece and never batched, exactly as kind 7. It
+  is sent **straight after the signed revocation (kind 3) and before the new generation is
+  handed over**, under the generation in use before the removal (§3.6, "Group scramble:
+  send before the key change"), so the removed phone can decrypt it under the earlier
+  generation it still holds and receivers keep. Forwarders add hops as for kind 7, also
+  under that earlier generation.
+- **Not carried in v3.1:** the **owner-triggered password command** (`Trigger::Owner`)
+  is out of scope and is never sent. **Group wiping** on a revocation is derived locally
+  from the signed revocation event in the member's own log; only the command above
+  and its age chain cross the wire.
+
+**`YGC1`:** kind 1 body is R's current signed bundle (a `YGK1` record, length 2, then
+1,784 bytes) followed by its log heads (count 1, at most `MAX_PARENTS`, then 32 each),
+and **nothing else**, as
+the permitted first payload (3.11). Kind 2, S's reply in step 3, has the same
+layout: S's current signed bundle and S's log heads, and nothing else. What is
+missing is then exchanged with `YGR1` and `YGH1` over the new session.
+
+**`YGR1`** (3.7). Group ID (16) and the sender's member key (32) come first in
+every kind, then:
+- **kind 1, generation exchange:** the sender's current sending generation (4),
+  then its log heads (count 1, then 32 each, at most `MAX_PARENTS`);
+- **kind 2, request:** a 1-byte subject. Subject 1 is a missing hand-over: the
+  generation wanted (4) of the member it is sent to. Subject 2 is missing log events:
+  count (1, at most 16) and each event hash (32), including the parents of an event
+  that waits in the log (local storage §5);
+- **kind 3, reply with log events:** count (1, at most 16), then each signed event
+  as length (2) and its bytes (at most 8,192, the existing event cap). A missing
+  hand-over is answered by sending the pending `YGH1` itself, not by a `YGR1`.
+
+`YGR1` replies are always sent as **single pieces** (a class 1 envelope of their
+own, as for any single piece), never inside a batch, so the 4,096-byte batch piece
+limit does not apply; a reply that would not fit one envelope is split into several
+replies. A signed event carried in a `YGR1` or `YGM1` keeps its own validity rules.
+
+**`YGT1`** is **not used**. The "generation hint" is `YGR1` kind 1, and there is no
+separate state hint payload; the completion table in local storage §5 maps hints
+to `YGR1` kind 1.
+
+**`YGF1`:** kind 1 and 2 carry the signed request and the signed accept exactly as
+[encrypted pairing](encrypted-pairing.md) §5 lays them out (version, IDs, identity
+keys, name, week, times, secret, optional `YGK1` bundle, signature); kind 3 carries the
+exact kind 03 or kind 04 bootstrap bytes, whose authenticated plaintext begins with
+the 23-byte route binding there.
+
+**`YGX1`** (3.10), sent over the original group's one-to-one sessions. Every kind
+starts with the temporary group ID (16) and the original group ID (16), then:
+- **kind 1, offer:** the offering phone's log heads of the original group (count 1,
+  then 32 each), the settings (length 2, then the settings encoding, at most 1,024),
+  and an offer ID (16, random);
+- **kind 2, accept:** the offer ID it answers (16), then the signed `AcceptOffer`
+  event (length 2, then its bytes, at most 8,192), which names the temporary group,
+  the original group, the accepter's admitting event, the settings and the offer
+  (3.10, "Binding consent"), **then the acceptor's own signed `JoinRequest`** (length 2,
+  at most 8,192; twentieth review A4), whose bundle and fallback must equal the
+  `AcceptOffer`'s. **Each acceptor sends both**, because either may end up as the
+  `second` founder. The offering phone, which collects acceptances (3.10), passes each
+  complete kind 2 it holds to the acceptor with the smaller member key, who authors
+  `Genesis` and takes the other founder's `AcceptOffer` and `JoinRequest` from it. The
+  largest kind 2 plaintext is 13 (tag, creation, kind) + 32 (two group IDs) + 16 +
+  2 + 2,534 (an `AcceptOffer` event with 16 parents) + 2 + 1,930 (an extended
+  `JoinRequest`) = **4,529 bytes**: it fits one envelope easily but is **over the 4,096-byte
+  batch piece limit**, so it is always sent as a **single piece**, never inside a batch;
+- **kind 3, decline:** the offer ID (16). Declining is optional and changes nothing
+  but the offering phone's count;
+- **kind 4, invite nearby:** the signed `InviteNearby` event (length 2, then at most
+  8,192), after which the invited person answers with kind 2.
+
+**`YGJ1`** (twentieth review A4, planner decision), a pairwise libsignal message
+(content type `0x01`) sent over the **one-to-one session made by the in-person pairing
+and marked for this group only** (§3.3 steps 2 and 3). **Kind 1, join request:** group ID
+(16), then the joiner's signed `JoinRequest` (length 2, at most 8,192). The joiner sends
+it to the sponsor, who publishes the `Propose` event. An **ordinary group's second founder**
+sends the same kind 1 to the first founder, who embeds the `JoinRequest` in `Genesis` as
+`second`. The receiver refuses it if the `JoinRequest`'s group ID differs from the outer
+group ID, its signature is invalid, or there are trailing bytes. It is always a **single
+piece**, never in a batch. Largest plaintext: 13 (tag, creation, kind) + 16 + 2 + 1,930
+(an extended `JoinRequest`) = **1,961 bytes**, and 8,223 at the stated 8,192-byte bound
+on the request: either way far inside one envelope. Vectors in B13.
+
+**The age rule and signed events.** The 32-day rule in local storage §5 applies to
+the creation time of the carrying `YGM1` or `YGR1`, **not to the signed log events
+inside it**: old events delivered by a resynchronisation or a join log are not
+refused for their age.
+
+**Small attachment pieces, inside the outer wrapper.** The first plaintext byte after
+the outer layer is a **content type**: `0x01` is a libsignal message (everything
+above) and `0x02` is an attachment piece: attachment ID (16), offset (4), total
+encrypted size (4), then the piece's bytes. An attachment piece has **no libsignal
+layer**: the outer layer protects it in transit and the manifest hash authenticates
+it ([attachments](attachments-v1.md) §1). Any other content type is refused.
+**Where `0x02` is allowed:** only under a contact's outer key (outer kind `0x03`) or a
+group label's outer key (kind `0x01`). It is **refused inside a `YGB1` batch and under
+an inbox key** (outer kind `0x02`).
+
+**Log event extensions in `groups/`** (encoding only; the `groups/` code is not
+changed here). The existing encoding in `groups/src/event.rs` uses a 1-byte `Body`
+discriminant, big-endian integers, fixed-width fields and a 2-byte length for
+variable data (`Writer::var`); a member key is 32 bytes, a group ID 16, a hash 32. The
+highest discriminant in use is 17 (`ElectSuperAdmin`); 8 and 9 belonged to removed
+device events and are **not reused**. The new events take the next numbers:
+
+- **`JoinRequest`** (embedded in `Genesis` 1, `Propose` 2, `AdminAdd` 11): after the
+  existing group (16), candidate (32) and signature (64) it gains, in this order,
+  `catch_up_bundle` (length 2, then one `YGK1` record of purpose 1, 1,784 bytes) and
+  `fallback_inbox_key` (32). The request signature covers these two fields as well.
+- **`18` `ReplaceBundle`** (the monthly bundle replacement): `bundle` (length 2, then
+  one `YGK1` record of purpose 2, 1,784 bytes) and `current_inbox_key` (32).
+- **`19` `AcceptOffer`:** temporary group ID (16), original group ID (16), the
+  accepter's admitting event hash in the original group (32), the settings
+  (`Settings` encoding, 9 bytes today), the offer ID (16), then (eighteenth review A4)
+  `catch_up_bundle` (length 2, then one **fresh** `YGK1` record of purpose 1, 1,784
+  bytes) and `fallback_inbox_key` (32, **fresh**). Both are inside the signed event, so
+  the accepter's signature covers them. Neither may be a value used in the original
+  group or in any earlier temporary group.
+- **`Genesis`, for ordinary and temporary groups** (`1`; eighteenth and nineteenth review
+  A4). **Every founder's fresh material and consent sits inside signed events of the
+  founding log.** Body, in order, after the discriminant:
+  1. `settings` (9);
+  2. `second`: the **second founder's** `JoinRequest`, with its two extension fields
+     (group 16, candidate 32, signature 64, `catch_up_bundle` length 2 and `YGK1` 1,784,
+     `fallback_inbox_key` 32: 1,930 bytes). Its signature is the second founder's own
+     consent and carries their fresh bundle and fallback;
+  3. the **Genesis author's own material**: `catch_up_bundle` (length 2, one `YGK1` of
+     purpose 1, 1,784 bytes) and `fallback_inbox_key` (32). They are under the Genesis
+     signature, so the author's publication and consent are the signed event itself;
+  4. a **temporary-origin byte**: `0` for an ordinary group (nothing follows), `1` for a
+     temporary one, and then: the original group ID (16), the **offer ID** (16), the
+     offering phone's log heads of the original group (count 1, then 32 each, 1 to
+     `MAX_PARENTS`, 16), and the **second founder's signed `AcceptOffer`** as the
+     complete event (length 2, then its bytes: its 114-byte envelope plus up to 16
+     parents, and the body in this section).
+  **Who is who.** For a temporary group the two founders are the first two acceptors;
+  **the one with the smaller member key authors `Genesis`** (the same fixed rule §3.10 uses
+  for the phone that does the paperwork), and the other is `second`. An ordinary
+  group's creator authors it and the person they pair with is `second`.
+  **Checks when `Genesis` is validated:** the usual signature and size rules; for a
+  temporary group also: the heads count is 1 to 16; the original group ID is not its own
+  group; the embedded `AcceptOffer` is authored by `second.candidate`, has a valid
+  signature, and carries the **same** bundle and fallback as `second`'s `JoinRequest`; the
+  `JoinRequest`'s group is the temporary group; and (twentieth review A3) **everything the
+  embedded `AcceptOffer` names is compared with `Genesis`, and any mismatch refuses
+  `Genesis`**: its **Settings** must equal `Genesis`'s `settings`, its original group must
+  equal `Genesis`'s, its **offer ID** must equal `Genesis`'s, its temporary group ID must
+  equal the group of `Genesis`, and its **admission event hash** must equal the event that
+  admitted `second.candidate` into the original group as derived at the offered heads,
+  **and** equal the one derived in the checking phone's own current state of the original
+  group, so a founder who left and rejoined between the two states is refused. The
+  **author** has no `AcceptOffer` (the Genesis signature is the author's consent), so the
+  same continuity check applies to the author: the admitting event derived at the offered
+  heads must equal the one in the checker's own state, and the author must be active at
+  both (finding 14). A `Genesis` with byte `0`
+  has nothing after it. The second founder's material is therefore present twice in a
+  temporary `Genesis` (planner decision: the `JoinRequest` shape is not changed).
+  **Largest temporary `Genesis`** (against the 8,192-byte signed-event limit,
+  `MAX_EVENT_BYTES`): envelope 114 (version 1, group 16, author 32, parent count 1, no
+  parents, signature 64) + discriminant 1 + settings 9 + `second` 1,930 + author bundle
+  and fallback 1,786 + 32 + origin byte 1 + original group 16 + offer ID 16 + heads 1 +
+  512 + embedded `AcceptOffer` (length 2 + envelope 114 + 512 for 16 parents +
+  discriminant 1 + body 1,907 = 2,536) = **6,954 bytes**, which leaves 1,238 bytes
+  inside the limit. (With no parents on the embedded event the total is 6,442.)
+- **Settings gain a flag** (eighteenth review A4): *temporary groups enabled*, **bit 4
+  (`0b10000`) of the existing flags byte**. The nine-byte encoding (objection window in
+  minutes, 8, then the flags byte) does not grow: bits 0 to 3 are today's four flags, so
+  decoding now refuses unknown bits above bit 4 rather than above bit 3.
+- **No version marker.** These changes alter signed bytes, and the update is a fresh
+  start with no migration (local storage §9), so no old event is read under a new
+  grammar and there is no marker or old-format decoder. This is stated, not an oversight.
+- **`20` `InviteNearby`:** temporary group ID (16), original group ID (16), the invited
+  person's member key (32) and the offer ID (16).
 
 ## 6. Tests required before release
 
@@ -1094,7 +1583,9 @@ an independent review of the whole design.
     one-to-one check on reconnecting;
   - batches stay under the size limits for new, unacknowledged, open and
     ratcheting sessions, and a relay never splits one;
-  - erased generations leave no keys in snapshots or journals;
+  - after an erased generation, a truncating checkpoint runs within 60 seconds (retried
+    every minute while readers block it), and until it succeeds the text's warning about the
+    working file holds (eighteenth review A8);
   - a phone that knows of a removal refuses that person's `AcceptOffer`, even
     with old heads;
   - an old message delivered late does not make its author count as in reach;
@@ -1125,7 +1616,9 @@ an independent review of the whole design.
   - two recovery generations made an hour apart and delivered together, in
     both orders, and two weekly ones a week apart delivered together: the
     newest is installed either way;
-  - a restart while a piece is waiting in the queue;
+  - a restart straight after the fourth hand-over of an hour, and a fifth hand-over over
+    the cap dropped with no acknowledgement while an acknowledgement and a
+    resynchronisation request from the same sender in that hour are still handled;
   - an old generation arriving just before the newest.
 - Old keys are deleted after the envelope lifetime. **Accepted limit, shown by a
   test:** restoring an older copy of the whole store brings erased keys back, and the
@@ -1135,6 +1628,8 @@ an independent review of the whole design.
 - Hand-over counts and sizes measured in 5-, 30- and 128-member groups.
 
 ## 7. Order of work, once approved
+
+*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
 
 1. Record the answers to section 2 in GROUP_MECHANICS.md.
 2. Settle the open points in section 5, with review.

@@ -1,7 +1,7 @@
 # Proposal: photos, voice notes and files
 
-**Status: draft for review; do not implement.** Revised after Codex's fifth, sixth, seventh and eighth reviews of the
-v3.1 update (28 November 2026) and needs another review. Per `AGENTS.md` this adds new encrypted
+**Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth and sixteenth by Gemini) of the
+v3.1 update (28 November 2026; the sixteenth added the manifest encoding and the piece content type) and needs another review. Per `AGENTS.md` this adds new encrypted
 content and new frames, so it must be reviewed before any code is written. It ships in
 the same update as [local mesh v3.1](local-mesh-v3.1-group-envelopes.md) and
 [local storage](local-storage-v1.md) (owner, 27 November 2026).
@@ -67,6 +67,37 @@ The **message** that announces it is an ordinary end-to-end encrypted text messa
 - whether it is small (mesh) or big (direct; big manifests are refused in this update,
   see "Owner decisions").
 
+**Encoding** (sixteenth review A1). The manifest is one binary record, all integers
+big-endian:
+
+| Field | Bytes |
+| --- | --- |
+| tag `YAM1` | 4 |
+| attachment ID | 16 |
+| file key | 32 |
+| stream nonce | 19 |
+| kind: 1 photo, 2 voice note, 3 file | 1 |
+| size class: 1 small, 2 big (**refused in this update**) | 1 |
+| plaintext size | 8 |
+| encrypted size | 8 |
+| segment count | 4 |
+| SHA-256 of the encrypted file | 32 |
+| voice length in milliseconds (zero unless voice) | 4 |
+| thumbnail length (zero unless photo; at most 4,096) | 2 |
+| thumbnail bytes | length |
+| file name length (at most 255) | 1 |
+| file name, UTF-8 | length |
+| MIME type length (at most 127) | 1 |
+| MIME type, ASCII | length |
+
+Lengths are checked with checked arithmetic, and a manifest with trailing bytes, an
+unknown kind or size class, or a length over its limit is refused. In a group it is
+the payload of `YGM1` kind 2 ([group encryption](group-encryption-v1.md) §5a). In a
+one-to-one chat it is the body of **`YEP1` kind `05`**, the next free kind after `01`
+text, `02` receipt, `03` bootstrap and `04` bootstrap acknowledgement
+([endpoint contract](../android-endpoint-v1.md)); it is self-delimiting, so nothing
+follows it.
+
 Nobody but the recipients learns any of this. Carriers and links only ever see
 encrypted bytes.
 
@@ -88,8 +119,11 @@ that does not match the hash in the manifest is refused, whoever sent it.
   offset, independently of the 64 KiB segments. Each piece travels in its own envelope,
   addressed with the same label as a message from that sender would be (rotating
   address labels §3, or the sender's group label) and wrapped with the outer layer.
-  Inside the outer layer: the attachment ID, the byte offset, the total encrypted size
-  and the bytes.
+  Inside the outer layer: the **content type byte `0x02`** (an attachment piece; `0x01`
+  is a libsignal message), then the attachment ID (16), the byte offset (4), the total
+  encrypted size (4) and the bytes (group encryption §5a). `0x02` is allowed only under
+  a contact's outer key or a group label's outer key; it is refused inside a `YGB1`
+  batch and under an inbox key.
 - **What strangers can tell:** pieces share the label of the sender's other messages
   in that hour, so strangers can see that several envelopes in a burst belong to the
   same pair or group, and their sizes suggest an attachment. They cannot see what kind,
@@ -295,6 +329,8 @@ native ingress limit of 1 MiB a minute or reduce last-copy radio traffic.
   with a connected pairing graph: every member gets a big file.
 
 ## Implementation steps (after approval)
+
+*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
 
 1. Endpoint (Rust): file encryption, announcement messages, pieces, reassembly.
 2. Android: photo preparation and metadata removal, voice recording, file picking,

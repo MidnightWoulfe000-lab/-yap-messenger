@@ -1,7 +1,7 @@
 # Local mesh v3.1: group messages, message routes and friend names
 
-**Status: revised after two reviews, then updated after Codex's fifth, sixth, seventh and eighth reviews (28 November
-2026); do not implement yet and it needs another review.** Codex reviewed this
+**Status: revised after two reviews, then updated after Codex's fifth to fourteenth and Gemini's fifteenth to seventeenth reviews (28 November
+2026; the seventeenth removed the nearby clock note from Part 3's clock rule; the twentieth, by Codex, recorded the owner's decision to start gates 1, 4 and 5 and aligned the Gate 6 line with the old-generation label rule; the nineteenth, by Codex, added regression lines to the gate checklists; the eighteenth, by Codex, fixed `WANT` and `ACK` framing in §1.4, the starting-week note in §3.4, and the gate checklists (explicit vector assignments, B15, Gate 6 wording); the fifteenth added the gate checklists and the sixteenth extended them; the fourteenth labelled the size table as measured on the old layout; the thirteenth added the own quota and the low-storage switch scope to "What the limits really are" and §3.9; the tenth changed only the gates note, the eleventh nothing, and the twelfth the privacy summaries in §1.3 and §3.9); do not implement yet and it needs another review.** Codex reviewed this
 proposal and [rotating address labels](rotating-address-labels.md) twice on 27 November
 2026: five High and nine Medium findings the first time, nine High and six Medium the
 second. This revision answers the second review and records the owner's decisions of
@@ -75,8 +75,8 @@ address is ignored. A "Coming soon" screen alone does not turn it off.
 - **The clock rule:** a clock that goes backwards no longer locks the app. Yap's
   working time never goes back (one accepted exception: by up to 1 hour after the carrier store is recreated, local storage §8) and keeps ticking on the phone's stopwatch; a forward
   jump of more than 2 days waits for the user to confirm before anything is expired or
-  deleted; nearby phones can only cause a "clocks disagree" note
-  ([local storage](local-storage-v1.md) §8).
+  deleted; nearby phones play no part in the clock, and links never send or ask for
+  clock time (seventeenth review; [local storage](local-storage-v1.md) §8).
 
 | Part | What it adds | Main files |
 | --- | --- | --- |
@@ -113,7 +113,14 @@ A phone carrying nearby messages holds up to **10,000 envelopes and 64 MiB**, ol
 (by local acceptance time) deleted first when full. The byte limit counts envelope
 bytes, not database overhead. The native carrier also accepts at most 256 KiB per
 connection per minute and 1 MiB per minute in total (`native/android/src/lib.rs`).
+**Own-only rows** (a one-to-one last copy kept only because this phone recognises it)
+have their own quota, 1,000 rows and 32 MB, outside these limits, and never cause
+carrier eviction (local storage §5, thirteenth review). If it is full, a new own-only
+last copy is dropped and `ACK`ed as a stranger would.
 (The internet relay server's limits, 1,024 envelopes and 8 MiB, do not apply here.)
+
+*Measured on the layout before the creation-time field (group encryption §5), until
+the encoder is remeasured in gate 1:*
 
 | Event, group of 128 | Envelopes | Size | Share of one phone's carrier store |
 | --- | --- | --- | --- |
@@ -228,7 +235,11 @@ The same rules apply to both classes (owner, 27 November 2026):
   by timing, which needs measuring once built.
 - **The recipient behaves like everyone else.** A one-to-one recipient given a split
   allocation carries it like any carrier, so its later behaviour on links does not
-  show that the message was for it.
+  show that the message was for it. **Two named exceptions** (twelfth review): a group
+  member that receives a last copy offers it onwards, which discloses group membership
+  (§1.4, group encryption §3.11 "Last copies, by class"); and when storage is nearly
+  full the phone may keep only envelopes it recognises, unless the separate low-storage
+  switch is on (local storage §5, "The write class").
 
 So, with honest phones, at most 96 strangers store a one-to-one envelope and at most
 255 a group envelope, plus the members themselves. Every phone those holders meet
@@ -290,7 +301,10 @@ is its own.
   entry the relay key (48), the routing class (1) and what is given (1): `0` for a last
   copy, otherwise the number of copies to carry. 3,209 bytes at most.
 - `WANT` (12): the offer ID (8), a status (1: `0` answered, `1` busy) and a 64-bit map
-  of the entries wanted (8). A busy `WANT` answers nothing: every entry goes back to
+  of the entries wanted (8), **an unsigned big-endian integer in which bit `i` (the value
+  `1 << i`) means entry `i` of the `OFFER`, counting from 0** (eighteenth review A3). Bits
+  at or above the offer's entry count must be 0, or the frame is refused. The payload is
+  exactly 17 bytes (offer ID, status, map); any other length is refused. A busy `WANT` answers nothing: every entry goes back to
   Not offered, to be offered again later (see "Budget"). A `WANT` for an unknown offer
   ID, or a second `WANT` for the same offer, is ignored. A phone
   declines a split allocation of an envelope it already holds a split allocation of,
@@ -311,7 +325,10 @@ is its own.
   that depends on it changes together (even today's smaller prefix leaves a mismatch at
   a full-size envelope). A test sends and receives an envelope of exactly the maximum
   size in an `ENVELOPE` and a `GROUP_ENVELOPE` frame, and refuses one byte more.
-- `ACK`: names the offer ID and entry index. A duplicate or unknown `ACK` is ignored.
+- `ACK` (5): exactly **9 bytes** after the frame type: the offer ID (8) and the entry
+  index (1, counting from 0) (eighteenth review A3). Any other length is refused. An
+  `ACK` whose index is at or above the offer's entry count is refused. A duplicate or
+  unknown `ACK` is ignored.
 
 **States, per link and envelope.**
 
@@ -722,7 +739,9 @@ and recognition names are delayed. Messages are not affected.
 linkKey = HKDF-SHA256(ikm = pairSecret_week, salt = "Yap link key v1", info = "")  -> 32 bytes
 ```
 
-The tagger uses the current week of its own working clock. The receiver checks the
+The tagger uses the current week of its own working clock. It always holds a secret for
+that week, because a contact's starting week is never later than either phone's current
+week at pairing (rotating address labels §1, eighteenth review A5). The receiver checks the
 previous, current and next week (§3.3), so whichever phone is ahead across a week
 boundary, both recognise each other. Weeks before the contact's pairing week have no
 secret and use throwaway keys. Derived keys live only in the endpoint's in-memory table
@@ -800,6 +819,17 @@ security** lets them stop it (owner, 27 November 2026).
   been taken. That friend's tag is left out; everyone else still recognises you.
 - **"Hide me now"**, a button on the Network screen and in Enhanced security, switches
   recognition off in one tap.
+- **"Refuse all messages when storage is nearly full"**, a separate switch under
+  Enhanced security, **off by default and independent of "Hide me now"** and of the
+  two switches above: hiding does not turn it on. When it is on, below the carrier
+  storage line the phone refuses all envelope intake, recognised or not, with no
+  `ACK` ([local storage](local-storage-v1.md) §5). The switch refuses ordinary envelope
+  intake only: QR pairing, `HELLO`, keepalive and `PROBE` keep their own admission
+  rules, and none of them can carry a routed message around the switch. When it is off, a phone with nearly
+  full storage may still keep envelopes it recognises, so a stranger who can see
+  that difference could tell that it recognised a label. Hiding is therefore not a
+  claim that recognition can never show in any way: this exception and the group
+  last-copy re-offer (§1.4) are the two stated.
 
 How it works:
 - While hidden, the phone still sends its `PROBE`, with all 128 slots (or that friend's
@@ -976,14 +1006,21 @@ depends on it starts. Passing a gate is not a security audit, and it does not ap
 the integrated design. Gates 1, 4 and 5 are being started now as stand-alone experiments
 in `experiments/` (owner, 28 November 2026). Other proposals refer to these numbers.
 
+**Owner decision, 28 November 2026 (twentieth review): building starts now, gate by
+gate.** Gates **1 (storage), 4 (QR pairing) and 5 (small attachments)** go ahead as
+**isolated gate work**, because those areas have no open design blockers. The remaining
+**group blockers** are fixed in the text and **checked in focused group-only reviews
+before any group code is built** (the group parts of gates 2, 3 and 6). **Nothing
+integrated into the app is approved by this decision**, and it is not an audit.
+
 | # | What it must show | What waits for it |
 | --- | --- | --- |
-| 1 | Pin `rusqlite`, SQLCipher/SQLite, the crypto provider, page size and settings. On both Android ABIs: raw-key opening, integrity checks, FULL/WAL and the commit hook work. Run the record and whole-operation estimates against the frames and peak space actually written, with cache spill, rollback, WAL reuse, checkpoints, full sessions, group state and retirement. Failed or uncertain commits are handled without pretending a hook error rolled one back | Storage, carrier and admission code. If the estimate fails, the layout is revised first |
+| 1 | Pin `rusqlite`, SQLCipher/SQLite, the crypto provider, page size and settings. On both Android ABIs: raw-key opening, integrity checks, FULL/WAL and the commit hook work. Run the record and whole-operation estimates against the frames and peak space actually written, with cache spill, rollback, WAL reuse, checkpoints, full sessions, group state and retirement. Failed or uncertain commits are handled without pretending a hook error rolled one back. **First output (eighteenth review A1): the typed schema** for every ordinary local table, reviewed before anything relies on it (local storage §2a), and the small-request native API | Storage, carrier and admission code. If the estimate fails, the layout is revised first |
 | 2 | On libsignal `257105c5…`, show reusable last-resort pre-keys with durable base-key state; exact replay after session loss and restart; provisional and winner selection in both identity orders; repeated discarded set-ups; lost set-up, lost reply and full-list cases; delayed losing traffic; the monthly friend-bootstrap key retention and contact/group session separation | Catch-up and group-friend work. Restart cases need gate 1's store or a clearly bounded test adapter |
-| 3 | Run the catch-up and monthly set-up capture, deletion and later-compromise experiment (initial payloads, hand-overs, ratchets, deleted history and keys, retained pre-keys kept apart). Report exactly what recorded content stays readable, and get the separate cryptographic composition review | Any claim about old messages staying unreadable. A size sample cannot stand in for it |
+| 3 | Run the catch-up and monthly set-up capture, deletion and later-compromise experiment (initial payloads, hand-overs, ratchets, deleted history and keys, retained pre-keys kept apart). Report exactly what recorded content stays readable, and get the separate cryptographic composition review | Any claim about old messages staying unreadable. A size sample cannot stand in for it. Also measures how long a deleted key can stay in the write-ahead log (eighteenth review A8). **Part 3's own security review (§3) is separate and is not satisfied by this gate** |
 | 4 | Pin and build `snow` 0.10.0 on Android. QR-derived PSK, prologue and confirmation vectors; full original and resume exchanges; Ready-responder loss and restart; bounded dispatch; malformed and maximum-size Noise messages | Encrypted QR pairing, the pairing-link queue and pair-secret installation. Independent of gates 2 and 3 |
 | 5 | Pin the STREAM support built into `chacha20poly1305` 0.10.1 (not `aead-stream`). STREAM boundary, final-flag and size vectors; outer-wrapper vectors for the new header and inbox inputs; manifest checks. Then, on gate 1's store, chunk/range ACK, reset, publication, cleanup crash tests and quota reconciliation | Small-attachment work and display. Needs no direct channel |
-| 6 | With the above passing: admission epoch and outer-budget tests, retirement and full-store tests, OFFER/WANT/reservation and deterministic waiting-line tests. Keep full group derivation as the reference and compare any shortcut against it before enabling it. Only then measure whole recognition timing, removal bursts, real radios and energy | Relying on those behaviours, or enabling the shortcut. Radio, timing and energy claims need real devices |
+| 6 | With the relevant prerequisite suites passing (the gates each test depends on, not every gate above; gate 6 may need its own integration code written to run): admission epoch and outer-budget tests, retirement and full-store tests, OFFER/WANT/reservation and deterministic waiting-line tests. Keep full group derivation as the reference and compare any shortcut against it before enabling it. Only then measure whole recognition timing, removal bursts, real radios and energy | Relying on those behaviours, or enabling the shortcut. Radio, timing and energy claims need real devices |
 
 
 **First run of gates 1, 4 and 5** (28 November 2026; desktop Windows and the x86_64
@@ -998,13 +1035,102 @@ and restart, bounded dispatch and `PAIR_FIND`. *Gate 5* (`experiments/stream-att
 size table, final-flag and manifest checks pass, and the built-in STREAM and `aead-stream`
 give identical bytes. Still needed: outer-wrapper vectors, chunk and range ACK, crash
 tests and quota reconciliation, which need gate 1's store. Gates 2, 3 and 6 have not
-been started. None of this is an audit.
+been started. Codex's ninth review (28 November 2026) approved gate work continuing as
+stand-alone code, not the integrated design; the gate 1 harness (which could
+report failure while its command succeeded) and gate 4's message-2 corruption tests
+have since been repaired (the tenth review's finding about a stale passing gate 1 report is repaired too: every run starts with an "INCOMPLETE" marker, the exact 56-tuple matrix is checked before a passing report is written, an early exit leaves the marker or a FAILED report, and an empty result is refused; 16 gate 1 tests pass on desktop and the x86_64 emulator): gate 1 now needs a successful truncating checkpoint and an
+empty log, runs the 56-case matrix inside an asserting test, exits 1 on any failure and
+has an expected-failure test for a too-small estimate (9 tests, 56 of 56, on desktop and
+the x86_64 emulator); gate 4 uses a fresh matching pair and its own waiting initiator
+for each mutation, with an unchanged control (12 tests, same two places). None of this is an audit.
+
+**Gate checklists** (fifteenth review, by Gemini, 28 November 2026; B1 to B14 in
+[the response](../audit/2026-11-28-v3.1-update-fifteenth-response.md)). The table above
+stands; these are what each gate must also cover:
+- **Gate 1:** encoded maxima and whole-operation page and peak-space costs for every
+  record type and operation not yet measured (history, group log, state, sessions,
+  pre-keys, keys, inboxes, pending, accepted, received, friend requests, attachments);
+  the own-quota operations and startup batches of 128 (B1, B2); every group inner
+  payload with the 8-byte creation time on the pinned encoder, replacing the old-layout
+  sizes (B3); 512 KiB sessions with history, WAL reuse, `wal_autocheckpoint` against the
+  hook, cache spill, rollback peak space, uncertain hook errors,
+  `cipher_integrity_check` on the pinned Android build, both ABIs, LibTomCrypt speed and
+  real flash and power loss (B4). The eighteenth review adds: **the typed schema** (tables,
+  columns, types, keys, schema version; libsignal records as opaque blobs) as the gate's
+  **first output**; the byte formats of the wrapped key files and cached records
+  (local storage §2a); the small-request native API; and the **`YGK1` size** (1,784
+  bytes) on the pinned encoder. The nineteenth review adds to **B3**: the chosen group
+  text grammar (`YGM1` kind 1 inherits the `YEP1` text body: 4-byte length, 1 to 4,096
+  bytes of valid UTF-8; empty, invalid and trailing bytes refused) and the fresh
+  `AcceptOffer` and `Genesis` sizes with maximum heads; and to **B4**: checkpoint
+  recovery after a crash before the 60-second checkpoint, an I/O failure, and the
+  below-floor case (the erasure-pending marker).
+- **Gate 2:** reusable last-resort keys with durable used state, replay after loss and
+  restart, selection in both identity orders, recovery past 2,000 steps, the 25 pins and
+  session separation (B5); every row of the storage §5 completion table, including
+  28-day reissues, the 32-day and 2-day boundaries, wrong sender clocks, duplicates with
+  no record, the replay list against the 7-day reply record, and restart-durable
+  reply-rate limits (B6). The eighteenth review makes explicit that **`YGK1` validation
+  vectors and the friend request, accept and route-binding vectors belong here**, with
+  tests for the re-sent group key rules (group §3.6: exact digest only, full set
+  replacement, a different key for one generation, a lower generation lost, rejoin),
+  and (nineteenth review, **B6**) a fresh reissue of a generation whose keys are
+  already erased (matching and differing comparison data), excess hand-over pieces over the
+  4-per-hour cap dropped with no acknowledgement and the count surviving a restart, and
+  two pieces in reverse generation order; and vectors for `YGM1` kinds 7 and 8 (hop chains of 0, 1 and 64 hops, bad signature,
+  65 hops, trailing bytes).
+- **Gate 3:** the capture, deletion and later-compromise experiment and the independent
+  composition review (B7), and the time a deleted key stays in the write-ahead log
+  (eighteenth review A8), and (nineteenth review, **B7**) the erasure-pending marker's
+  restart recovery. Part 3's own security review is a separate requirement.
+- **Gate 4:** signed confirmations, Ready-responder loss and restart, bounded `PAIR_FIND`
+  dispatch, queue hand-off across resume links, and arm64 and real-device runs (B8);
+  the `PAIR_DATA` phase table, the `Yap pairing confirm v2` signed bytes, and the
+  starting-week boundary cases (initiator just after a week boundary, responder just
+  before; a responder more than 5 minutes behind) (eighteenth review A3, A5).
+- **Gate 5:** outer-wrapper vectors including the content-type byte, negative STREAM
+  receiver tests, and the storage-backed range, reset, publication, cleanup and quota
+  tests (B9). The sixteenth review added vectors for the `YAM1` manifest, the `YGK1`
+  bundle and the friend layouts; the eighteenth review makes the assignment explicit:
+  **`YAM1` and `YEP1` kind `05` vectors are in gate 5; `YGK1` sizes in gate 1;
+  `YGK1` validation and the friend vectors in gate 2**, and adds the group label
+  vectors (group §3.4) to gate 5, and (nineteenth review) the group-label, outer-kind and associated-data mapping for `YGM1` kind 7 (B1 to B9 keep their numbers).
+- **Gate 6:** the admission cursor and reserved tries (B10); the canary, own-quota,
+  promotion, low-storage and 0/1/32-trial controls (B11); offer, want, reservation and
+  waiting-line accounting with paging and removal bursts (B12); the group-state shortcut
+  against full derivation (B13), including aged-item and scramble-command handling
+  across relays and a stopped and restarted phone; **(nineteenth review, B13)** founder
+  bootstrap (every founder's material in signed founding events), the kind 7 and kind 8 carriers (group
+  label, class 2, group associated data, never batched), the scramble ordering
+  (revocation, then command, then new keys) and the removed phone decrypting both under
+  the retained earlier generation, including when they arrive after the new keys, with
+  the pre-removal generation's labels still indexed and only kinds 3, 7 and 8 accepted
+  under it, never from the removed member's own sender key (twentieth review A1), and that `DeviceKey` equals the
+  member key as an invariant; vectors for `YGJ1` kind 1 (wrong group ID, bad signature,
+  trailing bytes, an ordinary second founder and a sponsor's joiner; twentieth review A4); and real-phone radio, timing, battery and route
+  reporting (B14). The eighteenth review adds `WANT` bit-order and `ACK` length vectors
+  here (§1.4), and the low-storage own-only table (local storage §5).
+- **B15 (gates 4, 5 and 6, eighteenth review):** codec and migration integration, end to
+  end: every relay pump, callback and saved-URL path disabled; the old clear and
+  file-pairing fallbacks gone; the coordinated frame, offset, receipt and native API
+  changes; the staged file lifecycle; and truthful UI, metadata removal and decoder
+  limits. It includes the starting-week activation cases once built, and (nineteenth
+  review) the group text grammar end to end.
 
 ## Order of work
 
-All three parts ship in one update. Within it:
+All three parts ship in one update. **Owner decision, 28 November 2026 (twentieth
+review): building starts now, gate by gate**, with gates 1, 4 and 5 as isolated gate work
+first; group code waits for the focused group-only reviews described under "Gates before
+integration"; nothing integrated is approved. Within it:
+**No work that depends on a gate starts before that gate passes** (see "Gates before
+integration"; ninth review). Gate work itself may go on in parallel as stand-alone code.
 1. Encrypted pairing, then rotating address labels and the one-to-one outer wrapper,
-   since Part 3 and group encryption both need the pair secret.
+   since Part 3 and in-person contact bootstrap need the pair secret. Group encryption
+   does not need it for every piece: member-to-member group pieces use inbox keys
+   even between contacts ([labels](rotating-address-labels.md) §7, group encryption
+   §3.11). Storage, pairing, catch-up and attachment steps wait for gates 1, 4, 2
+   and 5 as that list says.
 2. Part 1, then its simulation.
 3. Part 2.
 4. Part 3, once its security review is done.

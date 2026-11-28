@@ -1,7 +1,7 @@
 # Proposal: local storage for your own messages, keys and groups
 
-**Status: draft for review; do not implement.** Revised after Codex's fifth, sixth, seventh and eighth reviews of the
-v3.1 update (28 November 2026) and needs another review. Per `AGENTS.md` this changes how keys and
+**Status: draft for review; do not implement.** Revised after Codex's fifth to seventeenth reviews of the
+v3.1 update (28 November 2026; the fifteenth to seventeenth were by Gemini, not Codex; the eleventh to sixteenth changed §5, and the seventeenth dropped the nearby clock query from §8 rule 3; the twentieth, by Codex, moved the hand-over cap after decryption in §4 and §5; the nineteenth, by Codex, added the erasure-pending marker, the reissue comparison data and the hand-over processing count in §3 and §5, and corrected the `TEMP_STORE` and arm64 wording; the eighteenth, by Codex, added §2a (stored formats), the session namespaces in §3, the key-erasure checkpoint in §5, the low-storage table in §5 and the re-sent group key row) and needs another review. Per `AGENTS.md` this changes how keys and
 messages are encrypted and saved on the phone, so it must be reviewed before any code is
 written. It ships in the same update as [local mesh v3.1](local-mesh-v3.1-group-envelopes.md)
 (owner, 27 November 2026). Every phone is re-paired in that update, so nothing is
@@ -104,6 +104,59 @@ today; screens read history through read-only transactions, page by page.
   **rollback**, where someone replaces the whole database with an older copy. Encrypted
   pages stop changes, not a complete older file. That stays open (see "Open questions").
 
+### 2a. Stored formats: what is exact now and what Gate 1 writes first
+
+*Eighteenth review A1 (owner, 28 November 2026).* Anything that leaves the phone, or is
+protected or bound by a key, has its exact bytes written here or where the section
+named says. For ordinary local-only database tables, a complete typed schema is **gate
+1's first output** and must be reviewed before any integration relies on it.
+
+**1. Wrapped key files** (built only on the AES-256-GCM and Android Keystore choices
+in §2). One layout for `messaging/store-key-v1.bin` and `messaging/carrier-key-v1.bin`:
+
+| Field | Bytes |
+| --- | --- |
+| magic: ASCII `YSK1` (endpoint store key) or `YCK1` (carrier store key) | 4 |
+| format version, value 1 | 1 |
+| nonce length, value 12 | 1 |
+| nonce (the 12-byte GCM nonce the Keystore generated for this wrap) | 12 |
+| ciphertext length, value 48 (big-endian) | 2 |
+| ciphertext: the 32-byte key, then the 16-byte GCM tag | 48 |
+
+The file is exactly 68 bytes. **Associated data** is the first 5 bytes (magic and
+version), then one byte holding the length of the Keystore alias, then the alias as
+ASCII (`org.yapmessenger.store-v1` or `org.yapmessenger.carrier-v1`), so a wrapped key
+cannot be moved to the other store or another alias and still open. A file with the wrong
+length, magic, version, nonce length or ciphertext length, trailing bytes, or a tag
+that fails is treated as unreadable (the recovery rules above and in §3 apply). No key
+is ever derived from a passphrase.
+
+**2. Records whose exact bytes matter.** Some records are hashed, signed, compared
+or sent again. Each is stored as **one opaque value equal to the exact bytes defined in
+the section that owns it**, never rebuilt from fields, so a repeat is byte-identical.
+These are: the cached kind 03 and kind 04 pairing bootstrap bytes (encrypted pairing
+§3); the cached receipt (the exact `YEP1` receipt bytes); a cached friend accept and
+the cached kind 04 reply (pairing §5, the layouts there); and the **cached catch-up
+reply, kept as the exact libsignal message bytes that were sent** (group §3.11), with
+its creation time (8, big-endian milliseconds) and the 7-day deadline stored beside it
+as separate columns. The outer layer is not stored: it is redone when a retry is
+re-wrapped (group §3.4). Every such value has a 1-byte record version (value 1)
+stored with it, and a reader refuses a version it does not know.
+
+**3. Libsignal records** (sessions, pre-keys, signed and Kyber pre-keys, sender-key
+states) are stored as **opaque blobs in libsignal's own serialisation**; this proposal
+does not define their inner bytes.
+
+**4. Everything else is a typed schema, written first by gate 1:** for each table in §3
+and for the carrier rows, copy reservations, acceptance and expiry indexes, own
+counter and marks, work records, cached rate records, retirement, file-delete, reset
+and publication intents, epoch, share and cursor records and the outer-budget record:
+the table, its columns and their types, its key, optional fields, and the schema
+version in `meta`. It is reviewed before any integration relies on it. The same
+first output includes the **small-request native API** (the requests and results that
+replace the whole-snapshot bridge, §1 and "What changes elsewhere"), and B15 covers its
+end-to-end check. Measured sizes and page costs stay with gate 1 (B1).
+
 ### 3. What is stored
 
 | Table | Holds | Replaces |
@@ -111,7 +164,7 @@ today; screens read history through read-only transactions, page by page.
 | `identity` | Identity key pair, registration ID, prekey counters | snapshot |
 | `prekeys` | One-time, signed and post-quantum prekeys | snapshot |
 | `contacts` | Per contact: identity, name, sender hint, pair-secret week state, recognition switch | snapshot |
-| `sessions` | One libsignal session per contact, at most 512 KiB each | snapshot |
+| `sessions` | One libsignal session per **contact**, keyed by the contact's identity, at most 512 KiB each (never shared with a group session, even when the same person is both) | snapshot |
 | `pairing` | Pairing attempts from Confirmed until their resume window ends: reserved pre-keys, `psk`, handshake hash, roles, commitment and cached bootstrap bytes; earlier states are memory only and a restart cancels them (encrypted pairing §3) | snapshot |
 | `friend_requests` | Friend requests sent and received through groups, with their cached accepts (encrypted pairing §5) | new |
 | `history` | Per contact or group, in order: messages, status, route, attachment references | snapshot, 512 limit |
@@ -120,12 +173,12 @@ today; screens read history through read-only transactions, page by page.
 | `seen_last_copies` | Relay keys of last copies dropped, for 24 hours (mesh v3.1 §1.3) | new |
 | `group_log` | Each group's signed events, with the results already worked out at insertion | memory only |
 | `group_state` | The group's state at its current heads | recomputed each time |
-| `group_sessions` | One-to-one libsignal sessions with group members who are not contacts, by group and member | new |
+| `group_sessions` | One-to-one libsignal session with **every** member of a group, contact or not, keyed by **(group ID, member identity)**. It is separate from the contact session in `sessions`, and each is retired on its own: removing a contact never deletes a group session, and leaving a group never deletes a contact session (eighteenth review A7) | new |
 | `group_prekeys` | This phone's group bundles, replaced monthly, and the record of base keys used with each last-resort pre-key (group encryption §3.2) | new |
 | `group_keys` | Own and received sending keys and label keys by generation, at most 8 per member (§3.6) | new |
 | `group_inboxes` | Own fallback and current inbox keys per group, and every member's known inbox keys with their generation (§3.11) | new |
-| `group_pending` | Pieces waiting for acknowledgement, and the newest pending generation per sender (§3.6) | new |
-| `group_accepted` | Accepted-piece records: sender, digest of the inner message, generation and the acknowledgement sent (§3.6, "Repeated pieces") | new |
+| `group_pending` | Pieces waiting for acknowledgement, and each sender's restart-durable count of hand-over pieces processed this hour (§3.6; nineteenth review A6) | new |
+| `group_accepted` | Accepted-piece records keyed on (sender, group, generation): the set of accepted hand-over digests (at most 4), the acknowledgement sent, and the **non-secret comparison data** (distribution ID 16, generation 4, sender-key signing public key 33: 53 bytes, nineteenth review A1) that lets a later reissue be compared after the keys are erased; plus each sender's highest generation installed (8 bytes per sender) for the whole membership (§3.6, "Repeated pieces") | new |
 | `attachments` | Manifests, file keys, reservations and received byte ranges (attachments §1, §4) | new |
 | `profile` | Your name, colour, onboarding flag, Enhanced security switches | plain preferences |
 | `meta` | Schema version, SQLCipher settings, working time (§8), the space accounting in §5 | snapshot |
@@ -138,9 +191,11 @@ tables, and the recognition key table (mesh v3.1 §3.3).
 its own random key, so a seized phone does not show which envelopes it carried. Its key
 lifecycle is its own: Keystore alias `org.yapmessenger.carrier-v1`, wrapped key in
 `messaging/carrier-key-v1.bin`, created in the same order as §2. Unlike the endpoint
-store, it holds only other people's envelopes, so if its key is missing or unreadable,
+store, it holds envelopes carried for others plus this phone's own-only rows
+(messages for it still waiting to be opened, §5), all of which can be received
+again, so if its key is missing or unreadable,
 the carrier database is deleted and a new empty one created, without stopping the app
-(carried envelopes are lost, which v2 already allows on eviction). It keeps its own limits (10,000 envelopes, 64 MiB) and uses the
+(carried envelopes are lost, which v2 already allows on eviction). It keeps its own limits (10,000 envelopes, 64 MiB; own-only rows have a separate quota, §5) and uses the
 same working time (§8). Its acceptance-time and expiry indexes live inside the
 encrypted pages, so scans do not need to decrypt each envelope. *For review:* the CPU
 and write cost on a busy carrier, to be measured.
@@ -161,7 +216,10 @@ failed operation never half-advances a session. **One exception, by design:**
 admission charges (the set-up allowance and phone-wide set-up limit in group
 encryption §3.11, the work gate and shares in §5, and reply-rate counters) are
 committed in their own small transaction **before** the operation starts, so a
-failed operation still uses up its charge. They hold only counters, never keys,
+failed operation still uses up its charge. (The hand-over cap in group §3.6 is the
+exception that proves the rule: it counts hand-overs acted on **after** decryption, in the
+same transaction as the session change, because a hand-over cannot be told apart from
+other pairwise messages before then; twentieth review A2.) They hold only counters, never keys,
 sessions or messages. A crash before the commit leaves the
 store as it was; after the commit, the work is done and any resend is an exact repeat
 that the received records already handle.
@@ -181,7 +239,7 @@ counted before writing**, with room kept back for what must never be refused.
   count in the same transaction. The real file sizes (database, write-ahead log,
   attachments, staging files) are checked against these counts at every start.
 - **Overall limits** the user can see and change in Settings: **2 GB** for messages
-  and group data, **5 GB** for attachments (attachments §4). Raising either checks the
+  and group data (32 MB of it set aside for the own quota, §5), **5 GB** for attachments (attachments §4). Raising either checks the
   phone's real free space first.
 - **The physical floor,** checked before every write transaction and every attachment
   chunk, not only at start, against the phone's real free space (counted record sizes
@@ -206,7 +264,10 @@ counted before writing**, with room kept back for what must never be refused.
   worked out **before** the transaction starts, from what it will touch: the estimate
   is the sum of the maximum encoded sizes of the rows it will write or delete, each
   rounded up to whole pages of the pinned page size (usable bytes per page, not 4,096: SQLCipher reserves 80 bytes of each page, so 4,016 of 4,096 are usable), doubled, plus 16 pages for
-  indexes and accounting.
+  indexes and accounting. With 4,016 usable bytes (Codex's ninth-review arithmetic): one
+  512 KiB row is `2 × ceil(524,288 / 4,016) + 16` = **278** pages, two such rows are
+  **540** (over the essential allowance of 320), and a 64 KiB row is **50**. A real
+  operation adds its other rows too. These figures replace the earlier 272, 528 and 48.
 
   **Record and operation contract** (eighth review finding 3).
   - *Every record type has an encoded maximum.* Known ones: a session 512 KiB, an
@@ -252,8 +313,10 @@ counted before writing**, with room kept back for what must never be refused.
     are sampled after every statement and at commit, with cache spill both on and
     off, and for rolled-back transactions. Peak space is taken from **file lengths**,
     not from the hook's frame count: with a small cache and spill on, a rolled-back
-    transaction left 251 frames (about 1 MB) in the log. The pinned build uses no
-    temporary files (`TEMP_STORE` 3), so that figure should always read 0;
+    transaction left 251 frames (about 1 MB) in the log. The Android build uses no
+    temporary files (`TEMP_STORE` 3), so that figure should always read 0 there; the
+    desktop experiment build has `TEMP_STORE` 2 and may use some, so every result records
+    its platform and setting (nineteenth review);
   - **pass condition:** for every operation type at its maximum record sizes, frames
     appended and peak extra space are at most its estimate; any excess fails the gate
     and the layout or estimate is revised first;
@@ -288,6 +351,28 @@ counted before writing**, with room kept back for what must never be refused.
     pages) at most once every 10 seconds until no free pages are left. A full `VACUUM`
     is never run, because it rebuilds the database through a temporary copy that can
     need up to twice its size.
+  - **After a key-erasure step** (deleting group keys or retained secrets: a generation's
+    keys, a deleted weekly pair secret, a retired contact's or group's secrets, expired
+    pins), a **truncating checkpoint runs within 60 seconds while the app is running**
+    (eighteenth review A8). **Recovery** (nineteenth review A3):
+    - the transaction that deletes the keys **also sets a durable "erasure pending"
+      marker in `meta`**, holding the working time it was first set;
+    - **on every start**, if the marker is set, the truncating checkpoint runs **before
+      normal work**;
+    - the marker is **cleared only after a truncating checkpoint has succeeded**;
+    - a reader block or an **I/O failure** is retried every minute;
+    - the checkpoint counts as **cleanup work**, so it may use the existing cleanup page
+      allowance below the storage floor (§5, tiers);
+    - **while the marker is set, the deleted keys may still be readable with the store
+      key** in the database's working file (and the flash and old-copy limits in §7 apply
+      after it clears);
+    - there is **no prompt**. If the marker has been set for **more than 10 minutes**, the
+      existing storage status line on the storage settings page shows "Finishing
+      deleting old keys";
+    - the 60-second deadline holds only **while the app is running**; if the app is
+      stopped, or the storage floor stops writes, it is met at the next start and
+      progress instead. This is not secure flash erasure (§7). Gate 3 measures how long
+      the exposure lasts.
   - **The write-ahead log.** After any commit that leaves it over 16 MB, a passive
     checkpoint runs. If it is still over **64 MB**, a truncating checkpoint waits up to
     1 second for readers; if that fails too, ordinary writes to that store pause, as in
@@ -325,12 +410,25 @@ counted before writing**, with room kept back for what must never be refused.
      identities nothing is allocated. **Over 12,000 identities** (owner, 28 November
      2026, eighth review finding 1: absurd in practice, so they take turns): the
      identities are put in a fixed order (by identity key) and each hour the next
-     12,000 in that order get a share of 1, carrying on from where the last hour
-     stopped, so every identity gets one at least once every `ceil(eligible / 12,000)`
-     hours; the rest may use only the shared gate that hour. The epoch's eligible set,
-     its position in the order and the spent counts are saved per epoch, so a restart
-     or a clock moved back into an epoch already visited reuses its accounting and
-     never mints it again.
+     12,000 in that order get a share of 1; the rest may use only the shared gate that
+     hour. **The cursor** (ninth review finding 3) is the identity key of the last
+     identity served, not a position number. The next epoch starts at the first
+     eligible key **after** that key, wrapping round to the smallest. An identity that
+     leaves is simply skipped, and one that joins takes its place by key, so the cursor
+     sweeps the whole key range in order whatever the churn. Only epochs actually
+     allocated move the cursor; hours skipped by a forward clock jump do not. When the
+     population falls to 12,000 or fewer, everyone gets an ordinary share and the
+     cursor is kept for the next time it goes over. *Promise* (narrowed after the tenth
+     review, finding 1): only for a **fixed** eligible set of N identities is each one
+     served within `ceil(N / 12,000)` allocated epochs. If identities keep joining and
+     leaving, newcomers can be served before an identity already waiting, so there is
+     **no waiting-time bound under churn**: an accepted limit, in a case the owner
+     judged absurd in practice (more than 12,000 people known to one phone). The epoch's eligible set, cursor and spent counts are
+     committed before the epoch's first allocation is used, so a restart or a clock
+     moved back into an epoch already visited reuses that accounting and never mints
+     it again. Tests: the 12,001-key case with the smallest key leaving and a larger
+     one joining each hour; joins and leaves either side of the cursor; an empty
+     epoch; crossing 12,000 both ways; a forward skip; a revisited hour.
      Someone who becomes eligible during the hour gets a share from the next hour; until
      then they may use only the shared gate. Nothing is taken back from a share already
      used.
@@ -344,22 +442,277 @@ counted before writing**, with room kept back for what must never be refused.
      **The outer-attempt order** (eighth review finding 2). The unit is **one outer
      AEAD trial**: one candidate key tried on one outer layer (a batch can need up to
      32, local mesh and group encryption §3.11). In order: (a) label lookup, which is
-     free; (b) before each trial, one unit is taken from a phone-wide **outer budget of
-     6,000 trials an hour**, whether the trial then succeeds or fails, and with no
-     refund; (c) if the budget is used up, no trial is made, the envelope is not
-     handled and gets no mesh `ACK`, so honest senders retry next hour; (d) a trial
+     free and says which identity the label belongs to; (b) before each trial, one
+     unit is taken, whether the trial then succeeds or fails and with no refund, first
+     from that identity's **reserved outer tries** and then from the phone-wide
+     **shared outer budget of 6,000 trials an hour**; (c) if both are used up, no trial
+     is made (what happens to the envelope is in the receive table below); (d) a trial
      that opens attributes the envelope to the identity it claims, and only then step
      1's share or shared gate is charged for the inner decryption; (e) outer layers
-     opened before the mesh `ACK` are kept opened for the worker and never tried or
-     charged twice. The outer budget is counted in memory, saved at most once a minute
-     and at shutdown, so a crash can forget at most a minute of it (stated, to avoid a
-     write per trial).
+     opened before the mesh `ACK` are not tried or charged again in the same run; after
+     a crash, opening may start again (see "A trial is not journalled" below).
 
-     *Stated limits, in full:* (1) a stranger who copies recognised labels can use up
-     the outer budget and so delay **every** sender's classification on this phone
-     until the next hour; the mesh's existing intake limits and effort stamps bound
-     how fast, but this is a denial of service the design accepts, like sustained
-     flooding. (2) For group traffic the outer layer proves only knowledge of an inbox
+     **Reserved outer tries per person** (owner, 28 November 2026, ninth review
+     finding 1). So that the guaranteed share really is reachable, every identity with
+     a share in this epoch also gets **2 reserved outer tries per unit of share** (120
+     for a share of 60, 2 for a share of 1), which only trials on that identity's own
+     labels can use. Other contacts' traffic, however heavy, uses its own reserves and
+     the shared budget, never this identity's. Reserved tries are set, saved and
+     rotated with the shares, so together they never exceed 24,000 an hour, plus the
+     6,000 shared.
+
+     **Counting.** Reserved and shared outer counts are kept in memory and saved at
+     least once a minute while trials occur, and at shutdown, to avoid a write per trial. *Stated:* this is
+     an approximate budget, not a hard cap: each crash can forget up to a minute of
+     trials (the longest gap between saves), and repeated crashes can repeat that. It is not one of the durable
+     admission charges in §4. The inner shares, by contrast, are saved per epoch.
+
+     **The receive table** (ninth review finding 2), which group encryption §3.11's
+     receive order follows. "A unit" means one reserved or shared outer try for the
+     identity the label belongs to. The mesh `ACK` is irrevocable once sent (step 6 of
+     that order).
+
+     **The `ACK` never depends on the budget** (tenth review finding 3). If running out
+     of outer tries made a phone withhold its `ACK` only for labels it recognises,
+     anyone could test which phone recognises a copied label by comparing `ACK`s. So
+     every phone decides keep, drop or own message and sends its `ACK` exactly as it
+     would with budget to spare.
+
+     **Custody never depends on recognition** (eleventh review finding 2). What a phone
+     stores, wants, declines and offers onwards for an envelope is decided by the
+     ordinary carrier rules alone (mesh v3.1 §1.3–§1.4), exactly as for an envelope it
+     does not recognise. A split allocation is carried and offered like any other. The
+     only extra for a recognised envelope is a local **own mark** on its carrier row,
+     never visible on the wire. A local decryption failure on a row in the carrier quota clears only the own mark and
+     work record, never the carried copy (group encryption §3.11). **On a terminal
+     outcome for an own-only row** (including a libsignal duplicate with no record)
+     the worker deletes the own-only row and its own-quota charge instead. Last copies differ
+     by class, as group encryption §3.11 states: a **one-to-one recipient's** last
+     copy, which strangers drop, is kept as an own row that is not offered onwards; a
+     **group member's** last copy is offered onwards, the already accepted group
+     disclosure. Local opening is separate work that waits for tries and room; when it
+     cannot happen, only local processing is delayed or lost, never custody.
+
+     **The low-storage switch's frame scope** (fifteenth review, copied from mesh v3.1
+     §3.9): the switch "Refuse all messages when storage is nearly full" refuses
+     **ordinary envelope intake only** (mesh frames 4 and 9). QR pairing, `HELLO`,
+     keepalive and `PROBE` keep their own admission rules, and none of them can carry a
+     routed message around the switch.
+
+     **Own-only rows have their own quota** (thirteenth review finding 2). A
+     one-to-one last copy kept only because this phone recognises it would otherwise
+     take space in the shared carrier quota and could push out an envelope carried
+     for others, which a stranger could detect by offering that envelope again. So
+     **own-only rows** (rows a stranger would not keep) are counted in a separate
+     **own quota**: at most 1,000 rows and 32 MB in `carrier-v1.db`, never charged to
+     the carrier's 10,000 envelopes and 64 MiB, and they never cause or change carrier
+     eviction. When the own quota is
+     full, a new own-only last copy is dropped and `ACK`ed, exactly as a stranger
+     drops one; that copy is lost on this phone and the sender retries end to end.
+     Rows that a stranger would also keep (split allocations, group last copies) stay
+     in the carrier quota under the ordinary rules, whether or not they are
+     recognised.
+
+     **Who holds the charge** (fourteenth review finding 3). The own quota's count and
+     bytes live in `carrier-v1.db`, in a counter table updated in the **same carrier
+     transaction** as the rows they count, so the row and its charge can never
+     disagree. Nothing is mirrored into the endpoint store: instead, the endpoint's 2
+     GB messages limit permanently **sets aside the whole 32 MB** for the own quota (its
+     usable limit is 2 GB less 32 MB), so the combined total can never pass 2 GB and
+     no cross-database counter is needed. The transitions, each one carrier
+     transaction:
+     - **Promotion:** when a split allocation arrives for an envelope held as an
+       own-only row, it goes through ordinary carrier admission exactly as for a
+       stranger receiving that split, with the arrival time as its acceptance time and
+       the usual eviction order; if admitted, the row leaves the own quota and joins
+       the carrier quota in the same commit. Already holding the bytes never lets it
+       skip eviction or admission.
+     - **Local delivery:** once the message's completion record commits in the endpoint
+       store, the worker deletes the own-only row and its charge. A crash between the
+       two is safe: at start the row has no work record, so one is made, the opening
+       finds the completion record, and the row is then deleted.
+     - **Expiry or eviction of the envelope:** the row and its charge go together; a
+       work record pointing at a missing row is deleted at start.
+     - **Contact removal or leaving a group:** own rows are marked with the contact or
+       group they belong to, and the cleanup batches (§7) delete them with their
+       charges.
+     - **Carrier store recreated:** own rows and their charges are lost together; the
+       work records pointing at them are deleted at start, and the senders retry.
+
+     **The low-storage recognition exception, row by row** (eighteenth review A9). The
+     exception is the only place where custody depends on recognition; outside it,
+     ordinary transferable custody never does. Below the carrier line (1 GB + 512 MB
+     free) carrying for others is off. An envelope this phone **recognises** is kept
+     only as an **own-only row**, whatever its class, so it never enters the carrier
+     quota and is never offered onward:
+
+     | Recognised envelope, below the carrier line | Kept as | Quota | Offered onward | Own quota full | When free space returns |
+     | --- | --- | --- | --- | --- | --- |
+     | Class 1 last copy | Own-only row | Own quota | No | Dropped and `ACK`ed, as a stranger would | Stays own-only; delivery, expiry or retirement ends it |
+     | Split allocation | Own-only row | Own quota | No | Dropped and `ACK`ed | Stays own-only until the ordinary **promotion** rule applies (a later split allocation arrives, and it goes through carrier admission, then leaves the own quota in the same commit) |
+     | Group last copy | Own-only row | Own quota | No | Dropped and `ACK`ed | As for a split |
+     | Not recognised | Not kept: handled as not for this phone, and `ACK`ed | none | n/a | n/a | n/a |
+
+     **Retirement cleanup tells the two kinds of row apart.** An **own-only row** (own
+     quota) and an **own-marked transferable row** (a carrier-quota row marked with the
+     contact or group it is also for) are different: cleanup batches (§7) delete an
+     own-only row with its charge in the **own** counter, and delete a marked
+     transferable row with its charge in the **carrier** counters. A row's kind is
+     stored with it, so cleanup never decides from the label alone.
+
+     Test: with plenty of real free space and the carrier quota full of known
+     envelopes, deliver a large one-to-one last copy under a recognised label and an
+     unknown one, then offer the oldest carried envelope on another link: the `WANT`
+     must be the same.
+
+     | Envelope | Outer trials happen | If no unit can be had now |
+     | --- | --- | --- |
+     | Kept by its destination label (one-to-one, a single piece, a group message, or a batch under a current group label) | On the worker, after the `ACK`, one unit per trial | Carried exactly as without recognition; opened when units are available, until the envelope expires or is evicted |
+     | A batch matched only through its directory | Before the `ACK` (step 3), one unit per trial, within the 32-trial ceiling, while units last | If at least one piece opened: kept and `ACK`ed. If none opened, whether the budget ran out or every trial failed: handled as not for this phone, as a stranger would, and `ACK`ed |
+
+     Tests: remaining budget 0, 1 and 32; a batch with 33 candidates; and, with the
+     outer budget used up and the local work queue full but intake still open, a
+     recognised label and an unknown one compared with valid controls across the
+     `ACK`, a second link's `WANT`, busy replies, onward `OFFER`s and retries: none may
+     differ.
+
+     **Local opening work** (tenth and eleventh reviews). **The carrier row owns the
+     ciphertext** for every kept envelope, including an own last copy, so nothing needs
+     to be copied into the endpoint store. In this order: (1) the carrier commit
+     (ciphertext, seen record and own mark) in `carrier-v1.db`; (2) the mesh `ACK`;
+     (3) a small **work record** in the endpoint store (relay key and state), at most
+     128 bytes. At start, own-marked carrier rows are scanned **oldest acceptance time first**, and any with no work record gets a new
+     one, in **resumable batches of at most 128 work records per transaction**, each
+     committed on its own, rescanning after a crash and never exceeding the 2,000 live
+     work records (fourteenth review finding 4). Mesh intake may continue between
+     batches, and new rows get work records as usual. A work record whose carrier row is
+     gone is deleted at the same pass. If the carrier row expires or is evicted first, the work record is deleted
+     unopened (the sender retries end to end). Work records are capped at 2,000; when
+     full, new own rows simply wait for a slot, still carried as usual. Each trial is
+     charged to the epoch in which it actually runs.
+
+     **What "handled" means** (twelfth and thirteenth reviews). There is no
+     envelope-level handled record. Completion is recorded **per inner message**, by
+     the record that belongs to its type, committed in the same transaction as that
+     message's session, history and reply, and keyed on the authenticated inner
+     message (never the relay key), so the same inner message in another envelope or
+     batch is recognised.
+
+     **An authenticated deadline for every inner message** (thirteenth review finding
+     1). An outer wrapper can be replaced, so its dates prove nothing about the inner
+     message. So every inner message carries its own deadline inside its libsignal
+     plaintext: one-to-one messages already bind their creation and expiry (endpoint
+     contract); every group inner format carries a **creation time**. Catch-up does
+     not rely on old pieces: after a long absence it resynchronises with fresh
+     messages (group encryption §3.7). This only adds a field to Yap's own plaintext;
+     no new cryptography.
+
+     **The field and the rule, exactly** (fourteenth review finding 1). Every group
+     inner format (`YGH1`, `YGA1`, `YGM1`, and the catch-up, resynchronisation,
+     governance and hint payloads of group encryption) has, straight after its 4-byte
+     tag, an **8-byte unsigned big-endian creation time in milliseconds** of the
+     sender's working time, inside the encrypted plaintext. With `now` the receiver's
+     working time and saturating arithmetic: a piece is **refused as too old** when
+     `now > creation + 32 days`, and **refused as from the future** when
+     `creation > now + 2 days` (the clock rule's threshold). A completion record is
+     deleted only when `now > creation + 32 days`, so it is never deleted while its
+     message could still be accepted, and the future check stops a wrong sender clock
+     keeping records beyond 34 days from receipt. **The sender's side:** a pending
+     piece (for example the newest hand-over waiting for an acknowledgement, group
+     §3.7) that reaches 28 days old is **reissued**: the same content is encrypted
+     again as a new libsignal message with a new creation time and sent instead. A
+     reissued hand-over is the same generation, so it uses no generation budget, and
+     the receiver's per-generation record treats it as the same hand-over. The size
+     figures measured before this field existed are labelled as measurements of the
+     old layout until the new encoder is measured (gate 1).
+
+     | Inner type | Completion record and reply | Kept until | Retry later (work stays Queued) | Terminal (work can finish) |
+     | --- | --- | --- | --- | --- |
+     | One-to-one message | Received-message record with cached receipt (endpoint contract) | the message's own authenticated expiry | allowance or storage tier not available now | inner authentication fails; expired; libsignal duplicate with no record (refused, no reply) |
+     | Group hand-over (sender key) | Accepted-piece record keyed on **(sender, group, generation)** (group §3.6): the set of accepted hand-over digests (at most 4) and the acknowledgement sent, independent of the generation cache. **Only an exact saved digest skips libsignal.** Any other piece is decrypted first and committed with the session and reply state; a reissue whose distribution ID, generation and signing public key match the record (even if the keys are erased) is re-acknowledged from the record and its digest added (**replacing the oldest when the set is full**), installing nothing; anything that differs is refused with no acknowledgement (group §3.6, eighteenth review A6, nineteenth review A1). Plus each sender's **highest generation installed** for the whole membership (8 bytes per sender, starting again on rejoin): a hand-over at or below it with no record is dropped and deliberately lost | until `now > latest accepted creation + 32 days` | outer or inner rate allowance or tier not available (the hand-over cap is not a retry case); sender or generation not yet known from the log | inner authentication fails; `now > creation + 32 days` or `creation > now + 2 days`; duplicate with no record; generation at or below the highest installed; **a decrypted hand-over over the 4-per-sender-per-hour cap** (dropped, no acknowledgement, the session change committed, and not retried: twentieth review A2) |
+     | Piece acknowledgement | None needed: applying it twice changes nothing, and it gets no reply | n/a | tier not available | authentication fails; `now > creation + 32 days` or `creation > now + 2 days` |
+     | One-to-one receipt | None: it settles the matching outgoing message, which is idempotent, and gets no reply | n/a | tier not available | authentication fails; expired; no matching outgoing message (dropped) |
+     | Ordinary group message (`YGM1`, sender key) | Group received record keyed on sender, generation and sender-key iteration, committed with history; no reply | 32 days after its creation time | tier not available; sender or generation not yet known | authentication fails; `now > creation + 32 days` or `creation > now + 2 days`; repeat of a recorded iteration (dropped) |
+     | Resynchronisation request | None: a **newly authenticated** request is answered within the answer limits (group §3.11); an exact libsignal duplicate is refused by the general rule | n/a | answer limit or tier not available | authentication fails; `now > creation + 32 days` or `creation > now + 2 days` |
+     | Governance event, join request, monthly bundle change (signed log events), carried in `YGM1` or `YGR1` | The group log itself: an event is keyed on its hash, and inserting it twice changes nothing; no reply. **The carrying `YGM1` is committed as received** (its sender-key step cannot be undone); an event whose parents are missing **waits in the log's bounded waiting-for-parents set** (at most 256 events and 2 MB per group, kept up to 30 days) and is applied when its parents arrive. **When that set is full, a new event with missing parents is dropped, never evicting a waiting one, and is fetched again later by a `YGR1` request once there is room**; a resynchronisation request asks for them. The work record is Done | as long as the log keeps it | none: committed; event waits in the log | signature or validity check fails; the carrying wrapper is refused under the age rule (the signed events inside keep their own validity rules, so old events delivered by resynchronisation are not refused for their age) |
+     | Generation exchange (`YGR1` kind 1, the "generation hint") | None: applying it twice changes nothing; a phone that is behind sends a `YGR1` request | n/a | tier not available | authentication fails; `now > creation + 32 days` or `creation > now + 2 days` |
+     | Catch-up set-up (`YGC1` kind 1) | Its saved catch-up record and exact reply (group §3.11), plus the **membership-long base-key replay list**, which is what refuses a repeat after the 7-day reply record is gone | reply 7 days; replay list for the membership | allowance not available; tier not available; answer limit reached | as group §3.11 |
+     | Catch-up reply (`YGC1` kind 2, step 3) | It arrives at **R** and completes R's provisional catch-up session (group §3.11, "The order of selection"), committed with that session; it is not S's saved catch-up record | until R's first reply on the session is handled | allowance or tier not available | as group §3.11 |
+     | Small attachment piece (content type `0x02`) | Its **staging-range commit** (attachments §2, storage §7a); no libsignal layer | until the attachment is Published or deleted | the pre-manifest buffer or tier is full | the range is outside the manifest, or conflicts with a range already received with different bytes |
+     | Temporary-group offer, accept, decline, invite (`YGX1`) | The offer record, which is idempotent; the only replies are the defined accept or decline | until the offer's own deadline | tier not available | authentication fails; the age rule; the offer is no longer open |
+     | Friend request, accept | The request record and cached accept (pairing §5) | 30 days after the request's signed expiry | allowance or tier not available | expired; signature or route binding fails |
+     | Friend bootstrap, stage 1 (group piece carrying kind 03/04) | The accepted-piece record of the group piece, plus the saved inner input, in one commit ("Two-stage operations") | as a group piece | tier not available | group piece fails |
+     | Friend bootstrap, stage 2 (kind 03/04 on the contact session) | The route-bound bootstrap record and cached kind 04 (pairing §5), committed with the contact session; the saved input is deleted in the same commit | 30 days after the request's signed expiry | tier not available | expired; route binding fails |
+
+     Wherever a type has a reply, the reply's bytes and any reply-rate state are
+     committed in the same transaction as the acceptance and session change, so a
+     crash can never leave a session advanced with its reply lost. "Sender or
+     generation not yet known" and "parents not yet present" mean missing state, which
+     is retried; they are never confused with a failed authentication, which is
+     terminal.
+
+     A work record has two states, **Queued** and **Done**. It becomes Done, and is
+     then deleted, in the commit that records the last of its pieces as completed or
+     terminal; a retryable outcome leaves it Queued until the carrier row expires or
+     is evicted. After a restart, any work record not Done is opened again from the
+     first candidate; for each opened piece, a matching completion record means the
+     stored reply, if its type has one, is resent at most once an hour and nothing is
+     processed again; otherwise the piece is processed as new. So a batch whose first
+     piece committed before a crash resumes with the second. A libsignal duplicate
+     with no matching record is refused and gets no reply, so a sender whose earlier
+     reply was lost after the record's retention ends will not get it again; by then
+     the message is past its deadline anyway. Restoring an older carrier store only
+     recreates work that these records or deadlines then settle. Tests: one batch
+     holding each inner type; a rewrapped hand-over replayed after its generation has
+     left the cache, inside and outside the 32-day rule (`now > creation + 32 days`, `creation > now + 2 days`); a duplicate with its record gone.
+
+     **A trial is not journalled** (eleventh review finding 1). An outer trial changes
+     nothing and is cheap, so the work record is saved only when the envelope's
+     trials finish (an opening or none). If the phone stops in the middle, the worker
+     starts that envelope's trials again from the first candidate after the restart,
+     re-reading the ciphertext from the carrier row. *Stated:* the 32-trial ceiling is
+     per attempt, so an envelope can see up to 32 more real trials for each crash
+     during its opening, and an outer layer may be opened twice. Inner libsignal
+     processing still commits once per inner message, guarded by the inner records
+     above, so a message is never accepted twice. Tests: a crash just after a trial
+     succeeds; a crash after the outer trials but before any inner commit; a batch
+     with one piece committed and the next not; the same inner message in two relay
+     keys; a crash between the carrier commit and the work record; a full work queue;
+     an epoch change mid-opening; a restored older carrier store.
+
+     **The write class.** The carrier commit uses the carrier's tier and page
+     allowance. A work record is part of the essential class (it is tiny and needs no
+     reserve bytes beyond its 128). **When storage is nearly full** (below the carrier
+     line, 1 GB + 512 MB), the phone stops carrying for others. By default it still
+     keeps envelopes for its own recognised labels, as own rows charged to the
+     essential class, so your messages keep arriving. *Stated limit:* while storage is
+     nearly full, someone who can see that difference could tell that your phone
+     recognised a label. Storage can be brought near full on purpose by a contact or
+     group member sending many accepted messages and attachments, or by other apps,
+     so this is not only an accident.
+
+     **The switch** (owner, 28 November 2026). Settings → Enhanced security has its own
+     switch, **"Refuse all messages when storage is nearly full"**, off by default; it
+     is separate from "Hide me now" and the recognition switches, and turning one on
+     does not turn on the others. With it on, below the carrier line the phone refuses
+     all intake **before any label or directory lookup**, so the refusal, its timing,
+     busy status and retries are the same whatever the label, sends no `ACK`, and shows
+     "Phone storage almost full". Friends' phones keep their messages and retry until
+     they expire, which is not a delivery guarantee; a carrier's unacknowledged split
+     copies are spent as usual. A failed carrier commit is not `ACK`ed, as for any
+     failed commit. The privacy summaries (mesh v3.1 §3.9) point here for this one
+     exception.
+
+     *Stated cost:* a carrier that offers an envelope still treats a missing `ACK`
+     (lost link, full intake) as Uncertain and its reserved copies as spent (mesh v3.1
+     §1.4). The sender's own outbox still retries end to end.
+
+     *Stated limits, in full:* (1) a stranger who copies **one friend's** label can use
+     up that friend's reserved outer tries and then the shared budget, delaying that
+     friend's messages, and everyone's that rely on the shared budget, until the next
+     hour; other people's reserved tries are untouched. The mesh's intake limits and
+     effort stamps bound how fast, but this is a denial of service the design accepts,
+     like sustained flooding. (2) For group traffic the outer layer proves only knowledge of an inbox
      key, which every member (and a removed member, for fallback inboxes) has, so a
      current or former group member can spend another member's share by naming them as
      sender, until libsignal's inner check fails, for as long as the attack goes on.
@@ -371,8 +724,9 @@ counted before writing**, with room kept back for what must never be refused.
      an hour per sender, 3,000 in total. An essential counts against its own: 1,000 an
      hour per sender, 3,000 in total, and may use the 64 MB reserve. So once a receipt
      or key change has been decrypted, a full ordinary allowance never blocks it; and
-     step 1's guaranteed share means other **contacts'** floods cannot stop it being
-     decrypted, within the two stated limits above.
+     step 1's guaranteed share, with its reserved outer tries, means other
+     **contacts'** floods cannot stop it being opened and decrypted, within the stated
+     limits above.
   4. **Commit** only if the message is within its rate and its storage tier allows it.
      Otherwise nothing is committed (the session change included), so the sender's
      retry is decrypted afresh later.
@@ -383,9 +737,11 @@ counted before writing**, with room kept back for what must never be refused.
   sender clear its outbox). The mesh `ACK` only ever means "this phone has handled the
   envelope" (local mesh v3.1 §1.3) and may already have been sent, by this phone or an
   earlier hop; a refusal never claims otherwise. Tests: a receipt and a justified key
-  change from one contact after three other contacts have each sent 2,060 ordinary
-  messages in the hour (each uses its 60 guaranteed and 2,000 shared, so the three
-  together use exactly the 6,000 shared gate; seventh review finding 8); the same contact's receipt after it
+  change from one contact after three other contacts have each sent enough correctly
+  wrapped ordinary messages in the hour to use all their own reserved outer tries,
+  all 6,000 shared outer tries and the whole 6,000 shared inner gate (ninth review
+  finding 1: the receipt must still open from its sender's own reserve and share);
+  the same contact's receipt after it
   has itself sent 1,000 and then 2,000; and each again with the 2 GB limit reached and
   with real free space in the third tier.
 - **Each chat's share** at all times, not only near the limit: a chat (contact or
@@ -553,13 +909,15 @@ groups, labels, weekly secrets and attachments.
    so. The only way back is to re-pair the affected contacts. Re-pairing does not change
    the phone's working time, so the prompt must not suggest that it does: it says only
    that expired messages and deleted secrets stay gone.
-3. **Nearby phones can only cause a note.** Links do not send their clock by default.
-   A phone whose working time and clock disagree by more than an hour may ask up to 5
-   links for their time, rounded to the minute, at most once an hour. If most answers
-   disagree with it, the app shows "Nearby phones' clocks disagree with yours". This
-   never changes the working time, never allows deleting anything, and never locks
-   the app. Five links can be one person with five phones, so the note says only
-   that they disagree.
+3. **Nearby phones play no part in the clock** (seventeenth review). Links never send
+   or ask for clock time in this update, and no frame carries one. An earlier draft let
+   a phone ask up to 5 links for their time and show "Nearby phones' clocks disagree
+   with yours". That is dropped: it was a message with no frame or byte layout, and
+   answering strangers about your clock could help someone tell phones apart, which
+   breaks the rule in [local mesh v2](local-mesh-v2.md) that nothing sent to nearby
+   strangers may be trackable. The working time comes from the phone's clock, its
+   stopwatch and the last saved value (rule 1), and from nothing a nearby phone says.
+   (The rule number is kept so that references stay stable.)
 4. **Both stores share one time.** The carrier store does not keep its own clock. At
    start, the working time is the later of the two stores' saved values, and both
    save the same working time from then on. If the phone stops between the two
@@ -657,8 +1015,10 @@ contact is re-paired.
 - A changed page fails when that page is read (opening alone does not check every page).
   A deliberate whole-file check runs SQLCipher's `PRAGMA cipher_integrity_check` at
   start after an unclean shutdown and on demand. The pragma is confirmed in SQLCipher's
-  API documentation (added in version 4.2.0, sixth review); the Android SQLCipher
-  version is not yet pinned, so it must still be checked against the pinned version.
+  API documentation (added in version 4.2.0, sixth review); the experiments ran SQLCipher 4.20.0 (SQLite 3.54.1) on the desktop (and have run on an x86_64 emulator), and the supplied
+  pinned recipe has already built the Android library for arm64, which has not been run on
+  arm64 hardware, so the pragma must still be checked against
+  the version gate 1 selects.
 - Each first-start recovery case in §2 behaves as stated; a missing or wrong wrapped
   store key never creates a new identity over existing data.
 - Upgrade from 0.2 deletes every old file, alias, preference and the old carrier store.
@@ -666,6 +1026,8 @@ contact is re-paired.
   case in §6; then a straight-line event in a 10,000-event group takes under 100 ms.
 
 ## Implementation steps (after approval)
+
+*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
 
 1. Endpoint (Rust): the SQLCipher store, key handling, tables, transactions,
    libsignal adapters; the carrier store moved to SQLCipher.
