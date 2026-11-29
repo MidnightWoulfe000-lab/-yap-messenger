@@ -1,88 +1,377 @@
 package org.yapmessenger.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private enum class JourneyStepState { DONE, PENDING, FAILED }
+
+private data class JourneyStep(
+    val title: String,
+    val detail: String,
+    val time: String = "",
+    val state: JourneyStepState
+)
 
 @Composable
 internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Message details", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp)) {
-            // A soft outer field and a precise inner stroke carry the approved framed timeline.
-            Box(Modifier.fillMaxWidth().background(Brush.radialGradient(listOf(Lime.copy(alpha = .07f), Color.Transparent)), RoundedCornerShape(26.dp)).padding(5.dp)) {
-                Column(Modifier.fillMaxWidth().drawBehind {
-                    listOf(12f to .025f, 8f to .045f, 4f to .08f).forEach { (width, alpha) ->
-                        drawRoundRect(Lime.copy(alpha = alpha), cornerRadius = CornerRadius(22.dp.toPx()), style = Stroke(width.dp.toPx()))
-                    }
-                }.border(1.dp, Lime.copy(alpha = .9f), RoundedCornerShape(22.dp))
-                    .background(Ink, RoundedCornerShape(22.dp)).padding(16.dp)) {
-                    DetailRow(message.fileName ?: "Text message", if (message.fileName != null) "${message.fileSize} · Sent at ${messageTime(message.createdAt)}"
-                        else message.body, if (message.fileName != null) Icons.Default.Description else Icons.Default.ChatBubbleOutline)
-                    Spacer(Modifier.height(24.dp))
-                    if (message.mine) {
-                        TimelineStep("Queued", if (message.secure) "Ciphertext saved on this phone" else "Waiting for a nearby peer",
-                            messageTime(message.createdAt), Icons.Default.Check, complete = true, colour = Lime)
-                        TimelineStep(if (message.secure) "Relayed" else "Sent to peer", when {
-                            message.acknowledgedAt != null -> if (message.secure) "Durable custody acknowledged by a peer or relay" else "Handed to a nearby device"
-                            message.failureReason != null -> message.failureReason
-                            else -> "Waiting for a connection or custody acknowledgement"
-                        }, message.acknowledgedAt?.let(::messageTime).orEmpty(), Icons.Default.Hub,
-                            complete = message.acknowledgedAt != null, colour = if (message.failureReason != null) Coral else Blue)
-                        TimelineStep("Delivered", if (message.recipientReceiptAt != null) "Recipient acknowledged receipt" else "Recipient receipt not confirmed",
-                            message.recipientReceiptAt?.let(::messageTime).orEmpty(), Icons.Default.Check,
-                            complete = message.recipientReceiptAt != null, colour = Lime, last = true)
-                        InfoNote(if (message.recipientReceiptAt != null)
-                            "Delivery confirms recipient receipt. It does not confirm the message was read."
-                            else "Relay custody does not confirm recipient delivery or reading.")
-                    } else {
-                        TimelineStep("Received on this phone", "Authenticated and saved from a paired key", messageTime(message.createdAt),
-                            Icons.Default.Hub, complete = true, colour = Lime, last = true)
-                        InfoNote("A device receipt was queued after durable acceptance. Reading is not reported.")
+    val route = messageRoute(message, preview)
+    val delivered = message.recipientReceiptAt != null
+    val steps = if (message.mine) {
+        val sentTitle = when {
+            preview -> "Queued"
+            message.secure -> "Encrypted & queued"
+            else -> "Queued"
+        }
+        val sentDetail = when {
+            preview -> "Prepared on your phone"
+            message.secure -> "Sealed with your paired key"
+            else -> "Prepared on your phone"
+        }
+        val hopStep = when {
+            message.failureReason != null -> JourneyStep(
+                title = "Send interrupted",
+                detail = message.failureReason,
+                state = JourneyStepState.FAILED
+            )
+            message.acknowledgedAt != null -> JourneyStep(
+                title = when {
+                    preview && route is MessageRoute.Relayed -> "Relayed along mesh"
+                    preview -> "Sent to peer"
+                    message.secure -> "Handed to mesh or relay"
+                    else -> "Handed to mesh or relay"
+                },
+                detail = when {
+                    preview -> route.describe(true)
+                    message.secure -> "Accepted by a nearby phone or relay"
+                    else -> "Accepted by a nearby phone or relay"
+                },
+                time = messageTime(message.acknowledgedAt),
+                state = JourneyStepState.DONE
+            )
+            else -> JourneyStep(
+                title = "Waiting for a connection",
+                detail = "Saved on this phone until a peer or relay is in range",
+                state = JourneyStepState.PENDING
+            )
+        }
+        val deliveryStep = if (message.recipientReceiptAt != null) {
+            JourneyStep(
+                title = "Delivered",
+                detail = "Recipient's phone confirmed receipt",
+                time = messageTime(message.recipientReceiptAt),
+                state = JourneyStepState.DONE
+            )
+        } else {
+            JourneyStep(
+                title = "Delivery not confirmed",
+                detail = if (message.acknowledgedAt != null) "No receipt from recipient's phone yet" else "Pending handoff and receipt",
+                state = JourneyStepState.PENDING
+            )
+        }
+        listOf(
+            JourneyStep(sentTitle, sentDetail, messageTime(message.createdAt), JourneyStepState.DONE),
+            hopStep,
+            deliveryStep
+        )
+    } else {
+        listOf(
+            JourneyStep(
+                title = when {
+                    message.secure -> "Authenticated sender"
+                    preview -> "From sample contact"
+                    else -> "Sender not shown"
+                },
+                detail = when {
+                    message.secure -> "Verified against your paired key"
+                    preview -> route.describe(true)
+                    else -> "Verified against your paired key"
+                },
+                state = if (message.secure || preview) JourneyStepState.DONE else JourneyStepState.PENDING
+            ),
+            JourneyStep(
+                title = "Received on this phone",
+                detail = if (message.secure) "Saved locally · receipt queued" else "Illustrative sample",
+                time = messageTime(message.createdAt),
+                state = JourneyStepState.DONE
+            )
+        )
+    }
+
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Message journey", back)
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                MessagePreviewBlock(message)
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionLabel("TIMELINE")
+                    Column {
+                        steps.forEachIndexed { index, step ->
+                            JourneyTimelineRow(step = step, isLast = index == steps.lastIndex)
+                        }
                     }
                 }
+
+                HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+
+                Column {
+                    SectionLabel("DETAILS", Modifier.padding(bottom = 6.dp))
+                    OpenRow(
+                        title = "Route",
+                        subtitle = route.describe(preview),
+                        icon = Icons.Outlined.Hub,
+                        iconTint = if (route == MessageRoute.Unknown) Soft else Lime
+                    )
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+                    OpenRow(
+                        title = if (message.secure) "End-to-end encrypted" else "Sample preview",
+                        subtitle = if (message.secure) "Keys and message history stay on your phones"
+                        else if (preview) "Illustrative route and delivery states"
+                        else "Illustrative route and delivery states",
+                        icon = if (message.secure) Icons.Outlined.Lock else Icons.Outlined.Science,
+                        iconTint = if (message.secure) Lime else Soft
+                    )
+                }
+
+                HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InlineNote(
+                        when {
+                            message.mine && delivered -> "Delivery confirms the recipient's phone received it. Yap does not send read receipts."
+                            message.mine && message.secure -> "Being handed to a peer or relay does not confirm the recipient has it, or has read it."
+                            message.secure -> "A delivery receipt was queued once this phone saved the message. Whether you read it is never shared."
+                            else -> "This records that your phone received it. No read receipt was sent."
+                        }
+                    )
+                    if (route == MessageRoute.Unknown) {
+                        InlineNote("Yap doesn't yet record which phones carried a message, so the hop path isn't shown for live messages.")
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun TimelineStep(title: String, description: String, time: String, icon: ImageVector, complete: Boolean, colour: Color, last: Boolean = false) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        Column(Modifier.width(44.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(38.dp).border(1.5.dp, if (complete) colour else Soft, CircleShape)
-                .background(if (complete && colour == Lime) Lime else Surface, CircleShape), contentAlignment = Alignment.Center) {
-                if (complete) Icon(icon, null, tint = if (colour == Lime) Ink else White, modifier = Modifier.size(23.dp))
+private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        color = Soft.copy(alpha = 0.7f),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun MessagePreviewBlock(message: ChatMessage) {
+    val file = message.fileName != null
+    val bubble = RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = if (message.mine) 20.dp else 6.dp,
+        bottomEnd = if (message.mine) 6.dp else 20.dp
+    )
+    val container = RoundedCornerShape(20.dp)
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(container)
+            .background(Color(0xFF0D111A), container)
+            .border(1.dp, Surface2.copy(alpha = 0.55f), container)
+            .padding(16.dp)
+    ) {
+        val align = if (message.mine) Alignment.CenterEnd else Alignment.CenterStart
+        if (file) {
+            Row(
+                Modifier.align(align)
+                    .widthIn(max = 280.dp)
+                    .clip(bubble)
+                    .background(Color(0xFF161C2B), bubble)
+                    .border(1.dp, Blue.copy(alpha = 0.5f), bubble)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(message.fileName, color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (!message.fileSize.isNullOrEmpty()) {
+                        Text(message.fileSize, color = Soft, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
-            if (!last) Box(Modifier.width(1.5.dp).weight(1f).heightIn(min = 20.dp).background(Blue.copy(alpha = .65f)))
+        } else {
+            Box(
+                Modifier.align(align)
+                    .widthIn(max = 280.dp)
+                    .clip(bubble)
+                    .then(
+                        if (message.mine) Modifier.background(LimeBrush, bubble)
+                        else Modifier.background(Color(0xFF161C2B), bubble).border(1.dp, Color.White.copy(alpha = 0.08f), bubble)
+                    )
+                    .padding(horizontal = 15.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    message.body,
+                    color = if (message.mine) Ink else White,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = if (message.mine) FontWeight.Medium else FontWeight.Normal
+                    )
+                )
+            }
         }
-        Column(Modifier.weight(1f).padding(start = 12.dp, bottom = 26.dp)) {
-            Text(title, color = White, style = MaterialTheme.typography.titleMedium)
-            Text(description, color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 3.dp))
-            if (time.isNotEmpty()) Text(time, color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun JourneyTimelineRow(step: JourneyStep, isLast: Boolean) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Canvas(Modifier.width(24.dp).fillMaxHeight()) {
+            val cx = size.width / 2f
+            val cy = 12.dp.toPx()
+            val dotRadius = 5.5.dp.toPx()
+            if (!isLast) {
+                val lineColor = if (step.state == JourneyStepState.DONE) Lime.copy(alpha = 0.45f) else Surface2
+                drawLine(
+                    color = lineColor,
+                    start = Offset(cx, cy + dotRadius + 3.dp.toPx()),
+                    end = Offset(cx, size.height + 2.dp.toPx()),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+            when (step.state) {
+                JourneyStepState.DONE -> {
+                    drawCircle(Lime.copy(alpha = 0.18f), radius = dotRadius + 4.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(Lime, radius = dotRadius, center = Offset(cx, cy))
+                }
+                JourneyStepState.FAILED -> {
+                    drawCircle(Coral.copy(alpha = 0.18f), radius = dotRadius + 4.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(Coral, radius = dotRadius, center = Offset(cx, cy))
+                }
+                JourneyStepState.PENDING -> {
+                    drawCircle(Ink, radius = dotRadius, center = Offset(cx, cy))
+                    drawCircle(
+                        Soft.copy(alpha = 0.55f),
+                        radius = dotRadius,
+                        center = Offset(cx, cy),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx())
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(
+            Modifier.weight(1f).padding(top = 2.dp, bottom = if (isLast) 4.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    step.title,
+                    color = when (step.state) {
+                        JourneyStepState.DONE -> White
+                        JourneyStepState.FAILED -> Coral
+                        JourneyStepState.PENDING -> Soft
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (step.time.isNotEmpty()) {
+                    Text(
+                        step.time,
+                        color = Soft.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+            Text(step.detail, color = Soft, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
 internal fun MissingMessageScreen(back: () -> Unit) {
-    Column { PageHeader("Message details", back); InfoNote("This message is no longer in this session.", Modifier.padding(24.dp)) }
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Message journey", back)
+            InlineNote("This message is no longer in this session.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun MessageDetailsScreenPreview() {
+    val now = 1_760_000_000_000L
+    YapTheme {
+        MessageDetailsScreen(
+            message = ChatMessage(
+                mine = true,
+                body = "Just reached the café, signal is steady over the mesh.",
+                id = 1L,
+                createdAt = now - 120_000L,
+                acknowledgedAt = now - 95_000L,
+                recipientReceiptAt = now - 60_000L,
+                secure = true
+            ),
+            preview = false,
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun MessageDetailsScreenPendingPreview() {
+    val now = 1_760_000_000_000L
+    YapTheme {
+        MessageDetailsScreen(
+            message = ChatMessage(
+                mine = true,
+                body = "Are you still nearby?",
+                id = 2L,
+                createdAt = now - 30_000L,
+                acknowledgedAt = now - 15_000L,
+                secure = true
+            ),
+            preview = false,
+            back = {}
+        )
+    }
 }

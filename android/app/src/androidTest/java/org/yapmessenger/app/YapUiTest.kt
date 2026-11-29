@@ -26,6 +26,7 @@ class YapUiTest {
 
     private fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
     private fun preview() {
+        compose.onNodeWithContentDescription("Your profile").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Preview the full design").performScrollTo().performClick()
         compose.onNodeWithText("Design preview · Sample data").assertIsDisplayed()
@@ -48,13 +49,13 @@ class YapUiTest {
         compose.onNodeWithContentDescription("Connection controls").performClick()
         compose.onNodeWithText("Connections").assertIsDisplayed()
         back()
-        compose.onNodeWithText("Message").assertExists()
+        compose.onNodeWithText("Message…").assertExists()
         back()
         compose.onNodeWithText("All").assertIsDisplayed()
     }
 
     @Test fun networkAndSettingsRemainReachableAndTruthful() {
-        compose.onNodeWithText("Network").performClick()
+        compose.onNodeWithText("Mesh activity").performClick()
         compose.onNodeWithText("Your local network").assertIsDisplayed()
         compose.onNodeWithText("Internet · planned").assertDoesNotExist()
         compose.onNodeWithText("Connections, not physical positions").assertDoesNotExist()
@@ -62,9 +63,12 @@ class YapUiTest {
         compose.onNodeWithText("Advanced: relay and nearby log").performScrollTo().performClick()
         compose.onNodeWithText("Relay URL").performScrollTo().assertIsDisplayed()
         back()
+        back()
+        compose.onNodeWithContentDescription("Your profile").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Privacy & identity").performScrollTo().performClick()
-        compose.onNodeWithText("Your identity").assertIsDisplayed()
+        compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
+        back()
         back()
         back()
         compose.onNodeWithText("All").assertIsDisplayed()
@@ -76,7 +80,7 @@ class YapUiTest {
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         compose.onNodeWithText("meeting_notes.pdf").performScrollTo().performClick()
         compose.onNodeWithText("Queued").assertIsDisplayed()
-        compose.onNodeWithText("Recipient acknowledged receipt").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Recipient's phone confirmed receipt").performScrollTo().assertIsDisplayed()
         back()
         back()
         compose.onNodeWithText("Maya").performScrollTo().performClick()
@@ -87,8 +91,8 @@ class YapUiTest {
         compose.onNodeWithText("Membership requests").performScrollTo().assertIsDisplayed()
         back()
         back()
-        compose.onNodeWithText("Network").performClick()
-        compose.onNodeWithText("3 devices").assertIsDisplayed()
+        compose.onNodeWithText("Mesh activity").performClick()
+        compose.onNodeWithText("3 sample devices").assertIsDisplayed()
         compose.onNodeWithText("Via Ravi · Local mesh").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Exit preview").performClick()
         compose.onNodeWithText("Ravi").assertDoesNotExist()
@@ -117,10 +121,12 @@ class YapUiTest {
 
     @Test fun searchAndGroupFiltersHaveHonestEmptyStates() {
         compose.onNodeWithText("Groups").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Groups are coming later"))
         compose.onNodeWithText("Groups are coming later").assertIsDisplayed()
         compose.onNodeWithText("All").performClick()
         compose.onNodeWithContentDescription("Search chats").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("missing name")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("No chats here yet"))
         compose.onNodeWithText("No chats here yet").assertIsDisplayed()
     }
 }

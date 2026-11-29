@@ -22,11 +22,10 @@ internal fun YapApp(
     var controlsBack by rememberSaveable { mutableStateOf("network") }
     var pairingBack by rememberSaveable { mutableStateOf("chats") }
     var profileBack by rememberSaveable { mutableStateOf("chats") }
-    var reduceMotion by rememberSaveable { mutableStateOf(false) }
+    val reduceMotion = profile.reduceMotion
     var previewDraft by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val primary = screen in listOf("chats", "network", "settings")
     val secureId = selectedChat.removePrefix("secure:").takeIf { selectedChat.startsWith("secure:") && !preview }
     val secureContact = secure.snapshot.contacts.firstOrNull { it.id == secureId }
     val messages = if (preview) previewConversation(selectedChat) else if (secureId != null) secure.snapshot.history.filter { it.contact == secureId }.map { it.message } else emptyList()
@@ -40,10 +39,12 @@ internal fun YapApp(
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
             "pairing" -> pairingBack
+            "network" -> "chats"
             "profile" -> profileBack
             "licences" -> "preference"
             "connections" -> controlsBack
             "preference" -> "settings"
+            "settings" -> "profile"
             else -> "chats"
         }
     }
@@ -64,7 +65,7 @@ internal fun YapApp(
         Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding().imePadding()) { OnboardingScreen(profile, discoverMesh) }
         return
     }
-    val link = if (secure.internetConnected) "Internet" else if (secure.meshEnabled) (if (secure.localPeers > 0) "Nearby · ${secure.localPeers}" else "Nearby · looking") else "Offline"
+    val meshLine = if (secure.internetConnected) "Internet relay connected" else if (secure.meshEnabled) (when (secure.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${secure.localPeers} phones on mesh" }) else "Mesh is off"
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding().imePadding()) {
         if (preview) {
             Row(Modifier.fillMaxWidth().background(Blue.copy(alpha = .15f)).padding(start = 16.dp)) {
@@ -81,9 +82,9 @@ internal fun YapApp(
                     open = { selectedChat = it; screen = "conversation" },
                     newChat = { if (preview) { selectedChat = "ravi"; screen = "conversation" } else pair() },
                     pairFirst = !preview && secure.snapshot.contacts.isEmpty(),
-                    myName = profile.name, myColour = avatarColour(profile.colour), link = link,
-                    linkActive = secure.internetConnected || secure.localPeers > 0,
-                    openProfile = { profileScreen() }, openLink = { connections("chats") })
+                    myName = profile.name, myColour = avatarColour(profile.colour), myPhoto = profile.photo, myAvatarShape = profile.avatarShape, meshLine = meshLine,
+                    meshActive = secure.internetConnected || secure.localPeers > 0,
+                    openProfile = { profileScreen() }, openNetwork = { screen = "network" })
                 "conversation" -> ConversationScreen(chat, messages, preview, if (secureId != null) secure.draft else previewDraft,
                     { if (secureId != null) secure.draft = it else previewDraft = it }, secureId != null && secure.busy,
                     if (secureId != null) secureContact?.phase ?: secure.status else "",
@@ -94,20 +95,25 @@ internal fun YapApp(
                     maxBytes = if (secureId != null) 4096 else 20,
                     sendEnabled = secureId == null || secureContact?.ready == true && !secure.locked,
                     secure = secureId != null)
-                "network" -> NetworkScreen(preview, reduceMotion, manage = { connections("network") }, meshPeers = secure.localPeers, internet = secure.internetConnected, meshVisible = secure.meshDiscoverable, meshLinks = secure.localLinks)
-                "settings" -> SettingsScreen(profile, openProfile = { profileScreen() }, open = { settingsPage = it; screen = "preference" },
+                "network" -> NetworkScreen(
+                    preview, reduceMotion, manage = { connections("network") }, back = { back() },
+                    meshPeers = secure.localPeers, internet = secure.internetConnected, meshVisible = secure.meshDiscoverable,
+                    meshLinks = secure.localLinks, myName = profile.name, myColour = avatarColour(profile.colour),
+                    myPhoto = profile.photo, myAvatarShape = profile.avatarShape
+                )
+                "settings" -> SettingsScreen(open = { settingsPage = it; screen = "preference" }, back = { back() },
                     preview = { preview = true; selectedChat = "ravi"; screen = "chats" })
                 "preference" -> when {
-                    !preview && settingsPage == "Privacy & identity" -> SecureIdentityScreen(secure, pair = { pair() }, back = { back() })
+                    !preview && settingsPage == "Privacy & identity" -> SecureIdentityScreen(secure, back = { back() })
                     !preview && settingsPage == "Data & storage" -> SecureStorageScreen(secure, back = { back() })
                     !preview && settingsPage == "Network & connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                     !preview && settingsPage == "About Yap" -> AboutMessagingScreen(licences = { screen = "licences" }, back = { back() })
                     else -> PreferenceScreen(settingsPage, preview, reduceMotion,
-                        { reduceMotion = it }, back = { back() }, network = { connections("settings") })
+                        { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                 "pairing" -> PairingScreen(secure, scan, share, discoverMesh, profile.name, back = { back() })
-                "profile" -> ProfileScreen(profile, secure.snapshot.identity, addFriend = { pair() }, back = { back() })
+                "profile" -> ProfileScreen(profile, secure.snapshot.identity, addFriend = { pair() }, openSettings = { screen = "settings" }, back = { back() })
                 "contact_identity" -> SecureContactScreen(secureContact, secure, share, back = { back() })
                 "licences" -> MessagingLicencesScreen(back = { back() })
                 "details" -> messages.firstOrNull { it.id == selectedMessage }?.let { MessageDetailsScreen(it, preview) { back() } }
@@ -115,6 +121,5 @@ internal fun YapApp(
                 "group" -> GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
             }
         }
-        if (primary) YapNavigation(screen) { screen = it }
     }
 }
