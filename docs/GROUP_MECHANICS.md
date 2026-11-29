@@ -71,6 +71,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
   - **Removal by an admin never triggers group scramble** (user, 26 November 2026). Scramble is a toolkit tool and follows only a removal by group vote.
   - **Collective** (name proposed by Claude, needs confirming): no admins and no SuperAdmin. New members go through rejection review, and removals go through the removal vote (§5).
   - Switching rejection review on turns a normal group into a collective, and every admin role ends.
+  - **An ordinary group cannot start as a collective (owner decision, 29 November 2026).** In an ordinary new group, rejection review must be off at creation, and a creation event with it on is refused as not valid. The group becomes a collective only later, through the switch above, which always happens with at least two members. The one exception is a temporary group, which still starts as a collective (next section).
   - **Back to a normal group (user, 26 November 2026):** a collective has no SuperAdmin, so it turns back into a normal group by a **member vote to switch rejection review off**. A SuperAdmin is then elected as below.
   - **A collective votes on any settings change** this way, not only switching rejection review off (user, 26 November 2026).
 - **Electing a SuperAdmin (user, 26 November 2026):**

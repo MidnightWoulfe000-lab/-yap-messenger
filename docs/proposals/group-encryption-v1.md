@@ -1599,7 +1599,7 @@ follow-on operation (publishing the `Propose`, or embedding the request in `Gene
 follow-on runs, the job is cancelled; the `Log::insert` returning a hash is not enough, because
 it can store a governance-invalid event with an invalid flag. The authority and the
 deadline are checked again inside the same transaction as the publish, cancel and evidence
-write. **If the attempt is cancelled or expires
+write. **Owner-approved, 29 November 2026:** the job kind is derived from the log (no `Genesis` yet means a `Genesis` job, otherwise a `Propose`); a `Genesis` job takes its settings from the group-creation request (storage §4 `group_create`), not from the saved join request; and a stored `Propose` that is not governance-valid is cancelled with no retry. **If the attempt is cancelled or expires
 first, the saved job is cancelled and never published later**, and the joiner's screen stays as above: it closed after "Request sent" and the chat-list entry **"Waiting to be let in"** remains until the group arrives or the user removes it (owner-approved, 29 November 2026). The saved request bytes are **deleted when the job publishes or is
 cancelled**. Small completion evidence (group, candidate, attempt ID, outcome) is kept for
 **24 hours after the attempt deadline**, so a late copy is refused. This is an **explicit
@@ -1648,6 +1648,7 @@ device events and are **not reused**. The new events take the next numbers:
   A4). **Every founder's fresh material and consent sits inside signed events of the
   founding log.** Body, in order, after the discriminant:
   1. `settings` (9);
+     **Owner decision, 29 November 2026:** when the temporary-origin byte (item 4) is `0`, the `settings` must have rejection review **off**; a `Genesis` with it on is refused as not governance-valid. An ordinary group becomes a collective only later, by the existing switch. A temporary group (byte `1`) still starts as a collective, as already decided.
   2. `second`: the **second founder's** `JoinRequest`, with its two extension fields
      (group 16, candidate 32, signature 64, `catch_up_bundle` length 2 and `YGK1` 1,784,
      `fallback_inbox_key` 32: 1,930 bytes). Its signature is the second founder's own

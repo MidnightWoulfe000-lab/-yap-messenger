@@ -1,0 +1,16 @@
+[package]
+name = "yap-gate2-publication"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 2 slice 6: publication and recovery of a saved join request (governance-valid only, recheck inside the transaction); not linked into the Yap app"
+
+[dependencies]
+# Read only, as path dependencies: the group rules and gate 1's SQLCipher open().
+yap-groups = { path = "../../groups" }
+yap-sqlcipher-store = { path = "../sqlcipher-store" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher", "hooks", "functions"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+
+[workspace]

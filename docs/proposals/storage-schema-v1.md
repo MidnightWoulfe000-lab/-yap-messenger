@@ -627,6 +627,7 @@ Index: `temp_offers_deadline(deadline_ms)`.
 *Owner-approved, 29 November 2026:* the verified join request's exact bytes, keyed by (group ID, candidate member key, attempt ID), so the follow-on resumes from the saved bytes after a restart.
 `join_requests(group_id BLOB, candidate BLOB, attempt_id BLOB, request BLOB, request_ver INTEGER, state INTEGER, created_ms INTEGER, deadline_ms INTEGER, evidence_until_ms INTEGER, PRIMARY KEY (group_id, candidate, attempt_id)) STRICT, WITHOUT ROWID`.
 `state`: 0 pending (bytes kept), 1 published, 2 cancelled or expired (bytes deleted, evidence kept). `deadline_ms` is the attempt's 10-minute deadline; `evidence_until_ms` is the deadline plus 24 hours, after which the row is deleted. Index `join_requests_evidence(evidence_until_ms)`. Not yet in the gate 1 schema SQL.
+*Owner-approved, 29 November 2026:* the row has no job-kind column; the kind is derived from the log (no `Genesis` yet means a `Genesis` job, otherwise a `Propose`). A new group's settings are not kept in this row: they come from the `group_create` request that started the group, and a `Genesis` job reads them from there.
 
 *Sweeps (owner-approved, 29 November 2026):* every expiry sweep in the completion table runs on start-up and then hourly.
 

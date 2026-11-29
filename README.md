@@ -2,73 +2,131 @@
 
 Nobody gets to silence you.
 
-Yap is a free, open-source messenger that works with or without the internet. Phones talk to each other directly over Bluetooth and Wi-Fi, and pass messages along through other phones until they reach the right person. It's built for when the network isn't there or can't be trusted, so it has to be simple to use and it can't leave a trail.
+Yap is a free, open-source messenger for Android. It still works when there is no internet, because nearby phones can pass messages to each other directly. Every message is end-to-end encrypted, which means only the two phones in a conversation can read it.
 
-**This is the dev build. It is not ready for real-world use yet.** Nothing here has had an independent security audit and most of it hasn't been tested on real phones. Don't trust it with anything that could get someone hurt.
+**Yap is an early development build. It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
 
-## What works right now
+## How it works
 
-**Messaging**
-- One-to-one encrypted chats using the Signal protocol (libsignal, with a post-quantum key). Only you and the person you're talking to can read them.
-- You add someone by scanning each other's QR codes in person. Both phones have to confirm, so nobody can quietly slip in between.
-- Your messages and keys are stored encrypted on the phone and never go into backups.
+### Only the two phones can read a message
 
-**Nearby messaging (no internet needed)**
-- Works over Bluetooth and Wi-Fi at the same time. One switch: "Turn on nearby messaging".
-- Wi-Fi works with phones on the same network, or with everyone joined to one phone's hotspot. No internet is used.
-- If you refuse Bluetooth permission, Wi-Fi still works.
-- Messages hop through other Yap phones to reach people out of range (up to 8 hops, kept for up to 24 hours).
-- Keeps running in the background with the phone locked. You'll see a plain "Nearby messaging is on" notification with a Pause button. New messages show as a plain "New message" alert, never who sent it or what it says, and neither shows on the lock screen.
+Think of a locked box. You lock it on your phone, and only your friend's phone has the key that opens it. Anyone who handles the box on the way (another phone, a server, someone sniffing the radio waves) can carry it but can't look inside. This is called end-to-end encryption.
 
-**Not leaving a trail**
-- Nothing a phone sends to strangers nearby is permanent. Each phone uses a random ID that changes every time nearby messaging starts and every 10–20 minutes.
-- Your identity key is only sent to a phone that has actually scanned your QR code. It's never broadcast.
+```mermaid
+flowchart LR
+    A["Your phone<br/>locks the message"] -->|sealed box| B["Phones that carry it<br/>cannot open it"]
+    B -->|sealed box| C["Your friend's phone<br/>unlocks it"]
+```
 
-**Storage**
-- Your own messages and messages you carry for other people are kept separately.
-- Your phone carries up to 10,000 messages for others (64 MB max). When it's full, the oldest ones are deleted to make room.
+Yap uses [libsignal](https://github.com/signalapp/libsignal), the open-source library family behind the Signal messenger, rather than home-made cryptography. It also uses a post-quantum key, which is an extra layer meant to hold up if computers ever become powerful enough to break today's locks.
 
-**Getting messages through**
-- Each message starts with 12 copies. A phone carrying it hands half its copies to each new phone it meets, so a message spreads to a handful of phones instead of everyone. When a phone is down to its last copy it keeps it and only hands it straight to the person it's for. So if B passes a message to B2 and then bumps into the recipient first, B still has it.
-- When the recipient gets a message it tells the carrier "delivered", and the carrier deletes its copy.
+### Meeting someone by scanning a QR code
 
-**Spam protection**
-- Every message carries an effort stamp: the sender's phone does about a second of work to make it, and every other phone checks it instantly. Messages without a valid stamp are dropped. Sending one message costs nothing you'd notice; sending thousands is slow and drains the battery.
-- If one connection sends more than 40 messages in a minute, it gets slowed to one message every 3 seconds for 5 minutes.
-- If the whole phone gets more than 100 in a minute, everything slows to one a second for 2 minutes. That catches spammers who keep reconnecting.
-- Nothing gets lost. Slowed messages just wait and get sent again.
+To add a contact, you meet in person and scan each other's QR codes. The code carries a one-time secret, and the two phones use it to check each other automatically while they set up the conversation, so there's nothing for you to compare by hand. It's like swapping house keys face to face: because you were both there, nobody can quietly slip in between and pretend to be your friend.
 
-**Internet (optional)**
-- There's a private relay server you can run yourself, over an encrypted connection. It can't read messages. We're thinking of dropping it in favour of Tor so nothing is stored anywhere.
+```mermaid
+flowchart LR
+    A["Meet in person"] --> B["Scan each other's<br/>QR codes"]
+    B --> C["Phones check each other<br/>with the one-time secret"]
+    C --> D["Secure link set up<br/>automatically"]
+```
 
-## What's still left
+### No internet? Messages hop between phones
 
-**Must do before anyone relies on it**
-- Test on real phones: two phones on the same Wi-Fi, a hotspot, Bluetooth only, three phones with one in the middle carrying messages, and phones locked in pockets. Steps are in [testing on Android](docs/testing-android.md).
-- An independent security audit.
-- Message labels: each message still carries a fixed address label so phones know where to pass it. A modified app nearby could collect those and recognise the same person over time. There's now a written plan to make the labels change every hour ([rotating address labels](docs/proposals/rotating-address-labels.md)). It changes the encryption design, so it needs reviewing before we build it.
+When you turn on nearby messaging, your phone looks for other phones running Yap, using Bluetooth and Wi-Fi. If your friend is out of range, your message can be handed to a stranger's phone, which carries it and hands it on, like a note passed along a crowded room. The people carrying it can't read it. It is sealed, and they only know it needs passing on.
 
-**Next up**
-- A crowd simulation to check that 12 copies and the effort stamp difficulty are the right numbers.
-- A "delivered" signal that reaches every phone carrying a copy, not just the one that handed it over. Right now the other copies wander until they expire after 24 hours.
-- Group chats. Big crowds need them, and they're the hardest part to get right.
-- Making the internet side work through Tor instead of our own server.
-- Fixing the open security findings, mainly: a wrong clock can lock you out, someone with deep access to the phone could roll back its data, and a contact could fill your message history and jam the chat. Full list in the [security audit](docs/audit/2026-11-25-security-audit.md).
+```mermaid
+flowchart LR
+    A["Phone A<br/>random label"] -->|sealed message| B["Middle phone<br/>another random label"]
+    B -->|sealed message| C["Phone C<br/>another random label"]
+```
 
-**Known limits**
-- Android only. iPhones heavily restrict apps running in the background, so iOS is a big open question.
-- Some phone brands (Xiaomi, Huawei, Samsung and others) still kill background apps. You may need to turn off battery saving for Yap by hand.
-- Doesn't restart after the phone is switched off and on. Open Yap once.
-- Background running uses more battery. Bring a power bank.
-- Anyone scanning nearby can tell a phone is running Yap, just not whose it is.
-- If you restart the app, messages you're still sending start again at 12 copies.
-- A laptop can still make effort stamps much faster than a phone. The slowdown rules are what stop a flood; the stamp just makes phone-based spam expensive.
+Each phone's label changes every so often (see the next section), so the labels can't be used to follow a phone around.
 
-## For developers and agents
+### Nothing sent to nearby strangers is permanent or trackable
 
-- Build: [android/README.md](android/README.md)
-- How nearby messaging works (Wi-Fi, rotating IDs, background, storage, spam): [local mesh v2](docs/proposals/local-mesh-v2.md)
-- Security audit and what's fixed: [security audit](docs/audit/2026-11-25-security-audit.md)
-- Ground rules: [AGENTS.md](AGENTS.md), [security](docs/SECURITY.md), [architecture](docs/ARCHITECTURE.md)
+Anything your phone says to strangers nearby is built to be forgettable. Your phone uses a random label that changes every time nearby messaging starts and every 10 to 20 minutes after that. Your real identity key is only ever given to someone who has scanned your QR code. Carried messages expire. This reduces tracking, but it does not make you invisible: someone scanning nearby can still see that a phone is running Yap.
+
+### What about the internet?
+
+For now, Yap's messages travel between nearby phones only. An internet relay (a server that would hold sealed messages it can't open until the other phone collects them) is in the code, but it's set aside for now and not part of how Yap is used today.
+
+### One switch
+
+You don't choose between Bluetooth and Wi-Fi. There is one switch, **nearby messaging**, and Yap decides which radio to use.
+
+```mermaid
+flowchart LR
+    S["Nearby messaging<br/>switch"] --> Y["Yap picks the radio"]
+    Y --> BT["Bluetooth"]
+    Y --> W["Wi-Fi"]
+```
+
+## Where it stands
+
+### What works today
+
+This comes from the [0.2.0 debug release notes](docs/debug-release-0.2.md). It is a debug build for development testing.
+
+- One-to-one encrypted messages, up to 4,096 bytes.
+- Pairing with a contact in person, by QR code.
+- Queued messages survive an app restart. A message shows **Delivered** only when the other phone sends back an authenticated receipt.
+- Keys and history are stored encrypted on the phone, with backup and transfer switched off.
+- Nearby messaging over Bluetooth and Wi-Fi, which needs Android 10 or newer.
+- Old unencrypted Bluetooth chat has been removed.
+
+### What is not proven yet
+
+- Nearby messaging has been tried on several real phones by the project owner (November 2026), including a message passed on through a middle phone, and it works, in the background as well as with the app open. These were the owner's own hands-on checks. Radio range, how many phone models it works on, and battery use haven't been measured yet.
+- Android only. There is no iOS version, and no attachments or lost-phone recovery.
+- If you lose the phone's keys, your saved identity and history are gone.
+- The [security audit notes](docs/audit/2026-11-25-security-audit.md) list open problems found in a manual review by the project's own team. That review is not independent.
+
+### What is being built
+
+Group chats and a larger "v3.1" update (new pairing, new storage) are designed in [docs/proposals/](docs/proposals/). They are being built one stage at a time as separate, tested experiments in [experiments/](experiments/). **None of this is in the app yet.** Some group rules, such as voting thresholds, still need a project decision.
+
+### No independent audit
+
+Nobody outside the project has reviewed Yap's security. Until that happens, treat it as a development build and not as a tool for sensitive or dangerous situations.
+
+## For developers
+
+### Folder map
+
+| Folder | What is in it |
+| --- | --- |
+| `android/` | The Android app (Kotlin, Jetpack Compose), including nearby messaging |
+| `core/` | Shared Rust core |
+| `endpoint/` | The Rust encrypted messaging endpoint |
+| `native/` | The bridge between the Android app and the Rust code |
+| `relay-server/` | The internet relay (set aside for now) |
+| `groups/` | Group code |
+| `experiments/` | Isolated, tested experiments for the v3.1 update. Not in the app |
+| `docs/` | Architecture, security, proposals and audit notes |
+
+### Build and test
+
+The Android build steps are in [android/README.md](android/README.md). The main commands are:
+
+```
+./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
+./gradlew.bat :app:connectedDebugAndroidTest
+```
+
+The second command needs an emulator or phone. For manual testing on phones, see [testing on Android](docs/testing-android.md). The relay, set aside for now, has its own notes in [relay-server/README.md](relay-server/README.md).
+
+### Read before changing things
+
+- [AGENTS.md](AGENTS.md): ground rules, including which code is protected.
+- [Architecture](docs/ARCHITECTURE.md) and [security](docs/SECURITY.md): agreed direction and open questions. Don't invent cryptography or group rules; write a proposal and get it reviewed.
+- [Endpoint contract](docs/android-endpoint-v1.md) and [release boundaries](docs/debug-release-0.2.md).
+- [Local mesh v2](docs/proposals/local-mesh-v2.md): how nearby messaging works.
+- [Security audit](docs/audit/2026-11-25-security-audit.md): findings and status.
+- [Design system](docs/design-system.md): read before changing the interface.
+
+## Licence and contributing
 
 Licence: GPL-3.0 (core) and AGPL-3.0 (endpoint and Android native code). See [LICENSE](LICENSE).
+
+Contributions are welcome. Please read [AGENTS.md](AGENTS.md) first, and keep changes to security-sensitive code small and reviewable.
