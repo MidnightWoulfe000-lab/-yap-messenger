@@ -384,7 +384,7 @@ monthly (replaced monthly, kept 24 hours after replacement, or longer if pinned)
 | `bundle_bytes` | BLOB | **1,784** | stated: the exact `YGK1` record (group §3.2) |
 | `created_ms`, `replaced_ms`, `pinned_until_ms` | INTEGER | 8 | `pinned_until_ms` is the friend-request retention end; a pin is released only then |
 
-At most 25 pins at once (pairing §5). Index: `group_prekeys_sweep(replaced_ms, pinned_until_ms)`.
+At most 25 pins at once (pairing §5); the cap counts bundles with an active pin, and a second pin on a bundle only extends it (owner-approved, 29 November 2026). Index: `group_prekeys_sweep(replaced_ms, pinned_until_ms)`.
 
 `group_used_base_keys(group_id BLOB, bundle_id INTEGER, member BLOB, base_key BLOB, used_ms INTEGER, PRIMARY KEY (group_id, bundle_id, member, base_key)) STRICT, WITHOUT ROWID`: the durable record of
 base keys used with each last-resort pre-key (`mark_kyber_pre_key_used`). `member` is 32,

@@ -1,0 +1,21 @@
+[package]
+name = "yap-gate2-last-resort"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 2 slice 2: last-resort key state (durable used-base-key record, pins, selection, 2,000-step recovery) on gate 1's SQLCipher store; not linked into the Yap app"
+
+[dependencies]
+# Gate 1's crate, read only (its open()/reopen() and endpoint schema).
+yap-sqlcipher-store = { path = "../sqlcipher-store" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher", "hooks", "functions"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+# Same pinned libsignal commit (257105c) as groups/ and gate2-vectors.
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "257105c55a7389ca6b1e85185e2769465e6729f1" }
+rand = "=0.9.4"
+futures-util = "0.3"
+async-trait = "0.1"
+uuid = "1"
+
+[workspace]

@@ -214,11 +214,11 @@ is added.
   restart test against the pinned library is still required. Yap's store must keep that record permanently, not just in
   memory.
 - A member replaces their bundle monthly with a new event. Pre-key IDs are
-  never reused. The old pre-keys are kept for 24 hours after replacement, for
+  never reused. The old pre-keys are kept for 24 hours after replacement (deleted at exactly 24 hours: at replacement time + 24 h the key is gone, and the same holds at a pin's retention end; owner-approved, 29 November 2026), for
   set-up messages still in the mesh, and then deleted together with their
   record of used base keys: a set-up message for a deleted pre-key fails anyway.
   This keeps the record bounded. Storing it durably is Yap's job; libsignal only
-  calls the store. **One extension** (seventh and eighth reviews): a monthly
+  calls the store. If the sender of a set-up message is unknown to the store adapter, the decrypt is refused and nothing is stored (owner-approved, 29 November 2026). **One extension** (seventh and eighth reviews): a monthly
   bundle that a friend request has pinned ([encrypted pairing](encrypted-pairing.md)
   §5) keeps its private pre-keys and used-base-key record until that pin is
   released, which is exactly at the pin's retention end (the request's signed expiry
@@ -947,7 +947,7 @@ pre-keys are recorded for the whole membership, so a replayed catch-up set-up is
 refused (3.2). The list cannot be trimmed while the catch-up key exists, so it is
 capped at **256 records per other member** (about 20 KB; about 2.6 MB for a full
 128-member group), counted in the endpoint store's byte accounting (local storage §5).
-Records are never evicted. When one member's list is full, further catch-up set-ups
+Records are never evicted. A 257th catch-up record for one member is refused, so that set-up is refused (owner-approved, 29 November 2026). When one member's list is full, further catch-up set-ups
 from that member are refused before any libsignal work and the app shows "Out of step
 with <member>: ask to be re-invited". Catch-up should be rare, since it only follows
 long absences. If a record cannot be written (storage full), the set-up is refused,
