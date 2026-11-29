@@ -16,6 +16,9 @@ use std::{
 };
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
+mod pair_ops;
+pub use pair_ops::Attempt;
+
 pub const SNAPSHOT_MAX: usize = 8 * 1024 * 1024 - 64 * 1024; // reserve host settings/format overhead
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
@@ -26,6 +29,10 @@ pub struct State {
     next_ui: u64,
     last_time: u64,
     offers: BTreeMap<String, Offer>,
+    attempts: BTreeMap<String, Attempt>,
+    /// Our display name for the `01` message (set by the host with each link call).
+    #[serde(default)]
+    profile: String,
     current_offer: Option<String>,
     contacts: BTreeMap<String, Contact>,
     messages: Vec<StoredMessage>,
@@ -39,6 +46,11 @@ pub struct State {
 #[derive(Clone, Serialize, Deserialize)]
 struct Offer {
     public: Bytes,
+    /// The fresh 32-byte pairing key shown in this QR (never reused).
+    key: Bytes,
+    /// A phone sent a `PAIR_FIND` for this code: someone scanned it, so it must not rotate.
+    #[serde(default)]
+    handed: bool,
     bound: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,50 +62,14 @@ struct Contact {
     remote_confirmation: Option<Bytes>,
     ready: bool,
     phase: String,
-    last_confirm: u64,
-    /// When our confirmation was last handed to the host to send, newest last
-    /// (at most four within a minute). Older snapshots start empty.
-    #[serde(default)]
-    confirm_sends: Vec<u64>,
+    /// The pair secret and starting week agreed in the channel (for rotating labels).
+    pair_secret: Bytes,
+    week: u64,
+    /// The exact cached bootstrap bytes (initiator: kind 03; responder: kind 04), resent only
+    /// through the pairing queue.
+    bootstrap: Option<Bytes>,
     setup_id: Option<Token>,
     created: u64,
-}
-/// The contract allows four confirmation sends a minute. Retransmissions use at
-/// most three, so one is always left to answer the peer's first valid
-/// confirmation straight away. Without that reserve, a phone that scanned first
-/// had spent its allowance on copies the other phone could not yet accept, and
-/// answered the other phone's confirmation only at its next retransmission.
-const CONFIRM_SENDS_PER_MINUTE: usize = 4;
-const CONFIRM_RETRIES_PER_MINUTE: usize = 3;
-const CONFIRM_RETRY_MS: u64 = 15_000;
-#[derive(PartialEq)]
-enum ConfirmSend {
-    /// A periodic retransmission from `pending`.
-    Retry,
-    /// Answering a repeated confirmation: the peer still lacks ours.
-    Answer,
-    /// Answering the first valid confirmation, which completed mutual proof here.
-    FirstAnswer,
-}
-impl Contact {
-    /// Takes one send from the confirmation budget, if there is one left.
-    fn take_confirm_send(&mut self, kind: ConfirmSend, now: u64) -> bool {
-        self.confirm_sends
-            .retain(|sent| *sent <= now && now - sent < 60_000);
-        let limit = if kind == ConfirmSend::Retry {
-            CONFIRM_RETRIES_PER_MINUTE
-        } else {
-            CONFIRM_SENDS_PER_MINUTE
-        };
-        let spaced = kind == ConfirmSend::FirstAnswer
-            || now.saturating_sub(self.last_confirm) >= CONFIRM_RETRY_MS;
-        if self.confirm_sends.len() >= limit || !spaced {
-            return false;
-        }
-        self.confirm_sends.push(now);
-        self.last_confirm = now;
-        true
-    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
@@ -147,6 +123,8 @@ impl State {
             next_ui: 1,
             last_time: now,
             offers: BTreeMap::new(),
+            attempts: BTreeMap::new(),
+            profile: String::new(),
             current_offer: None,
             contacts: BTreeMap::new(),
             messages: Vec::new(),
@@ -200,6 +178,7 @@ impl State {
         Ok(())
     }
     fn prune(&mut self, now: u64) -> Result<()> {
+        self.prune_attempts(now)?;
         let expired: Vec<String> = self
             .offers
             .iter()
@@ -282,151 +261,13 @@ impl State {
             nonce.clone(),
             Offer {
                 public: Bytes(bundle.encode()?),
+                key: Bytes(pairing::random_key().to_vec()),
+                handed: false,
                 bound: None,
             },
         );
         self.current_offer = Some(nonce);
         Ok(())
-    }
-    async fn pair(&mut self, qr: &str, raw: &[u8], name: &str, now: u64) -> Result<Value> {
-        ensure!(name.chars().count() <= 80, "contact name is too long");
-        let remote = PublicBundle::decode(raw)?;
-        remote.check_qr(qr)?;
-        ensure!(
-            remote.created <= now.saturating_add(300_000) && remote.expires > now,
-            "pairing offer expired or clock differs"
-        );
-        remote.validate()?;
-        let id = remote.id();
-        ensure!(id != self.local_id()?, "cannot pair with yourself");
-        if let Some(existing) = self.contacts.get(&id) {
-            ensure!(
-                existing.remote.0 == raw
-                    && !existing.ready
-                    && !existing.phase.starts_with("Pairing expired"),
-                "retire the existing session explicitly before re-pairing"
-            );
-            return Ok(
-                json!({"contact":id,"confirmation":bytes::encode(&existing.confirmation.0)}),
-            );
-        }
-        ensure!(self.contacts.len() < 64, "contact storage is full");
-        let nonce = self
-            .current_offer
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("create a fresh pairing code first"))?;
-        let offer = self
-            .offers
-            .get_mut(&nonce)
-            .ok_or_else(|| anyhow::anyhow!("pairing offer missing"))?;
-        ensure!(
-            offer.bound.is_none(),
-            "this pairing attempt is already reserved; create a fresh code"
-        );
-        let local = PublicBundle::decode(&offer.public.0)?;
-        ensure!(
-            local.expires > now,
-            "your pairing offer expired; create a fresh code"
-        );
-        ensure!(
-            self.contacts
-                .values()
-                .all(|c| PublicBundle::decode(&c.local.0).is_ok_and(|b| b.hint != local.hint)),
-            "duplicate receiver hint"
-        );
-        let confirmation = pairing::confirmation(&self.crypto, &offer.public.0, raw)?;
-        offer.bound = Some(id.clone());
-        let contact = Contact {
-            name: if name.trim().is_empty() {
-                format!("Contact {}", &id[..8])
-            } else {
-                name.trim().to_owned()
-            },
-            local: offer.public.clone(),
-            remote: Bytes(raw.to_vec()),
-            confirmation: Bytes(confirmation.clone()),
-            remote_confirmation: None,
-            ready: false,
-            phase: "Waiting for mutual confirmation".into(),
-            // The host sends this confirmation as soon as pairing returns.
-            last_confirm: now,
-            confirm_sends: vec![now],
-            setup_id: None,
-            created: now,
-        };
-        self.contacts.insert(id.clone(), contact);
-        Ok(json!({"contact":id,"confirmation":bytes::encode(&confirmation)}))
-    }
-    async fn confirm(&mut self, raw: &[u8], now: u64) -> Result<Value> {
-        ensure!(
-            raw.len() == 101 && &raw[..4] == b"YPC1",
-            "invalid confirmation"
-        );
-        let id = pairing::contact_id(&raw[4..37]);
-        let mut contact = self
-            .contacts
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("scan and confirm this peer first"))?;
-        ensure!(
-            !contact.phase.starts_with("Pairing expired"),
-            "retire the expired pairing before retrying"
-        );
-        if !contact.ready {
-            ensure!(
-                contact.created.saturating_add(pairing::OFFER_MS) > now
-                    || contact.remote_confirmation.is_some(),
-                "pairing attempt expired"
-            );
-        }
-        pairing::verify_confirmation(raw, &contact.local.0, &contact.remote.0)?;
-        let first = contact.remote_confirmation.is_none();
-        if first {
-            ensure!(
-                PublicBundle::decode(&contact.local.0)?.expires > now
-                    && PublicBundle::decode(&contact.remote.0)?.expires > now,
-                "pairing proof expired; retire and pair again"
-            );
-        }
-        contact.remote_confirmation = Some(Bytes(raw.to_vec()));
-        self.crypto.identity.pin(
-            &pairing::address(&id),
-            &IdentityKey::decode(&PublicBundle::decode(&contact.remote.0)?.identity)?,
-        )?;
-        if first {
-            contact.phase = "Establishing encrypted session".into();
-            let local = PublicBundle::decode(&contact.local.0)?;
-            let remote = PublicBundle::decode(&contact.remote.0)?;
-            if local.identity < remote.identity {
-                let local_address = pairing::address(&self.local_id()?);
-                process_prekey_bundle(
-                    &pairing::address(&id),
-                    &local_address,
-                    &mut self.crypto.sessions,
-                    &mut self.crypto.identity,
-                    &remote.prekey_bundle()?,
-                    UNIX_EPOCH + Duration::from_millis(now),
-                    &mut OsRng.unwrap_err(),
-                )
-                .await?;
-                let envelope = self.encrypt(&id, &contact, 3, &[], now).await?;
-                contact.setup_id = Some(envelope.header().id);
-                self.queue(&id, envelope, 3, now)?;
-            }
-        }
-        // Answer their proof with ours, stored exact bytes only. The first valid
-        // confirmation is always answered at once: until then the peer may have
-        // dropped every copy of ours, because it had not scanned us yet.
-        let kind = if first {
-            ConfirmSend::FirstAnswer
-        } else {
-            ConfirmSend::Answer
-        };
-        let confirmation = contact
-            .take_confirm_send(kind, now)
-            .then(|| bytes::encode(&contact.confirmation.0));
-        self.contacts.insert(id, contact);
-        Ok(json!({"confirmation":confirmation}))
     }
     async fn encrypt(
         &mut self,
@@ -473,6 +314,15 @@ impl State {
             .map_err(|_| anyhow::anyhow!("encrypted message exceeds envelope bound"))
     }
     fn queue(&mut self, id: &str, envelope: Envelope, kind: u8, now: u64) -> Result<()> {
+        if matches!(kind, 3 | 4) {
+            // Bootstrap messages travel only through the pairing queue, never the outbox.
+            let contact = self
+                .contacts
+                .get_mut(id)
+                .ok_or_else(|| anyhow::anyhow!("contact not found"))?;
+            contact.bootstrap = Some(Bytes(envelope.encode()));
+            return Ok(());
+        }
         let key = bytes::hex(&envelope.header().id);
         if self.outbox.contains_key(&key) {
             return Ok(());
@@ -817,18 +667,6 @@ impl State {
     }
     fn pending(&mut self, now: u64, force: bool) -> Result<Value> {
         let mut packets = Vec::new();
-        for contact in self.contacts.values_mut() {
-            if packets.len() >= 32 {
-                break;
-            }
-            if !contact.ready
-                && !contact.phase.starts_with("Pairing expired")
-                && contact.take_confirm_send(ConfirmSend::Retry, now)
-            {
-                let remote = PublicBundle::decode(&contact.remote.0)?;
-                packets.push(json!({"kind":"confirmation","destination":bytes::encode(&remote.route),"bytes":bytes::encode(&contact.confirmation.0)}));
-            }
-        }
         let mut order: Vec<_> = self
             .outbox
             .iter()
@@ -883,6 +721,7 @@ impl State {
             .contacts
             .remove(id)
             .ok_or_else(|| anyhow::anyhow!("contact not found"))?;
+        self.attempts.remove(id);
         self.crypto.sessions.0.remove(id);
         self.crypto.identity.retire(&pairing::address(id));
         let local = PublicBundle::decode(&contact.local.0)?;
@@ -911,14 +750,17 @@ impl State {
             .current_offer
             .as_ref()
             .and_then(|id| self.offers.get(id));
-        let offer=offer.map(|offer|->Result<Value>{let b=PublicBundle::decode(&offer.public.0)?;
-            Ok(json!({"qr":b.qr()?,"bundle":bytes::encode(&offer.public.0),"expires":b.expires,"reserved":offer.bound.is_some(),
-                "package":json!({"qr":b.qr()?,"bundle":bytes::encode(&offer.public.0)}).to_string()}))}).transpose()?;
+        let offer = offer
+            .map(|offer| -> Result<Value> {
+                let b = PublicBundle::decode(&offer.public.0)?;
+                let qr = b.qr_v2(offer.key.0.as_slice().try_into()?)?.text();
+                Ok(json!({"qr":qr,"expires":b.expires,"reserved":offer.bound.is_some() || offer.handed}))
+            })
+            .transpose()?;
         let contacts=self.contacts.iter().map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
             let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0)).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
-                "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint),
-                "package":json!({"qr":local.qr()?,"bundle":bytes::encode(&c.local.0),"confirmation":bytes::encode(&c.confirmation.0)}).to_string()}))}).collect::<Result<Vec<_>>>()?;
+                "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint)}))}).collect::<Result<Vec<_>>>()?;
         Ok(
             json!({"identity":fingerprint,"route":bytes::encode(&self.route),"route_bytes":self.route,"offer":offer,
             "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"version":1}),
@@ -955,21 +797,18 @@ pub async fn transact(
             state.make_offer(now).await?;
             json!({})
         }
-        "pair" => {
-            let raw = bytes::decode(text("bundle")?, pairing::BUNDLE_BYTES)?;
+        "scan" => {
             state
-                .pair(
+                .scan(
                     text("qr")?,
-                    &raw,
                     args.get("name").and_then(Value::as_str).unwrap_or(""),
                     now,
                 )
                 .await?
         }
-        "confirm" => {
-            let raw = bytes::decode(text("bytes")?, 101)?;
-            state.confirm(&raw, now).await?
-        }
+        "pair_tick" => state.pair_tick(args, now)?,
+        "link_frame" => state.link_frame(args, now).await?,
+        "link_lost" => state.link_lost(args, now)?,
         "send" => state.send(text("contact")?, text("text")?, now).await?,
         "receive" => {
             let raw = bytes::decode(text("bytes")?, 65536)?;

@@ -41,17 +41,29 @@ class EndpointIntegrationTest {
             assertEquals(0, relay("relay_count").getInt("queued"))
         } finally { relay("relay_close"); path.delete() }
     }
+    /** Moves QR v2 pairing frames (PAIR_FIND, PAIR_HANDSHAKE, PAIR_DATA) between two endpoints over one link. */
+    private fun pairOverOneLink(a: EndpointRepository, b: EndpointRepository) {
+        fun frames(repo: EndpointRepository, op: String, values: JSONObject) = repo.call(op, values).getJSONObject("data").getJSONArray("frames")
+        val toA = ArrayDeque<JSONObject>(); val toB = ArrayDeque<JSONObject>()
+        fun add(queue: ArrayDeque<JSONObject>, list: org.json.JSONArray) { for (i in 0 until list.length()) queue.add(list.getJSONObject(i)) }
+        add(toB, frames(a, "pair_tick", args("links" to org.json.JSONArray(listOf(1)))))
+        add(toA, frames(b, "pair_tick", args("links" to org.json.JSONArray(listOf(1)))))
+        var guard = 0
+        while ((toA.isNotEmpty() || toB.isNotEmpty()) && guard++ < 200) {
+            toB.removeFirstOrNull()?.let { f -> add(toA, frames(b, "link_frame", args("link" to 1, "kind" to f.getInt("kind"), "bytes" to f.getString("bytes")))) }
+            toA.removeFirstOrNull()?.let { f -> add(toB, frames(a, "link_frame", args("link" to 1, "kind" to f.getInt("kind"), "bytes" to f.getString("bytes")))) }
+        }
+        assertTrue(guard < 200)
+    }
     @Test fun nativePairingEncryptedCommitRestartAndAuthenticatedDelivery() {
         val names = listOf("test-a-${UUID.randomUUID()}", "test-b-${UUID.randomUUID()}")
         try {
             var a = EndpointRepository(EncryptedEndpointStore(context, names[0])).also { it.open() }
             var b = EndpointRepository(EncryptedEndpointStore(context, names[1])).also { it.open() }
             val offerA = view(a).getJSONObject("offer"); val offerB = view(b).getJSONObject("offer")
-            val proofA = a.call("pair", args("qr" to offerB.getString("qr"), "bundle" to offerB.getString("bundle"), "name" to "Bob")).getJSONObject("data")
-            val proofB = b.call("pair", args("qr" to offerA.getString("qr"), "bundle" to offerA.getString("bundle"), "name" to "Alice")).getJSONObject("data")
-            a.call("confirm", args("bytes" to proofB.getString("confirmation")))
-            b.call("confirm", args("bytes" to proofA.getString("confirmation")))
-            repeat(3) { transfer(a, b); transfer(b, a) }
+            a.call("scan", args("qr" to offerB.getString("qr"), "name" to "Bob"))
+            b.call("scan", args("qr" to offerA.getString("qr"), "name" to "Alice"))
+            pairOverOneLink(a, b)
             assertTrue(view(a).getJSONArray("contacts").getJSONObject(0).getBoolean("ready"))
             val contact = view(a).getJSONArray("contacts").getJSONObject(0).getString("id")
             val text = "Private restart test 🌍 ${UUID.randomUUID()}"

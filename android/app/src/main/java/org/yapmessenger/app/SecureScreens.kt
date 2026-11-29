@@ -66,9 +66,9 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
         }
     }
     // The code changes every minute. A code a friend has already scanned is left alone:
-    // reserved once we scanned them, held once their phone fetched it from us.
-    val held = offer != null && !offer.reserved && model.handedOutQr == offer.qr
-    val reserved = offer?.reserved == true || held
+    // reserved once we scanned them, held once their phone found it (it sent a PAIR_FIND for it).
+    val reserved = offer?.reserved == true
+    val held = reserved && !model.searching && added.isEmpty()
     val born = remember(offer?.qr) { SystemClock.elapsedRealtime() }
     var remaining by remember(offer?.qr) { mutableLongStateOf(CODE_LIFETIME_MS) }
     LaunchedEffect(offer?.qr, reserved) {
@@ -129,12 +129,11 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
             TextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (more) "Hide other ways" else "Other ways to add a friend") }
             if (more) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (offer != null) OutlinedButton(onClick = { share(offer.pairingPackage) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Send my code another way") }
                     OutlinedTextField(name, { name = it.take(80) }, label = { Text("Name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(packageText, { packageText = it.take(8192) }, label = { Text("Their code or pairing package") }, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(packageText, { packageText = it.take(256) }, label = { Text("Their code (the text under the picture)") }, maxLines = 5, modifier = Modifier.fillMaxWidth())
                     Button(onClick = { model.importPairing(packageText, name); packageText = "" }, enabled = packageText.isNotBlank() && !model.locked,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Add friend") }
-                    Text("Only add a code from someone whose fingerprint you have checked in person. A shared code alone does not prove who sent it.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    Text("Only add a code from someone whose fingerprint you have checked in person. Both phones must scan each other, and keep both close while pairing.", color = Soft, style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider(color = Surface2)
                     Text("Your fingerprint", color = White, style = MaterialTheme.typography.titleMedium)
                     SelectionContainer { Text(model.snapshot.identity.chunked(8).joinToString(" "), color = Soft, style = MaterialTheme.typography.bodyMedium) }
@@ -295,7 +294,6 @@ internal fun SecureContactScreen(contact: SecureContact?, model: SecureModel, sh
                 Text(contact.phase, color = if (contact.ready) Lime else Soft)
                 Text(if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting mutual proof", color = White, style = MaterialTheme.typography.titleMedium)
                 SelectionContainer { Text(contact.fingerprint.chunked(8).joinToString(" "), color = Soft) }
-                if (!contact.ready) OutlinedButton(onClick = { share(contact.pairingPackage) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Share pairing reply") }
                 OutlinedButton(onClick = { retire = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Retire this session") }
                 InfoNote("Retiring cancels this phone's old outgoing ciphertext and disables the old session/hint. Already relayed copies cannot be recalled.")
             } else Text("Contact session has been retired", color = Soft)

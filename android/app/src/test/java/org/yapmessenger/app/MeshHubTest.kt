@@ -169,15 +169,15 @@ class MeshHubTest {
         waitFor { a.connections().singleOrNull()?.transport == MeshTransport.WIFI && b.connections().singleOrNull()?.transport == MeshTransport.WIFI }
     }
 
-    @Test fun bundleRequestFrameMustBeExactly32Bytes() {
+    @Test fun pairFindFrameMustBeExactly33Bytes() {
         val a = hub(); val b = hub()
         link(a, b)
         waitFor { a.connections().size == 1 && b.connections().size == 1 }
-        a.connections().single().send(MeshFrames.BUNDLE_REQUEST, ByteArray(32) { 3 })
-        waitFor { received.any { it.first == MeshFrames.BUNDLE_REQUEST } }
-        a.connections().single().send(MeshFrames.BUNDLE_REQUEST, ByteArray(33))
+        a.connections().single().send(MeshFrames.PAIR_FIND, ByteArray(33) { 3 })
+        waitFor { received.any { it.first == MeshFrames.PAIR_FIND } }
+        a.connections().single().send(MeshFrames.PAIR_FIND, ByteArray(32))
         waitFor { b.connections().isEmpty() }
-        assertEquals(1, received.count { it.first == MeshFrames.BUNDLE_REQUEST })
+        assertEquals(1, received.count { it.first == MeshFrames.PAIR_FIND })
     }
 
     @Test fun wifiServiceNameRoundTripsAndRejectsJunk() {

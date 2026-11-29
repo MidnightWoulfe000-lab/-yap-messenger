@@ -17,8 +17,8 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val pairingPackage: String, val unread: Int = 0)
-internal data class PairOffer(val qr: String, val bundle: String, val pairingPackage: String, val expires: Long, val reserved: Boolean)
+internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val unread: Int = 0)
+internal data class PairOffer(val qr: String, val expires: Long, val reserved: Boolean)
 internal data class SecureHistory(val contact: String, val message: ChatMessage)
 internal data class SecureSnapshot(val identity: String = "", val route: String = "", val offer: PairOffer? = null,
     val contacts: List<SecureContact> = emptyList(), val history: List<SecureHistory> = emptyList(), val queued: Int = 0)
@@ -35,7 +35,8 @@ internal class AdmissionGate(private val maximum: Int, private val maximumBytes:
 }
 private object EndpointAdmission {
     val crypto = AdmissionGate(120, 2 * 1024 * 1024)
-    val pairing = AdmissionGate(8, 32 * 1024)
+    /** Noise handshake and pairing data frames (about 8 per pairing, one bundle). `PAIR_FIND` costs no crypto and is not gated here. */
+    val pairing = AdmissionGate(32, 128 * 1024)
     private val sources = LinkedHashMap<String, Pair<Long, AdmissionGate>>()
     @Synchronized fun packet(source: String, size: Int): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -73,14 +74,6 @@ internal class SecureModel(private val application: Application) {
     var scannedQr by mutableStateOf("")
     /** True while we are asking nearby phones for the code we just scanned. */
     var searching by mutableStateOf(false); private set
-    /**
-     * The QR of our offer whose bundle a nearby phone has fetched by proving it scanned
-     * the code. That phone is pairing with exactly this offer, so it must stay on screen
-     * (and in the endpoint) until we scan them back; rotating it would make the two
-     * confirmations sign different bundles and the phones could never link.
-     */
-    var handedOutQr by mutableStateOf(""); private set
-    @Volatile private var handedOut = ""
     @Volatile private var publicState = SecureSnapshot()
     @Volatile private var foreground = false
     /** True while [MeshService] keeps nearby messaging running with no screen open. */
@@ -96,16 +89,13 @@ internal class SecureModel(private val application: Application) {
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private val repository = EndpointRepository(EncryptedEndpointStore(application))
     private val relayFile = File(application.noBackupFilesDir, "messaging/relay-v1.redb").absolutePath
-    /** A scanned QR whose public bundle we are asking nearby phones for. */
-    private data class WaitingPair(val qr: String, val name: String, val commitment: ByteArray, val until: Long)
-    @Volatile private var waitingPair: WaitingPair? = null
-    private var lastBundleRequest = 0L
-    /**
-     * Which nearby link belongs to which contact, learnt only from that contact's own
-     * pairing traffic (they answered our bundle request, or sent a valid confirmation).
-     * Keyed by contact route; the route is never sent over the link to find them.
-     */
-    private val pairingLinks = HashMap<String, MeshHub.Peer>()
+    /** The attempt we started by scanning (the contact id it will become), and when. */
+    @Volatile private var scanTarget = ""
+    @Volatile private var scanStartedAt = 0L
+    /** Engine link numbers for nearby links (pairing frames name a link by number, never by address). */
+    private val pairLinks = HashMap<MeshHub.Peer, Int>()
+    private val pairPeers = HashMap<Int, MeshHub.Peer>()
+    private var nextPairLink = 1
     /**
      * Relay keys of envelopes this phone sent itself (worker thread only). Link IDs
      * rotate, so a relay can no longer tell that we were the source and may hand our
@@ -158,7 +148,7 @@ internal class SecureModel(private val application: Application) {
     private fun publish(result: JSONObject) {
         val view = result.getJSONObject("view")
         val contacts = view.getJSONArray("contacts").let { items -> (0 until items.length()).map { i -> items.getJSONObject(i).let {
-            SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.getString("package"), it.optInt("unread"))
+            SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.optInt("unread"))
         } } }
         val history = view.getJSONArray("messages").let { items -> (0 until items.length()).map { i -> items.getJSONObject(i).let {
             val receipt = if (it.isNull("receipt_at")) null else it.getLong("receipt_at")
@@ -168,7 +158,7 @@ internal class SecureModel(private val application: Application) {
                 it.getLong("ui_id"), it.getLong("created"), ack,
                 failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true))
         } } }
-        val offer = view.optJSONObject("offer")?.let { PairOffer(it.getString("qr"), it.getString("bundle"), it.getString("package"), it.getLong("expires"), it.getBoolean("reserved")) }
+        val offer = view.optJSONObject("offer")?.let { PairOffer(it.getString("qr"), it.getLong("expires"), it.getBoolean("reserved")) }
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"))
         publicState = next
         // A new incoming message while no Yap screen is open: show a generic alert.
@@ -238,61 +228,55 @@ internal class SecureModel(private val application: Application) {
     /** Swap the on-screen code for a fresh one. Never replaces a code a friend has already scanned. */
     fun rotateOffer() { submit(silent = true) {
         val offer = publicState.offer
-        if (initialized && offer?.reserved != true && offer?.qr != handedOut) call("offer")
+        if (initialized && offer?.reserved != true) call("offer")
     } }
     fun ensureOffer() { submit { if (initialized && publicState.offer == null) call("offer") } }
     fun importPairing(text: String, name: String) {
-        if (text.length > 8192) { say("Pairing package exceeds its limit"); return }
+        if (text.length > 256) { say("Not a Yap pairing code"); return }
         submit {
-            val packet = if (text.trim().startsWith("{")) JSONObject(text) else JSONObject().put("qr", text.trim())
-            val qr = packet.getString("qr")
-            val full = packet.optString("bundle").takeIf { it.isNotEmpty() }
-            if (full == null) {
-                waitingPair = WaitingPair(qr, name, qrCommitment(qr), SystemClock.elapsedRealtime() + 10 * 60_000L)
-                main.post { searching = true }
-                lastBundleRequest = 0; requestBundle()
-                say("Looking for that phone nearby. Keep both phones close with nearby messaging on.")
-                return@submit
-            }
-            pair(qr, full, name, packet.optString("confirmation").takeIf { it.isNotEmpty() })
+            val data = call("scan", JSONObject().put("qr", text.trim()).put("name", name))
+            scanTarget = data.getString("attempt"); scanStartedAt = SystemClock.elapsedRealtime()
+            main.post { searching = true }
+            say("Looking for that phone nearby. Keep both phones close with nearby messaging on.")
+            pairTick()
         }
     }
     private fun myProfileName(): String =
         application.getSharedPreferences("yap_profile", android.content.Context.MODE_PRIVATE).getString("name", "").orEmpty().trim()
-    private fun qrCommitment(qr: String): ByteArray {
-        require(qr.length <= 256 && qr.startsWith("yap:v1:")) { "Not a Yap pairing code" }
-        val bytes = decodeToken(qr.removePrefix("yap:v1:")); require(bytes.size == 101)
-        return bytes.copyOfRange(53, 85)
+    private fun pairLinkId(peer: MeshHub.Peer): Int = synchronized(pairLinks) {
+        pairLinks.getOrPut(peer) { val id = nextPairLink++; pairPeers[id] = peer; id }
     }
-    private fun bundleCommitment(bundle: ByteArray): ByteArray =
-        MessageDigest.getInstance("SHA-256").digest("Yap public bundle v1\u0000".toByteArray() + bundle)
-    /** Ask every nearby link for the bundle behind the scanned QR. Only its owner can answer. */
-    private fun requestBundle() {
-        val waiting = waitingPair ?: return
-        if (SystemClock.elapsedRealtime() > waiting.until) { waitingPair = null; main.post { searching = false }; say("Could not find that phone nearby. Create a fresh code and try again."); return }
-        if (SystemClock.elapsedRealtime() - lastBundleRequest < 5_000) return
-        lastBundleRequest = SystemClock.elapsedRealtime()
-        radio.connections().forEach { it.send(MeshFrames.BUNDLE_REQUEST, waiting.commitment, "bundle-request:" + encodeToken(waiting.commitment)) }
-    }
-    /** Bundle layout: "YPB1"(4) + identity(33) + nonce(16) + route(16) ... */
-    private fun bundleRoute(bundle: ByteArray): String = encodeToken(bundle.copyOfRange(53, 69))
-    private fun linkFor(route: String?): MeshHub.Peer? = synchronized(pairingLinks) {
-        val peer = route?.let { pairingLinks[it] } ?: return null
-        if (peer.isClosed) { pairingLinks.remove(route); null } else peer
-    }
-    private fun rememberLink(route: String, peer: MeshHub.Peer) = synchronized(pairingLinks) {
-        pairingLinks.entries.removeAll { it.value.isClosed }
-        if (pairingLinks.size < 64) pairingLinks[route] = peer
-    }
-    private fun pair(qr: String, full: String, name: String, confirmation: String?) {
-        check(EndpointAdmission.pairing.allow(1883)) { "Pairing verification rate limit; retry in a minute" }
-        val data = call("pair", JSONObject().put("qr", qr).put("bundle", full).put("name", name))
-        if (confirmation != null) { check(EndpointAdmission.pairing.allow(101)) { "Pairing verification rate limit; retry in a minute" }; call("confirm", JSONObject().put("bytes", confirmation)) }
-        data.optString("confirmation").takeIf { it.isNotEmpty() }?.let { proof ->
-            val contact = publicState.contacts.firstOrNull { it.id == data.optString("contact") }
-            linkFor(contact?.route)?.send(MeshFrames.CONFIRM, decodeToken(proof))
+    /** Sends the frames the engine produced; each names its link by number. */
+    private fun sendPairFrames(data: JSONObject) {
+        val frames = data.optJSONArray("frames") ?: return
+        for (i in 0 until frames.length()) {
+            val f = frames.getJSONObject(i)
+            val peer = synchronized(pairLinks) { pairPeers[f.getInt("link")] } ?: continue
+            if (!peer.isClosed) peer.send(f.getInt("kind"), decodeToken(f.getString("bytes")))
         }
-        waitingPair = null; main.post { searching = false }; say("Contact saved. Exchange pairing replies or keep both phones connected until verification completes.")
+    }
+    /** Tells the engine about links that went away and sends the `PAIR_FIND`s that are due. */
+    private fun pairTick() {
+        val gone = synchronized(pairLinks) {
+            val dead = pairLinks.filter { it.key.isClosed }
+            dead.forEach { pairLinks.remove(it.key); pairPeers.remove(it.value) }
+            dead.values.toList()
+        }
+        gone.forEach { call("link_lost", JSONObject().put("link", it)) }
+        val pairing = publicState.offer?.reserved == true || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }
+        if (!pairing) return
+        val links = radio.connections().map { pairLinkId(it) }
+        // Two different messages after 30 seconds: no phone in range, or a phone that does not answer.
+        if (scanStartedAt != 0L && SystemClock.elapsedRealtime() - scanStartedAt > 30_000) {
+            if (publicState.contacts.any { it.id == scanTarget }) { scanStartedAt = 0L; main.post { searching = false } }
+            else {
+                scanStartedAt = 0L; main.post { searching = false }
+                say(if (links.isEmpty()) "Other phone not found. Turn on nearby messaging on both phones and keep them close."
+                    else "Couldn't connect. Check you both scanned the right code.")
+            }
+        }
+        if (links.isEmpty()) return
+        sendPairFrames(call("pair_tick", JSONObject().put("links", org.json.JSONArray(links)).put("my_name", myProfileName())))
     }
     fun send(contact: String) {
         if (busy) return
@@ -367,44 +351,15 @@ internal class SecureModel(private val application: Application) {
     private fun localRecord(peer: MeshHub.Peer, type: Int, bytes: ByteArray) {
         if (!active || !initialized) return
         when (type) {
-            MeshFrames.BUNDLE_REQUEST -> {
-                if (!EndpointAdmission.pairing.allow(bytes.size)) return
+            MeshFrames.PAIR_FIND, MeshFrames.PAIR_HANDSHAKE, MeshFrames.PAIR_DATA -> {
+                // `PAIR_FIND` costs a length check and three compares in the engine, so it has no cap
+                // of its own; handshake and data frames do real work and are admission-gated.
+                if (type != MeshFrames.PAIR_FIND && !EndpointAdmission.pairing.allow(bytes.size)) return
                 submit(silent = true) {
-                    // Answer only if the commitment matches OUR current QR. Strangers who
-                    // never saw the QR cannot obtain the bundle (and its identity key).
-                    val offer = publicState.offer ?: return@submit
-                    if (offer.expires <= System.currentTimeMillis()) return@submit
-                    val bundle = decodeToken(offer.bundle)
-                    // The reply carries our profile name after the bundle, so the friend sees who we are.
-                    if (MessageDigest.isEqual(bundleCommitment(bundle), bytes)) {
-                        handedOut = offer.qr; main.post { handedOutQr = offer.qr }
-                        peer.send(MeshFrames.BUNDLE, bundle + myProfileName().toByteArray(Charsets.UTF_8).take(MeshFrames.MAX_NAME).toByteArray())
-                    }
-                }
-            }
-            MeshFrames.BUNDLE -> {
-                if (!EndpointAdmission.packet(peer.token, bytes.size)) return
-                submit(silent = true) {
-                    // Unsolicited bundles are ignored; only the one we asked for is used.
-                    val waiting = waitingPair ?: return@submit
-                    val bundle = bytes.copyOf(1883)
-                    if (!MessageDigest.isEqual(bundleCommitment(bundle), waiting.commitment)) return@submit
-                    // Anything after the bundle is the sender's display name. It is not signed,
-                    // so it is only a label; the fingerprint is what both people verify.
-                    val theirName = String(bytes, 1883, bytes.size - 1883, Charsets.UTF_8).filter { !it.isISOControl() }.trim().take(30)
-                    rememberLink(bundleRoute(bundle), peer)
-                    pair(waiting.qr, encodeToken(bundle), waiting.name.ifBlank { theirName }, null)
-                }
-            }
-            MeshFrames.CONFIRM -> {
-                if (!EndpointAdmission.pairing.allow(bytes.size)) return
-                submit(silent = true) {
-                    val data = call("confirm", JSONObject().put("bytes", encodeToken(bytes)))
-                    // A valid confirmation is signed by the contact's identity key, so this
-                    // link now provably belongs to them for the rest of pairing.
-                    val id = MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(4, 37)).joinToString("") { "%02x".format(it) }
-                    publicState.contacts.firstOrNull { it.id == id }?.let { rememberLink(it.route, peer) }
-                    data.optString("confirmation").takeIf { it.isNotEmpty() && it != "null" }?.let { peer.send(MeshFrames.CONFIRM, decodeToken(it)) }
+                    val data = call("link_frame", JSONObject().put("link", pairLinkId(peer)).put("kind", type)
+                        .put("bytes", encodeToken(bytes)).put("my_name", myProfileName()))
+                    sendPairFrames(data)
+                    if (publicState.contacts.any { it.id == scanTarget }) main.post { searching = false }
                 }
             }
             MeshFrames.ENVELOPE -> {
@@ -440,14 +395,13 @@ internal class SecureModel(private val application: Application) {
         }
         if (internet.connected) { relayFailures = 0; internet.poll() }
         val local = radio.connections()
-        if (local.isNotEmpty()) requestBundle()
+        pairTick()
         if (local.isEmpty() && !internet.connected) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {
             val packets = call("pending", JSONObject().put("force", force)).optJSONArray("packets")
             if (packets != null) for (i in 0 until packets.length()) {
                 val packet = packets.getJSONObject(i); val raw = decodeToken(packet.getString("bytes"))
-                if (packet.getString("kind") == "confirmation") linkFor(packet.getString("destination"))?.send(MeshFrames.CONFIRM, raw)
-                else {
+                run {
                     val key = packet.getString("key")
                     ownKeys.remove(key); ownKeys.add(key)
                     while (ownKeys.size > 2048) ownKeys.first().let { ownKeys.remove(it); ownCopies.remove(it); ownStamps.remove(it) }
