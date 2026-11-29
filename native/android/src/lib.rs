@@ -13,9 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 use yap_core::relay::{Admission, Budget, Clock, Relay, RelayConfig};
-use yap_endpoint::bytes;
+use yap_endpoint::{bytes, vault::Vault};
 
 static RELAYS: OnceLock<Mutex<BTreeMap<String, Relay>>> = OnceLock::new();
+static ENDPOINT: OnceLock<Mutex<Option<Vault>>> = OnceLock::new();
 static PANIC_HOOK: Once = Once::new();
 
 /// Host-supplied filesystem paths must be absolute, free of `..` and NUL, and
@@ -44,6 +45,57 @@ fn check_path(path: &str) -> Result<()> {
         "native path must not contain relative components"
     );
     Ok(())
+}
+
+/// The 256-bit database key the host generated and keeps wrapped under Android Keystore:
+/// exactly 64 hexadecimal characters.
+fn parse_key(value: &Value) -> Result<[u8; 32]> {
+    let text = value
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("database key missing"))?;
+    ensure!(
+        text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid database key"
+    );
+    let mut key = [0u8; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * index..2 * index + 2], 16)?;
+    }
+    Ok(key)
+}
+
+/// Endpoint operations run against the one open encrypted endpoint database. Requests are small
+/// (`{"op","args"}`); the engine state never leaves native code.
+fn endpoint_call(input: &str, now: u64) -> Result<String> {
+    let request: Value = serde_json::from_str(input)?;
+    let op = request["op"].as_str().unwrap_or_default();
+    let slot = ENDPOINT.get_or_init(|| Mutex::new(None));
+    // A panic inside an earlier call leaves nothing half-written: every change is one database
+    // transaction. Keep the open database and carry on.
+    let mut slot = slot.lock().unwrap_or_else(|poisoned| {
+        slot.clear_poison();
+        poisoned.into_inner()
+    });
+    match op {
+        "endpoint_open" => {
+            let path = request["args"]["path"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("endpoint path missing"))?;
+            check_path(path)?;
+            let key = parse_key(&request["args"]["key"])?;
+            *slot = None;
+            *slot = Some(Vault::open(std::path::Path::new(path), &key)?);
+            Ok(json!({"ok":true}).to_string())
+        }
+        "endpoint_close" => {
+            *slot = None;
+            Ok(json!({"ok":true}).to_string())
+        }
+        _ => match slot.as_mut() {
+            Some(vault) => Ok(vault.execute(input, now)),
+            None => anyhow::bail!("endpoint database is not open"),
+        },
+    }
 }
 
 fn relay_call(input: &str, now: u64) -> Result<Value> {
@@ -83,6 +135,7 @@ fn relay_call(input: &str, now: u64) -> Result<Value> {
         ensure!(relays.len() < 8, "too many native relay contexts");
         let relay = Relay::open(
             path,
+            &parse_key(&args["key"])?,
             RelayConfig {
                 // Carrier store: up to 10,000 envelopes (64 MiB cap, since one
                 // envelope can be up to 64 KiB). When full, the oldest carried
@@ -240,7 +293,7 @@ pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_execute(
         } else if operation.op.starts_with("relay_") {
             Ok(relay_call(&input, now as u64)?.to_string())
         } else {
-            Ok(yap_endpoint::engine::execute(&input, now as u64))
+            endpoint_call(&input, now as u64)
         }
     }));
     let text = match response {
@@ -273,8 +326,7 @@ mod tests {
     #[test]
     fn accepts_absolute_paths() {
         assert!(
-            check_path("/data/user/0/org.yapmessenger.app/no_backup/messaging/relay-v1.redb")
-                .is_ok()
+            check_path("/data/user/0/org.yapmessenger.app/no_backup/messaging/relay-v2.db").is_ok()
         );
     }
 
@@ -291,5 +343,52 @@ mod tests {
             assert!(check_path(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(check_path(&format!("/{}", "a".repeat(4096))).is_err());
+    }
+
+    #[test]
+    fn keys_are_64_hex_characters() {
+        use serde_json::json;
+        assert_eq!(
+            super::parse_key(&json!("0f".repeat(32))).unwrap(),
+            [0x0f; 32]
+        );
+        for bad in [
+            json!(null),
+            json!("abcd"),
+            json!("zz".repeat(32)),
+            json!("0f".repeat(33)),
+        ] {
+            assert!(super::parse_key(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn endpoint_needs_opening_then_persists_and_refuses_a_wrong_key() {
+        use super::endpoint_call;
+        use serde_json::{json, Value};
+        let dir = std::env::temp_dir().join(format!("yap-native-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("endpoint.db").to_string_lossy().replace('\\', "/");
+        let open = |key: &str| {
+            endpoint_call(
+                &json!({"op":"endpoint_open","args":{"path":path,"key":key}}).to_string(),
+                1,
+            )
+        };
+        let call = |op: &str| -> Value {
+            serde_json::from_str(
+                &endpoint_call(&json!({"op":op,"args":{}}).to_string(), 1_000).unwrap(),
+            )
+            .unwrap()
+        };
+        // One test body: the endpoint slot is process-wide.
+        assert!(endpoint_call(&json!({"op":"view","args":{}}).to_string(), 1).is_err());
+        open(&"11".repeat(32)).unwrap();
+        let identity = call("init")["view"]["identity"].clone();
+        assert!(identity.is_string());
+        open(&"11".repeat(32)).unwrap();
+        assert_eq!(call("view")["view"]["identity"], identity);
+        assert!(open(&"22".repeat(32)).is_err());
     }
 }
