@@ -35,7 +35,13 @@ mod tests {
             envelope.header().id[0]
         ));
         assert!(!path.exists(), "use a fresh experiment store");
-        let relay = Relay::open(&path, config, yap_relay_server::clock().unwrap()).unwrap();
+        let relay = Relay::open(
+            &path,
+            &[6u8; 32],
+            config,
+            yap_relay_server::clock().unwrap(),
+        )
+        .unwrap();
         let service = Service::new(
             relay,
             vec![
@@ -338,13 +344,13 @@ mod tests {
                 monotonic: Instant::now(),
             };
             {
-                let mut b = Relay::open(&path, config.clone(), clock).unwrap();
+                let mut b = Relay::open(&path, &[6u8; 32], config.clone(), clock).unwrap();
                 assert!(matches!(
                     b.admit(&encrypted.encode(), [1; 16], clock).unwrap(),
                     Admission::Stored(_)
                 ));
             }
-            let mut b = Relay::open(&path, config.clone(), clock).unwrap();
+            let mut b = Relay::open(&path, &[6u8; 32], config.clone(), clock).unwrap();
             let incoming = b.pending_for([2; 16], clock, 1).unwrap().pop().unwrap();
             let delivered = internet_hop(&incoming.envelope, config.clone());
             let mut corrupt = incoming.envelope.ciphertext().to_vec();
