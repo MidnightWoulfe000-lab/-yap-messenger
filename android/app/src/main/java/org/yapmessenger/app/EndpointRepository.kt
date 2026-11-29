@@ -8,53 +8,51 @@ import android.util.AtomicFile
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal interface EndpointSnapshotStore {
-    fun read(): String?
-    fun write(value: String)
+/**
+ * The 256-bit keys of the encrypted databases. A key is random, is kept only wrapped by an
+ * Android Keystore key, and is handed to native code as 64 hex characters. A missing key for
+ * an existing database fails closed: nothing is reset automatically.
+ */
+internal interface DatabaseKeys {
+    fun key(name: String, create: Boolean): String
 }
 
-/** No plaintext state/history files. Missing keys for existing data fail closed. */
-internal class EncryptedEndpointStore(context: Context, private val name: String = "endpoint-v1") : EndpointSnapshotStore {
+internal class KeystoreDatabaseKeys(context: Context) : DatabaseKeys {
     private val directory = File(context.noBackupFilesDir, "messaging").apply { check(isDirectory || mkdirs()) }
-    private val file = AtomicFile(File(directory, "$name.bin"))
-    private val alias = "org.yapmessenger.$name"
-    private val aad = "Yap endpoint snapshot v1".toByteArray(Charsets.UTF_8)
-    private fun key(create: Boolean): SecretKey {
+    private val alias = "org.yapmessenger.database-keys-v2"
+    private fun wrapping(create: Boolean): SecretKey {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (keys.getKey(alias, null) as? SecretKey)?.let { return it }
-        check(create) { "The saved identity key is missing. Restore is not supported; do not reset automatically." }
+        check(create) { "The saved database key is missing. Restore is not supported; do not reset automatically." }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build())
         }.generateKey()
     }
-    override fun read(): String? {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
-        val bytes = file.openRead().use { input ->
-            val result = input.readBytesLimited(8 * 1024 * 1024 + 64)
-            check(result.size >= 32 && result.copyOfRange(0, 4).contentEquals("YKS1".toByteArray())) { "Unknown identity file format" }
-            result
+    private fun aad(name: String) = "Yap database key v2 $name".toByteArray(Charsets.UTF_8)
+    override fun key(name: String, create: Boolean): String {
+        val file = AtomicFile(File(directory, "$name.key"))
+        if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) {
+            val bytes = file.openRead().use { it.readBytesLimited(256) }
+            check(bytes.size == 4 + 12 + 32 + 16 && bytes.copyOfRange(0, 4).contentEquals("YKK2".toByteArray())) { "Unknown database key format" }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, wrapping(false), GCMParameterSpec(128, bytes.copyOfRange(4, 16)))
+            cipher.updateAAD(aad(name))
+            return cipher.doFinal(bytes.copyOfRange(16, bytes.size)).toHex()
         }
+        check(create) { "The saved database key is missing. Restore is not supported; do not reset automatically." }
+        val fresh = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, bytes.copyOfRange(4, 16)))
-        cipher.updateAAD(aad)
-        return cipher.doFinal(bytes.copyOfRange(16, bytes.size)).toString(Charsets.UTF_8)
-    }
-    override fun write(value: String) {
-        val plain = value.toByteArray(Charsets.UTF_8)
-        check(plain.size <= 8 * 1024 * 1024) { "Encrypted identity storage is full" }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        // An existing file may never silently acquire a replacement key.
-        cipher.init(Cipher.ENCRYPT_MODE, key(!file.baseFile.exists()))
-        cipher.updateAAD(aad)
-        check(cipher.iv.size == 12)
-        val bytes = "YKS1".toByteArray() + cipher.iv + cipher.doFinal(plain)
+        cipher.init(Cipher.ENCRYPT_MODE, wrapping(true))
+        cipher.updateAAD(aad(name))
+        val bytes = "YKK2".toByteArray() + cipher.iv + cipher.doFinal(fresh)
         var output: java.io.FileOutputStream? = null
         try {
             output = file.startWrite()
@@ -62,17 +60,14 @@ internal class EncryptedEndpointStore(context: Context, private val name: String
             output.fd.sync()
             file.finishWrite(output)
             output = null
-            // AtomicFile logs some filesystem failures rather than throwing.
-            // Verify publication; any uncertainty locks the repository until reload.
-            check(file.baseFile.inputStream().use { it.readBytesLimited(bytes.size + 1) }.contentEquals(bytes)) { "Identity commit could not be verified" }
-            val synced = JSONObject(NativeBridge.execute(JSONObject().put("op", "storage_sync")
-                .put("args", JSONObject().put("path", directory.absolutePath)).toString(), System.currentTimeMillis()))
-            check(synced.optBoolean("ok")) { "Identity directory sync failed" }
+            check(file.baseFile.inputStream().use { it.readBytesLimited(bytes.size + 1) }.contentEquals(bytes)) { "Database key could not be verified" }
         } catch (error: Exception) {
             output?.let(file::failWrite)
             throw error
         }
+        return fresh.toHex()
     }
+    private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 }
 
 internal fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {
@@ -87,14 +82,26 @@ internal fun java.io.InputStream.readBytesLimited(limit: Int): ByteArray {
     return out.toByteArray()
 }
 
-/** Caller owns one serial worker. No result escapes before encrypted commit. */
-internal class EndpointRepository(private val store: EndpointSnapshotStore, private val wall: () -> Long = System::currentTimeMillis) {
+/**
+ * The host side of the encrypted endpoint database, which native code owns. Requests are small;
+ * every result is committed in the database before it is returned. Caller owns one serial worker.
+ * If the database or its key cannot be opened the repository stays locked and resets nothing.
+ */
+internal class EndpointRepository(
+    private val directory: File,
+    private val keys: DatabaseKeys,
+    private val name: String = "endpoint-v2",
+    private val wall: () -> Long = System::currentTimeMillis,
+) {
     private val startedWall = wall()
     private val startedElapsed = SystemClock.elapsedRealtime()
     private var effective = startedWall
     private var lastElapsed = startedElapsed
-    private var document: JSONObject? = null
-    var locked = false
+    private var settings = JSONObject()
+    private val database get() = File(directory, "$name.db")
+    private var carrierKey: String? = null
+    private var handle = 0L
+    var locked = true
         private set
     private fun now(): Long {
         val elapsed = SystemClock.elapsedRealtime()
@@ -102,37 +109,52 @@ internal class EndpointRepository(private val store: EndpointSnapshotStore, priv
         lastElapsed = elapsed
         return effective
     }
+    private fun native(operation: String, args: JSONObject = JSONObject()): JSONObject {
+        val request = JSONObject().put("op", operation).put("args", args)
+        if (handle != 0L) request.put("endpoint", handle)
+        val result = JSONObject(NativeBridge.execute(request.toString(), now()))
+        check(result.optBoolean("ok")) { result.optString("error", "Native operation rejected") }
+        return result
+    }
     fun open(): JSONObject {
         locked = true
-        val saved = store.read()
-        document = saved?.let(::JSONObject)
-        document?.let { check(it.getInt("format") == 1) { "Unsupported saved identity version" } }
+        check(directory.isDirectory || directory.mkdirs()) { "Storage directory unavailable" }
+        val existing = database.exists()
+        // Yap is unreleased: state from the old snapshot format is deleted, never migrated.
+        if (!existing) removeOldState()
+        val key = keys.key(name, create = !existing)
+        close()
+        handle = native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
+        settings = native("settings_get").getJSONObject("data").getJSONObject("settings")
+        val result = native("init")
         locked = false
-        return try { call(if (saved == null) "init" else "view") } catch (error: Exception) { locked = true; throw error }
+        return result
+    }
+    /** Closes the database, which folds its log into the file. A later open starts again. */
+    fun close() {
+        locked = true
+        if (handle != 0L) { runCatching { native("endpoint_close") }; handle = 0 }
+    }
+    private fun removeOldState() {
+        // The first encrypted snapshot format and the first carrier database.
+        directory.listFiles()?.filter { it.name.startsWith("endpoint-v1") || it.name.startsWith("relay-v1") }?.forEach { it.delete() }
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("org.yapmessenger.endpoint-v1") } }
     }
     fun call(operation: String, arguments: JSONObject = JSONObject()): JSONObject {
         check(!locked) { "Identity storage is locked. Retry opening it before sending." }
-        val request = JSONObject().put("op", operation).put("args", arguments)
-        document?.let { request.put("state", it.getJSONObject("endpoint")) }
-        val result = JSONObject(NativeBridge.execute(request.toString(), now()))
-        check(result.optBoolean("ok")) { result.optString("error", "Native operation rejected") }
-        val next = JSONObject().put("format", 1).put("endpoint", result.getJSONObject("state"))
-            .put("settings", document?.optJSONObject("settings") ?: JSONObject())
-        try { store.write(next.toString()) } catch (error: Exception) { locked = true; throw error }
-        document = next
-        return result
+        return try { native(operation, arguments) } catch (error: Exception) { locked = true; throw error }
     }
-    fun settings(): JSONObject = JSONObject(document?.optJSONObject("settings")?.toString() ?: "{}")
+    fun settings(): JSONObject = JSONObject(settings.toString())
     fun saveSettings(value: JSONObject) {
         check(!locked)
-        val next = JSONObject(document?.toString() ?: error("Open identity first")).put("settings", value)
-        try { store.write(next.toString()) } catch (error: Exception) { locked = true; throw error }
-        document = next
+        try { native("settings_set", JSONObject().put("settings", value)) } catch (error: Exception) { locked = true; throw error }
+        settings = JSONObject(value.toString())
     }
+    /** Carrier (relay) operations. The carrier database has its own key. */
     fun relay(operation: String, arguments: JSONObject): JSONObject {
         check(!locked)
-        val result = JSONObject(NativeBridge.execute(JSONObject().put("op", operation).put("args", arguments).toString(), now()))
-        check(result.optBoolean("ok")) { result.optString("error", "Relay operation rejected") }
+        val key = carrierKey ?: keys.key("relay-v2", create = true).also { carrierKey = it }
+        val result = native(operation, arguments.put("key", key))
         return result.optJSONObject("data") ?: JSONObject()
     }
 }

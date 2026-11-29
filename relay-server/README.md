@@ -46,8 +46,9 @@ The placeholder credential is deliberately invalid. Add separate accounts for
 sender and recipient; self-addressed relay submissions are rejected. Provision
 peer/mailbox IDs explicitly; they are transport routing labels, not verified user
 identities. The numerical global limits above are local experiment settings, not
-reviewed deployment recommendations. Set `YAP_RELAY_IDENTITY_PASSWORD` in the
-environment, then run:
+reviewed deployment recommendations. Set `YAP_RELAY_IDENTITY_PASSWORD` and
+`YAP_RELAY_DATABASE_KEY` (64 hexadecimal characters, 32 random bytes; it encrypts the
+envelope database, and losing it loses the queue) in the environment, then run:
 
 ```sh
 cargo run --locked --manifest-path relay-server/Cargo.toml -- path/to/private-config.json

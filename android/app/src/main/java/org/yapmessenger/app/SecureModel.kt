@@ -94,8 +94,8 @@ internal class SecureModel(private val application: Application) {
     private val main = Handler(Looper.getMainLooper())
     private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(128))
     private val timer = Executors.newSingleThreadScheduledExecutor()
-    private val repository = EndpointRepository(EncryptedEndpointStore(application))
-    private val relayFile = File(application.noBackupFilesDir, "messaging/relay-v1.redb").absolutePath
+    private val repository = EndpointRepository(File(application.noBackupFilesDir, "messaging"), KeystoreDatabaseKeys(application))
+    private val relayFile = File(application.noBackupFilesDir, "messaging/relay-v2.db").absolutePath
     /** A scanned QR whose public bundle we are asking nearby phones for. */
     private data class WaitingPair(val qr: String, val name: String, val commitment: ByteArray, val until: Long)
     @Volatile private var waitingPair: WaitingPair? = null

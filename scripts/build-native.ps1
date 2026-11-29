@@ -10,6 +10,11 @@ $ndkBin = Join-Path $AndroidSdk "ndk/$NdkVersion/toolchains/llvm/prebuilt/window
 if (-not (Test-Path -LiteralPath $ndkBin)) { throw "Install Android NDK $NdkVersion before building native messaging" }
 $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = Join-Path $ndkBin 'aarch64-linux-android26-clang.cmd'
 $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = Join-Path $ndkBin 'x86_64-linux-android26-clang.cmd'
+# The storage crate compiles SQLCipher with these.
+$env:CC_aarch64_linux_android = $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+$env:CC_x86_64_linux_android = $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
+$env:AR_aarch64_linux_android = Join-Path $ndkBin 'llvm-ar.exe'
+$env:AR_x86_64_linux_android = Join-Path $ndkBin 'llvm-ar.exe'
 $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384'
 $env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384'
 $manifest = Join-Path $repo 'native/android/Cargo.toml'

@@ -5,11 +5,12 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
-import java.security.KeyStore
 import java.util.UUID
 
 class EndpointIntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val messaging get() = File(context.noBackupFilesDir, "messaging")
+    private fun repo(name: String, keys: DatabaseKeys = KeystoreDatabaseKeys(context)) = EndpointRepository(messaging, keys, name)
     private fun args(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { put(it.first, it.second) } }
     private fun view(repo: EndpointRepository) = repo.call("view").getJSONObject("view")
     private fun packets(repo: EndpointRepository): List<JSONObject> {
@@ -23,7 +24,7 @@ class EndpointIntegrationTest {
         }
     }
     private fun transferThroughRestartedNativeRelay(a: EndpointRepository, b: EndpointRepository) {
-        val path = File(context.noBackupFilesDir, "messaging/test-relay-${UUID.randomUUID()}.redb")
+        val path = File(context.noBackupFilesDir, "messaging/test-relay-${UUID.randomUUID()}.db")
         fun relay(op: String, values: JSONObject = JSONObject()) = a.relay(op, values.put("path", path.absolutePath))
         try {
             packets(a).forEach { packet ->
@@ -39,13 +40,14 @@ class EndpointIntegrationTest {
                 a.call("ack", args("key" to result.getString("custody")))
             }
             assertEquals(0, relay("relay_count").getInt("queued"))
-        } finally { relay("relay_close"); path.delete() }
+        } finally { relay("relay_close"); listOf("", "-wal", "-shm").forEach { File(path.path + it).delete() } }
     }
     @Test fun nativePairingEncryptedCommitRestartAndAuthenticatedDelivery() {
         val names = listOf("test-a-${UUID.randomUUID()}", "test-b-${UUID.randomUUID()}")
+        var a = repo(names[0]); var b = repo(names[1])
         try {
-            var a = EndpointRepository(EncryptedEndpointStore(context, names[0])).also { it.open() }
-            var b = EndpointRepository(EncryptedEndpointStore(context, names[1])).also { it.open() }
+            a = repo(names[0]).also { it.open() }
+            b = repo(names[1]).also { it.open() }
             val offerA = view(a).getJSONObject("offer"); val offerB = view(b).getJSONObject("offer")
             val proofA = a.call("pair", args("qr" to offerB.getString("qr"), "bundle" to offerB.getString("bundle"), "name" to "Bob")).getJSONObject("data")
             val proofB = b.call("pair", args("qr" to offerA.getString("qr"), "bundle" to offerA.getString("bundle"), "name" to "Alice")).getJSONObject("data")
@@ -56,46 +58,52 @@ class EndpointIntegrationTest {
             val contact = view(a).getJSONArray("contacts").getJSONObject(0).getString("id")
             val text = "Private restart test 🌍 ${UUID.randomUUID()}"
             a.call("send", args("contact" to contact, "text" to text))
-            val saved = File(context.noBackupFilesDir, "messaging/${names[0]}.bin").readBytes()
-            assertEquals("YKS1", saved.copyOf(4).toString(Charsets.US_ASCII))
-            assertFalse(saved.toString(Charsets.ISO_8859_1).contains(text))
-            a = EndpointRepository(EncryptedEndpointStore(context, names[0])).also { it.open() }
-            b = EndpointRepository(EncryptedEndpointStore(context, names[1])).also { it.open() }
+            // Nothing readable in the database or its log, and no plain SQLite header.
+            listOf("", "-wal").forEach { suffix ->
+                val saved = File(messaging, "${names[0]}.db$suffix").takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
+                assertFalse(saved.copyOf(minOf(16, saved.size)).toString(Charsets.ISO_8859_1).startsWith("SQLite format"))
+                assertFalse(saved.toString(Charsets.ISO_8859_1).contains(text))
+            }
+            a.close(); b.close()
+            a = repo(names[0]).also { it.open() }
+            b = repo(names[1]).also { it.open() }
             transferThroughRestartedNativeRelay(a, b); transfer(b, a)
             assertEquals("Delivered", view(a).getJSONArray("messages").getJSONObject(0).getString("status"))
             assertEquals(text, view(b).getJSONArray("messages").getJSONObject(0).getString("body"))
             assertEquals(0, view(a).getInt("queued"))
-        } finally { names.forEach(::clean) }
+        } finally { a.close(); b.close(); names.forEach(::clean) }
     }
-    @Test fun corruptCiphertextAndMissingKeystoreKeyFailClosed() {
+    @Test fun damagedDatabaseMissingKeyAndWrongKeyFailClosed() {
         val name = "test-corrupt-${UUID.randomUUID()}"
         try {
-            EndpointRepository(EncryptedEndpointStore(context, name)).open()
-            val file = File(context.noBackupFilesDir, "messaging/$name.bin")
-            val original = file.readBytes(); val bad = original.clone(); bad[bad.lastIndex] = (bad.last().toInt() xor 1).toByte(); file.writeBytes(bad)
-            val corrupted = EndpointRepository(EncryptedEndpointStore(context, name))
+            repo(name).also { it.open(); it.close() }
+            val file = File(messaging, "$name.db")
+            // Closing folds the log into the file, so the header page really holds the damage.
+            val original = file.readBytes()
+            val bad = original.clone(); bad[100] = (bad[100].toInt() xor 1).toByte(); file.writeBytes(bad)
+            File(messaging, "$name.db-wal").delete(); File(messaging, "$name.db-shm").delete()
+            val corrupted = repo(name)
             assertTrue(runCatching { corrupted.open() }.isFailure); assertTrue(corrupted.locked)
             file.writeBytes(original)
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("org.yapmessenger.$name") }
-            val lost = EndpointRepository(EncryptedEndpointStore(context, name))
+            // A lost key never resets or replaces the database.
+            File(messaging, "$name.key").delete()
+            val lost = repo(name)
             assertTrue(runCatching { lost.open() }.isFailure); assertTrue(lost.locked)
             assertArrayEquals(original, file.readBytes())
         } finally { clean(name) }
     }
-    @Test fun uncertainCommitLocksUntilReloadAndPublishesNoResult() {
-        class FaultStore : EndpointSnapshotStore {
-            var saved: String? = null; var fail = false
-            override fun read() = saved
-            override fun write(value: String) { saved = value; if (fail) error("Injected after-write failure") }
-        }
-        val store = FaultStore(); val repo = EndpointRepository(store); repo.open()
-        store.fail = true
-        assertTrue(runCatching { repo.call("offer") }.isFailure); assertTrue(repo.locked)
-        assertTrue(runCatching { repo.call("pending") }.isFailure)
-        store.fail = false; repo.open(); assertFalse(repo.locked)
+    @Test fun wrongKeyLocksAndPublishesNoResult() {
+        val name = "test-wrongkey-${UUID.randomUUID()}"
+        try {
+            repo(name).also { it.open(); it.close() }
+            val other = object : DatabaseKeys { override fun key(name: String, create: Boolean) = "00".repeat(32) }
+            val repo = repo(name, other)
+            assertTrue(runCatching { repo.open() }.isFailure); assertTrue(repo.locked)
+            assertTrue(runCatching { repo.call("pending") }.isFailure)
+            val good = repo(name); good.open(); assertFalse(good.locked); good.close()
+        } finally { clean(name) }
     }
     private fun clean(name: String) {
-        listOf("", ".bak", ".new").forEach { File(context.noBackupFilesDir, "messaging/$name.bin$it").delete() }
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("org.yapmessenger.$name") }
+        listOf(".db", ".db-wal", ".db-shm", ".key", ".key.bak").forEach { File(messaging, "$name$it").delete() }
     }
 }

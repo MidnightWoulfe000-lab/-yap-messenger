@@ -16,7 +16,8 @@ use yap_core::relay::{Admission, Budget, Clock, Relay, RelayConfig};
 use yap_endpoint::{bytes, vault::Vault};
 
 static RELAYS: OnceLock<Mutex<BTreeMap<String, Relay>>> = OnceLock::new();
-static ENDPOINT: OnceLock<Mutex<Option<Vault>>> = OnceLock::new();
+/// Open endpoint databases by handle. The app opens one; tests open several.
+static ENDPOINT: OnceLock<Mutex<(u64, BTreeMap<u64, Vault>)>> = OnceLock::new();
 static PANIC_HOOK: Once = Once::new();
 
 /// Host-supplied filesystem paths must be absolute, free of `..` and NUL, and
@@ -64,18 +65,20 @@ fn parse_key(value: &Value) -> Result<[u8; 32]> {
     Ok(key)
 }
 
-/// Endpoint operations run against the one open encrypted endpoint database. Requests are small
-/// (`{"op","args"}`); the engine state never leaves native code.
+/// Endpoint operations run against an open encrypted endpoint database. `endpoint_open` returns a
+/// handle; every other request is small (`{"op","args","endpoint":handle}`). The engine state
+/// never leaves native code.
 fn endpoint_call(input: &str, now: u64) -> Result<String> {
     let request: Value = serde_json::from_str(input)?;
     let op = request["op"].as_str().unwrap_or_default();
-    let slot = ENDPOINT.get_or_init(|| Mutex::new(None));
+    let slot = ENDPOINT.get_or_init(|| Mutex::new((0, BTreeMap::new())));
     // A panic inside an earlier call leaves nothing half-written: every change is one database
-    // transaction. Keep the open database and carry on.
+    // transaction. Keep the open databases and carry on.
     let mut slot = slot.lock().unwrap_or_else(|poisoned| {
         slot.clear_poison();
         poisoned.into_inner()
     });
+    let (counter, open) = &mut *slot;
     match op {
         "endpoint_open" => {
             let path = request["args"]["path"]
@@ -83,15 +86,19 @@ fn endpoint_call(input: &str, now: u64) -> Result<String> {
                 .ok_or_else(|| anyhow::anyhow!("endpoint path missing"))?;
             check_path(path)?;
             let key = parse_key(&request["args"]["key"])?;
-            *slot = None;
-            *slot = Some(Vault::open(std::path::Path::new(path), &key)?);
-            Ok(json!({"ok":true}).to_string())
+            ensure!(open.len() < 16, "too many open endpoint databases");
+            let vault = Vault::open(std::path::Path::new(path), &key)?;
+            *counter += 1;
+            open.insert(*counter, vault);
+            Ok(json!({"ok":true,"handle":*counter}).to_string())
         }
         "endpoint_close" => {
-            *slot = None;
+            if let Some(handle) = request["endpoint"].as_u64() {
+                open.remove(&handle);
+            }
             Ok(json!({"ok":true}).to_string())
         }
-        _ => match slot.as_mut() {
+        _ => match request["endpoint"].as_u64().and_then(|h| open.get_mut(&h)) {
             Some(vault) => Ok(vault.execute(input, now)),
             None => anyhow::bail!("endpoint database is not open"),
         },
@@ -370,25 +377,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("endpoint.db").to_string_lossy().replace('\\', "/");
-        let open = |key: &str| {
-            endpoint_call(
+        let open = |key: &str| -> anyhow::Result<u64> {
+            let out = endpoint_call(
                 &json!({"op":"endpoint_open","args":{"path":path,"key":key}}).to_string(),
                 1,
-            )
+            )?;
+            Ok(serde_json::from_str::<Value>(&out)?["handle"]
+                .as_u64()
+                .unwrap())
         };
-        let call = |op: &str| -> Value {
+        let call = |handle: u64, op: &str| -> Value {
             serde_json::from_str(
-                &endpoint_call(&json!({"op":op,"args":{}}).to_string(), 1_000).unwrap(),
+                &endpoint_call(
+                    &json!({"op":op,"args":{},"endpoint":handle}).to_string(),
+                    1_000,
+                )
+                .unwrap(),
             )
             .unwrap()
         };
         // One test body: the endpoint slot is process-wide.
         assert!(endpoint_call(&json!({"op":"view","args":{}}).to_string(), 1).is_err());
-        open(&"11".repeat(32)).unwrap();
-        let identity = call("init")["view"]["identity"].clone();
+        let first = open(&"11".repeat(32)).unwrap();
+        let identity = call(first, "init")["view"]["identity"].clone();
         assert!(identity.is_string());
-        open(&"11".repeat(32)).unwrap();
-        assert_eq!(call("view")["view"]["identity"], identity);
+        endpoint_call(
+            &json!({"op":"endpoint_close","endpoint":first}).to_string(),
+            1,
+        )
+        .unwrap();
+        assert!(endpoint_call(&json!({"op":"view","endpoint":first}).to_string(), 1).is_err());
+        let second = open(&"11".repeat(32)).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(call(second, "view")["view"]["identity"], identity);
         assert!(open(&"22".repeat(32)).is_err());
     }
 }
