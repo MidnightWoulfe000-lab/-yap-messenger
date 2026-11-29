@@ -16,7 +16,8 @@ fn main() {
         let work = scratch("report");
         // Settings, read back from a live connection.
         let conn = open(&work.join("settings.db"), &KEY).map_err(|e| e.to_string())?;
-        conn.execute_batch("CREATE TABLE t(x)").map_err(|e| e.to_string())?;
+        conn.execute_batch("CREATE TABLE t(x)")
+            .map_err(|e| e.to_string())?;
         let mut settings = String::new();
         for (k, v) in settings_report(&conn) {
             writeln!(settings, "{k} = {v}").unwrap();
@@ -29,7 +30,14 @@ fn main() {
         // Self-test of the exit code: with YAP_GATE1_FORCE_FAIL=1 one extra outcome with an estimate
         // forced far too small is added, so the run must fail and exit non-zero.
         if std::env::var_os("YAP_GATE1_FORCE_FAIL").is_some() {
-            outcomes.push(run_case_with(&work, &KEY, Op::InsertSession, Variant::Fresh, configs()[0].1, Some(10)));
+            outcomes.push(run_case_with(
+                &work,
+                &KEY,
+                Op::InsertSession,
+                Variant::Fresh,
+                configs()[0].1,
+                Some(10),
+            ));
         }
         Ok((outcomes, incremental_vacuum_run(&work, &KEY)))
     });

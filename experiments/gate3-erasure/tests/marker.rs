@@ -226,7 +226,7 @@ fn below_the_floor_the_marker_is_held_not_lost() {
     println!("\nBelow-floor cases (storage rule modelled; no real disk is filled)");
     let img = crash_image("floor", Step::AfterCommit, true);
     let conn = open_store(&img);
-    let m = 1024 * 1024;
+    let m = 1_000_000;
     // Between the 1 GB + 32 MB line and 64 MB free: cleanup is allowed, so recovery runs.
     // Below 64 MB free: nothing is written; the marker stays set and the key stays in the log.
     let held = recover_with_free_space(&conn, 63 * m);

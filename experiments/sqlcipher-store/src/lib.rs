@@ -9,8 +9,8 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -30,7 +30,7 @@ pub const FRAME_HEADER: u64 = 24;
 pub const FRAME_BYTES: u64 = PAGE as u64 + FRAME_HEADER;
 
 pub const KIB: usize = 1024;
-pub const SESSION_MAX: usize = 512 * KIB;
+pub const SESSION_MAX: usize = 512_000;
 pub const ENVELOPE_MAX: usize = 64 * KIB;
 
 pub fn hex(b: &[u8]) -> String {
@@ -60,7 +60,11 @@ pub fn open(path: &Path, key: &[u8; 32]) -> rusqlite::Result<Connection> {
     // auto_vacuum only takes effect on a database that has no tables yet.
     conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
     let mode: String = conn.query_row("PRAGMA journal_mode = WAL;", [], |r| r.get(0))?;
-    assert_eq!(mode.to_lowercase(), "wal", "journal_mode did not switch to WAL");
+    assert_eq!(
+        mode.to_lowercase(),
+        "wal",
+        "journal_mode did not switch to WAL"
+    );
     conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;")?;
     Ok(conn)
 }
@@ -114,20 +118,38 @@ pub fn settings_report(conn: &Connection) -> Vec<(String, String)> {
         ("cipher_kdf_algorithm", "PRAGMA cipher_kdf_algorithm"),
         ("cipher_kdf_iter", "PRAGMA cipher_kdf_iter"),
         ("cipher_use_hmac", "PRAGMA cipher_use_hmac"),
-        ("cipher_plaintext_header_size", "PRAGMA cipher_plaintext_header_size"),
+        (
+            "cipher_plaintext_header_size",
+            "PRAGMA cipher_plaintext_header_size",
+        ),
         ("cache_spill", "PRAGMA cache_spill"),
         ("cache_size", "PRAGMA cache_size"),
         ("wal_autocheckpoint", "PRAGMA wal_autocheckpoint"),
-        ("temp_store (0 default, 1 file, 2 memory)", "PRAGMA temp_store"),
+        (
+            "temp_store (0 default, 1 file, 2 memory)",
+            "PRAGMA temp_store",
+        ),
     ] {
         rows.push((label.to_string(), pragma_text(conn, sql)));
     }
     let mut stmt = conn.prepare("PRAGMA compile_options").unwrap();
-    let opts: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    let opts: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
     for o in opts.iter().filter(|o| {
-        ["THREADSAFE", "TEMP_STORE", "HAS_CODEC", "SECURE_DELETE", "DEFAULT_WAL", "OMIT_", "MEMSTATUS"]
-            .iter()
-            .any(|k| o.contains(k))
+        [
+            "THREADSAFE",
+            "TEMP_STORE",
+            "HAS_CODEC",
+            "SECURE_DELETE",
+            "DEFAULT_WAL",
+            "OMIT_",
+            "MEMSTATUS",
+        ]
+        .iter()
+        .any(|k| o.contains(k))
     }) {
         rows.push(("compile_option".to_string(), o.clone()));
     }
@@ -152,7 +174,10 @@ pub fn blob(len: usize, seed: u64) -> Vec<u8> {
 }
 
 fn file_len(p: &Path) -> u64 {
-    File::open(p).and_then(|f| f.metadata()).map(|m| m.len()).unwrap_or(0)
+    File::open(p)
+        .and_then(|f| f.metadata())
+        .map(|m| m.len())
+        .unwrap_or(0)
 }
 
 /// Sizes of the database, its log and wal-index, and any other file next to them.
@@ -172,7 +197,10 @@ impl Sizes {
 
 pub fn sizes(dir: &Path, db: &Path) -> Sizes {
     let name = db.file_name().unwrap().to_string_lossy().to_string();
-    let mut s = Sizes { db: file_len(db), ..Default::default() };
+    let mut s = Sizes {
+        db: file_len(db),
+        ..Default::default()
+    };
     s.wal = file_len(&dir.join(format!("{name}-wal")));
     s.shm = file_len(&dir.join(format!("{name}-shm")));
     if let Ok(rd) = fs::read_dir(dir) {
@@ -248,13 +276,13 @@ impl Op {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Op::InsertSession => "insert 512 KiB blob row",
-            Op::UpdateSession => "update 512 KiB blob row",
-            Op::DeleteSession => "delete 512 KiB blob row",
+            Op::InsertSession => "insert 512 KB blob row",
+            Op::UpdateSession => "update 512 KB blob row",
+            Op::DeleteSession => "delete 512 KB blob row",
             Op::InsertEnvelope => "insert 64 KiB envelope row",
-            Op::TwoSessionsTxn => "txn: update two 512 KiB rows",
-            Op::InsertTwoSessionsTxn => "txn: insert two 512 KiB rows",
-            Op::RolledBack => "txn: update two 512 KiB rows, ROLLBACK",
+            Op::TwoSessionsTxn => "txn: update two 512 KB rows",
+            Op::InsertTwoSessionsTxn => "txn: insert two 512 KB rows",
+            Op::RolledBack => "txn: update two 512 KB rows, ROLLBACK",
         }
     }
     /// Maximum encoded size of each row the operation writes or deletes.
@@ -316,28 +344,77 @@ impl Outcome {
     pub fn describe(&self) -> String {
         format!(
             "{} / {:?} / spill={} cache={:?}: checkpoint_ok={} log_empty_ok={} hook_ok={} (calls {}) cross_check_ok={} frames_ok={} (hook {} file {}) peak_ok={} (sampled {} polled {}) estimate={}",
-            self.op.label(), self.variant, self.config.cache_spill, self.config.cache_size_pages,
-            self.checkpoint_ok, self.log_empty_ok, self.hook_ok, self.hook_calls, self.cross_check_ok,
-            self.frames_ok, self.frames_by_hook, self.frames_by_file, self.peak_ok,
-            self.peak_extra_pages_sampled, self.peak_extra_pages_polled, self.estimate_pages
+            self.op.label(),
+            self.variant,
+            self.config.cache_spill,
+            self.config.cache_size_pages,
+            self.checkpoint_ok,
+            self.log_empty_ok,
+            self.hook_ok,
+            self.hook_calls,
+            self.cross_check_ok,
+            self.frames_ok,
+            self.frames_by_hook,
+            self.frames_by_file,
+            self.peak_ok,
+            self.peak_extra_pages_sampled,
+            self.peak_extra_pages_polled,
+            self.estimate_pages
         )
     }
 }
 
 /// Panics, listing every failing outcome, unless all outcomes pass. An empty slice is refused.
 pub fn assert_all_pass(outcomes: &[Outcome]) {
-    assert!(!outcomes.is_empty(), "no outcomes: an empty run proves nothing, so it is refused");
-    let failed: Vec<String> = outcomes.iter().filter(|o| !o.pass()).map(|o| o.describe()).collect();
-    assert!(failed.is_empty(), "{} of {} outcomes failed:\n{}", failed.len(), outcomes.len(), failed.join("\n"));
+    assert!(
+        !outcomes.is_empty(),
+        "no outcomes: an empty run proves nothing, so it is refused"
+    );
+    let failed: Vec<String> = outcomes
+        .iter()
+        .filter(|o| !o.pass())
+        .map(|o| o.describe())
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} of {} outcomes failed:\n{}",
+        failed.len(),
+        outcomes.len(),
+        failed.join("\n")
+    );
 }
 
 /// The four cache configurations of section 5 (spill on/off x small/default cache).
 pub fn configs() -> [(&'static str, Config); 4] {
     [
-        ("cache_spill ON, cache_size -64 (64 KiB = 16 pages)", Config { cache_spill: true, cache_size_pages: Some(-64) }),
-        ("cache_spill OFF, cache_size -64 (64 KiB = 16 pages)", Config { cache_spill: false, cache_size_pages: Some(-64) }),
-        ("cache_spill ON, default cache_size (-2000)", Config { cache_spill: true, cache_size_pages: None }),
-        ("cache_spill OFF, default cache_size (-2000)", Config { cache_spill: false, cache_size_pages: None }),
+        (
+            "cache_spill ON, cache_size -64 (64 KiB = 16 pages)",
+            Config {
+                cache_spill: true,
+                cache_size_pages: Some(-64),
+            },
+        ),
+        (
+            "cache_spill OFF, cache_size -64 (64 KiB = 16 pages)",
+            Config {
+                cache_spill: false,
+                cache_size_pages: Some(-64),
+            },
+        ),
+        (
+            "cache_spill ON, default cache_size (-2000)",
+            Config {
+                cache_spill: true,
+                cache_size_pages: None,
+            },
+        ),
+        (
+            "cache_spill OFF, default cache_size (-2000)",
+            Config {
+                cache_spill: false,
+                cache_size_pages: None,
+            },
+        ),
     ]
 }
 
@@ -359,7 +436,7 @@ const SCHEMA: &str = "
     CREATE INDEX kv_kind ON kv(kind);
 ";
 
-/// Builds the starting database for a run (ids 1 and 2 are the two 512 KiB rows).
+/// Builds the starting database for a run (ids 1 and 2 are the two 512 KB rows).
 fn prepare(path: &Path, key: &[u8; 32], variant: Variant) {
     let conn = open(path, key).unwrap();
     conn.execute_batch(SCHEMA).unwrap();
@@ -394,8 +471,10 @@ fn prepare(path: &Path, key: &[u8; 32], variant: Variant) {
             )
             .unwrap();
         }
-        conn.execute("DELETE FROM kv WHERE kind = 2 AND id % 3 != 0", []).unwrap();
-        conn.execute("DELETE FROM kv WHERE kind = 3 AND id = 2001", []).unwrap();
+        conn.execute("DELETE FROM kv WHERE kind = 2 AND id % 3 != 0", [])
+            .unwrap();
+        conn.execute("DELETE FROM kv WHERE kind = 3 AND id = 2001", [])
+            .unwrap();
     }
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     conn.close().map_err(|(_, e)| e).unwrap();
@@ -408,7 +487,14 @@ pub fn run_case(work: &Path, key: &[u8; 32], op: Op, variant: Variant, config: C
 
 /// As `run_case`, but `estimate_override` replaces the estimate (pages). Used to prove that the
 /// harness reports a failure when a comparison really fails.
-pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, config: Config, estimate_override: Option<usize>) -> Outcome {
+pub fn run_case_with(
+    work: &Path,
+    key: &[u8; 32],
+    op: Op,
+    variant: Variant,
+    config: Config,
+    estimate_override: Option<usize>,
+) -> Outcome {
     let dir = work.join(format!(
         "{:?}-{:?}-spill{}-cache{:?}",
         op, variant, config.cache_spill as u8, config.cache_size_pages
@@ -419,15 +505,23 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
     prepare(&path, key, variant);
 
     let mut conn = reopen(&path, key).unwrap();
-    conn.execute_batch(&format!("PRAGMA cache_spill = {};", if config.cache_spill { "ON" } else { "OFF" }))
-        .unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA cache_spill = {};",
+        if config.cache_spill { "ON" } else { "OFF" }
+    ))
+    .unwrap();
     if let Some(n) = config.cache_size_pages {
-        conn.execute_batch(&format!("PRAGMA cache_size = {n};")).unwrap();
+        conn.execute_batch(&format!("PRAGMA cache_size = {n};"))
+            .unwrap();
     }
     // The truncating checkpoint, on this very connection, so the log starts empty.
     let checkpoint_result = conn
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
         })
         .unwrap();
     let log_len_at_start = sizes(&dir, &path).wal;
@@ -437,11 +531,13 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
     let frames = Arc::new(AtomicI64::new(0));
     {
         let (c, f) = (calls.clone(), frames.clone());
-        conn.wal_hook(Some(move |_: &mut rusqlite::hooks::Wal, n: std::ffi::c_int| {
-            c.fetch_add(1, Ordering::SeqCst);
-            f.store(n as i64, Ordering::SeqCst);
-            Ok(())
-        }))
+        conn.wal_hook(Some(
+            move |_: &mut rusqlite::hooks::Wal, n: std::ffi::c_int| {
+                c.fetch_add(1, Ordering::SeqCst);
+                f.store(n as i64, Ordering::SeqCst);
+                Ok(())
+            },
+        ))
         .unwrap();
     }
 
@@ -471,11 +567,19 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
     let next_seed = 900u64;
     match op {
         Op::InsertSession => {
-            conn.execute("INSERT INTO kv(kind, data) VALUES (1, ?1)", [blob(SESSION_MAX, next_seed)]).unwrap();
+            conn.execute(
+                "INSERT INTO kv(kind, data) VALUES (1, ?1)",
+                [blob(SESSION_MAX, next_seed)],
+            )
+            .unwrap();
             sample("statement");
         }
         Op::UpdateSession => {
-            conn.execute("UPDATE kv SET data = ?1 WHERE id = 1", [blob(SESSION_MAX, next_seed)]).unwrap();
+            conn.execute(
+                "UPDATE kv SET data = ?1 WHERE id = 1",
+                [blob(SESSION_MAX, next_seed)],
+            )
+            .unwrap();
             sample("statement");
         }
         Op::DeleteSession => {
@@ -483,14 +587,22 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
             sample("statement");
         }
         Op::InsertEnvelope => {
-            conn.execute("INSERT INTO kv(kind, data) VALUES (2, ?1)", [blob(ENVELOPE_MAX, next_seed)]).unwrap();
+            conn.execute(
+                "INSERT INTO kv(kind, data) VALUES (2, ?1)",
+                [blob(ENVELOPE_MAX, next_seed)],
+            )
+            .unwrap();
             sample("statement");
         }
         Op::TwoSessionsTxn | Op::RolledBack => {
             conn.execute_batch("BEGIN IMMEDIATE").unwrap();
             sample("begin");
             for id in [1, 2] {
-                conn.execute("UPDATE kv SET data = ?1 WHERE id = ?2", rusqlite::params![blob(SESSION_MAX, next_seed + id as u64), id]).unwrap();
+                conn.execute(
+                    "UPDATE kv SET data = ?1 WHERE id = ?2",
+                    rusqlite::params![blob(SESSION_MAX, next_seed + id as u64), id],
+                )
+                .unwrap();
                 sample("statement");
             }
             if op == Op::RolledBack {
@@ -504,7 +616,11 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
             conn.execute_batch("BEGIN IMMEDIATE").unwrap();
             sample("begin");
             for i in 0..2u64 {
-                conn.execute("INSERT INTO kv(kind, data) VALUES (1, ?1)", [blob(SESSION_MAX, next_seed + i)]).unwrap();
+                conn.execute(
+                    "INSERT INTO kv(kind, data) VALUES (1, ?1)",
+                    [blob(SESSION_MAX, next_seed + i)],
+                )
+                .unwrap();
                 sample("statement");
             }
             conn.execute_batch("COMMIT").unwrap();
@@ -518,20 +634,43 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
     let end = sizes(&dir, &path);
     let hook_calls = calls.load(Ordering::SeqCst);
     let frames_by_hook = frames.load(Ordering::SeqCst);
-    let frames_by_file = if end.wal >= WAL_HEADER { ((end.wal - WAL_HEADER) / FRAME_BYTES) as i64 } else { 0 };
+    let frames_by_file = if end.wal >= WAL_HEADER {
+        ((end.wal - WAL_HEADER) / FRAME_BYTES) as i64
+    } else {
+        0
+    };
     let est = estimate_override.unwrap_or_else(|| estimate(&op.row_maxima()));
     let to_pages = |bytes: u64| ((bytes as i64 + PAGE as i64 - 1) / PAGE as i64).max(0);
-    let extra = |p: &Peaks| to_pages(p.total.load(Ordering::Relaxed).saturating_sub(baseline.total()));
+    let extra = |p: &Peaks| {
+        to_pages(
+            p.total
+                .load(Ordering::Relaxed)
+                .saturating_sub(baseline.total()),
+        )
+    };
     let peak_extra_pages_sampled = extra(&sampled);
     let peak_extra_pages_polled = extra(&polled);
 
-    let hook_ok = if op.expects_commit() { hook_calls == 1 } else { hook_calls == 0 };
+    let hook_ok = if op.expects_commit() {
+        hook_calls == 1
+    } else {
+        hook_calls == 0
+    };
     // For a rolled-back transaction nothing was committed, so the hook gives no frame count
     // and the bound that matters is the peak. For a commit, the hook count and the log length
     // must agree, which also shows no checkpoint reset the log in between.
-    let cross_check_ok = if op.expects_commit() { frames_by_hook == frames_by_file } else { true };
-    let frames_ok = if op.expects_commit() { frames_by_hook as usize <= est } else { true };
-    let peak_ok = (peak_extra_pages_polled as usize) <= est && (peak_extra_pages_sampled as usize) <= est;
+    let cross_check_ok = if op.expects_commit() {
+        frames_by_hook == frames_by_file
+    } else {
+        true
+    };
+    let frames_ok = if op.expects_commit() {
+        frames_by_hook as usize <= est
+    } else {
+        true
+    };
+    let peak_ok =
+        (peak_extra_pages_polled as usize) <= est && (peak_extra_pages_sampled as usize) <= est;
 
     drop(conn);
     let _ = fs::remove_dir_all(&dir);
@@ -559,14 +698,24 @@ pub fn run_case_with(work: &Path, key: &[u8; 32], op: Op, variant: Variant, conf
 }
 
 pub fn scratch(name: &str) -> PathBuf {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("gate1-work").join(name);
+    // Unique per call (process ID and a counter), so tests that run in parallel never share a directory.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = format!(
+        "{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("gate1-work")
+        .join(unique);
     let _ = fs::remove_dir_all(&p);
     fs::create_dir_all(&p).unwrap();
     p
 }
 
 /// Informational, no pass/fail rule: frames written by `PRAGMA incremental_vacuum(256)` after a
-/// 512 KiB row is deleted (the "checkpoint and reclamation" class in section 5).
+/// 512 KB row is deleted (the "checkpoint and reclamation" class in section 5).
 pub fn incremental_vacuum_run(work: &Path, key: &[u8; 32]) -> (i64, i64, i64) {
     let dir = work.join("incvac");
     let _ = fs::remove_dir_all(&dir);
@@ -575,18 +724,25 @@ pub fn incremental_vacuum_run(work: &Path, key: &[u8; 32]) -> (i64, i64, i64) {
     prepare(&path, key, Variant::Used);
     {
         let conn = reopen(&path, key).unwrap();
-        conn.execute_batch("DELETE FROM kv WHERE id IN (1, 2, 2000, 2002)").unwrap();
-        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+        conn.execute_batch("DELETE FROM kv WHERE id IN (1, 2, 2000, 2002)")
+            .unwrap();
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
     }
     let mut conn = reopen(&path, key).unwrap();
-    let free_before: i64 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap();
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+    let free_before: i64 = conn
+        .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+        .unwrap();
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
     let frames = Arc::new(AtomicI64::new(0));
     let f = frames.clone();
-    conn.wal_hook(Some(move |_: &mut rusqlite::hooks::Wal, n: std::ffi::c_int| {
-        f.store(n as i64, Ordering::SeqCst);
-        Ok(())
-    }))
+    conn.wal_hook(Some(
+        move |_: &mut rusqlite::hooks::Wal, n: std::ffi::c_int| {
+            f.store(n as i64, Ordering::SeqCst);
+            Ok(())
+        },
+    ))
     .unwrap();
     {
         // The pragma frees one page per step, so it has to be stepped to the end.
@@ -594,6 +750,8 @@ pub fn incremental_vacuum_run(work: &Path, key: &[u8; 32]) -> (i64, i64, i64) {
         let mut rows = stmt.query([]).unwrap();
         while rows.next().unwrap().is_some() {}
     }
-    let free_after: i64 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0)).unwrap();
+    let free_after: i64 = conn
+        .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+        .unwrap();
     (free_before, free_after, frames.load(Ordering::SeqCst))
 }

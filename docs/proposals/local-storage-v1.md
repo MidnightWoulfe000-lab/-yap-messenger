@@ -1,5 +1,7 @@
 # Proposal: local storage for your own messages, keys and groups
 
+Units: 1 KB = 1,000 bytes, 1 MB = 1,000,000 bytes (owner decision, 29 November 2026).
+
 **Status: draft for review; do not implement.** Revised after Codex's fifth to seventeenth reviews of the
 v3.1 update (28 November 2026; the fifteenth to seventeenth were by Gemini, not Codex; the eleventh to sixteenth changed §5, and the seventeenth dropped the nearby clock query from §8 rule 3; the twenty-second, by Codex (group only), scoped the join request record to the pairing attempt and stored the group binding with the pairing attempt; the twenty-first, by Codex (group only), added the join request row and the third split operation in §4 and §5; the twentieth, by Codex, moved the hand-over cap after decryption in §4 and §5; the nineteenth, by Codex, added the erasure-pending marker, the reissue comparison data and the hand-over processing count in §3 and §5, and corrected the `TEMP_STORE` and arm64 wording; the eighteenth, by Codex, added §2a (stored formats), the session namespaces in §3, the key-erasure checkpoint in §5, the low-storage table in §5 and the re-sent group key row) and needs another review. Per `AGENTS.md` this changes how keys and
 messages are encrypted and saved on the phone, so it must be reviewed before any code is
@@ -14,7 +16,7 @@ audit findings 5 and 7 in the [security audit](../audit/2026-11-25-security-audi
 ## Problem
 
 Today everything the encrypted messenger keeps lives in **one encrypted file** of at
-most 8 MiB (`messaging/endpoint-v1.bin`): identity keys, every contact's libsignal
+most 8 MB (`messaging/endpoint-v1.bin`): identity keys, every contact's libsignal
 session, pairing attempts, unsent messages, the record of received messages, cached
 receipts and the whole chat history. Every operation passes the whole file into the Rust
 endpoint as JSON, gets a whole new file back, and Android re-encrypts and rewrites it
@@ -30,8 +32,8 @@ test build, but it cannot carry real use:
   - at most **4,096 received messages** are remembered per 24 hours, and past that new
     ones are refused;
   - at most 64 control messages and 64 contacts.
-- **It cannot grow to 128 contacts:** each libsignal session may be up to 512 KiB, and
-  128 of those do not fit in 8 MiB.
+- **It cannot grow to 128 contacts:** each libsignal session may be up to 512 KB, and
+  128 of those do not fit in 8 MB.
 - **Group state has nowhere to live.** `groups/` keeps its event log only in memory, and
   works out the group's state from the whole log for every new event.
 - **The profile name and colour** sit in plain Android preferences (`yap_profile`), not
@@ -164,7 +166,7 @@ end-to-end check. Measured sizes and page costs stay with gate 1 (B1).
 | `identity` | Identity key pair, registration ID, prekey counters | snapshot |
 | `prekeys` | One-time, signed and post-quantum prekeys | snapshot |
 | `contacts` | Per contact: identity, name, sender hint, pair-secret week state, recognition switch | snapshot |
-| `sessions` | One libsignal session per **contact**, keyed by the contact's identity, at most 512 KiB each (never shared with a group session, even when the same person is both) | snapshot |
+| `sessions` | One libsignal session per **contact**, keyed by the contact's identity, at most 512 KB each (never shared with a group session, even when the same person is both) | snapshot |
 | `pairing` | Pairing attempts from Confirmed until their resume window ends: reserved pre-keys, `psk`, handshake hash, roles, commitment and cached bootstrap bytes; for a group join also the **group binding** (group, attempt, peer, role, deadline and invitation progress, saved in the same transaction as the session changes; twenty-second review A1; for a joiner before the first `06`, the state "group join, not yet bound", recorded at the QR scan and resumable like a bound one, twenty-fourth review A1; the peer's 101-byte `03` record is saved too); earlier states are memory only and a restart cancels them (encrypted pairing §3) | snapshot |
 | `friend_requests` | Friend requests sent and received through groups, with their cached accepts (encrypted pairing §5) | new |
 | `history` | Per contact or group, in order: messages, status, route, attachment references | snapshot, 512 limit |
@@ -195,7 +197,7 @@ store, it holds envelopes carried for others plus this phone's own-only rows
 (messages for it still waiting to be opened, §5), all of which can be received
 again, so if its key is missing or unreadable,
 the carrier database is deleted and a new empty one created, without stopping the app
-(carried envelopes are lost, which v2 already allows on eviction). It keeps its own limits (10,000 envelopes, 64 MiB; own-only rows have a separate quota, §5) and uses the
+(carried envelopes are lost, which v2 already allows on eviction). It keeps its own limits (10,000 envelopes, 64 MB; own-only rows have a separate quota, §5) and uses the
 same working time (§8). Its acceptance-time and expiry indexes live inside the
 encrypted pages, so scans do not need to decrypt each envelope. *For review:* the CPU
 and write cost on a busy carrier, to be measured.
@@ -265,14 +267,14 @@ counted before writing**, with room kept back for what must never be refused.
   is the sum of the maximum encoded sizes of the rows it will write or delete, each
   rounded up to whole pages of the pinned page size (usable bytes per page, not 4,096: SQLCipher reserves 80 bytes of each page, so 4,016 of 4,096 are usable), doubled, plus 16 pages for
   indexes and accounting. With 4,016 usable bytes (Codex's ninth-review arithmetic): one
-  512 KiB row is `2 × ceil(524,288 / 4,016) + 16` = **278** pages, two such rows are
-  **540** (over the essential allowance of 320), and a 64 KiB row is **50**.
-  **Owner decision, 28 November 2026 (oversized records):** libsignal can build session records far over 512 KiB (measured up to 19.1 MB). The app's `SessionStore` adapter refuses any commit that would store a session or sender-key record over 512 KiB: the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its bytes are not edited. The cost is that a contact whose session grows past the bound stops delivering until re-pairing. *Open note, not a decision:* no per-contact set-up limit exists yet, so nothing yet stops a contact reaching the bound.
-  **Owner decision, 28 November 2026 (hand-over accept):** the sender-key hand-over accept has its own allowance of **352** pages, just above the measured worst case of 344. Every other allowance is unchanged. A real
+  512 KB row is `2 × ceil(512,000 / 4,016) + 16` = **272** pages, two such rows are
+  **526** (over the essential allowance of 320), and a 64 KiB row is **50**.
+  **Owner decision, 28 November 2026 (oversized records):** libsignal can build session records far over 512 KB (measured up to 19.1 MB). The app's `SessionStore` adapter refuses any commit that would store a session or sender-key record over 512 KB: the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its bytes are not edited. The cost is that a contact whose session grows past the bound stops delivering until re-pairing. *Open note, not a decision:* no per-contact set-up limit exists yet, so nothing yet stops a contact reaching the bound.
+  **Owner decision, 28 November 2026 (hand-over accept):** the sender-key hand-over accept has its own allowance of **352** pages, just above the measured worst case of 340. Every other allowance is unchanged. A real
   operation adds its other rows too. These figures replace the earlier 272, 528 and 48.
 
   **Record and operation contract** (eighth review finding 3).
-  - *Every record type has an encoded maximum.* Known ones: a session 512 KiB, an
+  - *Every record type has an encoded maximum.* Known ones: a session 512 KB, an
     envelope 64 KiB, a group event 8 KiB. The rest (history row, sender-key state,
     pending and cached pieces, friend requests, admission counters, each index) get
     their maxima written into §3's table as the **first output of gate 1** ([gates before integration](local-mesh-v3.1-group-envelopes.md#gates-before-integration))
@@ -334,9 +336,9 @@ counted before writing**, with room kept back for what must never be refused.
 
   | Class | Changed pages at most | Allowed down to |
   | --- | --- | --- |
-  | Ordinary (messages, carried envelopes, state) | 1,024 (4 MiB) | its tier line above |
-  | Essential (receipts, key changes, governance, pairing, accounting) | 320 (1.25 MiB, enough to rewrite one maximum-size session) | 1 GB + 32 MB |
-  | Sender-key hand-over accept (own class, owner decision 28 November 2026) | 352 (measured worst case 344) | 1 GB + 32 MB |
+  | Ordinary (messages, carried envelopes, state) | 1,024 (about 4 MB) | its tier line above |
+  | Essential (receipts, key changes, governance, pairing, accounting) | 320 (about 1.3 MB, enough to rewrite one maximum-size session) | 1 GB + 32 MB |
+  | Sender-key hand-over accept (own class, owner decision 28 November 2026) | 352 (measured worst case 340) | 1 GB + 32 MB |
   | Cleanup batch (deleting retired data, marking files to delete) | 1,024 | 64 MB free in all |
   | Checkpoint and reclamation | `incremental_vacuum(256)` steps | 64 MB free in all |
 
@@ -393,6 +395,8 @@ counted before writing**, with room kept back for what must never be refused.
   group key changes, governance events, pairing and the space accounting itself.
   Operations that only shrink the store (receipts that clear the outbox, deletions)
   are always allowed, within the physical floor's tiers.
+- **Bound on admission work** (owner decision, 29 November 2026). Decryptions run **one at a time**, and each holds at most one envelope plus one session record in memory, so peak memory and CPU while decrypting do not grow with the number of senders. With the hourly counts below (shares at most 12,000 an hour in total, shared gate 6,000 in total) this bounds the work. It adds no new numbers.
+
 - **One admission order for incoming messages** (fifth review finding 8). Whether
   something is an essential is known only after decryption, so:
   1. **Work gate, before decryption** (sixth review finding 3; owner, 28 November
@@ -509,7 +513,7 @@ counted before writing**, with room kept back for what must never be refused.
      for others, which a stranger could detect by offering that envelope again. So
      **own-only rows** (rows a stranger would not keep) are counted in a separate
      **own quota**: at most 1,000 rows and 32 MB in `carrier-v1.db`, never charged to
-     the carrier's 10,000 envelopes and 64 MiB, and they never cause or change carrier
+     the carrier's 10,000 envelopes and 64 MB, and they never cause or change carrier
      eviction. When the own quota is
      full, a new own-only last copy is dropped and `ACK`ed, exactly as a stranger
      drops one; that copy is lost on this phone and the sender retries end to end.
@@ -808,7 +812,7 @@ a SuperAdmin made it). `group_state` keeps the state at the current heads.
      step and label table checks the mark, after a restart too. It vanishes from every
      screen.
   2. **Clean up, in batches:** a background job deletes, in this order, its session
-     (up to 512 KiB, one batch of its own), then its history rows, and marks its
+     (up to 512 KB, one batch of its own), then its history rows, and marks its
      attachment files for deletion (§7a), each batch one cleanup transaction (§5),
      resuming after a restart, until nothing is left; then the contact record itself is
      deleted. Until then the session and history are unusable through the app but

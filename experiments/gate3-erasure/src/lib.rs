@@ -211,7 +211,7 @@ pub fn recover(conn: &Connection) -> (bool, bool) {
 }
 
 /// The line below which Yap writes nothing, not even cleanup (section 5, "Allowed down to").
-pub const CLEANUP_FLOOR_FREE_BYTES: u64 = 64 * 1024 * 1024;
+pub const CLEANUP_FLOOR_FREE_BYTES: u64 = 64_000_000;
 /// Marker age after which the storage status line says "Finishing deleting old keys".
 pub const STATUS_AFTER_MS: i64 = 10 * 60 * 1000;
 

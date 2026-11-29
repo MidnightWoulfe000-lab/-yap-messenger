@@ -6,7 +6,6 @@
 use std::env;
 use std::path::PathBuf;
 
-
 fn main() {
     let dir = sqlcipher_src::source_dir().to_owned();
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -87,7 +86,10 @@ fn main() {
     // `lib/<target>/` and is compiled before or alongside this crate, so the finished
     // archive is also copied there. Build this package first (`-p yap-sqlcipher-ltc-sys`).
     let target = env::var("TARGET").unwrap();
-    let dest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("..").join("lib").join(&target);
+    let dest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("..")
+        .join("lib")
+        .join(&target);
     std::fs::create_dir_all(&dest).unwrap();
     for name in ["sqlcipher.lib", "libsqlcipher.a"] {
         let from = out.join(name);

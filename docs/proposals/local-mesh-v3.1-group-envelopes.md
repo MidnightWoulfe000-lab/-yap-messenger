@@ -109,15 +109,15 @@ me". This part replaces both, for one-to-one and group envelopes alike.
 
 ### What the limits really are
 
-A phone carrying nearby messages holds up to **10,000 envelopes and 64 MiB**, oldest
+A phone carrying nearby messages holds up to **10,000 envelopes and 64 MB**, oldest
 (by local acceptance time) deleted first when full. The byte limit counts envelope
-bytes, not database overhead. The native carrier also accepts at most 256 KiB per
-connection per minute and 1 MiB per minute in total (`native/android/src/lib.rs`).
+bytes, not database overhead. The native carrier also accepts at most 256 KB per
+connection per minute and 1 MB per minute in total (`native/android/src/lib.rs`).
 **Own-only rows** (a one-to-one last copy kept only because this phone recognises it)
 have their own quota, 1,000 rows and 32 MB, outside these limits, and never cause
 carrier eviction (local storage §5, thirteenth review). If it is full, a new own-only
 last copy is dropped and `ACK`ed as a stranger would.
-(The internet relay server's limits, 1,024 envelopes and 8 MiB, do not apply here.)
+(The internet relay server's limits, 1,024 envelopes and 8 MB, do not apply here.)
 
 *Measured on the layout before the creation-time field (group encryption §5), until
 the encoder is remeasured in gate 1:*
@@ -130,7 +130,7 @@ the encoder is remeasured in gate 1:*
 | Removal, new sessions, 16 events | about 762 | about 41 MB | about two thirds |
 
 These are the largest cases measured (group encryption §3.9), not proven maximums;
-limits are enforced from actual encoded bytes. At 1 MiB a minute, taking in the last
+limits are enforced from actual encoded bytes. At 1 MB a minute, taking in the last
 row takes a carrier over half an hour.
 
 ### 1.1 The envelope header
@@ -256,7 +256,7 @@ near a holder is sent it once. Those phones store nothing and pass nothing on. I
 busiest scenario (`crowd`, 800 phones, about one message per phone per day) the busiest
 phone held 208 envelopes on average across seeds and 232 at most, against the 10,000
 limit; these count envelopes only, with no bytes and no eviction. That occupancy is a
-sample at light load, not a bound: the resource caps (10,000 envelopes, 64 MiB, the
+sample at light load, not a bound: the resource caps (10,000 envelopes, 64 MB, the
 per-minute intake limits) bound storage, and nothing here replaces them. At
 light load every link stayed within its limits; under heavy chat load this traffic
 would fill links sooner. Real phones must confirm that it fits within the link and
@@ -351,8 +351,8 @@ whatever the other phone answers, the data always matches what was offered.
   uncertain is spent, never released: losing a few copies is safe, and releasing them
   could create copies that already exist elsewhere.
 - A last copy (`0`) reserves nothing, since the holder keeps it.
-- Each link has at most one `OFFER` outstanding, so at most 12 × 64 reservations exist
-  at once. Spent reservation records are deleted once the transfer is settled.
+- Each link has at most one `OFFER` outstanding. There is no cap on the number of links; reservations are capped at **768 in total** (owner decision, 29 November 2026), and a further `OFFER` waits until rows are free.
+  Spent reservation records are deleted once the transfer is settled.
 - When available and reserved copies are both zero, the carrier deletes the envelope.
 
 A phone that keeps wanting allocations and then dropping them can waste a holder's
@@ -470,7 +470,7 @@ Group envelopes get no priority, because carriers cannot tell key batches from c
 without revealing which is which.
 
 Anyone with phones can push old mail out by sending enough new, stamped envelopes:
-filling 64 MiB with 56 KiB envelopes takes about 1,171 of them and about 307 million
+filling 64 MB with 56 KiB envelopes takes about 1,116 of them and about 293 million
 hashes, slowed by the native limits above. So:
 - a batch lost to eviction is usually repaired by the resynchronisation in group
   encryption §3.7, but only if that exchange and a new hand-over get through later;
@@ -766,9 +766,9 @@ reviewed and changed together, not simply doubled:
 | 64 outgoing control slots | `engine.rs` | to review |
 | `pairingLinks` map of 64 | `SecureModel.kt` | to review; pending pairings stay at 4 |
 | 512 saved messages (448 text) in total | `engine.rs`, endpoint contract | see below |
-| 512 KiB per session, 8 MiB snapshot | `endpoint/src/store.rs`, `engine.rs`, `EndpointRepository.kt` | see below |
+| 512 KB per session, 8 MB snapshot | `endpoint/src/store.rs`, `engine.rs`, `EndpointRepository.kt` | see below |
 
-At the 512 KiB ceiling, 128 sessions cannot fit in one 8 MiB snapshot. Real sessions
+At the 512 KB ceiling, 128 sessions cannot fit in one 8 MB snapshot. Real sessions
 are usually far smaller, but the code must not depend on that. The snapshot, which is
 rewritten whole on every change, also holds every saved message. How a phone stores its
 own chats and sessions for 128 contacts is the job of the SQLCipher store in
@@ -956,7 +956,7 @@ Part 1:
 - The `WANT` budget: over 600 entries a minute gets busy `WANT` answers (status 1,
   settling nothing), and offers resume.
 - A member reads its piece of a batch and still carries the whole batch.
-- A removal burst from 127 senders through one carrier: slow mode and the native
+- A removal burst from 127 senders through one carrier: slow mode (§1.7, local mesh v2 FloodGuard) and the native
   limits delay delivery.
 - Sustained eviction, expired old generations, a sleeping phone and lost recovery
   traffic, reporting what is recovered and what is lost.
@@ -1052,7 +1052,7 @@ stands; these are what each gate must also cover:
   pre-keys, keys, inboxes, pending, accepted, received, friend requests, attachments);
   the own-quota operations and startup batches of 128 (B1, B2); every group inner
   payload with the 8-byte creation time on the pinned encoder, replacing the old-layout
-  sizes (B3); 512 KiB sessions with history, WAL reuse, `wal_autocheckpoint` against the
+  sizes (B3); 512 KB sessions with history, WAL reuse, `wal_autocheckpoint` against the
   hook, cache spill, rollback peak space, uncertain hook errors,
   `cipher_integrity_check` on the pinned Android build, both ABIs, LibTomCrypt speed and
   real flash and power loss (B4). The eighteenth review adds: **the typed schema** (tables,
@@ -1180,10 +1180,10 @@ The build agents' open questions were answered by the owner on 29 November 2026.
 - **Settled cap (§1.4, B Q7).** Add one sentence: once a link's list is full, each re-offer pushes out the next 64 oldest, an accepted cost.
 - **Slow mode (§1.7, B Q8 and gate 6 A Q8 note).** Slow mode is defined in §1.7 above and in [local mesh v2](local-mesh-v2.md), "Flood slow mode (FloodGuard)". The removal-burst test line should point to those. Nothing further is invented here.
 - **Outbox (B Q9).** An own envelope whose copies are all spent is deleted by expiry and receipt only.
-- **12-link limit (B Q10).** Open: I found no section that enforces 12 links of 64 reservations (cap 768) other than one offer per link. Where the 12-link limit is enforced is still to be written.
+- **12-link limit (B Q10).** Decided (owner decision, 29 November 2026): there is no cap on the number of links; reservations are capped at 768 in total (§1.4).
 - **Rollover order (§3.3, gate 6 A Q3).** Say "service order" explicitly when the window wraps round the key range, not "identity order".
 - **Refused frame (§3.9, A Q5).** Add one line: a frame refused by the carrier switch gets no ACK.
 - **Below the carrier line (A Q6).** A recognised envelope already held as a transferable row is left as it is, with no conversion.
 - **Seen key comparison (A Q7).** The canary compares the oldest carried envelope; the seen key a stranger keeps for a dropped last copy lives in `seen_last_copies` (storage schema §1.11).
-- **Essential and ordinary admission limits (A, not covered).** Open: I did not find where the aggregate memory and CPU bounds for essential versus ordinary admission are written, so they remain untested and need a section pointer.
-- **Unit for the stores (A Q1).** State MiB or MB once for the own quota (32) and the carrier quota (64 MiB). The unit is not chosen here; it is open until written. The test used 32,000,000 bytes.
+- **Essential and ordinary admission limits (A, not covered).** Decided (owner decision, 29 November 2026): the bound is derived from existing numbers in local storage §5 (admission order); no new numbers.
+- **Unit for the stores (A Q1).** Decided: 1 KB = 1,000 bytes and 1 MB = 1,000,000 bytes everywhere (owner decision, 29 November 2026). The own quota is 32 MB = 32,000,000 bytes and the carrier quota 64 MB = 64,000,000 bytes.

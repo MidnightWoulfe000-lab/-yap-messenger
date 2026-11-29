@@ -174,3 +174,11 @@ CREATE INDEX scramble_expiry ON scramble_handled(expires_ms);
 CREATE TABLE temp_group_offers(offer_id BLOB PRIMARY KEY, original_group BLOB NOT NULL, new_group BLOB NOT NULL, kind INTEGER NOT NULL,
   state INTEGER NOT NULL, from_member BLOB NOT NULL, created_ms INTEGER NOT NULL, deadline_ms INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 CREATE INDEX temp_offers_deadline ON temp_group_offers(deadline_ms);
+
+CREATE TABLE join_requests(group_id BLOB NOT NULL, candidate BLOB NOT NULL, attempt_id BLOB NOT NULL, request BLOB NOT NULL, request_ver INTEGER NOT NULL,
+  state INTEGER NOT NULL, created_ms INTEGER NOT NULL, deadline_ms INTEGER NOT NULL, evidence_until_ms INTEGER NOT NULL,
+  PRIMARY KEY (group_id, candidate, attempt_id)) STRICT, WITHOUT ROWID;
+CREATE INDEX join_requests_evidence ON join_requests(evidence_until_ms);
+
+-- DRAFT for owner review: the settings a new group's Genesis uses (storage-schema-v1.md, next to join_requests).
+CREATE TABLE group_create(group_id BLOB PRIMARY KEY, settings BLOB NOT NULL, settings_ver INTEGER NOT NULL, created_ms INTEGER NOT NULL) STRICT, WITHOUT ROWID;

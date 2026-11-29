@@ -198,7 +198,7 @@ Owner decision: two separate stores.
 - **Your own messages** stay in the encrypted endpoint snapshot (`EndpointRepository`),
   unchanged (still capped at 512 visible messages; see audit finding 5).
 - **Carried messages** for other people live in the native relay database. On phones
-  it now holds up to **10,000 envelopes** (also capped at 64 MiB, because one
+  it now holds up to **10,000 envelopes** (also capped at 64 MB, because one
   envelope can be up to 64 KiB). When full, the **oldest** carried envelopes are
   deleted to make room (`RelayConfig::evict_oldest_when_full`). The internet relay
   server keeps rejecting when full, because it promises custody to senders.

@@ -2,7 +2,7 @@
 //! older passing report in place, and an empty or malformed matrix must not count as a pass.
 
 use std::fs;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use yap_sqlcipher_store::report::*;
 use yap_sqlcipher_store::*;
@@ -13,11 +13,28 @@ const KEY: [u8; 32] = [0x42; 32];
 /// real 56-run matrix again (that is `full_matrix_passes`).
 fn synthetic_matrix() -> Vec<Outcome> {
     let work = scratch("synthetic");
-    let template = run_case(&work, &KEY, Op::UpdateSession, Variant::Fresh, Config { cache_spill: true, cache_size_pages: None });
+    let template = run_case(
+        &work,
+        &KEY,
+        Op::UpdateSession,
+        Variant::Fresh,
+        Config {
+            cache_spill: true,
+            cache_size_pages: None,
+        },
+    );
     assert!(template.pass());
     expected_tuples()
         .into_iter()
-        .map(|(op, variant, spill, cache)| Outcome { op, variant, config: Config { cache_spill: spill, cache_size_pages: cache }, ..template.clone() })
+        .map(|(op, variant, spill, cache)| Outcome {
+            op,
+            variant,
+            config: Config {
+                cache_spill: spill,
+                cache_size_pages: cache,
+            },
+            ..template.clone()
+        })
         .collect()
 }
 
@@ -37,7 +54,9 @@ fn exact_matrix_writes_a_passing_report() {
     assert_eq!(m.len(), 56);
     check_exact_matrix(&m).unwrap();
     let md = produce_report(&dir, || Ok((m, (1, 2, 3)))).expect("passing run");
-    assert!(md.contains("every case within its estimate") && md.contains("56 of 56 outcomes passed"));
+    assert!(
+        md.contains("every case within its estimate") && md.contains("56 of 56 outcomes passed")
+    );
     assert_eq!(read(&dir), md);
     assert!(!read(&dir).contains("INCOMPLETE"));
 }
@@ -49,7 +68,10 @@ fn missing_row_after_an_earlier_successful_run_leaves_no_passing_report() {
     let dir = results_dir("rep-missing");
     let full = synthetic_matrix();
     produce_report(&dir, || Ok((full.clone(), (0, 0, 0)))).unwrap();
-    assert!(read(&dir).contains("every case within its estimate"), "set-up: an earlier pass is on disk");
+    assert!(
+        read(&dir).contains("every case within its estimate"),
+        "set-up: an earlier pass is on disk"
+    );
 
     let mut short = full.clone();
     short.remove(17);
@@ -57,7 +79,10 @@ fn missing_row_after_an_earlier_successful_run_leaves_no_passing_report() {
     assert!(err.contains("missing"), "{err}");
     let now = read(&dir);
     assert!(now.contains("FAILED"), "{now}");
-    assert!(!now.contains("every case within its estimate"), "an old passing summary survived");
+    assert!(
+        !now.contains("every case within its estimate"),
+        "an old passing summary survived"
+    );
 }
 
 /// An early error or panic inside the run leaves the marker (panic) or a FAILED report (error),
@@ -70,15 +95,20 @@ fn early_operation_error_or_panic_leaves_no_passing_report() {
     assert!(read(&dir).contains("every case within its estimate"));
 
     // An operation error returned by the run.
-    let err = produce_report(&dir, || Err("insert 512 KiB: disk I/O error".to_string())).unwrap_err();
+    let err =
+        produce_report(&dir, || Err("insert 512 KB: disk I/O error".to_string())).unwrap_err();
     assert!(err.contains("disk I/O"));
-    assert!(read(&dir).contains("FAILED") && !read(&dir).contains("every case within its estimate"));
+    assert!(
+        read(&dir).contains("FAILED") && !read(&dir).contains("every case within its estimate")
+    );
 
     // A panic in the middle of the run (what an unwrap on a failed operation does, exit code 101).
     produce_report(&dir, || Ok((synthetic_matrix(), (0, 0, 0)))).unwrap();
     assert!(read(&dir).contains("every case within its estimate"));
     let r = catch_unwind(AssertUnwindSafe(|| {
-        let _ = produce_report(&dir, || -> Result<_, String> { panic!("operation failed half-way") });
+        let _ = produce_report(&dir, || -> Result<_, String> {
+            panic!("operation failed half-way")
+        });
     }));
     assert!(r.is_err(), "the panic must propagate");
     let now = read(&dir);
@@ -125,11 +155,18 @@ fn empty_slice_is_refused() {
 fn marker_is_written_before_the_run_starts() {
     let dir = results_dir("rep-marker");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join(MEASUREMENTS_FILE), "OLD PASSING REPORT every case within its estimate").unwrap();
+    fs::write(
+        dir.join(MEASUREMENTS_FILE),
+        "OLD PASSING REPORT every case within its estimate",
+    )
+    .unwrap();
     let seen = std::cell::RefCell::new(String::new());
     let _ = produce_report(&dir, || {
         *seen.borrow_mut() = fs::read_to_string(dir.join(MEASUREMENTS_FILE)).unwrap();
         Err("stop".to_string())
     });
-    assert!(seen.borrow().contains("INCOMPLETE: run in progress"), "marker was not in place when the run began");
+    assert!(
+        seen.borrow().contains("INCOMPLETE: run in progress"),
+        "marker was not in place when the run began"
+    );
 }

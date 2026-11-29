@@ -108,7 +108,12 @@ impl Store {
         fs::create_dir_all(dir.join("files")).unwrap();
         let conn = open(&dir.join("db.sqlite"), key).unwrap();
         conn.execute_batch(ENDPOINT_SQL).unwrap();
-        Store { conn, dir: dir.to_path_buf(), limit, names: 0 }
+        Store {
+            conn,
+            dir: dir.to_path_buf(),
+            limit,
+            names: 0,
+        }
     }
 
     /// A restart: the connection and everything in memory are dropped and rebuilt from disk.
@@ -116,7 +121,12 @@ impl Store {
         let (dir, limit, names) = (self.dir.clone(), self.limit, self.names + 1_000);
         drop(self.conn);
         let conn = yap_sqlcipher_store::reopen(&dir.join("db.sqlite"), key).unwrap();
-        Store { conn, dir, limit, names }
+        Store {
+            conn,
+            dir,
+            limit,
+            names,
+        }
     }
 
     fn path(&self, name: &[u8]) -> PathBuf {
@@ -133,15 +143,22 @@ impl Store {
     /// Sum of `charged_bytes` over every row that is not gone (section 7a: recounted from all rows).
     pub fn charged_total(&self) -> u64 {
         self.conn
-            .query_row("SELECT COALESCE(SUM(charged_bytes),0) FROM attachments", [], |r| r.get::<_, i64>(0))
+            .query_row(
+                "SELECT COALESCE(SUM(charged_bytes),0) FROM attachments",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
             .unwrap() as u64
     }
-
 
     /// The running counter kept in `meta` (`space.chat.<hex>`), which a restart must be able to recompute.
     pub fn counter(&self, chat: &[u8]) -> Option<i64> {
         self.conn
-            .query_row("SELECT ival FROM meta WHERE key=?1", [chat_key(chat)], |r| r.get(0))
+            .query_row(
+                "SELECT ival FROM meta WHERE key=?1",
+                [chat_key(chat)],
+                |r| r.get(0),
+            )
             .optional()
             .unwrap()
     }
@@ -160,23 +177,54 @@ impl Store {
     /// or reserved on any refusal. Then, in one transaction, the row (Receiving) and the charge.
     /// The empty staging file is created after the commit (a crash between leaves a Receiving row
     /// with no file, which start-up recreates).
-    pub fn admit(&mut self, id: &[u8; 16], chat: &[u8], kind: i64, plaintext: u64, encrypted: u64, segments: u64, manifest: &[u8], now: i64) -> R<()> {
+    // One argument per stored column of the new row; a struct would only move the list.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit(
+        &mut self,
+        id: &[u8; 16],
+        chat: &[u8],
+        kind: i64,
+        plaintext: u64,
+        encrypted: u64,
+        segments: u64,
+        manifest: &[u8],
+        now: i64,
+    ) -> R<()> {
         let count = plaintext.div_ceil(65_536).max(1);
-        if segments != count || encrypted != plaintext.checked_add(16 * count).ok_or(Err::BadManifest)? {
+        if segments != count
+            || encrypted != plaintext.checked_add(16 * count).ok_or(Err::BadManifest)?
+        {
             return Err(Err::BadManifest);
         }
         if encrypted > SMALL_MAX_ENCRYPTED {
             return Err(Err::TooBig);
         }
-        if self.conn.query_row("SELECT 1 FROM attachments WHERE attachment_id=?1", [&id[..]], |_| Ok(())).optional()?.is_some() {
+        if self
+            .conn
+            .query_row(
+                "SELECT 1 FROM attachments WHERE attachment_id=?1",
+                [&id[..]],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+        {
             return Err(Err::Duplicate);
         }
         // Incomplete = not Published. At most 8 per chat and 64 per phone.
-        let inc_chat: i64 = self.conn.query_row("SELECT COUNT(*) FROM attachments WHERE chat_id=?1 AND state<>?2", params![chat, PUBLISHED], |r| r.get(0))?;
+        let inc_chat: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM attachments WHERE chat_id=?1 AND state<>?2",
+            params![chat, PUBLISHED],
+            |r| r.get(0),
+        )?;
         if inc_chat >= MAX_PER_CHAT {
             return Err(Err::TooManyInChat);
         }
-        let inc_all: i64 = self.conn.query_row("SELECT COUNT(*) FROM attachments WHERE state<>?1", [PUBLISHED], |r| r.get(0))?;
+        let inc_all: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM attachments WHERE state<>?1",
+            [PUBLISHED],
+            |r| r.get(0),
+        )?;
         if inc_all >= MAX_PER_PHONE {
             return Err(Err::TooManyOnPhone);
         }
@@ -190,7 +238,11 @@ impl Store {
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9,?10,NULL,?11,0,?12,?12)",
             params![&id[..], chat, RECEIVING, kind, plaintext as i64, encrypted as i64, segments as i64, manifest, encrypted as i64, &name[..], Vec::<u8>::new(), now],
         )?;
-        let prev: i64 = tx.query_row("SELECT COALESCE((SELECT ival FROM meta WHERE key=?1),0)", [chat_key(chat)], |r| r.get(0))?;
+        let prev: i64 = tx.query_row(
+            "SELECT COALESCE((SELECT ival FROM meta WHERE key=?1),0)",
+            [chat_key(chat)],
+            |r| r.get(0),
+        )?;
         Store::set_counter(&tx, chat, prev + encrypted as i64)?;
         tx.commit()?;
         File::create(self.path(&name))?.sync_all()?;
@@ -199,6 +251,8 @@ impl Store {
 
     // ------------------------------------------------------------- ranges
 
+    // A plain tuple of the stored columns, used in one place.
+    #[allow(clippy::type_complexity)]
     fn row(&self, id: &[u8; 16]) -> R<(i64, Vec<u8>, Vec<u8>, Vec<u8>, i64, i64)> {
         // (state, file_name, final_name or empty, ranges, encrypted_size, failure_count)
         self.conn
@@ -217,12 +271,20 @@ impl Store {
 
     /// Write a piece or chunk into the staging file: write, sync, and only then commit the range.
     /// Returns the ACK (the committed ranges) only after the commit. `crash` injects a power loss.
-    pub fn write_range(&mut self, id: &[u8; 16], start: u64, bytes: &[u8], crash: Option<Step>) -> R<Vec<(u64, u64)>> {
+    pub fn write_range(
+        &mut self,
+        id: &[u8; 16],
+        start: u64,
+        bytes: &[u8],
+        crash: Option<Step>,
+    ) -> R<Vec<(u64, u64)>> {
         let (state, file, _, ranges_b, enc, _) = self.row(id)?;
         if state != RECEIVING {
             return Err(Err::WrongState(state));
         }
-        let end = start.checked_add(bytes.len() as u64).ok_or(Err::DroppedRange)?;
+        let end = start
+            .checked_add(bytes.len() as u64)
+            .ok_or(Err::DroppedRange)?;
         if bytes.is_empty() || end > enc as u64 {
             return Err(Err::DroppedRange);
         }
@@ -255,7 +317,10 @@ impl Store {
             return Err(Err::Crashed(Step::AfterBytesSynced));
         }
         ranges = merged;
-        self.conn.execute("UPDATE attachments SET ranges=?2 WHERE attachment_id=?1", params![&id[..], encode_ranges(&ranges)])?;
+        self.conn.execute(
+            "UPDATE attachments SET ranges=?2 WHERE attachment_id=?1",
+            params![&id[..], encode_ranges(&ranges)],
+        )?;
         Ok(ranges)
     }
 
@@ -268,11 +333,19 @@ impl Store {
 
     /// All bytes present: commit Checking, run `check` on the whole staging file, then reset (first
     /// failure), delete (second failure) or publish (success).
-    pub fn finish(&mut self, id: &[u8; 16], check: impl Fn(&[u8]) -> bool, crash: Option<Step>) -> R<i64> {
+    pub fn finish(
+        &mut self,
+        id: &[u8; 16],
+        check: impl Fn(&[u8]) -> bool,
+        crash: Option<Step>,
+    ) -> R<i64> {
         if !self.complete(id)? {
             return Err(Err::WrongState(self.row(id)?.0));
         }
-        self.conn.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1 AND state=?3", params![&id[..], CHECKING, RECEIVING])?;
+        self.conn.execute(
+            "UPDATE attachments SET state=?2 WHERE attachment_id=?1 AND state=?3",
+            params![&id[..], CHECKING, RECEIVING],
+        )?;
         if crash == Some(Step::CheckingCommitted) {
             return Err(Err::Crashed(Step::CheckingCommitted));
         }
@@ -307,7 +380,10 @@ impl Store {
         if crash == Some(Step::ResetFileEmptied) {
             return Err(Err::Crashed(Step::ResetFileEmptied));
         }
-        self.conn.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1", params![&id[..], RECEIVING])?;
+        self.conn.execute(
+            "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
+            params![&id[..], RECEIVING],
+        )?;
         Ok(())
     }
 
@@ -315,7 +391,10 @@ impl Store {
     /// file and sync the folder; (3) commit Published.
     pub fn publish(&mut self, id: &[u8; 16], crash: Option<Step>) -> R<()> {
         let fin = self.new_name();
-        self.conn.execute("UPDATE attachments SET state=?2, final_name=?3 WHERE attachment_id=?1", params![&id[..], PUBLISHING, &fin[..]])?;
+        self.conn.execute(
+            "UPDATE attachments SET state=?2, final_name=?3 WHERE attachment_id=?1",
+            params![&id[..], PUBLISHING, &fin[..]],
+        )?;
         if crash == Some(Step::PublishRowCommitted) {
             return Err(Err::Crashed(Step::PublishRowCommitted));
         }
@@ -325,7 +404,10 @@ impl Store {
         if crash == Some(Step::PublishRenamed) {
             return Err(Err::Crashed(Step::PublishRenamed));
         }
-        self.conn.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1", params![&id[..], PUBLISHED])?;
+        self.conn.execute(
+            "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
+            params![&id[..], PUBLISHED],
+        )?;
         Ok(())
     }
 
@@ -335,8 +417,14 @@ impl Store {
         let (_, file, fin, _, _, _) = self.row(id)?;
         let victim = if fin.is_empty() { file.clone() } else { fin };
         let tx = self.conn.transaction()?;
-        tx.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1", params![&id[..], DELETING])?;
-        tx.execute("INSERT OR REPLACE INTO file_delete_intents(file_name, marked_ms) VALUES(?1, 0)", [&victim])?;
+        tx.execute(
+            "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
+            params![&id[..], DELETING],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO file_delete_intents(file_name, marked_ms) VALUES(?1, 0)",
+            [&victim],
+        )?;
         tx.commit()?;
         if crash == Some(Step::DeleteMarkCommitted) {
             return Err(Err::Crashed(Step::DeleteMarkCommitted));
@@ -349,11 +437,22 @@ impl Store {
     }
 
     fn finish_delete(&mut self, id: &[u8; 16], victim: &[u8]) -> R<()> {
-        let chat: Vec<u8> = self.conn.query_row("SELECT chat_id FROM attachments WHERE attachment_id=?1", [&id[..]], |r| r.get(0))?;
+        let chat: Vec<u8> = self.conn.query_row(
+            "SELECT chat_id FROM attachments WHERE attachment_id=?1",
+            [&id[..]],
+            |r| r.get(0),
+        )?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM attachments WHERE attachment_id=?1", [&id[..]])?;
-        tx.execute("DELETE FROM file_delete_intents WHERE file_name=?1", [victim])?;
-        let left: i64 = tx.query_row("SELECT COALESCE(SUM(charged_bytes),0) FROM attachments WHERE chat_id=?1", [&chat], |r| r.get(0))?;
+        tx.execute(
+            "DELETE FROM file_delete_intents WHERE file_name=?1",
+            [victim],
+        )?;
+        let left: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(charged_bytes),0) FROM attachments WHERE chat_id=?1",
+            [&chat],
+            |r| r.get(0),
+        )?;
         Store::set_counter(&tx, &chat, left)?;
         tx.commit()?;
         Ok(())
@@ -365,7 +464,11 @@ impl Store {
     /// Published with their file missing ("Attachment missing").
     pub fn recover(&mut self) -> R<Vec<[u8; 16]>> {
         // Deleting rows and marked files first.
-        let marks: Vec<Vec<u8>> = self.conn.prepare("SELECT file_name FROM file_delete_intents")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let marks: Vec<Vec<u8>> = self
+            .conn
+            .prepare("SELECT file_name FROM file_delete_intents")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         for m in &marks {
             let _ = fs::remove_file(self.path(m));
         }
@@ -380,10 +483,18 @@ impl Store {
         }
         self.conn.execute("DELETE FROM file_delete_intents", [])?;
 
+        #[allow(clippy::type_complexity)] // a local tuple of stored columns
         let rows: Vec<([u8; 16], i64, Vec<u8>, Option<Vec<u8>>)> = self
             .conn
             .prepare("SELECT attachment_id, state, file_name, final_name FROM attachments")?
-            .query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?.try_into().unwrap(), r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?.try_into().unwrap(),
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                ))
+            })?
             .collect::<Result<_, _>>()?;
         let mut missing = vec![];
         for (id, state, file, fin) in rows {
@@ -393,37 +504,54 @@ impl Store {
                     if !staging.exists() {
                         // A missing staging file is recreated empty and its ranges reset.
                         File::create(&staging)?.sync_all()?;
-                        self.conn.execute("UPDATE attachments SET ranges=x'' WHERE attachment_id=?1", [&id[..]])?;
+                        self.conn.execute(
+                            "UPDATE attachments SET ranges=x'' WHERE attachment_id=?1",
+                            [&id[..]],
+                        )?;
                     }
                     if state == CHECKING {
-                        self.conn.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1", params![&id[..], RECEIVING])?;
+                        self.conn.execute(
+                            "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
+                            params![&id[..], RECEIVING],
+                        )?;
                     }
                 }
                 RESETTING => {
                     // Ranges were cleared first; empty the file again and move to Receiving.
-                    let f = OpenOptions::new().write(true).create(true).open(&staging)?;
-                    f.set_len(0)?;
+                    let f = OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .open(&staging)?;
+                    f.set_len(0)?; // emptied explicitly on the next line
                     f.sync_all()?;
-                    self.conn.execute("UPDATE attachments SET state=?2, ranges=x'' WHERE attachment_id=?1", params![&id[..], RECEIVING])?;
+                    self.conn.execute(
+                        "UPDATE attachments SET state=?2, ranges=x'' WHERE attachment_id=?1",
+                        params![&id[..], RECEIVING],
+                    )?;
                 }
                 PUBLISHING => {
                     let fin = fin.unwrap_or_default();
                     let final_path = self.path(&fin);
                     if final_path.exists() {
-                        self.conn.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1", params![&id[..], PUBLISHED])?;
+                        self.conn.execute(
+                            "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
+                            params![&id[..], PUBLISHED],
+                        )?;
                     } else if staging.exists() {
                         fs::rename(&staging, &final_path)?;
                         sync_dir(&self.dir.join("files"));
-                        self.conn.execute("UPDATE attachments SET state=?2 WHERE attachment_id=?1", params![&id[..], PUBLISHED])?;
+                        self.conn.execute(
+                            "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
+                            params![&id[..], PUBLISHED],
+                        )?;
                     } else {
                         File::create(&staging)?.sync_all()?;
                         self.conn.execute("UPDATE attachments SET state=?2, final_name=NULL, ranges=x'' WHERE attachment_id=?1", params![&id[..], RECEIVING])?;
                     }
                 }
-                PUBLISHED => {
-                    if !self.path(&fin.unwrap_or_default()).exists() {
-                        missing.push(id);
-                    }
+                PUBLISHED if !self.path(&fin.unwrap_or_default()).exists() => {
+                    missing.push(id);
                 }
                 _ => {}
             }
@@ -431,7 +559,9 @@ impl Store {
         // Files with no reference are deleted. Never a file named by a Receiving, Resetting,
         // Checking, Publishing or Deleting row (all rows keep their names here).
         let mut named: Vec<String> = vec![];
-        let mut st = self.conn.prepare("SELECT file_name, final_name FROM attachments")?;
+        let mut st = self
+            .conn
+            .prepare("SELECT file_name, final_name FROM attachments")?;
         let mut q = st.query([])?;
         while let Some(r) = q.next()? {
             named.push(hex(&r.get::<_, Vec<u8>>(0)?));
@@ -450,11 +580,19 @@ impl Store {
             }
         }
         // The one charge per attachment is recounted from every row that is not gone.
-        let chats: Vec<Vec<u8>> = self.conn.prepare("SELECT DISTINCT chat_id FROM attachments")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let chats: Vec<Vec<u8>> = self
+            .conn
+            .prepare("SELECT DISTINCT chat_id FROM attachments")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM meta WHERE key LIKE 'space.chat.%'", [])?;
         for c in chats {
-            let v: i64 = tx.query_row("SELECT COALESCE(SUM(charged_bytes),0) FROM attachments WHERE chat_id=?1", [&c], |r| r.get(0))?;
+            let v: i64 = tx.query_row(
+                "SELECT COALESCE(SUM(charged_bytes),0) FROM attachments WHERE chat_id=?1",
+                [&c],
+                |r| r.get(0),
+            )?;
             Store::set_counter(&tx, &c, v)?;
         }
         tx.commit()?;
@@ -472,7 +610,10 @@ impl Store {
     }
 
     pub fn file_names(&self) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(self.dir.join("files")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        let mut v: Vec<String> = fs::read_dir(self.dir.join("files"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
         v.sort();
         v
     }
@@ -484,7 +625,11 @@ impl Store {
 
     pub fn final_path(&self, id: &[u8; 16]) -> Option<PathBuf> {
         let (_, _, fin, ..) = self.row(id).ok()?;
-        if fin.is_empty() { None } else { Some(self.path(&fin)) }
+        if fin.is_empty() {
+            None
+        } else {
+            Some(self.path(&fin))
+        }
     }
 
     pub fn staging_path(&self, id: &[u8; 16]) -> Option<PathBuf> {
@@ -507,7 +652,15 @@ pub fn encode_ranges(r: &[(u64, u64)]) -> Vec<u8> {
 }
 
 pub fn decode_ranges(b: &[u8]) -> Vec<(u64, u64)> {
-    b.chunks_exact(16).map(|c| (u64::from_be_bytes(c[..8].try_into().unwrap()), u64::from_be_bytes(c[8..].try_into().unwrap()))).collect()
+    #[allow(clippy::chunks_exact_to_as_chunks)] // plain and works on any length
+    b.chunks_exact(16)
+        .map(|c| {
+            (
+                u64::from_be_bytes(c[..8].try_into().unwrap()),
+                u64::from_be_bytes(c[8..].try_into().unwrap()),
+            )
+        })
+        .collect()
 }
 
 /// Insert `[s, e)` and merge adjacent or overlapping ranges.

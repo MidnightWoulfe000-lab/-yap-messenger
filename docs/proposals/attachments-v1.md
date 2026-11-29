@@ -114,7 +114,7 @@ that does not match the hash in the manifest is refused, whoever sent it.
 
 ### 2. Small attachments: through the mesh
 
-- **What counts as small:** an encrypted file of at most **262,144 bytes** (§6), so a
+- **What counts as small:** an encrypted file of at most **262,144 bytes** (about 262 KB; owner decision, 29 November 2026: this stays exactly 262,144 bytes, a fixed technical size like the 4,096-byte pages, because the STREAM chunk arithmetic depends on it) (§6), so a
   prepared file of at most 262,080 bytes (four segments' tags fit in the rest). A photo is
   resized to at most 1,600 pixels on its longest side and compressed to fit. A voice
   note is at most **60 seconds**, recorded as Opus at 16 kbit/s (about 120 KB).
@@ -157,7 +157,7 @@ that does not match the hash in the manifest is refused, whoever sent it.
 - **The cost, stated plainly:** a small attachment costs up to 5 messages' worth of
   stamps (a few seconds on a phone) and up to 5 times a message's radio traffic. In the
   800-phone crowd of the copy-count simulation, one message was sent about 850 times;
-  a 256 KB attachment would then move about 200 MB over the air in total, about 250 KB
+  a 262,144-byte attachment would then move about 200 MB over the air in total, about 250 KB
   per nearby phone.
 
 ### 3. Big attachments: directly between the two phones
@@ -165,7 +165,7 @@ that does not match the hash in the manifest is refused, whoever sent it.
 **Not in this update** (owner, 28 November 2026). Kept as the plan for a later update;
 see "Owner decisions".
 
-- **What counts as big:** anything over 256 KB, up to **100 MB**, including full-size
+- **What counts as big:** anything over 262,144 bytes, up to **100 MB**, including full-size
   photos and any file.
 - **When it moves:** only over a direct link where **each** phone recognises the other
   as that contact (mesh v3.1 §3), and **neither** has hidden from the other (§3.9). A
@@ -220,9 +220,9 @@ shown and changeable in Settings (starting value 5 GB), with the same fair-share
 messages. Clearing a chat or removing a contact deletes its attachment files.
 
 **Carrier store:** small-attachment pieces are ordinary envelopes up to 60 KiB, so they
-fill the carrier store's 64 MiB far sooner than text does. The limit stays at 64 MiB
+fill the carrier store's 64 MB far sooner than text does. The limit stays at 64 MB
 until the simulator measures bytes (it does not yet); raising it would not raise the
-native ingress limit of 1 MiB a minute or reduce last-copy radio traffic.
+native ingress limit of 1 MB a minute or reduce last-copy radio traffic.
 
 **Admission, before anything is written** (in this update, small attachments only; big ones are refused, below):
 - Space for an attachment's full encrypted size is **reserved** against the
@@ -275,7 +275,7 @@ native ingress limit of 1 MiB a minute or reduce last-copy radio traffic.
 ### 6. Limits
 
 - The **encrypted size** is the limit that counts, checked when the manifest arrives:
-  at most 262,144 bytes for a small attachment (starting value). The 104,857,600-byte
+  at most 262,144 bytes for a small attachment (starting value). The 100,000,000-byte
   ceiling for a big one is the plan for the later update and is not used in this one. The phone preparing a small attachment makes the plaintext small
   enough that, with 16 bytes per segment, the encrypted file fits.
 - Each piece counts as one message towards the per-contact rate in local storage §5.
@@ -305,7 +305,7 @@ native ingress limit of 1 MiB a minute or reduce last-copy radio traffic.
    `linkKey`, the week rule and resuming (§3). Its frames are unwritten.
 3. Linking pieces through their shared label and sizes (§2).
 4. The admission and cleanup rules (§4).
-5. The starting values: 256 KB, 60 seconds, 5 GB, 8 and 64 incomplete. (100 MB and
+5. The starting values: 262,144 bytes (about 262 KB), 60 seconds, 5 GB, 8 and 64 incomplete. (100 MB and
    2 transfers belong to the later update.)
 
 ## Test plan
@@ -329,7 +329,7 @@ native ingress limit of 1 MiB a minute or reduce last-copy radio traffic.
   decoding.
 
 **Later update tests** (not part of this update; eighth review finding 6):
-- The 100 MiB (104,857,600-byte) ceiling and its boundary on the encrypted size.
+- The 100 MB (100,000,000-byte) ceiling and its boundary on the encrypted size.
 - A 100 MB file moves directly, survives the link dropping three times,
   and resumes from the last confirmed chunk.
 - With recognition hidden, big transfers wait and say why; a group of 10

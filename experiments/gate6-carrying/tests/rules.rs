@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use yap_gate6_carrying::*;
 
 const KEY: [u8; 32] = [0x42; 32];
-const PLENTY: u64 = 10 * 1024 * 1024 * 1024;
+const PLENTY: u64 = 10_000_000_000;
 const T0: i64 = 100 * HOUR_MS; // an arbitrary starting hour boundary
 
 fn dir(name: &str) -> PathBuf {

@@ -176,7 +176,7 @@ random bytes per envelope: the tag already tells the recipient which contact sen
 Each phone keeps an in-memory table of expected tags: for every contact, the
 incoming-direction tag for every epoch from 25 hours before its current hour to 1 hour
 after it, inclusive (27 epochs), each made with the right week's secret. At 128
-contacts that is 3,456 entries (about 54 KiB of tags before map overhead). Group labels
+contacts that is 3,456 entries (about 55 KB of tags before map overhead). Group labels
 are a separate table, derived as in
 [group encryption](group-encryption-v1.md) §3.4 (eighteenth review A2).
 

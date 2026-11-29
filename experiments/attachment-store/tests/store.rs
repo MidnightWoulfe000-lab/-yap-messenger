@@ -7,10 +7,13 @@ const CHAT: [u8; 33] = [0x02; 33];
 const CHAT2: [u8; 33] = [0x03; 33];
 
 fn work(name: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("work").join(name)
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("work")
+        .join(name)
 }
 fn store(name: &str) -> Store {
-    Store::create(&work(name), &KEY, 10 * 1024 * 1024)
+    Store::create(&work(name), &KEY, 10_000_000)
 }
 fn id(n: u8) -> [u8; 16] {
     [n; 16]
@@ -25,7 +28,16 @@ fn sha(b: &[u8]) -> [u8; 32] {
     Sha256::digest(b).into()
 }
 fn admit(s: &mut Store, n: u8, chat: &[u8], p: u64) -> R {
-    s.admit(&id(n), chat, 3, p, enc_of(p), p.div_ceil(65_536).max(1), b"manifest", 1)
+    s.admit(
+        &id(n),
+        chat,
+        3,
+        p,
+        enc_of(p),
+        p.div_ceil(65_536).max(1),
+        b"manifest",
+        1,
+    )
 }
 type R = Result<(), Err>;
 
@@ -36,7 +48,9 @@ fn fill(s: &mut Store, n: u8, p: u64) {
     let (a, b) = (e / 3, 2 * e / 3);
     s.write_range(&id(n), b, &d[b as usize..], None).unwrap();
     s.write_range(&id(n), 0, &d[..a as usize], None).unwrap();
-    let r = s.write_range(&id(n), a, &d[a as usize..b as usize], None).unwrap();
+    let r = s
+        .write_range(&id(n), a, &d[a as usize..b as usize], None)
+        .unwrap();
     assert_eq!(r, vec![(0, e)]);
 }
 
@@ -44,8 +58,14 @@ fn fill(s: &mut Store, n: u8, p: u64) {
 fn admission_refusals_reserve_nothing() {
     let mut s = store("admission");
     // Broken equations, too big, duplicate.
-    assert_eq!(s.admit(&id(1), &CHAT, 3, 100, 117, 1, b"m", 1), Err(Err::BadManifest)); // 100 + 16 = 116
-    assert_eq!(s.admit(&id(1), &CHAT, 3, 100, 116, 2, b"m", 1), Err(Err::BadManifest));
+    assert_eq!(
+        s.admit(&id(1), &CHAT, 3, 100, 117, 1, b"m", 1),
+        Err(Err::BadManifest)
+    ); // 100 + 16 = 116
+    assert_eq!(
+        s.admit(&id(1), &CHAT, 3, 100, 116, 2, b"m", 1),
+        Err(Err::BadManifest)
+    );
     assert_eq!(admit(&mut s, 1, &CHAT, 262_081), Err(Err::TooBig)); // 262,145 encrypted
     assert_eq!(admit(&mut s, 1, &CHAT, 262_080), Ok(())); // exactly 262,144
     assert_eq!(admit(&mut s, 1, &CHAT, 262_080), Err(Err::Duplicate));
@@ -77,7 +97,14 @@ fn at_most_8_per_chat_and_64_per_phone() {
     // 64 per phone: fill up with many chats (8 each).
     let mut n = 10u8;
     let mut chats = 2u8;
-    while s.conn.query_row("SELECT COUNT(*) FROM attachments WHERE state<>3", [], |r| r.get::<_, i64>(0)).unwrap() < 64 {
+    while s
+        .conn
+        .query_row("SELECT COUNT(*) FROM attachments WHERE state<>3", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+        < 64
+    {
         let chat = [chats; 33];
         if admit(&mut s, n, &chat, 10).is_err() {
             chats += 1;
@@ -95,29 +122,61 @@ fn ranges_merge_overlap_and_the_257th_is_dropped() {
     admit(&mut s, 1, &CHAT, p).unwrap();
     let d = data(p);
     // Out of order, then merged when adjacent.
-    assert_eq!(s.write_range(&id(1), 1_000, &d[1_000..2_000], None).unwrap(), vec![(1_000, 2_000)]);
-    assert_eq!(s.write_range(&id(1), 0, &d[..500], None).unwrap(), vec![(0, 500), (1_000, 2_000)]);
-    assert_eq!(s.write_range(&id(1), 500, &d[500..1_000], None).unwrap(), vec![(0, 2_000)]);
+    assert_eq!(
+        s.write_range(&id(1), 1_000, &d[1_000..2_000], None)
+            .unwrap(),
+        vec![(1_000, 2_000)]
+    );
+    assert_eq!(
+        s.write_range(&id(1), 0, &d[..500], None).unwrap(),
+        vec![(0, 500), (1_000, 2_000)]
+    );
+    assert_eq!(
+        s.write_range(&id(1), 500, &d[500..1_000], None).unwrap(),
+        vec![(0, 2_000)]
+    );
     // Overlap with the same bytes is fine; with different bytes it is dropped and nothing changes.
-    assert_eq!(s.write_range(&id(1), 1_500, &d[1_500..2_500], None).unwrap(), vec![(0, 2_500)]);
+    assert_eq!(
+        s.write_range(&id(1), 1_500, &d[1_500..2_500], None)
+            .unwrap(),
+        vec![(0, 2_500)]
+    );
     let mut other = d[1_800..2_200].to_vec();
     other[10] ^= 1;
-    assert_eq!(s.write_range(&id(1), 1_800, &other, None), Err(Err::DroppedRange));
+    assert_eq!(
+        s.write_range(&id(1), 1_800, &other, None),
+        Err(Err::DroppedRange)
+    );
     assert_eq!(s.ranges(&id(1)).unwrap(), vec![(0, 2_500)]);
     // Outside the encrypted size, empty, and past u64: dropped.
-    assert_eq!(s.write_range(&id(1), 5_000, &d[..100], None), Err(Err::DroppedRange));
+    assert_eq!(
+        s.write_range(&id(1), 5_000, &d[..100], None),
+        Err(Err::DroppedRange)
+    );
     assert_eq!(s.write_range(&id(1), 0, &[], None), Err(Err::DroppedRange));
-    assert_eq!(s.write_range(&id(1), u64::MAX, &[1], None), Err(Err::DroppedRange));
+    assert_eq!(
+        s.write_range(&id(1), u64::MAX, &[1], None),
+        Err(Err::DroppedRange)
+    );
     // 256 separate ranges are kept; a 257th separate one is dropped (and sent again later).
     let mut t = store("ranges-257");
     let p = 4_000u64;
     admit(&mut t, 1, &CHAT, p).unwrap();
     let d = data(p);
     for k in 0..256u64 {
-        t.write_range(&id(1), k * 2, &d[(k * 2) as usize..(k * 2 + 1) as usize], None).unwrap();
+        t.write_range(
+            &id(1),
+            k * 2,
+            &d[(k * 2) as usize..(k * 2 + 1) as usize],
+            None,
+        )
+        .unwrap();
     }
     assert_eq!(t.ranges(&id(1)).unwrap().len(), 256);
-    assert_eq!(t.write_range(&id(1), 600, &d[600..601], None), Err(Err::TooManyRanges));
+    assert_eq!(
+        t.write_range(&id(1), 600, &d[600..601], None),
+        Err(Err::TooManyRanges)
+    );
     assert_eq!(t.ranges(&id(1)).unwrap().len(), 256);
     // But a range that merges two existing ones is fine (it makes fewer, not more).
     assert!(t.write_range(&id(1), 1, &d[1..2], None).is_ok());
@@ -133,11 +192,17 @@ fn a_range_is_acknowledged_only_after_its_commit() {
         admit(&mut s, 1, &CHAT, 3_000).unwrap();
         let d = data(3_000);
         // The sender gets no ACK, and after a restart the range is not recorded: it is simply received again.
-        assert_eq!(s.write_range(&id(1), 0, &d[..1_000], Some(crash)), Err(Err::Crashed(crash)));
+        assert_eq!(
+            s.write_range(&id(1), 0, &d[..1_000], Some(crash)),
+            Err(Err::Crashed(crash))
+        );
         let mut s = s.restart(&KEY);
         s.recover().unwrap();
         assert_eq!(s.ranges(&id(1)).unwrap(), vec![]);
-        assert_eq!(s.write_range(&id(1), 0, &d[..1_000], None).unwrap(), vec![(0, 1_000)]);
+        assert_eq!(
+            s.write_range(&id(1), 0, &d[..1_000], None).unwrap(),
+            vec![(0, 1_000)]
+        );
         // After the commit, a restart keeps the range.
         let mut s = s.restart(&KEY);
         s.recover().unwrap();
@@ -164,7 +229,10 @@ fn publication_and_the_charge_stays_exactly_once() {
     assert_eq!(s.file_names().len(), 1); // the staging name is gone
     // Not complete: finishing is refused and nothing moves.
     admit(&mut s, 2, &CHAT, 500).unwrap();
-    assert_eq!(s.finish(&id(2), |_: &[u8]| true, None), Err(Err::WrongState(RECEIVING)));
+    assert_eq!(
+        s.finish(&id(2), |_: &[u8]| true, None),
+        Err(Err::WrongState(RECEIVING))
+    );
 }
 
 #[test]
@@ -198,12 +266,19 @@ fn failed_validation_resets_then_a_second_failure_ends_it() {
 
 #[test]
 fn crash_at_each_step_of_resetting() {
-    for crash in [Step::CheckingCommitted, Step::ResetRowCommitted, Step::ResetFileEmptied] {
+    for crash in [
+        Step::CheckingCommitted,
+        Step::ResetRowCommitted,
+        Step::ResetFileEmptied,
+    ] {
         let mut s = store(&format!("crash-reset-{crash:?}"));
         let p = 2_000u64;
         admit(&mut s, 1, &CHAT, p).unwrap();
         fill(&mut s, 1, p);
-        assert_eq!(s.finish(&id(1), |_: &[u8]| false, Some(crash)), Err(Err::Crashed(crash)));
+        assert_eq!(
+            s.finish(&id(1), |_: &[u8]| false, Some(crash)),
+            Err(Err::Crashed(crash))
+        );
         if crash == Step::ResetRowCommitted {
             // Ranges were cleared before the file was touched: stale full bytes cannot look complete.
             assert!(s.staging_len(&id(1)).unwrap() > 0);
@@ -239,7 +314,10 @@ fn crash_at_each_step_of_publishing() {
         admit(&mut s, 1, &CHAT, p).unwrap();
         fill(&mut s, 1, p);
         let want = sha(&data(p));
-        assert_eq!(s.finish(&id(1), |b| sha(b) == want, Some(crash)), Err(Err::Crashed(crash)));
+        assert_eq!(
+            s.finish(&id(1), |b| sha(b) == want, Some(crash)),
+            Err(Err::Crashed(crash))
+        );
         assert_eq!(s.state(&id(1)), Some(PUBLISHING));
         // The charge stays through Publishing, and a restart finishes it.
         assert_eq!(s.charged_total(), enc_of(p));
@@ -278,12 +356,18 @@ fn crash_during_deletion_leaves_no_orphan_and_releases_the_charge() {
         fill(&mut s, 1, p);
         assert_eq!(s.delete(&id(1), Some(crash)), Err(Err::Crashed(crash)));
         assert_eq!(s.state(&id(1)), Some(DELETING));
-        let marks: i64 = s.conn.query_row("SELECT COUNT(*) FROM file_delete_intents", [], |r| r.get(0)).unwrap();
+        let marks: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM file_delete_intents", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(marks, 1);
         let mut s = s.restart(&KEY);
         s.recover().unwrap();
         assert_eq!(s.state(&id(1)), None);
-        let marks: i64 = s.conn.query_row("SELECT COUNT(*) FROM file_delete_intents", [], |r| r.get(0)).unwrap();
+        let marks: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM file_delete_intents", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(marks, 0);
         assert_eq!(s.file_names().len(), 1, "{crash:?}"); // only attachment 2's staging file
         assert_eq!(s.charged_total(), enc_of(p));
@@ -296,7 +380,10 @@ fn crash_during_deletion_leaves_no_orphan_and_releases_the_charge() {
     fill(&mut s, 1, 800);
     assert_eq!(s.finish(&id(1), |_: &[u8]| false, None), Ok(RESETTING));
     fill(&mut s, 1, 800);
-    assert_eq!(s.finish(&id(1), |_: &[u8]| false, Some(Step::DeleteMarkCommitted)), Err(Err::Crashed(Step::DeleteMarkCommitted)));
+    assert_eq!(
+        s.finish(&id(1), |_: &[u8]| false, Some(Step::DeleteMarkCommitted)),
+        Err(Err::Crashed(Step::DeleteMarkCommitted))
+    );
     let mut s = s.restart(&KEY);
     s.recover().unwrap();
     assert_eq!(s.state(&id(1)), None);
@@ -337,8 +424,18 @@ fn quota_counters_are_recounted_from_the_rows_at_every_start() {
     admit(&mut s, 1, &CHAT, 1_000).unwrap();
     admit(&mut s, 2, &CHAT2, 2_000).unwrap();
     // Damage the running counters (a crash between a counter write and its row could do this).
-    s.conn.execute("UPDATE meta SET ival=999999 WHERE key LIKE 'space.chat.%'", []).unwrap();
-    s.conn.execute("INSERT INTO meta(key, ival) VALUES('space.chat.ffff', 5)", []).unwrap();
+    s.conn
+        .execute(
+            "UPDATE meta SET ival=999999 WHERE key LIKE 'space.chat.%'",
+            [],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO meta(key, ival) VALUES('space.chat.ffff', 5)",
+            [],
+        )
+        .unwrap();
     let mut s = s.restart(&KEY);
     s.recover().unwrap();
     assert_eq!(s.counter(&CHAT), Some(enc_of(1_000) as i64));

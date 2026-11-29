@@ -32,9 +32,9 @@ pub const OUTER_SAVE_EVERY_MS: i64 = 60_000;
 pub const BATCH_TRIAL_CEILING: i64 = 32;
 pub const WORK_CAP: i64 = 2_000;
 pub const WORK_BATCH: i64 = 128;
-pub const CARRIER_LINE: u64 = 1_536 * 1024 * 1024; // 1 GB + 512 MB free (storage section 5)
+pub const CARRIER_LINE: u64 = 1_512_000_000; // 1 GB + 512 MB free (storage section 5)
 pub const ENVELOPE_LIFE_MS: i64 = 24 * HOUR_MS;
-const SCOPE_SHARED_SENDER: i64 = 1; // rate_counters scope used here for the per-sender shared gate
+const SCOPE_SHARED_SENDER: i64 = 10; // rate_counters scope used here for the per-sender shared gate
 
 /// The working-time hour an instant falls in. An hour ends at exactly start + 3,600,000.
 pub fn epoch_of(now_ms: i64) -> i64 {
@@ -487,12 +487,12 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// 10,000 envelopes and 64 MiB; own quota 1,000 rows and 32 MB.
-    /// OPEN: the proposals write "32 MB" for the own quota and "64 MiB" for the carrier. Taken
-    /// literally here as 32,000,000 bytes.
+    /// 10,000 envelopes and 64 MB; own quota 1,000 rows and 32 MB.
+    /// Decimal units (owner decision, 29 November 2026): 64 MB is 64,000,000 bytes and 32 MB is
+    /// 32,000,000 bytes.
     pub const REAL: Limits = Limits {
         carrier_rows: 10_000,
-        carrier_bytes: 64 * 1024 * 1024,
+        carrier_bytes: 64_000_000,
         own_rows: 1_000,
         own_bytes: 32_000_000,
     };

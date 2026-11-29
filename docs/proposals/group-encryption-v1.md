@@ -738,8 +738,8 @@ proven maximum.
 
 **Batching by size** (Codex finding 6). A removal in a full group of 128 means
 127 × 126 = 16,002 hand-overs. One per envelope would be 16,002 envelopes. A
-phone carrying nearby messages holds at most 10,000 envelopes and 64 MiB
-(local mesh v2, "Carrier storage"; the 1,024 envelopes and 8 MiB once cited here
+phone carrying nearby messages holds at most 10,000 envelopes and 64 MB
+(local mesh v2, "Carrier storage"; the 1,024 envelopes and 8 MB once cited here
 are the internet relay server's limits). So each member packs its pieces into as few envelopes as their actual
 sizes allow:
 - at most 56 KiB of pieces per envelope, leaving room in the 64 KiB limit for
@@ -1472,11 +1472,7 @@ and trailing bytes are refused. Kind 2 is the `YAM1` manifest of
   signed revocation in its own synced log** (a revocation by group vote, in a group with
   group scramble on), and drops the command once its verified age reaches the existing
   24 hours (`SCRAMBLE_LIFETIME_MS`); `ScrambleGuard` already refuses a repeated ID.
-  **The target key** is `DeviceKey` in the code, a separate 32-byte type that no event
-  in the log introduces any more (the device events 8 and 9 were removed with the one
-  device per person clean-up). Under one device per person it can only be the target's
-  member key, but `groups/` does not say so yet; that is to be confirmed when `groups/`
-  is changed. Still open; to settle when `groups/` is changed at integration (owner, 29 November 2026: not decided).
+  **The target key** is the target's member key (owner decision, 29 November 2026). The scramble target is the member key itself, which follows from the one-device-per-person decision (the device events 8 and 9 were removed). `DeviceKey` in the code is to be removed or made a thin alias when `groups/` is changed at integration; the kind 8 wire format is unchanged (32 bytes).
 - **Kind 7 is an ordinary group message** (nineteenth review A2). It is encrypted with the
   sender's **sender key** (libsignal group mode, not an inbox session), addressed to the
   **sender's group label** (§3.4), under outer kind `0x01` with the normal group associated
@@ -1811,7 +1807,7 @@ device events and are **not reused**. The new events take the next numbers:
 The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
 
 - **Ordinary groups and collectives** (gate 6 C Q1). An ordinary group cannot start as a collective; the rule is already in the text. It is enforced in the create-group flow, and `groups/` needs the check added at integration.
-- **`DeviceKey` equals the member key** (gate 6 C Q6). Not decided. It stays the open point in §5a, to settle when `groups/` is changed at integration.
+- **`DeviceKey` equals the member key** (gate 6 C Q6). Decided (owner decision, 29 November 2026): the scramble target is the member key; see §5a.
 - **Handled command IDs after a restart** (gate 6 C Q3). Store handled command IDs for 24 hours together with the wipe (see storage schema §2.10).
 - **Time while a phone is stopped** (gate 6 C Q4). A parked command's age counts only as far as the stored working time moves; the age rule says so.
 - **Command before its evidence** (gate 6 C Q5). The carrier store keeps the command until it expires, and the guard is asked again whenever the log changes.

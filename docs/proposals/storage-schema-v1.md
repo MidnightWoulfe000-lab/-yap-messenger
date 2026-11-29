@@ -36,7 +36,7 @@ their 68-byte layout and this file does not repeat it.
 - **Record versions.** Every exact-bytes column (§2a part 2) has a sibling `*_ver INTEGER`
   with value 1; a reader refuses a value it does not know.
 - **Libsignal records** are opaque `BLOB`s in libsignal's own serialisation (§2a part 3).
-  Only the session ceiling (512 KiB) is stated in the proposals; other ceilings are
+  Only the session ceiling (512 KB) is stated in the proposals; other ceilings are
   *(OQ 5)* and are **measured** in step 2, not assumed.
 - **Maximum column.** "Max" is the largest value the column can hold, in bytes for
   `BLOB`/`TEXT` and as a range for `INTEGER` (all integers occupy up to 8 bytes in a row;
@@ -147,10 +147,10 @@ sweeps; no hint index exists: the envelope's `sender_hint` is 16 random bytes pe
 | Column | Type | Max | Notes |
 | --- | --- | --- | --- |
 | `contact` | BLOB | 33 | the contact's identity; one session per contact (§3) |
-| `record` | BLOB | **524,288** | libsignal session record, 512 KiB, **enforced by the adapter**: a larger record is refused and the transaction rolls back (owner decision, 28 November 2026, below) |
+| `record` | BLOB | **512,000** | libsignal session record, 512 KB, **enforced by the adapter**: a larger record is refused and the transaction rolls back (owner decision, 28 November 2026, below) |
 | `updated_ms` | INTEGER | 8 | |
 
-Max row 524,329. The estimate rule gives 278 pages for one such row (§5). Archived sessions
+Max row 512,045. The estimate rule gives 272 pages for one such row (§5). Archived sessions
 are inside libsignal's record, not extra rows.
 
 ### 1.6 `pairing`
@@ -252,7 +252,7 @@ Max row about 65,700. Indexes: `outbox_expiry(expires_ms)`; `outbox_page(created
 `copies_available` and `copies_spent` 0..255 (reserved copies live in `outbox_reservations`; available + reserved + spent never exceeds starting copies); `retired` 0/1, cancelled logically by a retirement mark (§5).
 
 `outbox_reservations(offer_id BLOB, entry INTEGER, relay_key BLOB, given INTEGER, PRIMARY KEY (offer_id, entry)) STRICT, WITHOUT ROWID`: offer ID 8, entry 0..63, relay key 48, given 0..255.
-At most 12 × 64 = 768 rows (mesh v3.1 §1.4). A reservation found at start counts as spent.
+At most 768 rows in total, whatever the number of links (mesh v3.1 §1.4; owner decision, 29 November 2026). A reservation found at start counts as spent.
 Index: `outbox_res_key(relay_key)`.
 
 ### 1.10 `received`
@@ -358,13 +358,13 @@ The shortcut in §6 of the storage proposal ("only when it is provably the same"
 | --- | --- | --- | --- |
 | `group_id` | BLOB | 16 | |
 | `member` | BLOB | 32 | the other member's key (contact or not); separate from `sessions` (A7) |
-| `record` | BLOB | **524,288** | stated: 512 KiB |
+| `record` | BLOB | **512,000** | stated: 512 KB |
 | `provisional` | INTEGER | 0/1 | catch-up session not yet confirmed (group §3.11, "order of selection") |
 | `chosen_base_key` | BLOB NULL | 33 | base key of the chosen catch-up session, kept until the first reply is handled *(OQ 5)* |
 | `retiring` | INTEGER | 0/1 | |
 
-Max row about 524,400. With 128 members, a group's sessions could total about 64 MiB at
-the ceiling (127 × 512 KiB); **a phone in several full groups multiplies this**. The proposals
+Max row about 512,100. With 128 members, a group's sessions could total about 65 MB at
+the ceiling (127 × 512 KB = 65,024,000 bytes); **a phone in several full groups multiplies this**. The proposals
 bound the total only through the 2 GB endpoint limit *(noted for step 2, not a column rule)*.
 Index: `group_sessions_member(member)` (retiring a contact's separate sessions).
 
@@ -629,6 +629,12 @@ Index: `temp_offers_deadline(deadline_ms)`.
 `state`: 0 pending (bytes kept), 1 published, 2 cancelled or expired (bytes deleted, evidence kept). `deadline_ms` is the attempt's 10-minute deadline; `evidence_until_ms` is the deadline plus 24 hours, after which the row is deleted. Index `join_requests_evidence(evidence_until_ms)`. Not yet in the gate 1 schema SQL.
 *Owner-approved, 29 November 2026:* the row has no job-kind column; the kind is derived from the log (no `Genesis` yet means a `Genesis` job, otherwise a `Propose`). A new group's settings are not kept in this row: they come from the `group_create` request that started the group, and a `Genesis` job reads them from there.
 
+### 2.11b `group_create` (draft for owner review)
+
+*Draft for owner review, 29 November 2026; not an owner decision.* The settings a new group's `Genesis` uses are kept from the `group_create` request that started the group, so a `Genesis` job can resume after a restart.
+`group_create(group_id BLOB PRIMARY KEY, settings BLOB, settings_ver INTEGER, created_ms INTEGER) STRICT, WITHOUT ROWID`: group ID 16, `settings` the `Settings` encoding (9 bytes today), `settings_ver` 1, `created_ms` 8. One row per group being created.
+*Not decided here:* when the row is deleted (for example once `Genesis` is published), whether it needs a state or deadline column, and how it relates to a temporary group's settings (which `Genesis` takes from the `AcceptOffer`). The harness SQL carries this table with the same comment.
+
 *Sweeps (owner-approved, 29 November 2026):* every expiry sweep in the completion table runs on start-up and then hourly.
 
 ### 2.12 Records that are not tables
@@ -674,13 +680,13 @@ Max row about 65,650. Index: `carrier_expiry(expires_ms)`.
 | `own_owner_kind`, `own_owner_id` | INTEGER / BLOB NULL | 1/2 ; 33 | the contact or group an own mark belongs to, so retirement cleanup can delete it (§5) |
 | `bytes` | INTEGER | 8 | the quota charge for this row, so a counter can be corrected without reading the ciphertext |
 
-Quotas (stated): **10,000 envelopes and 64 MiB** for kind 1; **1,000 rows and 32 MB** for kind 2. Indexes (inside the
+Quotas (stated): **10,000 envelopes and 64 MB** for kind 1; **1,000 rows and 32 MB** for kind 2. Indexes (inside the
 encrypted pages, on the small table, so scans never touch a ciphertext): `carrier_accept(accepted_ms, relay_key)` (paging
 and eviction), `carrier_own(kind, accepted_ms) WHERE kind = 2`, `carrier_owner(own_owner_kind, own_owner_id) WHERE own_owner_id IS NOT NULL`.
 
 ### 3.2 `carrier_reservations`
 
-`carrier_reservations(offer_id BLOB, entry INTEGER, relay_key BLOB, given INTEGER, PRIMARY KEY (offer_id, entry)) STRICT, WITHOUT ROWID`: the same shape as `outbox_reservations`. At most 768 rows. A reservation left by a crash counts as spent at start.
+`carrier_reservations(offer_id BLOB, entry INTEGER, relay_key BLOB, given INTEGER, PRIMARY KEY (offer_id, entry)) STRICT, WITHOUT ROWID`: the same shape as `outbox_reservations`. At most 768 rows in total, whatever the number of links (owner decision, 29 November 2026). A reservation left by a crash counts as spent at start.
 
 ### 3.3 `carrier_counters` (the own counter and quotas)
 
@@ -766,15 +772,15 @@ pinned libsignal and reported as a **measurement**, never adopted as a limit. Re
 
 ## 6. Measured results (step 2, 28 November 2026)
 
-**Owner decisions, 28 November 2026.** (1) The app's `SessionStore` adapter refuses any commit that would store a libsignal session or sender-key record over 512 KiB; the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its serialised bytes are not edited. Cost: a contact whose session passes the bound stops delivering until the session is replaced. *Open note, not a decision:* no per-contact set-up limit exists yet (`FINDINGS.md` point 4). (2) The sender-key hand-over accept has its own allowance of **352 pages**, just above the measured worst case of 344. Every other allowance stays as it is. The harness checks both (`oversized_session_and_sender_key_records_are_refused_and_roll_back`; the hand-over cases compare against 352).
+**Owner decisions, 28 November 2026.** (1) The app's `SessionStore` adapter refuses any commit that would store a libsignal session or sender-key record over 512 KB; the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its serialised bytes are not edited. Cost: a contact whose session passes the bound stops delivering until the session is replaced. *Open note, not a decision:* no per-contact set-up limit exists yet (`FINDINGS.md` point 4). (2) The sender-key hand-over accept has its own allowance of **352 pages**, just above the measured worst case of 344. Every other allowance stays as it is. The harness checks both (`oversized_session_and_sender_key_records_are_refused_and_roll_back`; the hand-over cases compare against 352).
 
-Full tables: `experiments/sqlcipher-store/results/schema-measurements.md` (desktop `x86_64-pc-windows-msvc`) and `emulator-schema-measurements.md` (emulator, x86_64, Android 15 API 35, not a real phone; the `yap_test` AVD; `TEMP_STORE=3`, LibTomCrypt 1.18.2; re-run on the changed schema on 28 November 2026, 130 s, PASS, exit 0); libsignal sizes in `experiments/libsignal-record-sizes/results/record-sizes.md` (desktop only). Not a real phone, not arm64 (built, not run), not real flash, not an audit.
+Full tables: `experiments/sqlcipher-store/results/schema-measurements.md` (desktop `x86_64-pc-windows-msvc`) and `emulator-schema-measurements.md` (emulator, x86_64, Android 15 API 35, not a real phone; the `yap_test` AVD; `TEMP_STORE=3`, LibTomCrypt 1.18.2; run on 28 November 2026, 130 s, PASS, exit 0, **on the 46-table schema, before `join_requests` and `group_create` were added; not re-run since**); libsignal sizes in `experiments/libsignal-record-sizes/results/record-sizes.md` (desktop only). Not a real phone, not arm64 (built, not run), not real flash, not an audit.
 
-- Current desktop run (`x86_64-windows`, SQLite 3.54.1, SQLCipher 4.20.0, LibTomCrypt 1.18.2, 115 s): schema created with **46 endpoint tables, 5 carrier tables**. `cipher_integrity_check` returned no rows and `integrity_check` was `ok` on the filled databases.
+- Current desktop run (`x86_64-windows`, SQLite 3.54.1, SQLCipher 4.20.0, LibTomCrypt 1.18.2, 100 s): schema created with **48 endpoint tables (with `join_requests` and the draft `group_create`), 5 carrier tables**. `cipher_integrity_check` returned no rows and `integrity_check` was `ok` on the filled databases.
 - Every measured operation stayed within its section 5 estimate (result: PASS). On the emulator (emulator, x86_64, Android 15 API 35, not a real phone) the same run on the changed schema also passed, and every measured page count equals the desktop figure; only the platform line, `TEMP_STORE` (3 against 2) and run time differ. The earlier "548 single-table runs" count described the old schema and is not claimed for the current one.
-- libsignal record maxima (answer to question 5): identity public 33, private 32, one-time pre-key 71, signed pre-key 137, Kyber pre-key 4,812. A **session record exceeds the stated 512 KiB**: 156,589 bytes with one 2,000-key gap, 909,514 after five archived set-ups, **6,179,989** at libsignal's 40 archived states. Writing that costs 1,692 pages. A sender-key record reached **389,790** bytes (5 chains, 2,000-key gaps). Yap must enforce its own size limit, or the 512 KiB figure does not hold.
-- Over a class allowance in the current desktop run: only the hand-over accept, 344 pages (rolled back 333) against essential 320. It is now measured against its own 352-page allowance and fits (344 and 333; the report was re-run after the change). The epoch rollover is now batched: one 2,000-share batch costs 61 pages. A 64-entry offer reserved from the outbox costs 27 pages and on the carrier 22 (limit 1,024).
-- Fixed-size cleanup: 200 history rows in one batch cost 262 pages; one 512 KiB session delete 137.
+- libsignal record maxima (answer to question 5): identity public 33, private 32, one-time pre-key 71, signed pre-key 137, Kyber pre-key 4,812. A **session record exceeds the stated 512 KB**: 156,589 bytes with one 2,000-key gap, 909,514 after five archived set-ups, **6,179,989** at libsignal's 40 archived states. Writing that costs 1,692 pages. A sender-key record reached **389,790** bytes (5 chains, 2,000-key gaps). Yap must enforce its own size limit, or the 512 KB figure does not hold.
+- Over a class allowance in the current desktop run: only the hand-over accept, 340 pages (rolled back 330) against essential 320. It is now measured against its own 352-page allowance and fits (340 and 330; the report was re-run after the change). The epoch rollover is now batched: one 2,000-share batch costs 61 pages. A 64-entry offer reserved from the outbox costs 27 pages and on the carrier 22 (limit 1,024).
+- Fixed-size cleanup: 200 history rows in one batch cost 262 pages; one 512 KB session delete 135.
 - Not measurable under the bound: writing a 6,179,989-byte session cost 1,692 pages and a 19,131,707-byte one 4,954; under owner decision 1 such records are refused, not written.
 - The write-ahead log was reused after a passive checkpoint; installing the hook set `wal_autocheckpoint` to 0 and no automatic checkpoint ran.
 
