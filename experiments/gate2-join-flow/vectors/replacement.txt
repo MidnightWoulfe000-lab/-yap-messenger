@@ -1,0 +1,10 @@
+01 both 01 len 1889
+02 I->R 02 len 41
+03 both 03 len 102
+04 I->R 04 len 11
+05 R->I 05 len 11
+bootstrap Ready on both
+old attempt ended: Some(Replaced)
+replacement cancelled the old pending job; evidence kept to old deadline + 24 h
+new attempt 07 Accepted
+sweep at old deadline: pending 1, evidence 1

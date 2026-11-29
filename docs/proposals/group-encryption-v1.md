@@ -1568,7 +1568,7 @@ different group ID in the same attempt is refused**. The binding is saved in the
 attempt record with the session changes (encrypted pairing §3), so a restart keeps it.
 The inviter resends kind 2 until kind 1 arrives, each resend a **new** libsignal message
 with a new creation time and the same group ID, within the attempt's 10-minute deadline.
-After that the attempt fails and the screen says "Try joining again". The same applies
+After that the attempt fails on the link (internally); the joiner's join screen closes after "Request sent" and the group shows in the chat list as **"Waiting to be let in"** until it arrives by the ordinary route, when it becomes the normal group chat automatically (the only success signal); the user can remove the waiting entry, and trying again means scanning a new QR (owner-approved, 29 November 2026). The same applies
 to an ordinary group's second founder, with the first founder sending kind 2.
 
 **Kind 1, join request** (joiner to inviter, `07`): the group ID (16), which **must equal
@@ -1590,7 +1590,7 @@ a **fresh encryption of the same verified request is accepted with no new effect
 **different request is refused**. These comparisons of repeated request bytes apply
 **while the request is pending** (the saved bytes exist); once the job publishes or is
 cancelled the bytes are deleted, and **the terminal outcome in the completion evidence
-governs any late copy** (twenty-third review B1). A **new paired attempt is a new key**, so fresh material
+governs any late copy** (twenty-third review B1). A late copy meets the completion-evidence check before the comparison with the saved request (owner-approved, 29 November 2026). The libsignal session step is committed for every message that decrypts, including one that is then refused (owner-approved, 29 November 2026). Every period here is end-exclusive: the attempt is alive while `now < start + 10 minutes`, and the evidence while `now < deadline + 24 hours` (owner-approved, 29 November 2026). A **new paired attempt is a new key**, so fresh material
 is accepted: **rejoining (§3.8) works unchanged**, with a fresh fallback inbox. The
 follow-on operation (publishing the `Propose`, or embedding the request in `Genesis` as
 `second`) is an ordinary work record that resumes after a restart from the saved bytes and
@@ -1600,8 +1600,7 @@ follow-on runs, the job is cancelled; the `Log::insert` returning a hash is not 
 it can store a governance-invalid event with an invalid flag. The authority and the
 deadline are checked again inside the same transaction as the publish, cancel and evidence
 write. **If the attempt is cancelled or expires
-first, the saved job is cancelled and never published later**, and the joiner is told
-"Try joining again". The saved request bytes are **deleted when the job publishes or is
+first, the saved job is cancelled and never published later**, and the joiner's screen stays as above: it closed after "Request sent" and the chat-list entry **"Waiting to be let in"** remains until the group arrives or the user removes it (owner-approved, 29 November 2026). The saved request bytes are **deleted when the job publishes or is
 cancelled**. Small completion evidence (group, candidate, attempt ID, outcome) is kept for
 **24 hours after the attempt deadline**, so a late copy is refused. This is an **explicit
 exception to the general 32-day completion retention** in local storage §5, and the record

@@ -304,11 +304,10 @@ refused. **The binding** (group, attempt, peer, role,
 deadline and invitation progress) is saved in the pairing attempt record **in the same
 transaction as the session changes**, so a restart keeps it and cannot accept another group's
 `06` on that session. A new attempt with the same peer **replaces** an unfinished earlier
-one. The inviter checks that the `JoinRequest`'s candidate key **equals the paired peer's
+one. Replacing it cancels that attempt's pending join job at once, and the job's completion evidence is kept until the old attempt's deadline plus 24 hours (owner-approved, 29 November 2026). The inviter checks that the `JoinRequest`'s candidate key **equals the paired peer's
 identity** (the member key is the identity key without its leading `0x05`). After success the
 session becomes that group's pairwise session, as group encryption §3.3 says. If the attempt
-is cancelled or reaches its deadline before the join finishes, it fails and the joiner's
-screen says "Try joining again". **Refuse or abort** (owner-approved, 29 November 2026). From
+is cancelled or reaches its deadline before the join finishes, it fails on the link (internally; no countdown or "Try joining again" is shown), and the joiner's join screen closes after "Request sent" and the group shows in the chat list as **"Waiting to be let in"** until it arrives by the ordinary route, when it becomes the normal group chat automatically (the only success signal); the user can remove the waiting entry, and trying again means scanning a new QR (owner-approved, 29 November 2026). **Refuse or abort** (owner-approved, 29 November 2026). From
 the bound, authenticated peer, a second `06` for another group, a `07` for another group, and
 a candidate key that is not the peer's are **refused, and the attempt stays alive**. These
 **abort** it: a `07` before any `06`, the wrong role, group content on a non-group attempt,

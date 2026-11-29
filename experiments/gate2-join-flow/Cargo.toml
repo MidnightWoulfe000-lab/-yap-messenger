@@ -1,0 +1,13 @@
+[package]
+name = "yap-gate2-join-flow"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 2 slice 5: the group join flow (PAIR_DATA 01-07 phases, resume, replacement, completion record) on gate 4's phase code; not linked into the Yap app"
+
+[dependencies]
+# Gate 4's crate, read only, as a path dependency (its Msg, Phase, Ygj1 and Saved types).
+yap-noise-pairing = { path = "../noise-pairing" }
+
+[workspace]

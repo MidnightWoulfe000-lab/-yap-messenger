@@ -1,0 +1,9 @@
+01 both 01 len 1889
+02 I->R 02 len 41
+03 both 03 len 102
+04 I->R 04 len 11
+05 R->I 05 len 11
+bootstrap Ready on both
+07 accepted at deadline - 1; joiner screen RequestSent at both
+publish at deadline - 1: Published; at deadline: Cancelled
+sweep at deadline - 1 keeps the job, at deadline cancels it; evidence gone at deadline + 24 h exactly

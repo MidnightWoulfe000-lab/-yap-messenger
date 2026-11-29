@@ -1,0 +1,15 @@
+01 both 01 len 1889
+02 I->R 02 len 41
+03 both 03 len 102
+04 I->R 04 len 11
+05 R->I 05 len 11
+bootstrap Ready on both
+01 both 01 len 1889
+02 I->R 02 len 41
+03 both 03 len 102
+04 I->R 04 len 11
+05 R->I 05 len 11
+bootstrap Ready on both
+recv resent 06 Accepted
+recv late first 06 Repeat
+recv exact replay LibsignalDuplicate

@@ -1,0 +1,8 @@
+01 both 01 len 1889
+02 I->R 02 len 41
+03 both 03 len 102
+04 I->R 04 len 11
+05 R->I 05 len 11
+bootstrap Ready on both
+screens [WaitingForInvitation, WaitingForInvitation, InvitationReceived, RequestSent, Closed]
+entry: Waiting -> Group on arrival; removal clears; deadline does not touch it
