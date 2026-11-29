@@ -1,39 +1,42 @@
 package org.yapmessenger.app
 
-import android.os.SystemClock
 import android.os.Build
-import androidx.compose.foundation.Image
+import android.os.SystemClock
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ScheduleSend
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.drawscope.Stroke
-import kotlin.math.hypot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -42,15 +45,13 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 
 private const val CODE_LIFETIME_MS = 60_000L
 
 @Composable
 internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String) -> Unit, startNearby: () -> Unit, myName: String, back: () -> Unit) {
     val offer = model.snapshot.offer
-    var more by remember { mutableStateOf(false) }
-    var packageText by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
     // Friends added during this visit, so the screen can show them progressing to "added".
     val knownIds = remember { model.snapshot.contacts.map { it.id }.toSet() }
     val added = model.snapshot.contacts.filter { it.id !in knownIds }
@@ -79,45 +80,79 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
             delay(250)
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    PairingContent(
+        offer = offer,
+        remainingMs = remaining,
+        locked = model.locked,
+        searching = model.searching,
+        added = added,
+        identity = model.snapshot.identity,
+        status = model.status,
+        scan = scan,
+        share = share,
+        importPairing = model::importPairing,
+        back = back
+    )
+}
+
+@Composable
+private fun PairingContent(
+    offer: PairOffer?,
+    remainingMs: Long,
+    locked: Boolean,
+    searching: Boolean,
+    added: List<SecureContact>,
+    identity: String,
+    status: String,
+    scan: () -> Unit,
+    share: (String) -> Unit,
+    importPairing: (String, String) -> Unit,
+    back: () -> Unit
+) {
+    var more by remember { mutableStateOf(false) }
+    var packageText by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    val reserved = offer?.reserved == true
+    Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader("Add a friend", back)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (myName.isNotBlank()) "Hi $myName, let your friend scan this" else "Let your friend scan this", color = White,
-                style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth())
+            Text("Both phones need to scan — let your friend scan your code, and scan theirs back.", color = Soft,
+                style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
             if (offer != null) {
                 PairingQr(offer.qr)
-                if (held) {
-                    Text("Your friend has scanned this code. Now scan theirs.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                } else if (reserved) {
-                    Text("Your code is linked to your new friend. Now they need to scan it too.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                if (reserved) {
+                    Text("Your code was scanned. Now scan theirs to finish connecting.", color = Soft, style = MaterialTheme.typography.bodySmall)
                 } else {
-                    LinearProgressIndicator(progress = { remaining / CODE_LIFETIME_MS.toFloat() }, color = Lime, trackColor = Surface2,
+                    LinearProgressIndicator(progress = { remainingMs / CODE_LIFETIME_MS.toFloat() }, color = Lime, trackColor = Surface2,
                         modifier = Modifier.fillMaxWidth().widthIn(max = 340.dp).height(4.dp).clip(RoundedCornerShape(2.dp)))
-                    Text("New code in ${(remaining + 999) / 1000}s", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    Text("New code in ${(remainingMs + 999) / 1000}s", color = Soft, style = MaterialTheme.typography.bodySmall)
                 }
             } else {
                 Box(Modifier.size(264.dp), contentAlignment = Alignment.Center) {
-                    if (model.locked) Text("Protected identity is locked", color = Soft) else CircularProgressIndicator(color = Lime)
+                    if (locked) Text("Protected identity is locked", color = Soft) else CircularProgressIndicator(color = Lime)
                 }
             }
-            Button(onClick = scan, enabled = !model.locked && offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.Default.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Scan their code")
+            Button(onClick = scan, enabled = !locked && offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Scan their code")
             }
-            Text("Then both phones show matching fingerprints. Confirm they match and you are connected.", color = Soft,
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
-            if (model.searching) Row(Modifier.fillMaxWidth().yapCard(14.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(24.dp), color = Lime, strokeWidth = 2.dp)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("Looking for their phone", color = White, style = MaterialTheme.typography.titleMedium)
-                    Text("Keep both phones close with Yap open on both.", color = Soft, style = MaterialTheme.typography.bodySmall)
+            if (searching) {
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = Lime, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("Looking for their phone", color = White, style = MaterialTheme.typography.titleMedium)
+                        Text("Keep both phones close while they connect.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             added.forEach { contact ->
-                Row(Modifier.fillMaxWidth().yapCard(14.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (contact.ready) Icon(Icons.Default.CheckCircle, null, tint = Lime) else CircularProgressIndicator(Modifier.size(24.dp), color = Lime, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (contact.ready) Icon(Icons.Outlined.CheckCircle, null, tint = Lime, modifier = Modifier.size(22.dp))
+                    else CircularProgressIndicator(Modifier.size(22.dp), color = Lime, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if (contact.ready) "${contact.name} added" else contact.name, color = White, style = MaterialTheme.typography.titleMedium)
                         Text(if (contact.ready) "You can message them now." else contact.phase, color = Soft, style = MaterialTheme.typography.bodySmall)
@@ -125,19 +160,30 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
                     if (contact.ready) TextButton(onClick = back) { Text("Done") }
                 }
             }
-            if (added.isEmpty()) InfoNote(model.status, accent = if (model.locked) Coral else Blue)
-            TextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (more) "Hide other ways" else "Other ways to add a friend") }
+            if (added.isEmpty()) StatusNoteText(status, locked)
+            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { more = !more })
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (more) "Hide other ways" else "Other ways to add a friend", color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Icon(if (more) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Soft)
+            }
             if (more) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (offer != null) OutlinedButton(onClick = { share(offer.pairingPackage) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Send my code another way") }
-                    OutlinedTextField(name, { name = it.take(80) }, label = { Text("Name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(packageText, { packageText = it.take(8192) }, label = { Text("Their code or pairing package") }, maxLines = 5, modifier = Modifier.fillMaxWidth())
-                    Button(onClick = { model.importPairing(packageText, name); packageText = "" }, enabled = packageText.isNotBlank() && !model.locked,
+                    SecureField(name, { name = it.take(80) }, label = "Name (optional)")
+                    SecureField(packageText, { packageText = it.take(8192) }, label = "Their code or pairing package", singleLine = false, maxLines = 5)
+                    Button(onClick = { importPairing(packageText, name); packageText = "" }, enabled = packageText.isNotBlank() && !locked,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Add friend") }
-                    Text("Only add a code from someone whose fingerprint you have checked in person. A shared code alone does not prove who sent it.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider(color = Surface2)
+                    Text("Only add a pairing code from someone you trust directly.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
                     Text("Your fingerprint", color = White, style = MaterialTheme.typography.titleMedium)
-                    SelectionContainer { Text(model.snapshot.identity.chunked(8).joinToString(" "), color = Soft, style = MaterialTheme.typography.bodyMedium) }
+                    SelectionContainer { Text(identity.chunked(8).joinToString(" "), color = Soft, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -188,138 +234,401 @@ private fun PairingQr(value: String) {
     }
 }
 
+/**
+ * The model's status line. "Identity ready · experimental debug build" is the idle default and says
+ * nothing new on each page, so it is hidden; anything else (locked, errors, progress) is shown.
+ * [onlyProblems] shows plain text rather than a card, for pages where the status is a footnote.
+ */
+@Composable
+private fun StatusNoteText(status: String, locked: Boolean, onlyProblems: Boolean = false) {
+    if (status.isBlank() || status.startsWith("Identity ready")) return
+    if (onlyProblems) Text(status, color = Soft) else InlineNote(status, accent = if (locked) Coral else Lime)
+}
+
+@Composable
+private fun SecureField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String = "",
+    singleLine: Boolean = true,
+    maxLines: Int = 1,
+    password: Boolean = false
+) {
+    val colors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = White,
+        unfocusedTextColor = White,
+        focusedContainerColor = Color(0xFF111520),
+        unfocusedContainerColor = Color(0xFF111520),
+        focusedBorderColor = Lime,
+        unfocusedBorderColor = Surface2,
+        cursorColor = Lime
+    )
+    if (password) {
+        OutlinedTextField(
+            value,
+            onValueChange,
+            label = { Text(label) },
+            singleLine = singleLine,
+            shape = RoundedCornerShape(16.dp),
+            colors = colors,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+    } else {
+        OutlinedTextField(
+            value,
+            onValueChange,
+            label = { Text(label) },
+            placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = Soft.copy(alpha = 0.7f)) }) else null,
+            singleLine = singleLine,
+            maxLines = maxLines,
+            shape = RoundedCornerShape(16.dp),
+            colors = colors,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
 @Composable
 internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit, back: () -> Unit) {
-    var url by remember(model.relayUrl) { mutableStateOf(model.relayUrl) }
+    SecureConnectionsContent(
+        relayUrl = model.relayUrl,
+        localLinks = model.localLinks,
+        localPeers = model.localPeers,
+        meshEnabled = model.meshEnabled,
+        locked = model.locked,
+        identity = model.snapshot.identity,
+        internetConnected = model.internetConnected,
+        relayConfigured = model.relayConfigured,
+        route = model.snapshot.route,
+        status = model.status,
+        enableMesh = enableMesh,
+        disableMesh = model::disableMesh,
+        saveRelay = model::saveRelay,
+        removeRelay = model::removeRelay,
+        back = back
+    )
+}
+
+@Composable
+private fun SecureConnectionsContent(
+    relayUrl: String,
+    localLinks: List<MeshLink>,
+    localPeers: Int,
+    meshEnabled: Boolean,
+    locked: Boolean,
+    identity: String,
+    internetConnected: Boolean,
+    relayConfigured: Boolean,
+    route: String,
+    status: String,
+    enableMesh: () -> Unit,
+    disableMesh: () -> Unit,
+    saveRelay: (String, String, String) -> Unit,
+    removeRelay: () -> Unit,
+    back: () -> Unit
+) {
+    var url by remember(relayUrl) { mutableStateOf(relayUrl) }
     var credential by remember { mutableStateOf("") }
     var ca by remember { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Connections", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            val byRadio = model.localLinks.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
-            DetailRow("Nearby messaging", "${model.localPeers} nearby phone(s) connected" + if (byRadio.isNotEmpty() && model.localLinks.size == model.localPeers) " · $byRadio" else "", Icons.Default.Hub)
-            Text("Sends encrypted messages to phones in range over Bluetooth and Wi-Fi while Yap is open. No internet, router or hotspot needed. Queued messages survive a restart.", color = Soft)
-            Button(onClick = enableMesh, enabled = !model.locked && model.snapshot.identity.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (model.meshEnabled) "Restart nearby messaging" else "Turn on nearby messaging")
-            }
-            if (model.meshEnabled) OutlinedButton(onClick = model::disableMesh, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Pause nearby messaging") }
-            if (Build.VERSION.SDK_INT < 29) InfoNote("This phone can use Wi-Fi only. Bluetooth nearby messaging needs Android 10 or later.")
-            InfoNote(model.status, accent = if (model.locked) Coral else Blue)
-            KeepsStoppingHelp()
-            HorizontalDivider(color = Surface2)
-            TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (showAdvanced) "Hide advanced" else "Advanced: relay and nearby log")
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Connections", back)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val byRadio = localLinks.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
+            val connected = when (localPeers) { 0 -> "No phones connected"; 1 -> "1 phone connected"; else -> "$localPeers phones connected" }
+            OpenRow("Mesh", connected + if (byRadio.isNotEmpty() && localLinks.size == localPeers) " · $byRadio" else "", Icons.Outlined.Hub)
+            Text("Sends encrypted messages to phones in range over Bluetooth and Wi-Fi, even in the background. No internet, router or hotspot needed. Queued messages survive a restart.", color = Soft, style = MaterialTheme.typography.bodyLarge)
+            ArrowButton(if (meshEnabled) "Restart mesh" else "Turn on mesh", enableMesh,
+                enabled = !locked && identity.isNotEmpty(), icon = if (meshEnabled) Icons.Outlined.Refresh else Icons.Outlined.Hub)
+            if (meshEnabled) OutlinedButton(onClick = disableMesh, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Pause mesh") }
+            if (Build.VERSION.SDK_INT < 29) InlineNote("This phone can use Wi-Fi only. Bluetooth mesh needs Android 10 or later.")
+            StatusNoteText(status, locked, onlyProblems = true)
+            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { showAdvanced = !showAdvanced })
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Advanced: relay and nearby log", color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Soft)
             }
             if (showAdvanced) {
-            Text("Nearby log", color = White, style = MaterialTheme.typography.titleMedium)
-            Text("Recent Bluetooth and Wi-Fi steps, to help fix connection problems. It lists events only, never names, addresses or messages, and is cleared when Yap closes.", color = Soft)
-            val context = LocalContext.current
-            var copied by remember { mutableStateOf(false) }
-            OutlinedButton(onClick = {
-                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap nearby log", MeshLog.text()))
-                copied = true
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (copied) "Copied. Paste it where you need it" else "Copy nearby log") }
-            HorizontalDivider(color = Surface2)
-            DetailRow("Internet relay", if (model.internetConnected) "Connected over TLS" else if (model.relayConfigured) "Configured · waiting for connection" else "Disabled", Icons.Default.Language)
-            Text("Use a relay you control. Its operator must register this phone's mailbox token. No public relay is enabled by default.", color = Soft)
-            OutlinedTextField(url, { url = it.take(2048) }, label = { Text("Relay URL") }, placeholder = { Text("wss://host:port/yap/v1") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(credential, { credential = it.take(128) }, label = { Text("Relay credential") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            Text("Leave the credential blank to keep it for this exact URL.", color = Soft, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Private relay CA certificate") }
-            if (advanced) {
-                OutlinedTextField(ca, { ca = it.take(8192) }, label = { Text("Public PEM CA certificate · optional") }, maxLines = 5, modifier = Modifier.fillMaxWidth())
-                Text("Only add a CA you trust for your relay. Hostname checks remain enabled. Never paste a private key. Blank keeps the saved CA for this URL.", color = Soft, style = MaterialTheme.typography.bodySmall)
-            }
-            Button(onClick = { model.saveRelay(url, credential, ca); credential = ""; ca = "" }, enabled = url.isNotBlank() && !model.locked,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Save relay configuration") }
-            if (model.relayConfigured) OutlinedButton(onClick = model::removeRelay, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Disable internet relay") }
-            Text("Mailbox token", color = White, style = MaterialTheme.typography.titleMedium)
-            SelectionContainer { Text(model.snapshot.route, color = Soft) }
+                val context = LocalContext.current
+                var copied by remember { mutableStateOf(false) }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Mesh log", style = MaterialTheme.typography.titleMedium, color = White)
+                    Text("Recent Bluetooth and Wi-Fi steps, to help fix connection problems. It lists events only, never names, addresses or messages, and is cleared when Yap closes.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = {
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap mesh log", MeshLog.text()))
+                        copied = true
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (copied) "Copied. Paste it where you need it" else "Copy mesh log") }
+                }
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Internet relay", style = MaterialTheme.typography.titleMedium, color = White)
+                        Text(if (internetConnected) "Connected over TLS" else if (relayConfigured) "Configured" else "Disabled", color = if (internetConnected) Lime else Soft, style = MaterialTheme.typography.labelMedium)
+                    }
+                    Text("Use a relay you control. Its operator must register this phone's mailbox token. No public relay is enabled by default.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                    SecureField(url, { url = it.take(2048) }, label = "Relay URL", placeholder = "wss://host:port/yap/v1")
+                    SecureField(credential, { credential = it.take(128) }, label = "Relay credential", password = true)
+                    Text("Leave the credential blank to keep it for this exact URL.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Private relay CA certificate") }
+                    if (advanced) {
+                        SecureField(ca, { ca = it.take(8192) }, label = "Public PEM CA certificate · optional", singleLine = false, maxLines = 5)
+                        Text("Only add a CA you trust for your relay. Hostname checks remain enabled. Never paste a private key. Blank keeps the saved CA for this URL.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    }
+                    ArrowButton("Save relay configuration", { saveRelay(url, credential, ca); credential = ""; ca = "" }, enabled = url.isNotBlank() && !locked, icon = Icons.Outlined.Check)
+                    if (relayConfigured) OutlinedButton(onClick = removeRelay, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Disable internet relay") }
+                    Text("Mailbox token", color = White, style = MaterialTheme.typography.titleSmall)
+                    SelectionContainer { Text(route, color = Soft, style = MaterialTheme.typography.bodySmall) }
+                }
             }
             Spacer(Modifier.height(24.dp))
+        }
         }
     }
 }
 
 @Composable
-internal fun SecureIdentityScreen(model: SecureModel, pair: () -> Unit, back: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Privacy & identity", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Your identity", color = White, style = MaterialTheme.typography.titleLarge)
-            SelectionContainer { Text(model.snapshot.identity.chunked(8).joinToString(" "), color = Soft) }
-            Text("Paired text uses the pinned Signal protocol. Keys, sessions, history and queues on this phone are protected by Android Keystore-backed storage.", color = Soft)
-            InfoNote("Experimental debug build · no independent implementation security audit", accent = Coral)
-            Text("Pairing verifies a key you check, not a person's legal identity. Relay operators can observe traffic metadata. Lost-device recovery, multi-device revocation and group governance are not enabled.", color = Soft)
-            Button(onClick = pair, enabled = !model.locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Pair a contact") }
-            if (model.locked) OutlinedButton(onClick = model::reopen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Retry opening protected identity") }
-            Text(model.status, color = Soft)
+internal fun SecureIdentityScreen(model: SecureModel, back: () -> Unit) {
+    SecureIdentityContent(
+        identity = model.snapshot.identity,
+        locked = model.locked,
+        status = model.status,
+        reopen = model::reopen,
+        back = back
+    )
+}
+
+@Composable
+private fun SecureIdentityContent(
+    identity: String,
+    locked: Boolean,
+    status: String,
+    reopen: () -> Unit,
+    back: () -> Unit
+) {
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Privacy & identity", back)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Chats with paired friends are private to the two of you. Keys and history stay on this phone, in Android's protected storage.", color = White, style = MaterialTheme.typography.bodyLarge)
+            if (locked) OutlinedButton(onClick = reopen, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Retry opening protected identity") }
+            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Your fingerprint", color = White, style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Fingerprint, null, tint = Lime, modifier = Modifier.size(32.dp))
+                    Spacer(Modifier.width(14.dp))
+                    SelectionContainer {
+                        Text(identity.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") }, color = Soft,
+                            style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    }
+                }
+                Text("A friend can compare this with what their phone shows to confirm it is really you.", color = Soft, style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+            InlineNote("Experimental build. Not independently security-audited.", accent = Coral)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("What Yap can't do yet", color = White, style = MaterialTheme.typography.titleMedium)
+                Text("Pairing checks keys directly when you scan each other's codes, not who someone is legally.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                Text("If you use an internet relay, its operator can see when and how much you send, not what.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                Text("Recovering a lost phone, using several phones and group chats aren't available yet.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+            }
+            StatusNoteText(status, locked, onlyProblems = true)
+            Spacer(Modifier.height(24.dp))
+        }
         }
     }
 }
 
 @Composable
 internal fun SecureStorageScreen(model: SecureModel, back: () -> Unit) {
+    SecureStorageContent(
+        historyCount = model.snapshot.history.size,
+        queuedCount = model.snapshot.queued,
+        relayQueuedCount = model.relayQueued,
+        locked = model.locked,
+        status = model.status,
+        retry = model::retry,
+        clearHistory = model::clearHistory,
+        back = back
+    )
+}
+
+@Composable
+private fun SecureStorageContent(
+    historyCount: Int,
+    queuedCount: Int,
+    relayQueuedCount: Int,
+    locked: Boolean,
+    status: String,
+    retry: () -> Unit,
+    clearHistory: () -> Unit,
+    back: () -> Unit
+) {
     var confirm by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Data & storage", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            DetailRow("Saved messages", "${model.snapshot.history.size} visible message(s)", Icons.Default.Storage)
-            DetailRow("Outgoing ciphertext", "${model.snapshot.queued} queued record(s)", Icons.Default.Outbox)
-            DetailRow("Relay custody", "${model.relayQueued} opaque envelope(s)", Icons.Default.Hub)
-            Text("Paired history is encrypted at rest and excluded from cloud backup and device transfer.", color = Soft)
-            Button(onClick = model::retry, enabled = !model.locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Retry queued messages") }
-            OutlinedButton(onClick = { confirm = true }, enabled = !model.locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Clear visible encrypted history") }
-            InfoNote("Clearing visible history keeps queued ciphertext and unexpired replay protection. It cannot delete another phone's messages.")
-            Text(model.status, color = Soft)
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Data & storage", back)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            fun count(n: Int, one: String, many: String) = if (n == 0) "None" else if (n == 1) "1 $one" else "$n $many"
+            Column {
+                OpenRow("Saved messages", count(historyCount, "message", "messages"), Icons.Outlined.ChatBubbleOutline)
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                OpenRow("Waiting to send", count(queuedCount, "encrypted message", "encrypted messages"), Icons.AutoMirrored.Outlined.ScheduleSend)
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                OpenRow("Relay queue", count(relayQueuedCount, "sealed message", "sealed messages"), Icons.Outlined.Hub)
+            }
+            Text("Messages with paired friends are encrypted on this phone and left out of cloud backups and device transfers.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+            ArrowButton("Send waiting messages again", retry, enabled = !locked, icon = Icons.Outlined.Refresh)
+            OutlinedButton(onClick = { confirm = true }, enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear message history") }
+            InlineNote("Clearing history removes the messages shown here. Messages waiting to send still go out, and other phones keep their copies.")
+            StatusNoteText(status, locked, onlyProblems = true)
+            Spacer(Modifier.height(24.dp))
+        }
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Clear visible history?") },
-        text = { Text("Remove displayed paired messages on this phone. Queued ciphertext will still retry; contacts and keys remain.") },
-        confirmButton = { TextButton(onClick = { model.clearHistory(); confirm = false }) { Text("Clear history") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        containerColor = Surface,
+        titleContentColor = White,
+        textContentColor = Soft,
+        title = { Text("Clear message history?") },
+        text = { Text("This removes the messages shown on this phone. Messages waiting to send will still be sent. Your contacts and keys stay.") },
+        confirmButton = { TextButton(onClick = { clearHistory(); confirm = false }) { Text("Clear history") } },
+        dismissButton = { TextButton(onClick = { confirm = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+    )
 }
 
 @Composable
 internal fun SecureContactScreen(contact: SecureContact?, model: SecureModel, share: (String) -> Unit, back: () -> Unit) {
+    SecureContactContent(
+        contact = contact,
+        share = share,
+        retireContact = model::retire,
+        back = back
+    )
+}
+
+@Composable
+private fun SecureContactContent(
+    contact: SecureContact?,
+    share: (String) -> Unit,
+    retireContact: (String) -> Unit,
+    back: () -> Unit
+) {
     var retire by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Contact identity", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Contact identity", back)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (contact != null) {
-                Text(contact.name, color = White, style = MaterialTheme.typography.headlineMedium)
-                Text(contact.phase, color = if (contact.ready) Lime else Soft)
-                Text(if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting mutual proof", color = White, style = MaterialTheme.typography.titleMedium)
-                SelectionContainer { Text(contact.fingerprint.chunked(8).joinToString(" "), color = Soft) }
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    YapAvatar(contact.name, size = 64)
+                    Spacer(Modifier.width(16.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(contact.name, color = White, style = MaterialTheme.typography.headlineMedium)
+                        Text(contact.phase, color = if (contact.ready) Lime else Soft, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting scan back", color = White, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Fingerprint, null, tint = Lime, modifier = Modifier.size(32.dp))
+                        Spacer(Modifier.width(14.dp))
+                        SelectionContainer {
+                            Text(contact.fingerprint.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") }, color = Soft,
+                                style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                        }
+                    }
+                    Text("Compare this with ${contact.name} if you ever want to double-check their key.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                }
                 if (!contact.ready) OutlinedButton(onClick = { share(contact.pairingPackage) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Share pairing reply") }
-                OutlinedButton(onClick = { retire = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Retire this session") }
-                InfoNote("Retiring cancels this phone's old outgoing ciphertext and disables the old session/hint. Already relayed copies cannot be recalled.")
+                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                OpenRow(
+                    title = "Retire this session…",
+                    subtitle = "Cancel pending messages and remove this contact session",
+                    icon = Icons.Outlined.DeleteOutline,
+                    onClick = { retire = true },
+                    iconTint = Coral,
+                    titleColor = Coral
+                )
+                InlineNote("Retiring cancels this phone's old outgoing ciphertext and disables the old session. Already relayed copies cannot be recalled.")
             } else Text("Contact session has been retired", color = Soft)
+            Spacer(Modifier.height(24.dp))
+        }
         }
     }
-    if (retire && contact != null) AlertDialog(onDismissRequest = { retire = false }, title = { Text("Retire this session?") },
+    if (retire && contact != null) AlertDialog(
+        onDismissRequest = { retire = false },
+        containerColor = Surface,
+        titleContentColor = White,
+        textContentColor = Soft,
+        title = { Text("Retire this session?") },
         text = { Text("Cancel pending ciphertext for ${contact.name} and remove the current session. Pair in person again before sending.") },
-        confirmButton = { TextButton(onClick = { model.retire(contact.id); retire = false; back() }) { Text("Retire session") } },
-        dismissButton = { TextButton(onClick = { retire = false }) { Text("Cancel") } })
+        confirmButton = { TextButton(onClick = { retireContact(contact.id); retire = false; back() }) { Text("Retire session") } },
+        dismissButton = { TextButton(onClick = { retire = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+    )
+}
+
+@Composable
+internal fun AboutContent(licences: (() -> Unit)?) {
+    Wordmark(56.dp)
+    Text("Nobody gets to silence you.", color = Lime, style = MaterialTheme.typography.headlineMedium)
+    Text("Communication is a right, not a privilege.", color = White, style = MaterialTheme.typography.bodyLarge)
+    Text("Version 0.2.0-debug", color = Soft)
+    if (licences != null) {
+        InlineNote("Experimental paired messaging, foreground local relaying and optional internet relay. Not independently security-audited.", accent = Coral)
+        Text("The native adapter includes libsignal under AGPLv3. Original Yap core sources remain GPLv3; dependency notices and source build instructions accompany the debug release.", color = Soft)
+        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+        OpenRow("Source & licences", "Dependency notices and source build instructions", Icons.Outlined.Description, licences)
+        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+        if (!LocalInspectionMode.current) {
+            DebugUpdateSection()
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Debug build updates", style = MaterialTheme.typography.titleMedium, color = White)
+                Text("Build preview. Fetches the latest debug APK from GitHub when you ask.", color = Soft)
+                OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check for update") }
+            }
+        }
+    } else InlineNote("Free, open source and offline first. GPLv3. Experimental software: it has not been independently audited.")
 }
 
 @Composable
 internal fun AboutMessagingScreen(licences: () -> Unit, back: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader("About Yap", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Wordmark()
-            Text("Nobody gets to silence you.", color = Lime, style = MaterialTheme.typography.titleLarge)
-            Text("Communication is a right, not a privilege.", color = White)
-            Text("Version 0.2.0-debug", color = Soft)
-            InfoNote("Experimental paired messaging, foreground local relaying and optional internet relay. Not independently security-audited.", accent = Coral)
-            Text("The native adapter includes libsignal under AGPLv3. Original Yap core sources remain GPLv3; dependency notices and source build instructions accompany the debug release.", color = Soft)
-            OutlinedButton(onClick = licences, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Source & licences") }
-            DebugUpdateSection()
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            AboutContent(licences)
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -329,7 +638,117 @@ internal fun MessagingLicencesScreen(back: () -> Unit) {
     val context = LocalContext.current
     var text by remember { mutableStateOf("Loading licence notices…") }
     LaunchedEffect(Unit) { text = withContext(Dispatchers.IO) { context.assets.open("messaging-licences.txt").bufferedReader().use { it.readText() } } }
-    Column(Modifier.fillMaxSize()) { PageHeader("Source & licences", back)
+    Column(Modifier.fillMaxSize().background(Ink)) { PageHeader("Source & licences", back)
         SelectionContainer { Text(text, color = Soft, modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun SecureConnectionsScreenPreview() {
+    YapTheme {
+        SecureConnectionsContent(
+            relayUrl = "",
+            localLinks = listOf(MeshLink.BLUETOOTH, MeshLink.WIFI_DIRECT),
+            localPeers = 2,
+            meshEnabled = true,
+            locked = false,
+            identity = "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+            internetConnected = false,
+            relayConfigured = false,
+            route = "preview-mailbox-token",
+            status = "Identity ready",
+            enableMesh = {},
+            disableMesh = {},
+            saveRelay = { _, _, _ -> },
+            removeRelay = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun SecureIdentityScreenPreview() {
+    YapTheme {
+        SecureIdentityContent(
+            identity = "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF",
+            locked = false,
+            status = "Identity ready",
+            reopen = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun SecureStorageScreenPreview() {
+    YapTheme {
+        SecureStorageContent(
+            historyCount = 12,
+            queuedCount = 1,
+            relayQueuedCount = 0,
+            locked = false,
+            status = "Identity ready",
+            retry = {},
+            clearHistory = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun PairingScreenPreview() {
+    YapTheme {
+        PairingContent(
+            offer = PairOffer(
+                qr = "yap://pair/preview-sample-offer-token",
+                bundle = "",
+                pairingPackage = "yap-package-preview",
+                expires = 60_000L,
+                reserved = false
+            ),
+            remainingMs = 42_000L,
+            locked = false,
+            searching = false,
+            added = emptyList(),
+            identity = "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+            status = "Identity ready",
+            scan = {},
+            share = {},
+            importPairing = { _, _ -> },
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun SecureContactScreenPreview() {
+    YapTheme {
+        SecureContactContent(
+            contact = SecureContact(
+                id = "ravi",
+                name = "Ravi",
+                ready = true,
+                phase = "Paired · Nearby ready",
+                fingerprint = "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF",
+                route = "ravi-route",
+                pairingPackage = "ravi-package"
+            ),
+            share = {},
+            retireContact = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun AboutMessagingScreenPreview() {
+    YapTheme {
+        AboutMessagingScreen(licences = {}, back = {})
     }
 }

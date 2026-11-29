@@ -7,14 +7,16 @@ import android.provider.Settings
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,88 +25,197 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.*
 
 @Composable
-internal fun NetworkScreen(preview: Boolean, reduceMotion: Boolean, manage: () -> Unit,
-    meshPeers: Int = 0, internet: Boolean = false, meshVisible: Boolean = false, meshLinks: List<MeshLink> = emptyList()) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Network", style = MaterialTheme.typography.headlineLarge, fontSize = 44.sp, letterSpacing = (-2).sp, color = White, modifier = Modifier.weight(1f))
-            IconButton(onClick = manage) { Icon(Icons.Outlined.Tune, "Network details", tint = Soft) }
-        }
-        Text(if (preview) "3 devices" else if (meshPeers > 0 || internet) "$meshPeers local link(s)${if (internet) " · Internet connected" else ""}" else "Your local network",
-            color = Soft, style = MaterialTheme.typography.bodyMedium)
-        NetworkVisualisation(preview, reduceMotion, meshPeers, internet)
-        if (preview || meshPeers > 0 || internet) Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.Center) {
-            if (preview || meshPeers > 0) ConnectionLegend("Local mesh", Lime, false, Modifier.padding(end = 28.dp))
-            if (preview || internet) ConnectionLegend("Internet", NetLink, true, Modifier)
-        }
-        if (preview) {
-            NetworkPanel {
-                NetworkPeerRow("Ravi", "Direct · Local mesh")
-                HorizontalDivider(color = Surface2, modifier = Modifier.padding(horizontal = 16.dp))
-                NetworkPeerRow("Priya", "Via Ravi · Local mesh")
-                HorizontalDivider(color = Surface2, modifier = Modifier.padding(horizontal = 16.dp))
-                NetworkPeerRow("Maya", "Internet")
+internal fun NetworkScreen(
+    preview: Boolean,
+    reduceMotion: Boolean,
+    manage: () -> Unit,
+    back: () -> Unit,
+    meshPeers: Int = 0,
+    internet: Boolean = false,
+    meshVisible: Boolean = false,
+    meshLinks: List<MeshLink> = emptyList(),
+    myName: String = "",
+    myColour: Color = Lime,
+    myPhoto: ImageBitmap? = null,
+    myAvatarShape: Int = 0
+) {
+    val on = meshVisible
+    val active = preview || meshPeers > 0 || internet
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Box(
+            Modifier.fillMaxWidth().height(200.dp)
+                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
+        )
+        Column(Modifier.fillMaxSize()) {
+            PageHeader("Mesh activity", back)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        if (preview) "3 sample devices" else "Your local network",
+                        color = White,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(6.dp).background(if (active || on) Lime else Soft.copy(alpha = 0.6f), CircleShape))
+                        Text(
+                            if (preview) "Sample data · not live devices" else "Only connections this phone can see are shown.",
+                            color = Soft.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                IconButton(onClick = manage) { Icon(Icons.Outlined.Settings, "Network details", tint = White) }
             }
-        } else {
-            if (meshPeers > 0 || internet) NetworkPanel {
+            NetworkVisualisation(preview, reduceMotion, meshPeers, internet, meshLinks, myName, myColour, myPhoto, myAvatarShape)
+            if (preview || meshPeers > 0 || internet) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (preview || meshPeers > 0) {
+                        ConnectionLegend("Local mesh", Lime, false)
+                    }
+                    if (preview || internet) {
+                        ConnectionLegend("Internet", NetLink, true)
+                    }
+                }
+            }
+            HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+            if (preview) {
+                Text(
+                    "CONNECTIONS",
+                    color = Soft.copy(alpha = 0.7f),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Column {
+                    NetworkPeerRow("Ravi", "Direct · Local mesh", accent = Lime)
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+                    NetworkPeerRow("Priya", "Via Ravi · Local mesh", accent = Lime)
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+                    NetworkPeerRow("Maya", "Internet", accent = NetLink)
+                }
+            } else {
                 // The list can briefly lag the count while a link changes; never guess a radio then.
                 val labels = if (meshLinks.size == meshPeers) meshLinks.map { it.label } else List(meshPeers) { "local link" }
-                labels.forEachIndexed { index, label -> NetworkPeerRow("Nearby mesh node ${index + 1}", "Connected · $label") }
-                if (internet) NetworkPeerRow("Configured relay", "Connected · TLS")
-            }
-            if (meshPeers > 3) Text("Map shows three of $meshPeers active local links", color = Soft, style = MaterialTheme.typography.bodySmall)
-            if (meshPeers == 0 && !internet) Text("No devices nearby yet", color = Soft, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp))
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth().yapCard(18.dp)
-                .clickable(onClick = manage).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.WifiTethering, null, tint = if (meshVisible) Lime else Soft, modifier = Modifier.size(24.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(if (meshVisible) "You're visible" else "Make yourself visible", color = White, style = MaterialTheme.typography.titleMedium)
-                    Text(if (meshVisible) "Nearby phones can find you" else "Let nearby phones find you", color = Soft, style = MaterialTheme.typography.bodySmall)
+                val hasPeers = labels.isNotEmpty() || internet
+                if (hasPeers) {
+                    Text(
+                        "CONNECTIONS",
+                        color = Soft.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
-                Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp))
+                Column {
+                    var rendered = 0
+                    labels.forEachIndexed { index, label ->
+                        if (rendered++ > 0) HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+                        NetworkPeerRow("Mesh node ${index + 1}", "Connected · $label", Icons.Outlined.Hub, accent = Lime)
+                    }
+                    if (internet) {
+                        if (rendered++ > 0) HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+                        NetworkPeerRow("Configured relay", "Connected · TLS", Icons.Outlined.Language, accent = NetLink)
+                    }
+                }
+                if (meshPeers > 3) Text("Map shows three of $meshPeers active local links", color = Soft, style = MaterialTheme.typography.bodySmall)
+                if (!hasPeers) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Icon(Icons.Outlined.Sensors, null, tint = Soft, modifier = Modifier.size(24.dp))
+                        Text("No devices on the mesh yet. Phones in range will show up automatically.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+                }
+                if (on) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 68.dp)
+                            .clickable(role = Role.Button, onClick = manage)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.WifiTethering, null, tint = Lime, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(18.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Mesh is on", color = White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Phones in range can find and reach you", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp))
+                    }
+                } else {
+                    Spacer(Modifier.height(4.dp))
+                    ArrowButton("Turn on mesh", manage)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        }
+    }
+}
+
+@Composable
+private fun NetworkPeerRow(
+    name: String,
+    connection: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    accent: Color = Lime
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(18.dp))
+        } else {
+            YapAvatar(name, size = 42)
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(name, color = White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(6.dp).background(accent, CircleShape))
+                Text(connection, color = Soft, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun NetworkPanel(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().yapCard(18.dp), content = content)
-}
-
-@Composable
-private fun NetworkPeerRow(name: String, connection: String) {
-    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        YapAvatar(name, size = 34)
-        Column(Modifier.padding(start = 14.dp)) {
-            Text(name, color = White, style = MaterialTheme.typography.titleMedium)
-            Text(connection, color = Soft, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun ConnectionLegend(label: String, colour: Color, dashed: Boolean, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(width = 28.dp, height = 18.dp).clearAndSetSemantics {}) {
+private fun ConnectionLegend(label: String, colour: Color, dashed: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(width = 24.dp, height = 16.dp).clearAndSetSemantics {}) {
             connectionLine(colour, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), dashed)
         }
         Text(label, color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp))
@@ -113,61 +224,546 @@ private fun ConnectionLegend(label: String, colour: Color, dashed: Boolean, modi
 
 private data class VisualNode(val name: String, val subtitle: String, val x: Float, val y: Float, val local: Boolean = false, val tint: Color = Blue)
 
+private data class WaveRipple(val center: Offset, val startNanos: Long, val strength: Float = 1f)
+
+private class FabricPhysicsState(initialPositions: List<Offset>) {
+    val count = initialPositions.size
+    val fieldX = FloatArray(count) { initialPositions[it].x }
+    val fieldY = FloatArray(count) { initialPositions[it].y }
+    val fieldVelX = FloatArray(count)
+    val fieldVelY = FloatArray(count)
+
+    val gridW = 25
+    val gridH = 19
+    val height = FloatArray(gridW * gridH)
+    private val heightVel = FloatArray(gridW * gridH)
+    private val nextHeight = FloatArray(gridW * gridH)
+
+    var waveEnergy = 0f
+    var impulseCount by mutableIntStateOf(0)
+    var tick by mutableLongStateOf(0L)
+    var nowNanos = 0L
+
+    fun addWaveSplash(at: Offset, strength: Float = 1f) {
+        val x = at.x.coerceIn(0f, 1f)
+        val y = at.y.coerceIn(0f, 1f)
+        for (gy in 1 until gridH - 1) {
+            val ny = gy / (gridH - 1f)
+            val dy = ny - y
+            for (gx in 1 until gridW - 1) {
+                val nx = gx / (gridW - 1f)
+                val dx = nx - x
+                val d2 = dx * dx + dy * dy
+                if (d2 < 0.14f) {
+                    val idx = gy * gridW + gx
+                    val ring = (1f - d2 * 28f) * exp(-d2 * 24f)
+                    heightVel[idx] = (heightVel[idx] - ring * 4.4f * strength).coerceIn(-6f, 6f)
+                }
+            }
+        }
+        waveEnergy = max(waveEnergy, 0.35f * strength)
+        impulseCount++
+    }
+
+    fun impulse(at: Offset, delta: Offset, strength: Float = 1f) {
+        val len = delta.getDistance()
+        if (len <= 0.0001f) return
+        val dirX = delta.x / len
+        val dirY = delta.y / len
+        for (i in 0 until count) {
+            val dx = fieldX[i] - at.x
+            val dy = fieldY[i] - at.y
+            val influence = exp(-(dx * dx + dy * dy) * 6.5f) * strength
+            fieldVelX[i] = (fieldVelX[i] + delta.x * 6.5f * influence).coerceIn(-3f, 3f)
+            fieldVelY[i] = (fieldVelY[i] + delta.y * 6.5f * influence).coerceIn(-3f, 3f)
+        }
+        val push = (len * 52f).coerceIn(0.15f, 3.2f) * strength
+        for (gy in 1 until gridH - 1) {
+            val ny = gy / (gridH - 1f)
+            val dy = ny - at.y
+            for (gx in 1 until gridW - 1) {
+                val nx = gx / (gridW - 1f)
+                val dx = nx - at.x
+                val d2 = dx * dx + dy * dy
+                if (d2 < 0.11f) {
+                    val idx = gy * gridW + gx
+                    val ahead = dx * dirX + dy * dirY
+                    val wake = (ahead * 16f + 0.35f) * exp(-d2 * 34f)
+                    heightVel[idx] = (heightVel[idx] + wake * push).coerceIn(-6f, 6f)
+                }
+            }
+        }
+        waveEnergy = (waveEnergy + len * 3.5f * strength).coerceAtMost(1f)
+        impulseCount++
+    }
+
+    fun tapImpulse(at: Offset, strength: Float = 1f) {
+        for (i in 0 until count) {
+            val dx = fieldX[i] - at.x
+            val dy = fieldY[i] - at.y
+            val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(0.04f)
+            val influence = exp(-dist * dist * 6f) * strength
+            fieldVelX[i] = (fieldVelX[i] + (dx / dist) * 0.85f * influence).coerceIn(-3f, 3f)
+            fieldVelY[i] = (fieldVelY[i] + (dy / dist) * 0.85f * influence).coerceIn(-3f, 3f)
+        }
+        addWaveSplash(at, strength)
+    }
+
+    fun step(dt: Float, targets: (Int) -> Offset) {
+        for (i in 0 until count) {
+            val t = targets(i)
+            val stiffness = if (i == 0) 14f else 21f
+            val damping = if (i == 0) 3.4f else 4.3f
+            val ax = (t.x - fieldX[i]) * stiffness - fieldVelX[i] * damping
+            val ay = (t.y - fieldY[i]) * stiffness - fieldVelY[i] * damping
+            fieldVelX[i] = (fieldVelX[i] + ax * dt).coerceIn(-3f, 3f)
+            fieldVelY[i] = (fieldVelY[i] + ay * dt).coerceIn(-3f, 3f)
+            fieldX[i] = (fieldX[i] + fieldVelX[i] * dt).coerceIn(-0.1f, 1.1f)
+            fieldY[i] = (fieldY[i] + fieldVelY[i] * dt).coerceIn(-0.1f, 1.1f)
+        }
+
+        val subDt = dt * 0.5f
+        var maxAmp = 0f
+        repeat(2) {
+            for (i in height.indices) nextHeight[i] = height[i]
+            for (gy in 1 until gridH - 1) {
+                val row = gy * gridW
+                for (gx in 1 until gridW - 1) {
+                    val idx = row + gx
+                    val avg = (height[idx - 1] + height[idx + 1] + height[idx - gridW] + height[idx + gridW]) * 0.25f
+                    val acc = (avg - height[idx]) * 180f - height[idx] * 2.4f - heightVel[idx] * 1.45f
+                    val v = (heightVel[idx] + acc * subDt).coerceIn(-7f, 7f)
+                    val h = (height[idx] + v * subDt).coerceIn(-1.2f, 1.2f)
+                    heightVel[idx] = v
+                    nextHeight[idx] = h
+                    val amp = abs(h) + abs(v) * 0.2f
+                    if (amp > maxAmp) maxAmp = amp
+                }
+            }
+            for (i in nextHeight.indices) height[i] = nextHeight[i]
+        }
+        waveEnergy = maxAmp.coerceIn(0f, 1f)
+    }
+
+    fun isActive(targets: (Int) -> Offset): Boolean {
+        if (waveEnergy > 0.002f) return true
+        for (i in 0 until count) {
+            val t = targets(i)
+            if (abs(fieldX[i] - t.x) > 0.0008f || abs(fieldY[i] - t.y) > 0.0008f ||
+                abs(fieldVelX[i]) > 0.0008f || abs(fieldVelY[i]) > 0.0008f
+            ) return true
+        }
+        return false
+    }
+
+    fun reset(targets: (Int) -> Offset) {
+        for (i in 0 until count) {
+            val t = targets(i)
+            fieldX[i] = t.x
+            fieldY[i] = t.y
+            fieldVelX[i] = 0f
+            fieldVelY[i] = 0f
+        }
+        height.fill(0f)
+        heightVel.fill(0f)
+        nextHeight.fill(0f)
+        waveEnergy = 0f
+        nowNanos = 0L
+        tick = 0L
+    }
+}
+
 /** Decorative fabric and observed/sample edges are deliberately distinct layers. */
 @Composable
-private fun NetworkVisualisation(preview: Boolean, reduceMotion: Boolean, meshPeers: Int, internet: Boolean) {
+private fun NetworkVisualisation(
+    preview: Boolean,
+    reduceMotion: Boolean,
+    meshPeers: Int,
+    internet: Boolean,
+    meshLinks: List<MeshLink> = emptyList(),
+    myName: String = "",
+    myColour: Color = Lime,
+    myPhoto: ImageBitmap? = null,
+    myAvatarShape: Int = 0
+) {
+    // Name the radio only when the list matches the count; otherwise never guess.
+    fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
     val motion = systemMotionEnabled() && !reduceMotion
     val phase = if (motion) {
         val transition = rememberInfiniteTransition(label = "Network fabric")
         transition.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "Fabric phase").value
     } else 0f
+    // Radar pulse: rings expand from this phone and fade. Decorative only, never a measured range.
+    val pulse = if (motion) {
+        val transition = rememberInfiniteTransition(label = "Radar pulse")
+        transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "Radar phase").value
+    } else -1f
     val violet = Color(0xFFA06CF5)
     val nodes = if (preview) listOf(
-        VisualNode("You", "", .5f, .5f, true, Lime),
+        VisualNode("You", "", .5f, .5f, true, myColour),
         VisualNode("Ravi", "Local mesh", .2f, .24f, tint = Blue),
         VisualNode("Priya", "Via Ravi", .8f, .24f, tint = Coral),
         VisualNode("Maya", "Internet", .2f, .76f, tint = violet)
-    ) else if (meshPeers > 0 || internet) listOf(VisualNode("You", "", .5f, .5f, true, Lime)) +
-        listOf(VisualNode("Node 1", "Local link", .8f, .24f, tint = Blue), VisualNode("Node 2", "Local link", .8f, .76f, tint = Coral), VisualNode("Node 3", "Local link", .2f, .76f, tint = violet)).take(meshPeers.coerceAtMost(3)) +
+    ) else if (meshPeers > 0 || internet) listOf(VisualNode("You", "", .5f, .5f, true, myColour)) +
+        listOf(VisualNode("Node 1", radio(0), .8f, .24f, tint = Blue), VisualNode("Node 2", if (meshPeers > 1) radio(1) else "", .8f, .76f, tint = Coral), VisualNode("Node 3", if (meshPeers > 2) radio(2) else "", .2f, .76f, tint = violet)).take(meshPeers.coerceAtMost(3)) +
         if (internet) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink)) else emptyList()
-    else listOf(VisualNode("You", "", .5f, .5f, true, Lime))
+    else listOf(VisualNode("You", "", .5f, .5f, true, myColour))
+    val nodeSignature = nodes.map { it.name }
+    val basePositions = remember(nodeSignature) {
+        mutableStateListOf(*nodes.map { Offset(it.x, it.y) }.toTypedArray())
+    }
+    val transientOffsets = remember(nodeSignature) {
+        mutableStateListOf(*Array(nodes.size) { Offset.Zero })
+    }
+    var draggedIndex by remember(nodeSignature) { mutableStateOf<Int?>(null) }
+    var pointerNormalized by remember { mutableStateOf<Offset?>(null) }
+    val ripples = remember { mutableStateListOf<WaveRipple>() }
+    val physics = remember(nodeSignature) { FabricPhysicsState(nodes.map { Offset(it.x, it.y) }) }
+
+    fun emitRipple(center: Offset, strength: Float = 1f) {
+        if (!motion) return
+        val now = System.nanoTime()
+        if (ripples.size >= 4) ripples.removeAt(0)
+        ripples.add(WaveRipple(center, now, strength))
+        physics.nowNanos = now
+    }
+
+    fun nodePos(index: Int): Offset {
+        val b = basePositions[index]
+        val o = transientOffsets[index]
+        return Offset((b.x + o.x).coerceIn(0.12f, 0.88f), (b.y + o.y).coerceIn(0.14f, 0.84f))
+    }
+
+    LaunchedEffect(motion, nodeSignature, ripples.size, draggedIndex, pointerNormalized != null, physics.impulseCount) {
+        if (!motion) {
+            ripples.clear()
+            if (draggedIndex == null) {
+                for (i in transientOffsets.indices) transientOffsets[i] = Offset.Zero
+            }
+            physics.reset(::nodePos)
+            return@LaunchedEffect
+        }
+        var lastNanos = System.nanoTime()
+        while (
+            ripples.isNotEmpty() ||
+            draggedIndex != null ||
+            pointerNormalized != null ||
+            transientOffsets.any { it.getDistance() > 0.001f } ||
+            physics.isActive(::nodePos)
+        ) {
+            withFrameNanos {
+                val now = System.nanoTime()
+                val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = now
+                physics.nowNanos = now
+                ripples.removeAll { now - it.startNanos > 1_300_000_000L }
+                if (draggedIndex == null) {
+                    val decay = exp(-10f * dt)
+                    for (i in transientOffsets.indices) {
+                        val o = transientOffsets[i]
+                        if (o != Offset.Zero) {
+                            val next = o * decay
+                            transientOffsets[i] = if (next.getDistance() < 0.0015f) Offset.Zero else next
+                        }
+                    }
+                }
+                physics.step(dt, ::nodePos)
+                physics.tick++
+            }
+        }
+    }
+
     val showLabels = LocalDensity.current.fontScale <= 1.35f
-    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).testTag("network-map")) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth()
+            .aspectRatio(1f)
+            .testTag("network-map")
+            .pointerInput(nodeSignature, motion) {
+                val hitRadiusPx = 42.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val wPx = size.width.toFloat().coerceAtLeast(1f)
+                    val hPx = size.height.toFloat().coerceAtLeast(1f)
+                    val downNorm = Offset((down.position.x / wPx).coerceIn(0f, 1f), (down.position.y / hPx).coerceIn(0f, 1f))
+                    val hit = nodes.indices.minByOrNull { i ->
+                        val p = nodePos(i)
+                        (Offset(p.x * wPx, p.y * hPx) - down.position).getDistance()
+                    }?.takeIf { i ->
+                        val p = nodePos(i)
+                        (Offset(p.x * wPx, p.y * hPx) - down.position).getDistance() <= hitRadiusPx
+                    }
+                    pointerNormalized = downNorm
+                    if (motion) {
+                        emitRipple(downNorm, if (hit != null) 0.85f else 1.0f)
+                        physics.tapImpulse(downNorm, if (hit != null) 0.7f else 1.0f)
+                    }
+                    if (hit != null) {
+                        draggedIndex = hit
+                        val dragOrigin = basePositions[hit]
+                        var prevNorm = downNorm
+                        var lastRipplePos = downNorm
+                        down.consume()
+                        drag(down.id) { change ->
+                            change.consume()
+                            val next = Offset(
+                                (change.position.x / wPx).coerceIn(0.12f, 0.88f),
+                                (change.position.y / hPx).coerceIn(0.14f, 0.84f)
+                            )
+                            val stepDelta = next - prevNorm
+                            prevNorm = next
+                            basePositions[hit] = next
+                            pointerNormalized = next
+                            if (motion && stepDelta.getDistance() > 0.0005f) {
+                                physics.impulse(next, stepDelta, 1.0f)
+                            }
+                            val pullDelta = next - dragOrigin
+                            for (j in nodes.indices) {
+                                if (j == hit) continue
+                                val other = basePositions[j]
+                                val away = other - next
+                                val dist = away.getDistance()
+                                val push = if (dist in 0.001f..0.24f) {
+                                    (away / dist) * ((0.24f - dist) * 0.48f)
+                                } else Offset.Zero
+                                transientOffsets[j] = pullDelta * 0.11f + push
+                            }
+                            if ((next - lastRipplePos).getDistance() > 0.09f) {
+                                emitRipple(next, 0.55f)
+                                physics.addWaveSplash(next, 0.45f)
+                                lastRipplePos = next
+                            }
+                        }
+                        emitRipple(basePositions[hit], 0.75f)
+                        physics.addWaveSplash(basePositions[hit], 0.7f)
+                        draggedIndex = null
+                        pointerNormalized = null
+                    } else {
+                        // Let verticalScroll still work on empty space while reacting subtly to taps/presses.
+                        var prevNorm = downNorm
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.id == down.id }
+                            if (active == null || !active.pressed || active.isConsumed) break
+                            val next = Offset((active.position.x / wPx).coerceIn(0f, 1f), (active.position.y / hPx).coerceIn(0f, 1f))
+                            val stepDelta = next - prevNorm
+                            prevNorm = next
+                            pointerNormalized = next
+                            if (motion && stepDelta.getDistance() > 0.0005f) {
+                                physics.impulse(next, stepDelta, 0.65f)
+                            }
+                        }
+                        pointerNormalized = null
+                    }
+                }
+            }
+    ) {
         val w = maxWidth
         val h = maxHeight
         Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
-            val phaseNow = phase
-            // A continuous folded fabric, softly fading into the same surface as the UI.
+            if (physics.tick < 0L) return@Canvas
+            val nowNanos = physics.nowNanos
+            val activeRipples = if (motion) ripples.toList() else emptyList()
+            val finger = if (motion) pointerNormalized else null
+            val nodeCount = nodes.size
+            val fx = FloatArray(nodeCount)
+            val fy = FloatArray(nodeCount)
+            val lightR = FloatArray(nodeCount)
+            val lightG = FloatArray(nodeCount)
+            val lightB = FloatArray(nodeCount)
+            for (i in 0 until nodeCount) {
+                if (motion) {
+                    fx[i] = physics.fieldX[i]
+                    fy[i] = physics.fieldY[i]
+                } else {
+                    val p = nodePos(i)
+                    fx[i] = p.x
+                    fy[i] = p.y
+                }
+                val glowTint = if (nodes[i].tint == Blue) Color(0xFF78A4FF) else nodes[i].tint
+                lightR[i] = glowTint.red
+                lightG[i] = glowTint.green
+                lightB[i] = glowTint.blue
+            }
+            val baseR = Blue.red
+            val baseG = Blue.green
+            val baseB = Blue.blue
+            val gridW = physics.gridW
+            val gridH = physics.gridH
+            val hGrid = physics.height
+            // A continuous folded fabric with 2D wave physics; raised folds catch reflections from the emitted lights.
             // This is atmosphere, never a graph of additional devices or measured distance.
             for (row in 0..52) for (column in 0..72) {
                 val u = column / 72f * 2.3f - 1.15f
                 val v = row / 52f * 2.3f - 1.15f
                 val r = sqrt(u * u + v * v)
                 if (r > 1.15f) continue
-                val wave = sin(u * 3.6f + v * 1.6f + phaseNow) * .09f
-                val x = size.width * (.5f + u * .46f + sin(v * 2f) * .025f)
-                val y = size.height * (.49f + v * .35f + wave)
+
+                val baseNx = (.5f + u * .46f + sin(v * 2f) * .025f).coerceIn(0f, 1f)
+                val baseNy = (.49f + v * .35f).coerceIn(0f, 1f)
+
+                var simH = 0f
+                var simDx = 0f
+                var simDy = 0f
+                if (motion) {
+                    val gxF = baseNx * (gridW - 1f)
+                    val gyF = baseNy * (gridH - 1f)
+                    val gx0 = gxF.toInt().coerceIn(0, gridW - 2)
+                    val gy0 = gyF.toInt().coerceIn(0, gridH - 2)
+                    val tx = gxF - gx0
+                    val ty = gyF - gy0
+                    val idx00 = gy0 * gridW + gx0
+                    val h00 = hGrid[idx00]
+                    val h10 = hGrid[idx00 + 1]
+                    val h01 = hGrid[idx00 + gridW]
+                    val h11 = hGrid[idx00 + gridW + 1]
+                    val top = h00 + (h10 - h00) * tx
+                    val bot = h01 + (h11 - h01) * tx
+                    simH = top + (bot - top) * ty
+                    simDx = ((h10 - h00) * (1f - ty) + (h11 - h01) * ty) * (gridW - 1f) * 0.25f
+                    simDy = ((h01 - h00) * (1f - tx) + (h11 - h10) * tx) * (gridH - 1f) * 0.25f
+                }
+
+                val arg1 = u * 3.5f + v * 1.6f + phase
+                val arg2 = u * 2.2f - v * 2.4f + phase * 0.55f
+                val ambientH = sin(arg1) * 0.58f + sin(arg2) * 0.24f
+                val ambDx = (cos(arg1) * 3.5f * 0.58f + cos(arg2) * 2.2f * 0.24f) * 0.45f
+                val ambDy = (cos(arg1) * 1.6f * 0.58f - cos(arg2) * 2.4f * 0.24f) * 0.55f
+
+                val elevation = ambientH * 0.65f + simH * 1.35f
+                val slopeX = ambDx * 0.42f + simDx * 0.72f
+                val slopeY = ambDy * 0.42f + simDy * 0.72f
+                val invN = 1f / sqrt(slopeX * slopeX + slopeY * slopeY + 1f)
+                val normX = -slopeX * invN
+                val normY = -slopeY * invN
+                val normZ = invN
+
+                var px = size.width * (baseNx + slopeX * 0.010f)
+                var py = size.height * (baseNy - elevation * 0.088f)
+                val nx = px / size.width
+                val ny = py / size.height
+
+                var gravPullX = 0f
+                var gravPullY = 0f
+                var weightSum = 0f
+                var accR = 0f
+                var accG = 0f
+                var accB = 0f
+                val crest = ((elevation + 0.16f) / 0.85f).coerceIn(0f, 1.35f)
+
+                for (i in 0 until nodeCount) {
+                    val dx = fx[i] - nx
+                    val dy = fy[i] - ny
+                    val d2 = dx * dx + dy * dy
+                    val pull = if (i == 0) exp(-d2 * 14f) * 0.13f else exp(-d2 * 22f) * 0.05f
+                    gravPullX += dx * pull
+                    gravPullY += dy * pull + pull * (if (i == 0) 0.04f else 0.018f)
+
+                    val lz = (0.34f - elevation * 0.09f).coerceAtLeast(0.08f)
+                    val invL = 1f / sqrt(d2 + lz * lz)
+                    val hx = dx * invL
+                    val hy = dy * invL
+                    val hz = lz * invL + 1f
+                    val invH = 1f / sqrt(hx * hx + hy * hy + hz * hz)
+                    val nDotH = ((normX * hx + normY * hy + normZ * hz) * invH).coerceIn(0f, 1f)
+                    val spec2 = nDotH * nDotH
+                    val spec = spec2 * spec2
+
+                    val atten = if (i == 0) exp(-d2 * 2.5f) else exp(-d2 * 11f) * 0.48f
+                    val catchLight = atten * (0.16f * crest + 1.05f * spec * (0.30f + 0.70f * crest))
+                    weightSum += catchLight
+                    accR += lightR[i] * catchLight
+                    accG += lightG[i] * catchLight
+                    accB += lightB[i] * catchLight
+                }
+                px += gravPullX * size.width
+                py += gravPullY * size.height
+
+                var waveGlow = 0f
+                if (finger != null) {
+                    val dx = nx - finger.x
+                    val dy = ny - finger.y
+                    val dist = sqrt(dx * dx + dy * dy)
+                    if (dist in 0.001f..0.22f) {
+                        val push = (1f - dist / 0.22f).pow(2)
+                        px += (dx / dist) * push * 9.dp.toPx()
+                        py += (dy / dist) * push * 9.dp.toPx()
+                        waveGlow = max(waveGlow, push * 0.45f)
+                    }
+                }
+                for (ripple in activeRipples) {
+                    val t = ((nowNanos - ripple.startNanos) / 1_300_000_000f).coerceIn(0f, 1f)
+                    val dx = nx - ripple.center.x
+                    val dy = ny - ripple.center.y
+                    val dist = sqrt(dx * dx + dy * dy)
+                    val waveRadius = t * 0.78f
+                    val bandWidth = 0.10f
+                    val delta = abs(dist - waveRadius)
+                    if (delta < bandWidth && dist > 0.001f) {
+                        val env = (1f - delta / bandWidth) * (1f - t).pow(1.3f) * ripple.strength
+                        py -= env * 4.dp.toPx()
+                        waveGlow = max(waveGlow, env * 0.55f)
+                    }
+                }
                 val fade = (1f - r / 1.15f).pow(.55f)
-                val band = exp(-((v - sin(u * 3f + phaseNow * .5f) * .35f).pow(2)) * 28f)
-                val colour = androidx.compose.ui.graphics.lerp(Blue, Lime, band * .8f)
-                drawCircle(colour.copy(alpha = (.38f + band * .24f) * fade),
-                    radius = (.55f + band * .2f).dp.toPx(), center = Offset(x, y))
+                val rippleWeight = waveGlow * 0.55f
+                val totalWeight = weightSum + rippleWeight
+                val mix = totalWeight.coerceIn(0f, 1f)
+                val colour = if (totalWeight > 0.0001f) {
+                    val lr = ((accR + lightR[0] * rippleWeight) / totalWeight).coerceIn(0f, 1f)
+                    val lg = ((accG + lightG[0] * rippleWeight) / totalWeight).coerceIn(0f, 1f)
+                    val lb = ((accB + lightB[0] * rippleWeight) / totalWeight).coerceIn(0f, 1f)
+                    Color(
+                        red = baseR + (lr - baseR) * mix,
+                        green = baseG + (lg - baseG) * mix,
+                        blue = baseB + (lb - baseB) * mix,
+                        alpha = ((.34f + mix * .36f) * fade).coerceIn(0f, 1f)
+                    )
+                } else {
+                    Blue.copy(alpha = (.34f * fade).coerceIn(0f, 1f))
+                }
+                drawCircle(
+                    colour,
+                    radius = (.52f + mix * .40f).dp.toPx(),
+                    center = Offset(px, py)
+                )
             }
-            val middle = Offset(size.width * .5f, size.height * .5f)
-            drawCircle(Lime.copy(alpha = .12f), size.width * .30f, middle, style = Stroke(1.dp.toPx()))
-            drawCircle(Lime.copy(alpha = .18f), size.width * .20f, middle, style = Stroke(1.dp.toPx()))
-            fun point(index: Int) = Offset(size.width * nodes[index].x, size.height * nodes[index].y)
+            for (ripple in activeRipples) {
+                val t = ((nowNanos - ripple.startNanos) / 1_300_000_000f).coerceIn(0f, 1f)
+                val centerPx = Offset(size.width * ripple.center.x, size.height * ripple.center.y)
+                drawCircle(
+                    Lime.copy(alpha = 0.18f * (1f - t).pow(1.4f) * ripple.strength),
+                    radius = size.minDimension * (0.04f + t * 0.78f),
+                    center = centerPx,
+                    style = Stroke(1.3.dp.toPx())
+                )
+            }
+            fun point(index: Int): Offset {
+                val p = nodePos(index)
+                return Offset(size.width * p.x, size.height * p.y)
+            }
+            val middle = point(0)
+            // Only the radar pulse; with motion off, a single still ring stands in for it.
+            if (pulse < 0f) drawCircle(Lime.copy(alpha = .18f), size.width * .22f, middle, style = Stroke(1.dp.toPx()))
+            else for (i in 0..2) {
+                val t = (pulse + i / 3f) % 1f
+                val eased = 1f - (1f - t) * (1f - t)
+                drawCircle(Lime.copy(alpha = .5f * (1f - t).pow(1.4f)), size.width * (.06f + .40f * eased), middle, style = Stroke(1.6.dp.toPx()))
+            }
             fun link(a: Int, b: Int, internet: Boolean = false) {
                 connectionLine(if (internet) NetLink else Lime, point(a), point(b), internet)
             }
             if (preview) {
                 link(0, 1)
-                // Priya is reached through Ravi: an arc between them, clear of the labels.
-                val from = point(1) + Offset(26.dp.toPx(), 0f)
-                val to = point(2) - Offset(26.dp.toPx(), 0f)
+                // Priya is reached through Ravi: an arc between them, clear of the straight line.
+                val from = point(1)
+                val to = point(2)
+                val mid = (from + to) / 2f
+                val delta = to - from
+                val len = delta.getDistance().coerceAtLeast(1f)
+                val perp = Offset(delta.y / len, -delta.x / len)
                 val relay = Path().apply {
                     moveTo(from.x, from.y)
-                    quadraticBezierTo(size.width * .5f, from.y - size.height * .1f, to.x, to.y)
+                    quadraticTo(mid.x + perp.x * 36.dp.toPx(), mid.y + perp.y * 36.dp.toPx(), to.x, to.y)
                 }
                 drawPath(relay, Lime, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
                 link(0, 3, true)
@@ -176,22 +772,55 @@ private fun NetworkVisualisation(preview: Boolean, reduceMotion: Boolean, meshPe
                 for (index in 1..meshPeers.coerceAtMost(3)) link(0, index)
                 if (internet) link(0, nodes.lastIndex, true)
             }
-            nodes.forEach { node ->
-                val center = Offset(size.width * node.x, size.height * node.y)
+            nodes.forEachIndexed { index, node ->
+                val center = point(index)
                 val colour = node.tint
+                val activeDrag = draggedIndex == index
                 val radius = (if (node.local) 27 else 22).dp.toPx()
-                drawCircle(Brush.radialGradient(listOf(colour.copy(alpha = .35f), Color.Transparent), center, radius * 2.6f), radius * 2.6f, center)
+                drawCircle(
+                    Brush.radialGradient(listOf(colour.copy(alpha = if (activeDrag) .52f else .35f), Color.Transparent), center, radius * 2.6f),
+                    radius * 2.6f,
+                    center
+                )
                 drawCircle(colour, radius, center)
+                if (node.local || activeDrag) {
+                    drawCircle(colour.copy(alpha = if (activeDrag) .75f else .45f), radius + (if (activeDrag) 6 else 4).dp.toPx(), center, style = Stroke(1.4.dp.toPx()))
+                }
             }
         }
-        nodes.forEach { node ->
+        nodes.forEachIndexed { index, node ->
+            val pos = nodePos(index)
             val diameter = if (node.local) 52.dp else 42.dp
-            Column(Modifier.offset(x = w * node.x - 58.dp, y = h * node.y - diameter / 2).width(116.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(diameter).then(if (node.local) Modifier.testTag("network-self") else Modifier), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.PhoneAndroid, if (node.local) "Your phone" else null, tint = if (node.tint.luminance() > .45f) Ink else White, modifier = Modifier.size(if (node.local) 27.dp else 22.dp))
+            Column(Modifier.offset(x = w * pos.x - 58.dp, y = h * pos.y - diameter / 2).width(116.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (node.local) {
+                    Box(
+                        Modifier.size(diameter)
+                            .testTag("network-self")
+                            .semantics { contentDescription = "Your phone" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        YapAvatar(
+                            name = myName,
+                            size = 52,
+                            tint = myColour,
+                            shape = CircleShape,
+                            photo = myPhoto,
+                            avatarShape = myAvatarShape
+                        )
+                    }
+                } else {
+                    Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.PhoneAndroid, null, tint = if (node.tint.luminance() > .45f) Ink else White, modifier = Modifier.size(22.dp))
+                    }
                 }
                 if (showLabels) {
-                    Text(node.name, color = if (node.local) Lime else White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 7.dp))
+                    Text(
+                        node.name,
+                        color = if (node.local) myColour else White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 7.dp)
+                    )
                     if (node.subtitle.isNotEmpty()) Text(node.subtitle, color = Soft, style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -220,7 +849,7 @@ private fun DrawScope.connectionLine(colour: Color, start: Offset, end: Offset, 
 }
 
 @Composable
-private fun systemMotionEnabled(): Boolean {
+internal fun systemMotionEnabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
     fun enabled() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
     var enabled by remember(resolver) { mutableStateOf(enabled()) }
@@ -232,4 +861,43 @@ private fun systemMotionEnabled(): Boolean {
         onDispose { resolver.unregisterContentObserver(observer) }
     }
     return enabled
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun NetworkScreenPreview() {
+    YapTheme {
+        NetworkScreen(
+            preview = false,
+            reduceMotion = false,
+            manage = {},
+            back = {},
+            meshPeers = 2,
+            internet = true,
+            meshVisible = true,
+            meshLinks = listOf(MeshLink.BLUETOOTH, MeshLink.WIFI_AWARE),
+            myName = "Alex",
+            myColour = Lime,
+            myAvatarShape = 5
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun NetworkScreenEmptyPreview() {
+    YapTheme {
+        NetworkScreen(
+            preview = false,
+            reduceMotion = false,
+            manage = {},
+            back = {},
+            meshPeers = 0,
+            internet = false,
+            meshVisible = true,
+            myName = "Alex",
+            myColour = Lime,
+            myAvatarShape = 5
+        )
+    }
 }

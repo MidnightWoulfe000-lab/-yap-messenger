@@ -22,6 +22,7 @@ class MessageDetailsUiTest {
 
     @Test fun previewCannotSend() {
         compose.setContent { YapTheme { YapApp(secure = secure, discoverMesh = {}, scan = {}, share = {}, profile = profile) } }
+        compose.onNodeWithContentDescription("Your profile").performClick()
         compose.onNodeWithText("Settings").performClick()
         compose.onNodeWithText("Preview the full design").performScrollTo().performClick()
         compose.onNodeWithText("Ravi").performScrollTo().performClick()
@@ -30,7 +31,7 @@ class MessageDetailsUiTest {
 
     @Test fun networkKeepsYourPhoneCentred() {
         compose.setContent { YapTheme { YapApp(secure = secure, discoverMesh = {}, scan = {}, share = {}, profile = profile) } }
-        compose.onNodeWithText("Network").performClick()
+        compose.onNodeWithText("Mesh activity").performClick()
         fun checkCentre() {
             val map = compose.onNodeWithTag("network-map").fetchSemanticsNode().boundsInRoot
             val phone = compose.onNodeWithTag("network-self").fetchSemanticsNode().boundsInRoot

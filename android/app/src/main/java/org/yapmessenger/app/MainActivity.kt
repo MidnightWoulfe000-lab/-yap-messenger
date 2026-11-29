@@ -30,19 +30,21 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             YapTheme {
-                YapApp(
-                    secure = secure,
-                    // Wi-Fi works without Bluetooth permission, so nearby messaging turns on either way.
-                    discoverMesh = { withBluetoothPermissions(optional = true) { secure.enableMesh(); if (BatteryPrompt.shouldAsk(this)) batteryPrompt = true } },
-                    scan = { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
-                        // Yap codes are light on dark, so accept inverted codes as well as normal ones.
-                        .addExtra(com.google.zxing.client.android.Intents.Scan.SCAN_TYPE, com.google.zxing.client.android.Intents.Scan.MIXED_SCAN)
-                        .setCaptureActivity(PortraitCaptureActivity::class.java).setOrientationLocked(true).setPrompt("Scan the other phone's Yap code. Tap the screen to focus.")) },
-                    share = { text -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share public pairing package")) },
-                    profile = profile)
-                if (batteryPrompt) BatteryPromptDialog(
-                    dismiss = { batteryPrompt = false; BatteryPrompt.markAsked(this) },
-                    allow = { batteryPrompt = false; BatteryPrompt.request(this) })
+                YapLaunch(savedInstanceState == null, profile.reduceMotion) {
+                    YapApp(
+                        secure = secure,
+                        // Wi-Fi works without Bluetooth permission, so nearby messaging turns on either way.
+                        discoverMesh = { withBluetoothPermissions(optional = true) { secure.enableMesh(); if (BatteryPrompt.shouldAsk(this)) batteryPrompt = true } },
+                        scan = { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
+                            // Yap codes are light on dark, so accept inverted codes as well as normal ones.
+                            .addExtra(com.google.zxing.client.android.Intents.Scan.SCAN_TYPE, com.google.zxing.client.android.Intents.Scan.MIXED_SCAN)
+                            .setCaptureActivity(PortraitCaptureActivity::class.java).setOrientationLocked(true).setPrompt("Scan the other phone's Yap code. Tap the screen to focus.")) },
+                        share = { text -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share public pairing package")) },
+                        profile = profile)
+                    if (batteryPrompt) BatteryPromptDialog(
+                        dismiss = { batteryPrompt = false; BatteryPrompt.markAsked(this) },
+                        allow = { batteryPrompt = false; BatteryPrompt.request(this) })
+                }
             }
         }
     }
