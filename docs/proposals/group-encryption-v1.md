@@ -537,7 +537,8 @@ messages unreadable. Instead a receiver bounds its own work:
   and catch-up messages, and the receiver cannot tell which it is before libsignal has
   decrypted it. So decrypting pairwise messages stays bounded by the **existing outer
   and inner rate limits** (local storage §5), and the cap counts **hand-overs acted
-  on**: at most 4 per sender per hour, by its own clock. The count is committed in the
+  on**: at most 4 per sender per hour, by its own clock. The hour is a fixed clock hour
+  (owner-approved, 29 November 2026). The count is committed in the
   same transaction as the session change, so it survives a restart;
 - **a decrypted hand-over over the cap is dropped with no acknowledgement**, and its
   session change is **committed with it**, so the chain never rolls back. It is not
@@ -570,7 +571,8 @@ acknowledgement it sent. When a piece
 arrives later, the receiver first removes the outer layer, which proves it
 came from someone holding the recipient's inbox key (3.11). If the digest of the libsignal
 message inside **exactly equals a saved digest** for that sender, it resends the stored
-acknowledgement, at most once an hour per piece, and does not call libsignal. **Only an
+acknowledgement, at most once an hour per piece (kept per record; owner-approved,
+29 November 2026), and does not call libsignal. **Only an
 exact saved digest may take this fast path** (eighteenth review A6). Any other piece,
 including one that claims a known generation, is decrypted by libsignal first, because
 the generation is inside the libsignal plaintext and the outer layer proves only that
@@ -586,8 +588,10 @@ reply state are committed together, and the authenticated generation is read
   (non-digest) piece is authenticated by libsignal as usual. **If its distribution
   ID, generation and signing public key equal the record's**, it is re-acknowledged
   from the record and **nothing is installed again**. Its digest is added to the set.
+  Such a re-acknowledgement counts against the 4-an-hour cap (owner-approved, 29 November 2026).
   **When the set already holds 4 digests, the new digest replaces the oldest** and
-  the piece is re-acknowledged; it is never reinstalled. **This works after the
+  the piece is re-acknowledged; it is never reinstalled. (This is the full-set rule:
+  the newest digest replaces the oldest; owner-approved, 29 November 2026.) **This works after the
   generation's keys have been erased** (for example a day-28 reissue of a generation
   that a newer one replaced): the comparison needs only the record, so no erased secret
   distribution material is kept for it.
@@ -606,10 +610,12 @@ whole membership, each sender's **highest generation installed** (8 bytes per
 sender); a hand-over for a generation at or below it with no record is dropped and
 never installed again, even after its record has been deleted. **This state belongs to
 one membership:** if the receiver or the sender leaves and rejoins, it starts again
-from none, because rejoining gives fresh sender keys.
+from none, because rejoining gives fresh sender keys. Rejoining leaves the current
+hour's hand-over cap count unchanged (owner-approved, 29 November 2026).
 A `DuplicatedMessage` error with no matching
 record is never treated as proof of acceptance; the piece is dropped and
-logged, with no reply. **A record is kept until `now > latest accepted creation + 32 days`**
+logged, with no reply. This holds even when an older record exists for the generation but
+the piece's digest was evicted from its set (owner-approved, 29 November 2026). **A record is kept until `now > latest accepted creation + 32 days`**
 (local storage §5), independent of the generation cache and of when a generation
 retires (thirteenth review finding 1; local storage §5, "What handled means"), so
 deleting one can never let an old piece be processed again.
