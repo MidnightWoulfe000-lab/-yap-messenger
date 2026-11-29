@@ -2,5 +2,7 @@
 
 pub mod envelope;
 pub mod framing;
+pub mod labels;
+pub mod outer;
 pub mod relay;
 pub mod stream;

@@ -68,9 +68,9 @@ Broken sessions require explicit re-pairing; no directory or automatic key reset
 
 ## Messages and receipts
 
-The reviewed 73-byte outer envelope stays unchanged. Its ciphertext begins with
+The outer envelope header is 75 bytes in v3.1 (70-byte binding, hop byte, 4-byte length; mesh v3.1 §1.1). Its ciphertext begins with
 the libsignal message type byte (`2` established or `3` prekey), then library bytes.
-The authenticated plaintext is `YEP1`, the 68-byte immutable Header binding, and:
+The authenticated plaintext is `YEP1`, the 70-byte immutable Header binding, and:
 
 - kind `01`, a four-byte UTF-8 byte length and 1–4096 bytes of valid text; or
 - kind `02`, the original 16-byte message ID, with no trailing bytes;

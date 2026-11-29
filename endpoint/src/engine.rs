@@ -14,7 +14,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, UNIX_EPOCH},
 };
-use yap_core::envelope::{Envelope, Header, MAX_LIFETIME_MS, Token};
+use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
 pub const SNAPSHOT_MAX: usize = 8 * 1024 * 1024 - 64 * 1024; // reserve host settings/format overhead
 #[derive(Clone, Serialize, Deserialize)]
@@ -438,6 +438,8 @@ impl State {
     ) -> Result<Envelope> {
         let remote = PublicBundle::decode(&contact.remote.0)?;
         let header = Header {
+            class: 1,
+            copies: 96,
             id: pairing::random_token(),
             destination: remote.route,
             sender_hint: remote.hint,
@@ -669,7 +671,9 @@ impl State {
         )
         .await?;
         ensure!(
-            plain.len() >= 73 && &plain[..4] == b"YEP1" && plain[4..72] == header.binding(),
+            plain.len() > 4 + BINDING_BYTES
+                && &plain[..4] == b"YEP1"
+                && plain[4..4 + BINDING_BYTES] == header.binding(),
             "authenticated metadata mismatch"
         );
         ensure!(
@@ -678,8 +682,8 @@ impl State {
                 && !self.controls.contains_key(&cache_key),
             "authenticated message ID collision"
         );
-        let kind = plain[72];
-        let payload = &plain[73..];
+        let kind = plain[4 + BINDING_BYTES];
+        let payload = &plain[4 + BINDING_BYTES + 1..];
         match kind {
             1 => {
                 ensure!(

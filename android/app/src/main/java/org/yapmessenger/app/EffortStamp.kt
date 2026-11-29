@@ -61,7 +61,7 @@ internal object EffortStamp {
 internal object Spray {
     const val MAX_COPIES = 12
     private const val PREFIX = 1 + EffortStamp.BYTES
-    private const val MIN_ENVELOPE = 74
+    private const val MIN_ENVELOPE = 76
 
     class Frame(val copies: Int, val stamp: ByteArray, val envelope: ByteArray)
 

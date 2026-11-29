@@ -390,3 +390,44 @@ fn authenticated_receipt_can_reduce_a_completely_full_outbox() {
         assert_eq!(a.view()["messages"][0]["status"], "Delivered");
     });
 }
+
+#[test]
+fn sent_envelopes_use_the_v3_1_header_and_bind_class_and_starting_copies() {
+    futures::executor::block_on(async {
+        let (mut a, mut b) = paired().await;
+        let id = a.view()["contacts"][0]["id"].clone();
+        a.call("send", json!({"contact":id,"text":"v3.1 header"}))
+            .await
+            .unwrap();
+        let packet = a.envelopes().await.pop().unwrap();
+        let raw = bytes::decode(packet["bytes"].as_str().unwrap(), 65536).unwrap();
+        assert_eq!(&raw[..4], b"YAP\x02");
+        assert_eq!((raw[4], raw[5]), (1, 96)); // one recipient, 96 starting copies
+        assert_eq!(raw[70], 8); // the hop byte follows the 70-byte binding
+        // Class and starting copies are authenticated: a changed one is refused, with no state change.
+        let old = serde_json::to_vec(&b.state).unwrap();
+        for (index, value) in [(4usize, 2u8), (5, 95)] {
+            let mut changed = raw.clone();
+            changed[index] = value;
+            assert!(
+                b.call("receive", json!({"bytes":bytes::encode(&changed)}))
+                    .await
+                    .is_err()
+            );
+            assert!(serde_json::to_vec(&b.state).unwrap() == old);
+        }
+        // Class 0 and 97 copies never get as far as decryption.
+        for (index, value) in [(4usize, 0u8), (5, 97)] {
+            let mut changed = raw.clone();
+            changed[index] = value;
+            assert!(
+                b.call("receive", json!({"bytes":bytes::encode(&changed)}))
+                    .await
+                    .is_err()
+            );
+        }
+        b.call("receive", json!({"bytes":packet["bytes"]}))
+            .await
+            .unwrap();
+    });
+}
