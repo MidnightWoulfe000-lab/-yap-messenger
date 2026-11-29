@@ -16,7 +16,7 @@
 //! READING: "version goes up by one" is taken as magic `YAP\x02` (v1 is `YAP\x01`).
 //! Test code only. Not reviewed.
 
-use crate::{LABEL_KEY, derive_key, hex, hour_of, info, piece_ad, seal, open};
+use crate::{LABEL_KEY, derive_key, hex, hour_of, info, open, piece_ad, seal};
 
 pub const KIND_GROUP: u8 = 0x01;
 pub const KIND_INBOX: u8 = 0x02;
@@ -96,6 +96,8 @@ pub struct V {
     pub sealed: Vec<u8>,
 }
 
+// A test-vector builder: one argument per vector field reads more clearly here.
+#[allow(clippy::too_many_arguments)]
 fn build(
     name: &'static str,
     kind: u8,
@@ -113,7 +115,16 @@ fn build(
     let mut plaintext = vec![content_type];
     plaintext.extend_from_slice(body);
     let sealed = seal(&key, &nonce, &ad, &plaintext);
-    V { name, kind, ad, info, key, nonce, plaintext, sealed }
+    V {
+        name,
+        kind,
+        ad,
+        info,
+        key,
+        nonce,
+        plaintext,
+        sealed,
+    }
 }
 
 pub fn vectors() -> Vec<V> {
@@ -124,13 +135,90 @@ pub fn vectors() -> Vec<V> {
     let none = [0u8; 32];
     let piece_label = [0x55; 16];
     vec![
-        build("group envelope, kind 0x01, class 2, content type 0x01", KIND_GROUP, &GROUP, &ALICE, &none, hr, [0x71; 24], h.binding().to_vec(), CT_MESSAGE, b"Yap group message"),
-        build("group attachment piece, kind 0x01, content type 0x02", KIND_GROUP, &GROUP, &ALICE, &none, hr, [0x72; 24], h.binding().to_vec(), CT_PIECE, b"piece bytes"),
-        build("inbox hand-over piece, kind 0x02, content type 0x01", KIND_INBOX, &GROUP, &ALICE, &BOB, hr, [0x73; 24], piece_ad(&piece_label, hr), CT_MESSAGE, b"inner libsignal message"),
-        build("contact envelope, kind 0x03, class 1, content type 0x01", KIND_CONTACT, &zeros, &ALICE, &BOB, hr, [0x74; 24], hc.binding().to_vec(), CT_MESSAGE, b"inner libsignal message"),
-        build("contact envelope, Bob to Alice (other direction)", KIND_CONTACT, &zeros, &BOB, &ALICE, hr, [0x74; 24], hc.binding().to_vec(), CT_MESSAGE, b"inner libsignal message"),
-        build("contact attachment piece, kind 0x03, content type 0x02", KIND_CONTACT, &zeros, &ALICE, &BOB, hr, [0x75; 24], hc.binding().to_vec(), CT_PIECE, b"piece bytes"),
-        build("contact envelope, one millisecond before the hour", KIND_CONTACT, &zeros, &ALICE, &BOB, hour_of(NOON_MS - 1), [0x76; 24], header(1, 8, NOON_MS - 1).binding().to_vec(), CT_MESSAGE, b"inner libsignal message"),
+        build(
+            "group envelope, kind 0x01, class 2, content type 0x01",
+            KIND_GROUP,
+            &GROUP,
+            &ALICE,
+            &none,
+            hr,
+            [0x71; 24],
+            h.binding().to_vec(),
+            CT_MESSAGE,
+            b"Yap group message",
+        ),
+        build(
+            "group attachment piece, kind 0x01, content type 0x02",
+            KIND_GROUP,
+            &GROUP,
+            &ALICE,
+            &none,
+            hr,
+            [0x72; 24],
+            h.binding().to_vec(),
+            CT_PIECE,
+            b"piece bytes",
+        ),
+        build(
+            "inbox hand-over piece, kind 0x02, content type 0x01",
+            KIND_INBOX,
+            &GROUP,
+            &ALICE,
+            &BOB,
+            hr,
+            [0x73; 24],
+            piece_ad(&piece_label, hr),
+            CT_MESSAGE,
+            b"inner libsignal message",
+        ),
+        build(
+            "contact envelope, kind 0x03, class 1, content type 0x01",
+            KIND_CONTACT,
+            &zeros,
+            &ALICE,
+            &BOB,
+            hr,
+            [0x74; 24],
+            hc.binding().to_vec(),
+            CT_MESSAGE,
+            b"inner libsignal message",
+        ),
+        build(
+            "contact envelope, Bob to Alice (other direction)",
+            KIND_CONTACT,
+            &zeros,
+            &BOB,
+            &ALICE,
+            hr,
+            [0x74; 24],
+            hc.binding().to_vec(),
+            CT_MESSAGE,
+            b"inner libsignal message",
+        ),
+        build(
+            "contact attachment piece, kind 0x03, content type 0x02",
+            KIND_CONTACT,
+            &zeros,
+            &ALICE,
+            &BOB,
+            hr,
+            [0x75; 24],
+            hc.binding().to_vec(),
+            CT_PIECE,
+            b"piece bytes",
+        ),
+        build(
+            "contact envelope, one millisecond before the hour",
+            KIND_CONTACT,
+            &zeros,
+            &ALICE,
+            &BOB,
+            hour_of(NOON_MS - 1),
+            [0x76; 24],
+            header(1, 8, NOON_MS - 1).binding().to_vec(),
+            CT_MESSAGE,
+            b"inner libsignal message",
+        ),
     ]
 }
 

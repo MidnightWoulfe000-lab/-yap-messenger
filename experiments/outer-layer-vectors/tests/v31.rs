@@ -1,10 +1,14 @@
 use yap_outer_layer_vectors::v31::*;
-use yap_outer_layer_vectors::{derive_key, LABEL_KEY};
+use yap_outer_layer_vectors::{LABEL_KEY, derive_key};
 
 #[test]
 fn committed_v31_vectors_match() {
     let committed = include_str!("../vectors-v3.1.txt").replace("\r\n", "\n");
-    assert_eq!(render(), committed, "regenerate with `cargo run -- --v3.1 > vectors-v3.1.txt`");
+    assert_eq!(
+        render(),
+        committed,
+        "regenerate with `cargo run -- --v3.1 > vectors-v3.1.txt`"
+    );
 }
 
 #[test]
@@ -37,7 +41,13 @@ fn class_and_copies_are_bound_and_limits_hold() {
 fn every_vector_opens_and_fails_when_the_ad_changes() {
     for v in vectors() {
         assert_eq!(open_v(&v).as_deref(), Some(&v.plaintext[..]), "{}", v.name);
-        let mut w = V { ad: v.ad.clone(), info: v.info.clone(), plaintext: v.plaintext.clone(), sealed: v.sealed.clone(), ..v };
+        let mut w = V {
+            ad: v.ad.clone(),
+            info: v.info.clone(),
+            plaintext: v.plaintext.clone(),
+            sealed: v.sealed.clone(),
+            ..v
+        };
         w.ad[5] ^= 1; // class/copies byte or label byte
         assert!(open_v(&w).is_none(), "{}", w.name);
     }
@@ -64,7 +74,11 @@ fn the_contact_info_is_89_bytes_and_kinds_and_directions_differ() {
 fn content_type_byte_comes_first_and_where_it_is_allowed() {
     for v in vectors() {
         assert!(v.plaintext[0] == 0x01 || v.plaintext[0] == 0x02);
-        assert!(content_type_allowed(v.kind, v.plaintext[0], false), "{}", v.name);
+        assert!(
+            content_type_allowed(v.kind, v.plaintext[0], false),
+            "{}",
+            v.name
+        );
     }
     // 0x02 under an inbox key or in a batch: refused. Unknown content types: refused.
     assert!(!content_type_allowed(KIND_INBOX, CT_PIECE, false));
