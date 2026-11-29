@@ -4,12 +4,13 @@ use std::time::{Duration, Instant};
 use yap_core::envelope::{Envelope, Header, MAX_ENVELOPE_BYTES};
 use yap_core::relay::{Admission, Budget, Clock, Reject, Relay, RelayConfig};
 
+const KEY: [u8; 32] = [3u8; 32];
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 struct File(PathBuf);
 impl File {
     fn new() -> Self {
         Self(std::env::temp_dir().join(format!(
-            "yap-relay-{}-{}.redb",
+            "yap-relay-{}-{}.db",
             std::process::id(),
             NEXT_FILE.fetch_add(1, Ordering::Relaxed)
         )))
@@ -75,7 +76,7 @@ fn stored(value: Admission) -> [u8; 48] {
 fn forged_id_or_metadata_cannot_poison_the_genuine_envelope() {
     let file = File::new();
     let start = Instant::now();
-    let mut relay = Relay::open(&file.0, config(), clock(start, 0)).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, config(), clock(start, 0)).unwrap();
     let genuine = envelope(1, b"opaque fixture, not real encryption");
     let mut junk = genuine.encode();
     *junk.last_mut().unwrap() ^= 1;
@@ -110,21 +111,21 @@ fn custody_survives_restart_and_a_b_c_forwarding_keeps_payload_identical() {
     let start = Instant::now();
     let now = clock(start, 0);
     let original = envelope(1, &[42; 1024]);
-    let mut a = Relay::open(&a_file.0, config(), now).unwrap();
+    let mut a = Relay::open(&a_file.0, &KEY, config(), now).unwrap();
     stored(a.admit(&original.encode(), [0; 16], now).unwrap());
     let to_b = a.pending_for([2; 16], now, 1).unwrap().pop().unwrap();
     {
-        let mut b = Relay::open(&b_file.0, config(), now).unwrap();
+        let mut b = Relay::open(&b_file.0, &KEY, config(), now).unwrap();
         stored(b.admit(&to_b.envelope.encode(), [1; 16], now).unwrap());
         assert!(b.pending_for([1; 16], now, 10).unwrap().is_empty());
     }
     let later = clock(start, 10);
-    let mut b = Relay::open(&b_file.0, config(), later).unwrap();
+    let mut b = Relay::open(&b_file.0, &KEY, config(), later).unwrap();
     let to_c = b.pending_for([3; 16], later, 1).unwrap().pop().unwrap();
     assert_eq!(to_c.envelope.ciphertext(), original.ciphertext());
     assert_eq!(to_c.envelope.header().hops, 6);
     assert_eq!(to_c.key, original.relay_key());
-    let mut c = Relay::open(&c_file.0, config(), later).unwrap();
+    let mut c = Relay::open(&c_file.0, &KEY, config(), later).unwrap();
     stored(c.admit(&to_c.envelope.encode(), [2; 16], later).unwrap());
     assert!(b.transfer_custody(to_c.key, later).unwrap());
     assert_eq!(b.queued_count().unwrap(), 0);
@@ -137,7 +138,7 @@ fn full_recent_cache_evicts_without_a_day_long_outage() {
     let file = File::new();
     let start = Instant::now();
     let now = clock(start, 0);
-    let mut relay = Relay::open(&file.0, config(), now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, config(), now).unwrap();
     for id in 1..=32 {
         let key = stored(
             relay
@@ -178,7 +179,7 @@ fn full_queue_rejection_does_not_mark_the_rejected_copy_seen() {
     let now = clock(start, 0);
     let mut limits = config();
     limits.queue_envelopes = 1;
-    let mut relay = Relay::open(&file.0, limits, now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, now).unwrap();
     let first = stored(
         relay
             .admit(&envelope(1, b"one").encode(), [1; 16], now)
@@ -200,7 +201,7 @@ fn carrier_store_evicts_oldest_when_full() {
     let mut limits = config();
     limits.queue_envelopes = 3;
     limits.evict_oldest_when_full = true;
-    let mut relay = Relay::open(&file.0, limits, clock(start, 0)).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, clock(start, 0)).unwrap();
     for id in 1..=3u8 {
         stored(
             relay
@@ -236,7 +237,7 @@ fn carrier_store_evicts_by_bytes_and_still_rejects_oversized() {
     let mut limits = config();
     limits.queue_bytes = one * 2;
     limits.evict_oldest_when_full = true;
-    let mut relay = Relay::open(&file.0, limits, clock(start, 0)).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, clock(start, 0)).unwrap();
     for id in 1..=3u8 {
         stored(
             relay
@@ -267,7 +268,7 @@ fn queued_index_survives_recent_cache_churn_and_process_restart() {
     let pending = envelope(99, b"still in custody").encode();
     let pending_key;
     {
-        let mut relay = Relay::open(&file.0, config(), now).unwrap();
+        let mut relay = Relay::open(&file.0, &KEY, config(), now).unwrap();
         pending_key = stored(relay.admit(&pending, [1; 16], now).unwrap());
         for id in 1..=4 {
             let key = stored(
@@ -282,7 +283,7 @@ fn queued_index_survives_recent_cache_churn_and_process_restart() {
             Admission::AlreadyStored(pending_key)
         );
     }
-    let mut relay = Relay::open(&file.0, config(), clock(start, 1)).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, config(), clock(start, 1)).unwrap();
     assert_eq!(
         relay.admit(&pending, [1; 16], clock(start, 1)).unwrap(),
         Admission::AlreadyStored(pending_key)
@@ -297,7 +298,7 @@ fn malformed_packets_consume_budgets_and_new_identities_cannot_bypass_global_cap
     let mut limits = config();
     limits.global.envelopes = 2;
     limits.per_connection.envelopes = 1;
-    let mut relay = Relay::open(&file.0, limits, now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, now).unwrap();
     assert_eq!(
         relay.admit(b"junk", [1; 16], now).unwrap(),
         Admission::Rejected(Reject::Malformed)
@@ -327,7 +328,7 @@ fn byte_and_connection_limits_bound_work_before_parsing() {
     let mut limits = config();
     limits.per_connection.bytes = 2;
     limits.max_connections = 1;
-    let mut relay = Relay::open(&file.0, limits, now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, now).unwrap();
     assert_eq!(
         relay.admit(b"abc", [1; 16], now).unwrap(),
         Admission::Rejected(Reject::RateLimited)
@@ -345,7 +346,7 @@ fn expiry_residence_hop_and_future_limits_are_enforced() {
     let now = clock(start, 0);
     let mut limits = config();
     limits.max_residence = Duration::from_millis(10);
-    let mut relay = Relay::open(&file.0, limits, now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, now).unwrap();
     let original = envelope(1, b"x");
     stored(relay.admit(&original.encode(), [1; 16], now).unwrap());
     relay.prune(clock(start, 10)).unwrap();
@@ -389,15 +390,15 @@ fn restart_does_not_renew_expiry_and_clock_rollback_fails_closed() {
     let file = File::new();
     let start = Instant::now();
     {
-        let mut relay = Relay::open(&file.0, config(), clock(start, 0)).unwrap();
+        let mut relay = Relay::open(&file.0, &KEY, config(), clock(start, 0)).unwrap();
         stored(
             relay
                 .admit(&envelope(1, b"x").encode(), [1; 16], clock(start, 100))
                 .unwrap(),
         );
     }
-    assert!(Relay::open(&file.0, config(), clock(start, 99)).is_err());
-    let relay = Relay::open(&file.0, config(), clock(start, 1_000_000)).unwrap();
+    assert!(Relay::open(&file.0, &KEY, config(), clock(start, 99)).is_err());
+    let relay = Relay::open(&file.0, &KEY, config(), clock(start, 1_000_000)).unwrap();
     assert_eq!(relay.queued_count().unwrap(), 0);
 }
 
@@ -409,7 +410,7 @@ fn byte_quota_counts_the_whole_encoded_envelope() {
     let bytes = envelope(1, b"x").encode();
     let mut limits = config();
     limits.queue_bytes = bytes.len() - 1;
-    let mut relay = Relay::open(&file.0, limits, now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, now).unwrap();
     assert_eq!(
         relay.admit(&bytes, [1; 16], now).unwrap(),
         Admission::Rejected(Reject::QueueFull)
@@ -424,7 +425,7 @@ fn monotonic_residence_expires_custody_even_when_wall_clock_freezes() {
     let now = clock(start, 0);
     let mut limits = config();
     limits.max_residence = Duration::from_millis(10);
-    let mut relay = Relay::open(&file.0, limits, now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, limits, now).unwrap();
     stored(
         relay
             .admit(&envelope(1, b"x").encode(), [1; 16], now)
@@ -444,7 +445,7 @@ fn committed_custody_survives_abrupt_process_exit() {
     if let Ok(path) = std::env::var("YAP_TEST_CRASH_STORE") {
         let start = Instant::now();
         let now = clock(start, 0);
-        let mut relay = Relay::open(path, config(), now).unwrap();
+        let mut relay = Relay::open(path, &KEY, config(), now).unwrap();
         stored(
             relay
                 .admit(
@@ -468,7 +469,7 @@ fn committed_custody_survives_abrupt_process_exit() {
         .unwrap();
     assert!(status.success());
     let start = Instant::now();
-    let relay = Relay::open(&file.0, config(), clock(start, 1)).unwrap();
+    let relay = Relay::open(&file.0, &KEY, config(), clock(start, 1)).unwrap();
     assert_eq!(relay.queued_count().unwrap(), 1);
 }
 
@@ -477,7 +478,7 @@ fn spray_and_wait_copies_and_stamp_travel_with_the_envelope() {
     let file = File::new();
     let start = Instant::now();
     let now = clock(start, 0);
-    let mut relay = Relay::open(&file.0, config(), now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, config(), now).unwrap();
     let key = stored(
         relay
             .admit_carried(&envelope(1, b"x").encode(), [1; 16], 6, Some([5; 8]), now)
@@ -499,7 +500,7 @@ fn copies_are_clamped_and_plain_admit_means_one_copy() {
     let file = File::new();
     let start = Instant::now();
     let now = clock(start, 0);
-    let mut relay = Relay::open(&file.0, config(), now).unwrap();
+    let mut relay = Relay::open(&file.0, &KEY, config(), now).unwrap();
     relay
         .admit_carried(&envelope(1, b"a").encode(), [1; 16], 200, None, now)
         .unwrap();
@@ -513,4 +514,31 @@ fn copies_are_clamped_and_plain_admit_means_one_copy() {
         .map(|f| f.copies)
         .collect();
     assert_eq!(copies, vec![yap_core::relay::MAX_COPIES, 1]);
+}
+
+#[test]
+fn carrier_file_is_encrypted_and_needs_its_key() {
+    let file = File::new();
+    let start = Instant::now();
+    let genuine = envelope(7, b"PLAINTEXT-PAYLOAD-MARKER-0123456789");
+    {
+        let mut relay = Relay::open(&file.0, &KEY, config(), clock(start, 0)).unwrap();
+        stored(
+            relay
+                .admit(&genuine.encode(), [2; 16], clock(start, 0))
+                .unwrap(),
+        );
+    }
+    let marker = b"PLAINTEXT-PAYLOAD-MARKER";
+    for suffix in ["", "-wal"] {
+        let path = format!("{}{suffix}", file.0.display());
+        let bytes = std::fs::read(path).unwrap_or_default();
+        assert!(
+            !bytes.windows(marker.len()).any(|w| w == marker),
+            "{suffix}"
+        );
+    }
+    assert!(Relay::open(&file.0, &[4u8; 32], config(), clock(start, 1)).is_err());
+    let relay = Relay::open(&file.0, &KEY, config(), clock(start, 1)).unwrap();
+    assert_eq!(relay.queued_count().unwrap(), 1);
 }

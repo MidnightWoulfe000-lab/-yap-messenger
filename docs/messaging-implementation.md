@@ -13,7 +13,7 @@ software, without an independent security audit or physical three-phone mesh tes
 | Area | Implemented | Remaining |
 | --- | --- | --- |
 | Shared core | Validated envelopes, immutable metadata binding, SHA-256 relay keys, bounded framing/streams, endpoint message/receipt format and JNI | Wider interoperability and fuzzing |
-| Persistent relay | Immediate-durability redb custody, pending digest index, bounded LRU cache, quotas/rate gates, expiry and clock high-water checks | Production disk/memory measurements, fair scheduling, deployment load tests |
+| Persistent relay | Encrypted SQLCipher custody (full-sync write-ahead log), pending digest index, bounded LRU cache, quotas/rate gates, expiry and clock high-water checks | Production disk/memory measurements, fair scheduling, deployment load tests |
 | Internet | TLS WebSocket server, typed Rust client and bounded Android client; provisioned credentials; mailbox ownership and private CA configuration | Production deployment, credential rotation and load testing |
 | Cryptography | Pinned libsignal v0.104.0 endpoint, mutual pairing, staged stores, Keystore snapshots, replay/receipt/retirement checks | Independent audit, multi-device and lost-device recovery |
 | Mobile mesh | Old unencrypted BLE chat removed; v2 link layer shared by Bluetooth L2CAP and Wi-Fi (same network or hotspot) with rotating link IDs; native store-and-forward integrated ([local mesh v2](proposals/local-mesh-v2.md)) | Foreground A–B–C hardware tests, rotating envelope tags, later background/iOS work |

@@ -32,6 +32,7 @@ impl Drop for Database {
 fn start(path: &Database, connections: usize, requests: u32) -> (u16, JoinHandle<()>) {
     let relay = Relay::open(
         &path.0,
+        &[5u8; 32],
         RelayConfig {
             queue_envelopes: 16,
             queue_bytes: 1_048_576,

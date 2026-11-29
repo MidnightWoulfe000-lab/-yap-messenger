@@ -1,18 +1,26 @@
 //! Durable, bounded custody of opaque envelopes. This never confirms delivery.
 use crate::envelope::{Envelope, RelayKey, Token, MAX_ENVELOPE_BYTES};
-use redb::{Database, Durability, ReadableTable, ReadableTableMetadata, TableDefinition};
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use yap_sqlcipher::rusqlite::{self, params, Connection, Transaction};
+pub use yap_sqlcipher::Key;
 
-const QUEUE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("relay_queue_v1");
-const META: TableDefinition<&str, u64> = TableDefinition::new("relay_meta_v1");
-/// Per-envelope routing data for nearby carriers: copies left (1 byte) and the
-/// sender's effort stamp (8 bytes). Kept beside the queue so the queue record
-/// format and the internet relay server are unchanged. Missing row = 1 copy, no stamp.
-const ROUTING: TableDefinition<&[u8], &[u8]> = TableDefinition::new("relay_routing_v1");
+/// Tables of the carrier database. `relay_queue` holds one record per envelope (accepted time,
+/// source, then the encoded envelope); `relay_routing` holds the nearby carriers' per-envelope
+/// copies left (1 byte) and sender effort stamp (8 bytes), beside the queue so the queue record
+/// format and the internet relay server are unchanged. A missing routing row means 1 copy, no stamp.
+const RELAY_SQL: &str = "
+CREATE TABLE relay_queue(key BLOB PRIMARY KEY, value BLOB NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TABLE relay_routing(key BLOB PRIMARY KEY, value BLOB NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TABLE relay_meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+";
+/// One row of the queue without its envelope: key, accepted time, source, expiry time and stored
+/// record length, cut out of the record by SQL so scans never load 64 KiB envelopes. The expiry
+/// is bytes 60..68 of the encoded envelope header, which starts after the 24-byte prefix.
+const PEEK: &str = "SELECT key, substr(value, 1, 8), substr(value, 9, 16), substr(value, 85, 8), length(value) FROM relay_queue";
 /// Spray-and-wait starting copy budget (owner decision, 25 Nov 2026).
 pub const MAX_COPIES: u8 = 12;
 const STORED_PREFIX: usize = 24;
@@ -112,7 +120,7 @@ impl Window {
 }
 
 pub struct Relay {
-    database: Database,
+    database: Connection,
     config: RelayConfig,
     recent: VecDeque<(RelayKey, Instant)>,
     connections: HashMap<Token, Window>,
@@ -124,22 +132,40 @@ fn invalid(message: &'static str) -> Box<dyn Error + Send + Sync> {
     io::Error::new(io::ErrorKind::InvalidData, message).into()
 }
 
-/// Cheap view of a stored record without copying or decoding the envelope:
-/// (accepted_ms, source, expires_ms, encoded envelope length). Used by scans
-/// that run on every operation, so a 10,000-envelope carrier store stays fast.
-fn peek_stored(value: &[u8]) -> StoreResult<(u64, Token, u64, usize)> {
-    // Envelope header: expires_ms is at bytes 60..68 of the encoded envelope.
-    if value.len() <= STORED_PREFIX + 73 || value.len() > STORED_PREFIX + MAX_ENVELOPE_BYTES {
-        return Err(invalid("invalid stored relay record length"));
+/// A peeked queue row: (key, accepted_ms, source, expires_ms, envelope length).
+type Peek = (Vec<u8>, u64, Token, u64, usize);
+
+fn peek_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Vec<u8>, u64, Token, u64, usize)> {
+    let key: Vec<u8> = row.get(0)?;
+    let accepted: Vec<u8> = row.get(1)?;
+    let source: Vec<u8> = row.get(2)?;
+    let expires: Vec<u8> = row.get(3)?;
+    let length: i64 = row.get(4)?;
+    // Wrong lengths are caught by the caller's length check as an invalid record.
+    let fixed = |bytes: &[u8]| -> [u8; 8] { bytes.try_into().unwrap_or([0; 8]) };
+    let source: Token = source.as_slice().try_into().unwrap_or([0; 16]);
+    Ok((
+        key,
+        u64::from_be_bytes(fixed(&accepted)),
+        source,
+        u64::from_be_bytes(fixed(&expires)),
+        usize::try_from(length).unwrap_or(0),
+    ))
+}
+
+/// All queue rows without their envelopes; the length is the envelope's, not the record's.
+fn peek_rows(conn: &Connection) -> StoreResult<Vec<Peek>> {
+    let mut statement = conn.prepare(PEEK)?;
+    let rows = statement.query_map([], peek_row)?;
+    let mut result = Vec::new();
+    for row in rows {
+        let row = row?;
+        if row.4 <= STORED_PREFIX + 73 || row.4 > STORED_PREFIX + MAX_ENVELOPE_BYTES {
+            return Err(invalid("invalid stored relay record length"));
+        }
+        result.push((row.0, row.1, row.2, row.3, row.4 - STORED_PREFIX));
     }
-    let accepted = u64::from_be_bytes(value[..8].try_into().unwrap());
-    let source = value[8..24].try_into().unwrap();
-    let expires = u64::from_be_bytes(
-        value[STORED_PREFIX + 60..STORED_PREFIX + 68]
-            .try_into()
-            .unwrap(),
-    );
-    Ok((accepted, source, expires, value.len() - STORED_PREFIX))
+    Ok(result)
 }
 
 fn parse_stored(value: &[u8]) -> StoreResult<(u64, Token, Envelope)> {
@@ -153,8 +179,40 @@ fn parse_stored(value: &[u8]) -> StoreResult<(u64, Token, Envelope)> {
     Ok((accepted, source, envelope))
 }
 
+fn first<T>(result: rusqlite::Result<T>) -> StoreResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn meta_get(conn: &Connection, key: &str) -> StoreResult<Option<u64>> {
+    let value: Option<i64> = first(conn.query_row(
+        "SELECT value FROM relay_meta WHERE key = ?1",
+        [key],
+        |row| row.get(0),
+    ))?;
+    Ok(value.map(|v| v as u64))
+}
+
+fn meta_put(conn: &Connection, key: &str, value: u64) -> StoreResult<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO relay_meta(key, value) VALUES (?1, ?2)",
+        params![key, value as i64],
+    )?;
+    Ok(())
+}
+
 impl Relay {
-    pub fn open(path: impl AsRef<Path>, config: RelayConfig, clock: Clock) -> StoreResult<Self> {
+    /// Opens or creates the carrier database, encrypted with the host-supplied `key`. A wrong
+    /// key or a damaged file is an error.
+    pub fn open(
+        path: impl AsRef<Path>,
+        key: &Key,
+        config: RelayConfig,
+        clock: Clock,
+    ) -> StoreResult<Self> {
         if config.queue_envelopes == 0
             || config.queue_bytes == 0
             || config.max_connections == 0
@@ -169,35 +227,37 @@ impl Relay {
         {
             return Err(invalid("relay limits must be nonzero"));
         }
-        let database = Database::create(path)?;
-        let mut transaction = database.begin_write()?;
-        transaction.set_durability(Durability::Immediate);
+        let database = yap_sqlcipher::open(path.as_ref(), key, RELAY_SQL)?;
+        let transaction = database.unchecked_transaction()?;
+        if let Some(schema) = meta_get(&transaction, "schema")? {
+            if schema != 1 {
+                return Err(invalid("unsupported relay database schema"));
+            }
+        }
+        meta_put(&transaction, "schema", 1)?;
+        let previous = meta_get(&transaction, "wall_high_water")?.unwrap_or(0);
+        if clock.unix_ms < previous {
+            return Err(invalid("clock rollback: relay remains closed"));
+        }
+        meta_put(&transaction, "wall_high_water", clock.unix_ms)?;
         {
-            let mut meta = transaction.open_table(META)?;
-            if let Some(schema) = meta.get("schema")? {
-                if schema.value() != 1 {
-                    return Err(invalid("unsupported relay database schema"));
-                }
-            }
-            meta.insert("schema", 1)?;
-            let previous = meta.get("wall_high_water")?.map(|v| v.value()).unwrap_or(0);
-            if clock.unix_ms < previous {
-                return Err(invalid("clock rollback: relay remains closed"));
-            }
-            meta.insert("wall_high_water", clock.unix_ms)?;
-            let queue = transaction.open_table(QUEUE)?;
             let mut bytes = 0usize;
-            for row in queue.iter()? {
-                let (key, value) = row?;
-                let (accepted, _, envelope) = parse_stored(value.value())?;
-                if accepted > clock.unix_ms || key.value() != envelope.relay_key() {
+            let mut count = 0usize;
+            let mut statement = transaction.prepare("SELECT key, value FROM relay_queue")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let row_key: Vec<u8> = row.get(0)?;
+                let value: Vec<u8> = row.get(1)?;
+                let (accepted, _, envelope) = parse_stored(&value)?;
+                if accepted > clock.unix_ms || row_key != envelope.relay_key() {
                     return Err(invalid("relay database record/index mismatch"));
                 }
                 bytes = bytes
-                    .checked_add(value.value().len() - STORED_PREFIX)
+                    .checked_add(value.len() - STORED_PREFIX)
                     .ok_or_else(|| invalid("relay size overflow"))?;
+                count += 1;
             }
-            if queue.len()? > config.queue_envelopes as u64 || bytes > config.queue_bytes {
+            if count > config.queue_envelopes || bytes > config.queue_bytes {
                 return Err(invalid("existing custody exceeds configured limits"));
             }
         }
@@ -229,46 +289,31 @@ impl Relay {
         clock
     }
 
-    fn check_clock(&self, transaction: &redb::WriteTransaction, clock: Clock) -> StoreResult<()> {
-        let mut meta = transaction.open_table(META)?;
-        let previous = meta.get("wall_high_water")?.map(|v| v.value()).unwrap_or(0);
+    fn check_clock(&self, transaction: &Transaction<'_>, clock: Clock) -> StoreResult<()> {
+        let previous = meta_get(transaction, "wall_high_water")?.unwrap_or(0);
         if clock.unix_ms < previous {
             return Err(invalid("clock rollback: no relay operations permitted"));
         }
-        meta.insert("wall_high_water", clock.unix_ms)?;
-        Ok(())
+        meta_put(transaction, "wall_high_water", clock.unix_ms)
     }
 
-    fn prune_transaction(
-        &self,
-        transaction: &redb::WriteTransaction,
-        clock: Clock,
-    ) -> StoreResult<()> {
+    fn prune_transaction(&self, transaction: &Transaction<'_>, clock: Clock) -> StoreResult<()> {
         self.check_clock(transaction, clock)?;
-        let mut queue = transaction.open_table(QUEUE)?;
-        let mut expired = Vec::new();
-        for row in queue.iter()? {
-            let (key, value) = row?;
-            let (accepted, _, expires_ms, _) = peek_stored(value.value())?;
+        for (key, accepted, _, expires_ms, _) in peek_rows(transaction)? {
             if expires_ms <= clock.unix_ms
                 || Duration::from_millis(clock.unix_ms.saturating_sub(accepted))
                     >= self.config.max_residence
             {
-                expired.push(key.value().to_vec());
+                transaction.execute("DELETE FROM relay_queue WHERE key = ?1", [&key])?;
+                transaction.execute("DELETE FROM relay_routing WHERE key = ?1", [&key])?;
             }
-        }
-        let mut routing = transaction.open_table(ROUTING)?;
-        for key in expired {
-            queue.remove(key.as_slice())?;
-            routing.remove(key.as_slice())?;
         }
         Ok(())
     }
 
     pub fn prune(&mut self, clock: Clock) -> StoreResult<()> {
         let clock = self.normalize_clock(clock);
-        let mut transaction = self.database.begin_write()?;
-        transaction.set_durability(Durability::Immediate);
+        let transaction = self.database.unchecked_transaction()?;
         self.prune_transaction(&transaction, clock)?;
         transaction.commit()?;
         self.recent.retain(|(_, time)| {
@@ -338,73 +383,74 @@ impl Relay {
             return Ok(Admission::Rejected(Reject::HopLimit));
         }
         let key = envelope.relay_key();
-        let mut transaction = self.database.begin_write()?;
-        transaction.set_durability(Durability::Immediate);
+        let transaction = self.database.unchecked_transaction()?;
         self.prune_transaction(&transaction, clock)?;
+        self.recent.retain(|(_, time)| {
+            clock.monotonic.saturating_duration_since(*time) < self.config.recent_lifetime
+        });
+        let held: Option<i64> = first(transaction.query_row(
+            "SELECT 1 FROM relay_queue WHERE key = ?1",
+            [key.as_slice()],
+            |r| r.get(0),
+        ))?;
         let admission;
-        {
-            let mut queue = transaction.open_table(QUEUE)?;
-            self.recent.retain(|(_, time)| {
-                clock.monotonic.saturating_duration_since(*time) < self.config.recent_lifetime
-            });
-            if queue.get(key.as_slice())?.is_some() {
-                admission = Admission::AlreadyStored(key);
-            } else if let Some(index) = self.recent.iter().position(|(seen, _)| seen == &key) {
-                let entry = self.recent.remove(index).unwrap();
-                self.recent.push_back(entry); // LRU touch does not renew TTL
-                admission = Admission::RecentlyForwarded;
+        if held.is_some() {
+            admission = Admission::AlreadyStored(key);
+        } else if let Some(index) = self.recent.iter().position(|(seen, _)| seen == &key) {
+            let entry = self.recent.remove(index).unwrap();
+            self.recent.push_back(entry); // LRU touch does not renew TTL
+            admission = Admission::RecentlyForwarded;
+        } else {
+            let mut used = 0usize;
+            let mut rows = Vec::new();
+            for (row_key, accepted, _, _, length) in peek_rows(&transaction)? {
+                used += length;
+                rows.push((accepted, row_key, length));
+            }
+            let mut count = rows.len();
+            let full = |count: usize, used: usize| {
+                count >= self.config.queue_envelopes
+                    || bytes.len() > self.config.queue_bytes.saturating_sub(used)
+            };
+            if full(count, used)
+                && self.config.evict_oldest_when_full
+                && bytes.len() <= self.config.queue_bytes
+            {
+                // Oldest first (ties broken by key so the order is stable).
+                rows.sort();
+                for (_, row_key, length) in rows {
+                    if !full(count, used) {
+                        break;
+                    }
+                    transaction.execute("DELETE FROM relay_queue WHERE key = ?1", [&row_key])?;
+                    transaction.execute("DELETE FROM relay_routing WHERE key = ?1", [&row_key])?;
+                    count -= 1;
+                    used -= length;
+                }
+            }
+            if full(count, used) {
+                admission = Admission::Rejected(Reject::QueueFull);
             } else {
-                let mut used = 0usize;
-                let mut rows = Vec::new();
-                for row in queue.iter()? {
-                    let (key, value) = row?;
-                    let (accepted, _, _, length) = peek_stored(value.value())?;
-                    used += length;
-                    if self.config.evict_oldest_when_full {
-                        rows.push((accepted, key.value().to_vec(), length));
-                    }
+                let mut stored = Vec::with_capacity(STORED_PREFIX + bytes.len());
+                stored.extend_from_slice(&clock.unix_ms.to_be_bytes());
+                stored.extend_from_slice(&source);
+                stored.extend_from_slice(bytes);
+                transaction.execute(
+                    "INSERT INTO relay_queue(key, value) VALUES (?1, ?2)",
+                    params![key.as_slice(), stored],
+                )?;
+                let mut routing = [0u8; 9];
+                routing[0] = copies.clamp(1, MAX_COPIES);
+                if let Some(stamp) = stamp {
+                    routing[1..].copy_from_slice(&stamp);
                 }
-                let mut count = queue.len()? as usize;
-                let full = |count: usize, used: usize| {
-                    count >= self.config.queue_envelopes
-                        || bytes.len() > self.config.queue_bytes.saturating_sub(used)
-                };
-                if full(count, used)
-                    && self.config.evict_oldest_when_full
-                    && bytes.len() <= self.config.queue_bytes
-                {
-                    // Oldest first (ties broken by key so the order is stable).
-                    rows.sort();
-                    for (_, key, length) in rows {
-                        if !full(count, used) {
-                            break;
-                        }
-                        queue.remove(key.as_slice())?;
-                        transaction.open_table(ROUTING)?.remove(key.as_slice())?;
-                        count -= 1;
-                        used -= length;
-                    }
+                if routing != [1, 0, 0, 0, 0, 0, 0, 0, 0] {
+                    transaction.execute(
+                        "INSERT OR REPLACE INTO relay_routing(key, value) VALUES (?1, ?2)",
+                        params![key.as_slice(), routing.as_slice()],
+                    )?;
                 }
-                if full(count, used) {
-                    admission = Admission::Rejected(Reject::QueueFull);
-                } else {
-                    let mut stored = Vec::with_capacity(STORED_PREFIX + bytes.len());
-                    stored.extend_from_slice(&clock.unix_ms.to_be_bytes());
-                    stored.extend_from_slice(&source);
-                    stored.extend_from_slice(bytes);
-                    queue.insert(key.as_slice(), stored.as_slice())?;
-                    let mut routing = [0u8; 9];
-                    routing[0] = copies.clamp(1, MAX_COPIES);
-                    if let Some(stamp) = stamp {
-                        routing[1..].copy_from_slice(&stamp);
-                    }
-                    if routing != [1, 0, 0, 0, 0, 0, 0, 0, 0] {
-                        transaction
-                            .open_table(ROUTING)?
-                            .insert(key.as_slice(), routing.as_slice())?;
-                    }
-                    admission = Admission::Stored(key);
-                }
+                admission = Admission::Stored(key);
             }
         }
         transaction.commit()?;
@@ -419,16 +465,15 @@ impl Relay {
         limit: usize,
     ) -> StoreResult<Vec<Forward>> {
         self.prune(clock)?;
-        let transaction = self.database.begin_read()?;
-        let queue = transaction.open_table(QUEUE)?;
-        let routing = transaction.open_table(ROUTING)?;
         // Order cheaply first, then decode only the envelopes actually returned.
         let mut order: Vec<(u64, RelayKey)> = Vec::new();
-        for row in queue.iter()? {
-            let (key, value) = row?;
-            let (accepted, source, _, _) = peek_stored(value.value())?;
+        for (key, accepted, source, _, _) in peek_rows(&self.database)? {
             if source != peer {
-                order.push((accepted, key.value().try_into().unwrap()));
+                let key: RelayKey = key
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| invalid("invalid relay key"))?;
+                order.push((accepted, key));
             }
         }
         order.sort();
@@ -437,18 +482,22 @@ impl Relay {
             if result.len() >= limit {
                 break;
             }
-            let Some(value) = queue.get(key.as_slice())? else {
+            let value: Option<Vec<u8>> = first(self.database.query_row(
+                "SELECT value FROM relay_queue WHERE key = ?1",
+                [key.as_slice()],
+                |r| r.get(0),
+            ))?;
+            let Some(value) = value else {
                 continue;
             };
-            let (_, _, envelope) = parse_stored(value.value())?;
+            let (_, _, envelope) = parse_stored(&value)?;
             if let Some(envelope) = envelope.forwarded() {
-                let (copies, stamp) = match routing.get(key.as_slice())? {
-                    Some(row) if row.value().len() == 9 => {
-                        let row = row.value();
+                let (copies, stamp) = match self.routing(&key)? {
+                    Some(row) => {
                         let stamp: [u8; 8] = row[1..].try_into().unwrap();
                         (row[0].max(1), (stamp != [0; 8]).then_some(stamp))
                     }
-                    _ => (1, None),
+                    None => (1, None),
                 };
                 result.push(Forward {
                     key,
@@ -461,18 +510,24 @@ impl Relay {
         Ok(result)
     }
 
+    fn routing(&self, key: &RelayKey) -> StoreResult<Option<Vec<u8>>> {
+        let row: Option<Vec<u8>> = first(self.database.query_row(
+            "SELECT value FROM relay_routing WHERE key = ?1",
+            [key.as_slice()],
+            |r| r.get(0),
+        ))?;
+        Ok(row.filter(|row| row.len() == 9))
+    }
+
     /// Release RELAY custody after a next-link DURABLE custody acknowledgement.
     /// Never call this on the sender's outbox or merely for a GATT write ack.
     pub fn transfer_custody(&mut self, key: RelayKey, clock: Clock) -> StoreResult<bool> {
         let clock = self.normalize_clock(clock);
-        let mut transaction = self.database.begin_write()?;
-        transaction.set_durability(Durability::Immediate);
+        let transaction = self.database.unchecked_transaction()?;
         self.prune_transaction(&transaction, clock)?;
-        let removed = transaction
-            .open_table(QUEUE)?
-            .remove(key.as_slice())?
-            .is_some();
-        transaction.open_table(ROUTING)?.remove(key.as_slice())?;
+        let removed =
+            transaction.execute("DELETE FROM relay_queue WHERE key = ?1", [key.as_slice()])? > 0;
+        transaction.execute("DELETE FROM relay_routing WHERE key = ?1", [key.as_slice()])?;
         transaction.commit()?;
         if removed {
             self.recent.retain(|(seen, time)| {
@@ -491,40 +546,40 @@ impl Relay {
     /// Spray and wait: the next phone durably took `given` of our copies. Keep
     /// the rest; when none are left, release custody entirely. Returns copies left.
     pub fn hand_off(&mut self, key: RelayKey, given: u8, clock: Clock) -> StoreResult<u8> {
-        let current = {
-            let transaction = self.database.begin_read()?;
-            if transaction
-                .open_table(QUEUE)?
-                .get(key.as_slice())?
-                .is_none()
-            {
-                return Ok(0);
-            }
-            match transaction.open_table(ROUTING)?.get(key.as_slice())? {
-                Some(row) if row.value().len() == 9 => row.value().to_vec(),
-                _ => vec![1, 0, 0, 0, 0, 0, 0, 0, 0],
-            }
-        };
+        let held: Option<i64> = first(self.database.query_row(
+            "SELECT 1 FROM relay_queue WHERE key = ?1",
+            [key.as_slice()],
+            |r| r.get(0),
+        ))?;
+        if held.is_none() {
+            return Ok(0);
+        }
+        let current = self
+            .routing(&key)?
+            .unwrap_or_else(|| vec![1, 0, 0, 0, 0, 0, 0, 0, 0]);
         let left = current[0].max(1).saturating_sub(given);
         if left == 0 {
             self.transfer_custody(key, clock)?;
             return Ok(0);
         }
         let clock = self.normalize_clock(clock);
-        let mut transaction = self.database.begin_write()?;
-        transaction.set_durability(Durability::Immediate);
+        let transaction = self.database.unchecked_transaction()?;
         self.check_clock(&transaction, clock)?;
         let mut row = current;
         row[0] = left;
-        transaction
-            .open_table(ROUTING)?
-            .insert(key.as_slice(), row.as_slice())?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO relay_routing(key, value) VALUES (?1, ?2)",
+            params![key.as_slice(), row.as_slice()],
+        )?;
         transaction.commit()?;
         Ok(left)
     }
 
     pub fn queued_count(&self) -> StoreResult<u64> {
-        Ok(self.database.begin_read()?.open_table(QUEUE)?.len()?)
+        let count: i64 = self
+            .database
+            .query_row("SELECT count(*) FROM relay_queue", [], |r| r.get(0))?;
+        Ok(count as u64)
     }
     pub fn recent_count(&self) -> usize {
         self.recent.len()

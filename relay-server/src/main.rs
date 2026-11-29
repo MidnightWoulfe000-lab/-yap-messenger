@@ -41,8 +41,10 @@ fn main() -> StoreResult<()> {
     let tls = TlsAcceptor::builder(identity)
         .min_protocol_version(Some(Protocol::Tlsv12))
         .build()?;
+    let key = database_key(&std::env::var("YAP_RELAY_DATABASE_KEY")?)?;
     let relay = Relay::open(
         config.database,
+        &key,
         RelayConfig {
             queue_envelopes: 1024,
             queue_bytes: 8 * 1024 * 1024,
@@ -109,4 +111,30 @@ fn main() -> StoreResult<()> {
         let _ = sender.try_send(socket?);
     }
     Ok(())
+}
+
+/// The carrier database key: 64 hexadecimal characters (32 random bytes) in the environment,
+/// kept apart from the database like the identity password.
+fn database_key(text: &str) -> Result<[u8; 32], Box<dyn std::error::Error + Send + Sync>> {
+    let text = text.trim();
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("YAP_RELAY_DATABASE_KEY must be 64 hexadecimal characters".into());
+    }
+    let mut key = [0u8; 32];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)?;
+    }
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::database_key;
+
+    #[test]
+    fn key_must_be_64_hex_characters() {
+        assert_eq!(database_key(&"ab".repeat(32)).unwrap(), [0xab; 32]);
+        assert!(database_key("abcd").is_err());
+        assert!(database_key(&"zz".repeat(32)).is_err());
+    }
 }
