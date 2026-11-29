@@ -477,6 +477,18 @@ on the normal receive path, and support below the threshold is kept, so votes ca
 accumulate. The refusal for missing votes applies **only to evidence under a generation
 that an already-known removal replaced**, and a missing parent follows the parent-wait
 rule of local storage §5.
+**Evidence under a replaced generation is judged as one bundle** (owner decision, 29
+November 2026): a removal's evidence is the proposal P plus its `VoteRevoke` events, as the
+originator already sends them, before the command and the new keys. A piece that arrives
+alone is held, like an ordinary event waiting for parents, within the waiting-for-parents
+bounds of local storage §5 (the governance-event row: at most 256 events and 2 MB per group,
+kept up to 30 days, nothing evicted when full), and is then judged together with the rest
+in one transaction. If the bundle does not complete within those bounds, the held pieces
+are dropped: the accepted best-effort loss. A named proposal the receiver does not have is
+refused until it arrives (owner-approved, 29 November 2026). An entry is dropped on rejoin
+only when the receiver's log shows the removal carried and the identity active again
+(owner-approved, 29 November 2026). An identity removed, rejoined and removed again within one key
+change keeps only the newest entry (owner-approved, 29 November 2026).
 
 **It is never accepted from the removed member's own sender key.** Each retained
 generation **records the set of removal proposals its single key change covered**; the

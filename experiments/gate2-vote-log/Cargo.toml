@@ -1,0 +1,13 @@
+[package]
+name = "yap-gate2-vote-log"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 2 slice 7: vote-log tests (twenty-fourth review B3) over the real groups/ log; not linked into the Yap app"
+
+[dependencies]
+# Read only, as a path dependency: the real governance log, vote accumulation and ScrambleGuard.
+yap-groups = { path = "../../groups" }
+
+[workspace]
