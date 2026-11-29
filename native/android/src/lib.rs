@@ -142,7 +142,7 @@ fn relay_call(input: &str, now: u64) -> Result<Value> {
         ensure!(relays.len() < 8, "too many native relay contexts");
         let relay = Relay::open(
             path,
-            &parse_key(&args["key"])?,
+            &parse_key(&args["db_key"])?,
             RelayConfig {
                 // Carrier store: up to 10,000 envelopes (64 MiB cap, since one
                 // envelope can be up to 64 KiB). When full, the oldest carried

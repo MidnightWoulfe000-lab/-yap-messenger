@@ -154,7 +154,7 @@ internal class EndpointRepository(
     fun relay(operation: String, arguments: JSONObject): JSONObject {
         check(!locked)
         val key = carrierKey ?: keys.key("relay-v2", create = true).also { carrierKey = it }
-        val result = native(operation, arguments.put("key", key))
+        val result = native(operation, arguments.put("db_key", key))
         return result.optJSONObject("data") ?: JSONObject()
     }
 }
