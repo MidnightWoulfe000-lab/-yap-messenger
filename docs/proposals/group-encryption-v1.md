@@ -993,6 +993,12 @@ use the kept catch-up secrets, and report what can still be read. The separate
 cryptographic review of this trade-off is still needed. §4's claims about old messages
 apply to everything except the recorded step 2 payloads.
 
+**Held pre-keys also open later set-ups** (gate 3 finding 3, owner-approved, 29 November 2026). A catch-up pre-key that is still held also opens set-ups recorded after a capture, not only those recorded before it, until the bundle is replaced and deleted.
+
+**When a catch-up bundle is replaced** (owner decision, 29 November 2026). A catch-up bundle is marked replaced when the join completes, and the existing 24-hour deletion of replaced bundles then applies.
+
+**Hand-over timing** (owner decision, 29 November 2026). A group key hand-over is sent only after the receiver's first reply in that session. This extends the existing "restricted first payload" rule above.
+
 **Piece labels and wrapping.** A piece from S to R:
 ```
 label = HMAC-SHA256(inbox key of R, "Yap piece label v1" || S's member key (32) || hour (8))[0..16]
@@ -1470,7 +1476,7 @@ and trailing bytes are refused. Kind 2 is the `YAM1` manifest of
   in the log introduces any more (the device events 8 and 9 were removed with the one
   device per person clean-up). Under one device per person it can only be the target's
   member key, but `groups/` does not say so yet; that is to be confirmed when `groups/`
-  is changed.
+  is changed. Still open; to settle when `groups/` is changed at integration (owner, 29 November 2026: not decided).
 - **Kind 7 is an ordinary group message** (nineteenth review A2). It is encrypted with the
   sender's **sender key** (libsignal group mode, not an inbox session), addressed to the
   **sender's group label** (§3.4), under outer kind `0x01` with the normal group associated
@@ -1798,3 +1804,14 @@ device events and are **not reused**. The new events take the next numbers:
    with the tests in section 6 run on simulated phones.
 5. Measure the costs in 3.9.
 6. Connect it to the mesh envelope and the Android app.
+
+
+## Owner-approved answers to the gate 3 and gate 6 questions (29 November 2026)
+
+The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
+
+- **Ordinary groups and collectives** (gate 6 C Q1). An ordinary group cannot start as a collective; the rule is already in the text. It is enforced in the create-group flow, and `groups/` needs the check added at integration.
+- **`DeviceKey` equals the member key** (gate 6 C Q6). Not decided. It stays the open point in §5a, to settle when `groups/` is changed at integration.
+- **Handled command IDs after a restart** (gate 6 C Q3). Store handled command IDs for 24 hours together with the wipe (see storage schema §2.10).
+- **Time while a phone is stopped** (gate 6 C Q4). A parked command's age counts only as far as the stored working time moves; the age rule says so.
+- **Command before its evidence** (gate 6 C Q5). The carrier store keeps the command until it expires, and the guard is asked again whenever the log changes.

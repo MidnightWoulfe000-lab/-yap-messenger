@@ -1167,3 +1167,23 @@ integration"; ninth review). Gate work itself may go on in parallel as stand-alo
 
 The screen changes (§2.4, §3.7, and "Coming soon" for the internet relay) are made on
 the UI branch once the data exists.
+
+
+## Owner-approved answers to the gate 3 and gate 6 questions (29 November 2026)
+
+The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
+
+- **Last copy and removal (§1.3, gate 6 B Q1).** Say which event empties an envelope with available and reserved both zero: a last copy dropped by a stranger, or expiry.
+- **Split rule (§1.3, B Q2).** Write the formula down: the holder gives floor(available / 2) and keeps the rest; one copy is a last copy and gives 0.
+- **"Offered again later" (§1.4, B Q3).** An Uncertain envelope is offered again on new links only, as link state is cleared on close.
+- **Front-link window (§1.4, B Q4, Q5, Q6).** The 10-second window starts the first instant enough budget is held, and restarts if the front link's size changes. A front link that misses its window with the line otherwise empty moves to the back. A busy answer keeps the link's place; a link that closes and reconnects joins at the back.
+- **Settled cap (§1.4, B Q7).** Add one sentence: once a link's list is full, each re-offer pushes out the next 64 oldest, an accepted cost.
+- **Slow mode (§1.7, B Q8 and gate 6 A Q8 note).** Slow mode is defined in §1.7 above and in [local mesh v2](local-mesh-v2.md), "Flood slow mode (FloodGuard)". The removal-burst test line should point to those. Nothing further is invented here.
+- **Outbox (B Q9).** An own envelope whose copies are all spent is deleted by expiry and receipt only.
+- **12-link limit (B Q10).** Open: I found no section that enforces 12 links of 64 reservations (cap 768) other than one offer per link. Where the 12-link limit is enforced is still to be written.
+- **Rollover order (§3.3, gate 6 A Q3).** Say "service order" explicitly when the window wraps round the key range, not "identity order".
+- **Refused frame (§3.9, A Q5).** Add one line: a frame refused by the carrier switch gets no ACK.
+- **Below the carrier line (A Q6).** A recognised envelope already held as a transferable row is left as it is, with no conversion.
+- **Seen key comparison (A Q7).** The canary compares the oldest carried envelope; the seen key a stranger keeps for a dropped last copy lives in `seen_last_copies` (storage schema §1.11).
+- **Essential and ordinary admission limits (A, not covered).** Open: I did not find where the aggregate memory and CPU bounds for essential versus ordinary admission are written, so they remain untested and need a section pointer.
+- **Unit for the stores (A Q1).** State MiB or MB once for the own quota (32) and the carrier quota (64 MiB). The unit is not chosen here; it is open until written. The test used 32,000,000 bytes.

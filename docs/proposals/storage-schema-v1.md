@@ -811,3 +811,13 @@ and marked *answered*. They are kept here in the order asked, so a reviewer can 
 21. **Temporary-group offer caps.** I found no stated cap on `YGX1` offers (group §3.10). `temp_group_offers` uses 64 rows for measurement only. What are the existing caps?
 22. **Pairing queue bound.** `pairing_queue` uses a proposed 8 rows per attempt (16 for two retained attempts); the pairing proposal states no queue length.
 23. **Group-state field coverage.** The `group_state` columns were written from the Rust structs in `groups/src/state.rs` at this commit. If those structs change, the typed rows change with them; the group review should confirm the list, in particular the settings-vote and warning column use.
+
+
+## Owner-approved answers to the gate 3 and gate 6 questions (29 November 2026)
+
+The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
+
+- **Epoch plan across restarts (§2.4, gate 6 A Q2).** Store a small plan hash, or freeze the served list in `epoch_shares` before any share is used, so a contact added or removed mid-rollover cannot change the window after a restart.
+- **Per-sender shared gate scope (§2.3, A Q8).** Scope 10 in §2.3 already covers the shared inner gate per sender and total; the build used scope 1 as its own stand-in, which is set-up attempts. Use scope 10 at integration.
+- **Local delivery of a marked row (§3.1, A Q4).** On local delivery a carrier row with an own mark only has the mark cleared; it is not deleted.
+- **Scramble handled IDs (§2.10, gate 6 C Q3).** Keep handled command IDs for 24 hours with the wipe.

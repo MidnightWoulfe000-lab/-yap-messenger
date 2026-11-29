@@ -1,0 +1,17 @@
+[package]
+name = "yap-gate6-groups"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 6 slice C: group state and removals across relays (review item B13), over the real groups/ code; not linked into the Yap app"
+
+[dependencies]
+# Read only, as path dependencies: the real governance code, the gate 2 vote-log model and the kind 7/8 vectors.
+yap-groups = { path = "../../groups" }
+
+[dev-dependencies]
+yap-gate2-vote-log = { path = "../gate2-vote-log" }
+yap-gate2-vectors = { path = "../gate2-vectors" }
+
+[workspace]

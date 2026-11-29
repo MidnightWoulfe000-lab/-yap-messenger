@@ -1,0 +1,18 @@
+[package]
+name = "yap-gate3-erasure"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 3 slice B: how long a deleted key stays in the write-ahead log, and the erasure-pending marker's restart recovery, on gate 1's SQLCipher store; not linked into the Yap app"
+
+[dependencies]
+yap-sqlcipher-store = { path = "../sqlcipher-store" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher", "hooks", "functions"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+# Only to decrypt pages found in the files, so the scan can tell whether an encrypted old copy
+# is still recoverable with the database key. Test harness only.
+aes = "=0.8.4"
+cbc = "=0.1.2"
+
+[workspace]

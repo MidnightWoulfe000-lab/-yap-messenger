@@ -1,0 +1,22 @@
+[package]
+name = "yap-gate3-capture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 3 slice A: capture and later-compromise experiment (real libsignal sessions, hand-overs, ratchets, deletion, retained pre-keys) on gate 1's SQLCipher store; not linked into the Yap app"
+
+[dependencies]
+# Gate 1's crate and gate 2 slice 2's key-state code, both read only.
+yap-sqlcipher-store = { path = "../sqlcipher-store" }
+yap-gate2-last-resort = { path = "../gate2-last-resort" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher", "hooks", "functions"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+# Same pinned libsignal commit (257105c) as groups/ and the gate 2 experiments.
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "257105c55a7389ca6b1e85185e2769465e6729f1" }
+rand = "=0.9.4"
+futures-util = "0.3"
+async-trait = "0.1"
+uuid = "1"
+
+[workspace]

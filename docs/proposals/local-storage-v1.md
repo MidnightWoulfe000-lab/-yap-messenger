@@ -1046,3 +1046,14 @@ contact is re-paired.
 3. Android: store key wrapping, the new bridge calls, paged history, profile moved.
 4. Upgrade clean-up, then the tests above.
 5. Docs: endpoint contract, `SECURITY.md`, audit findings 5 and 7.
+
+
+## Owner-approved answers to the gate 3 and gate 6 questions (29 November 2026)
+
+The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
+
+- **Group state, merge (§6, gate 6 C Q2).** "A merge" means receiving a second branch (old-parent events), not an event that cites every head. The literal shortcut rule stays.
+- **Below the cleanup floor (§5, gate 3 B 1).** Below 64 MB free the key stays exposed: the erasure marker stays set and the status line shows it. The 64 MB line leaves room for the few pages recovery needs.
+- **Blocked readers (§5, gate 3 B 2).** There is no time bound while a reader blocks the checkpoint; the text says so, and screen readers close their transaction before the retry. A hard bound would be new policy and is not set.
+- **Truncating checkpoints (§5 and §7, gate 3 B 3).** The erasure rule says "truncating" wherever it says "checkpoint" for keys, because only a truncating checkpoint removes the stale copy. The 16 MB rule's passive checkpoint does not count.
+- **Keys created and deleted fast (gate 3 B 4).** An old key can sit in the log from when it was written; the same 60-second rule covers it.

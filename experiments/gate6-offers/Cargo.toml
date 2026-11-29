@@ -1,0 +1,15 @@
+[package]
+name = "yap-gate6-offers"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+description = "Gate 6 slice B (B12): offer, want, reservation and waiting-line accounting on gate 1's real store; not linked into the Yap app"
+
+[dependencies]
+# Gate 1's crate, read only, as a path dependency (its open() and schema).
+yap-sqlcipher-store = { path = "../sqlcipher-store" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher", "hooks", "functions"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+
+[workspace]
