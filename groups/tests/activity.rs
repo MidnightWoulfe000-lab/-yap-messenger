@@ -89,18 +89,18 @@ fn every_vote_must_carry_a_list() {
 fn a_group_holds_at_most_128_members() {
     let (mut log, a, b) = normal_group(false);
     for n in 0..(MAX_MEMBERS - 2) as u32 {
-        let request = JoinRequest::sign(&big_id(n), log.group());
+        let request = join_request(&big_id(n), log.group());
         log.append(&a, Body::AdminAdd { request }).unwrap();
     }
     assert_eq!(log.state().unwrap().active_count(), MAX_MEMBERS);
-    let request = JoinRequest::sign(&big_id(999), log.group());
+    let request = join_request(&big_id(999), log.group());
     let full = log.append(&a, Body::AdminAdd { request }).unwrap();
     assert_eq!(log.is_valid(&full), Some(false));
 
     // Once someone leaves, there is room again.
     log.append(&a, Body::AdminRemove { target: b.key() })
         .unwrap();
-    let request = JoinRequest::sign(&big_id(1000), log.group());
+    let request = join_request(&big_id(1000), log.group());
     let added = log.append(&a, Body::AdminAdd { request }).unwrap();
     assert_eq!(log.is_valid(&added), Some(true));
 }
@@ -210,7 +210,7 @@ fn a_rejection_override_counts_its_own_list() {
 fn normal_five() -> (Log, Vec<Identity>) {
     let (mut log, a, b) = normal_group(false);
     for seed in 3..=5 {
-        let request = JoinRequest::sign(&id(seed), log.group());
+        let request = join_request(&id(seed), log.group());
         log.append(&a, Body::AdminAdd { request }).unwrap();
     }
     let mut people = vec![a, b];
@@ -325,7 +325,7 @@ fn half_the_members_are_always_counted() {
 /// A normal group of three, added directly by the SuperAdmin A.
 fn normal_three() -> (Log, Vec<Identity>) {
     let (mut log, a, b) = normal_group(false);
-    let request = JoinRequest::sign(&id(3), log.group());
+    let request = join_request(&id(3), log.group());
     log.append(&a, Body::AdminAdd { request }).unwrap();
     (log, vec![a, b, id(3)])
 }
