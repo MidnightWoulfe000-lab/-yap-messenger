@@ -30,6 +30,9 @@ pub struct State {
     last_time: u64,
     offers: BTreeMap<String, Offer>,
     attempts: BTreeMap<String, Attempt>,
+    /// Our display name for the `01` message (set by the host with each link call).
+    #[serde(default)]
+    profile: String,
     current_offer: Option<String>,
     contacts: BTreeMap<String, Contact>,
     messages: Vec<StoredMessage>,
@@ -45,6 +48,9 @@ struct Offer {
     public: Bytes,
     /// The fresh 32-byte pairing key shown in this QR (never reused).
     key: Bytes,
+    /// A phone sent a `PAIR_FIND` for this code: someone scanned it, so it must not rotate.
+    #[serde(default)]
+    handed: bool,
     bound: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -118,6 +124,7 @@ impl State {
             last_time: now,
             offers: BTreeMap::new(),
             attempts: BTreeMap::new(),
+            profile: String::new(),
             current_offer: None,
             contacts: BTreeMap::new(),
             messages: Vec::new(),
@@ -255,6 +262,7 @@ impl State {
             Offer {
                 public: Bytes(bundle.encode()?),
                 key: Bytes(pairing::random_key().to_vec()),
+                handed: false,
                 bound: None,
             },
         );
@@ -742,7 +750,7 @@ impl State {
             .map(|offer| -> Result<Value> {
                 let b = PublicBundle::decode(&offer.public.0)?;
                 let qr = b.qr_v2(offer.key.0.as_slice().try_into()?)?.text();
-                Ok(json!({"qr":qr,"expires":b.expires,"reserved":offer.bound.is_some()}))
+                Ok(json!({"qr":qr,"expires":b.expires,"reserved":offer.bound.is_some() || offer.handed}))
             })
             .transpose()?;
         let contacts=self.contacts.iter().map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;

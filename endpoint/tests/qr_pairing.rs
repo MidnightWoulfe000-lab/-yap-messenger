@@ -299,3 +299,30 @@ fn junk_frames_are_dropped_without_changing_state() {
         assert_eq!(serde_json::to_vec(&a.state).unwrap(), before);
     });
 }
+
+#[test]
+fn the_peers_display_name_is_used_when_none_was_typed_and_a_found_code_is_kept() {
+    futures::executor::block_on(async {
+        let now = now_ms();
+        let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
+        assert_eq!(b.view()["offer"]["reserved"], false);
+        scan(&mut a, &b, "").await;
+        // a's PAIR_FIND reaches b before b has scanned anything: b's code is now held.
+        let f = a.call("pair_tick", json!({"links":[1]})).await.unwrap();
+        let f = &f["frames"][0];
+        b.call(
+            "link_frame",
+            json!({"link":1,"kind":f["kind"],"bytes":f["bytes"]}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(b.view()["offer"]["reserved"], true);
+        scan(&mut b, &a, "").await;
+        a.now += 11_000;
+        b.now += 11_000;
+        pump(&mut a, &mut b).await;
+        assert!(ready(&a) && ready(&b));
+        assert_eq!(a.view()["contacts"][0]["name"], "PhoneB");
+        assert_eq!(b.view()["contacts"][0]["name"], "PhoneA");
+    });
+}

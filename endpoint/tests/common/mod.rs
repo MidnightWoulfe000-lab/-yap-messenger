@@ -54,8 +54,14 @@ pub async fn pump_with(
 ) -> usize {
     let mut to_b: VecDeque<Value> = VecDeque::new();
     let mut to_a: VecDeque<Value> = VecDeque::new();
-    let fa = a.call("pair_tick", json!({"links":[1]})).await.unwrap();
-    let fb = b.call("pair_tick", json!({"links":[1]})).await.unwrap();
+    let fa = a
+        .call("pair_tick", json!({"links":[1],"my_name":"PhoneA"}))
+        .await
+        .unwrap();
+    let fb = b
+        .call("pair_tick", json!({"links":[1],"my_name":"PhoneB"}))
+        .await
+        .unwrap();
     to_b.extend(fa["frames"].as_array().unwrap().iter().cloned());
     to_a.extend(fb["frames"].as_array().unwrap().iter().cloned());
     let mut n = 0;
@@ -66,7 +72,7 @@ pub async fn pump_with(
                 let r = b
                     .call(
                         "link_frame",
-                        json!({"link":1,"kind":f["kind"],"bytes":f["bytes"]}),
+                        json!({"link":1,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneB"}),
                     )
                     .await
                     .unwrap_or_else(|_| json!({"frames":[]}));
@@ -79,7 +85,7 @@ pub async fn pump_with(
                 let r = a
                     .call(
                         "link_frame",
-                        json!({"link":1,"kind":f["kind"],"bytes":f["bytes"]}),
+                        json!({"link":1,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneA"}),
                     )
                     .await
                     .unwrap_or_else(|_| json!({"frames":[]}));

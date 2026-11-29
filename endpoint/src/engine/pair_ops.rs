@@ -281,6 +281,7 @@ impl State {
     /// The `PAIR_FIND`s due now: each link at most once per 10 seconds, for attempts that are
     /// Scanned or resuming.
     pub(super) fn pair_tick(&mut self, args: &Value, now: u64) -> Result<Value> {
+        self.take_profile(args);
         self.ensure_live();
         let links: Vec<u32> = args
             .get("links")
@@ -340,6 +341,7 @@ impl State {
 
     /// One frame received on `link`. Returns the frames to send.
     pub(super) async fn link_frame(&mut self, args: &Value, now: u64) -> Result<Value> {
+        self.take_profile(args);
         let link = arg_u32(args, "link")?;
         let kind = arg_u32(args, "kind")? as u8;
         let raw = bytes::decode(
@@ -368,6 +370,17 @@ impl State {
 
     fn on_find(&mut self, link: u32, body: &[u8], now: u64, frames: &mut Vec<Value>) -> Result<()> {
         let me = self.local_id()?;
+        // A `PAIR_FIND` for the code on screen means someone scanned it: keep that code.
+        if body.len() == 33
+            && body[0] == FIND_VERSION
+            && let Some(nonce) = self.current_offer.clone()
+            && let Some(offer) = self.offers.get_mut(&nonce)
+            && let Ok(b) = PublicBundle::decode(&offer.public.0)
+            && let Ok(q) = b.qr_v2(offer.key.0.as_slice().try_into()?)
+            && q.bundle_hash[..] == body[1..]
+        {
+            offer.handed = true;
+        }
         let key = {
             let mut map = live_map();
             let live = map.entry(me).or_default();
@@ -588,7 +601,14 @@ impl State {
     }
 
     fn profile_name(&self) -> String {
-        String::new() // the display name is supplied by the host in a later step (stage 2 part 3)
+        self.profile.clone()
+    }
+
+    fn take_profile(&mut self, args: &Value) {
+        if let Some(n) = args.get("my_name").and_then(Value::as_str) {
+            self.profile =
+                truncate_name(&n.chars().filter(|c| !c.is_control()).collect::<String>());
+        }
     }
 
     fn send_msg(&mut self, link: u32, m: &Msg, frames: &mut Vec<Value>) -> Result<()> {
