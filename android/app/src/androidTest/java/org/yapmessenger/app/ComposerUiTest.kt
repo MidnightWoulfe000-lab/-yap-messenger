@@ -13,8 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The composer's byte limit, checked on an encrypted conversation screen (limit 4,096 UTF-8 bytes;
- * the legacy chat's 20-byte limit went with the legacy chat). The screen is shown on its own with a
+ * The composer's byte limit, checked on an encrypted conversation screen (limit 4,096 UTF-8 bytes). The screen is shown on its own with a
  * counting send callback, because a real encrypted chat needs a paired contact.
  */
 @RunWith(AndroidJUnit4::class)
