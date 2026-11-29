@@ -67,8 +67,6 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                     Text("Meet in person, show your code and scan theirs. Then you can chat securely.", color = Soft, modifier = Modifier.padding(top = 8.dp))
                     Button(onClick = newChat, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) { Text("Add a friend") }
                 }
-                Spacer(Modifier.height(20.dp))
-                Text("Unencrypted test chat", color = Soft, style = MaterialTheme.typography.labelMedium)
             }
         }
         items(visible, key = { it.id }) { chat ->

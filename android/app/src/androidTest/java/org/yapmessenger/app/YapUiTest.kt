@@ -41,7 +41,7 @@ class YapUiTest {
         compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
     }
 
-    // The legacy chat is gone, so this walks the same path through the preview's sample conversation.
+    // Walks back through the preview's sample conversation.
     @Test fun systemBackReturnsThroughControlsAndConversationToChats() {
         preview()
         compose.onNodeWithText("Ravi").performScrollTo().performClick()
@@ -94,7 +94,7 @@ class YapUiTest {
         compose.onNodeWithText("Ravi").assertDoesNotExist()
     }
 
-    // The legacy chat's draft lived in its own state holder. An encrypted chat keeps its draft in the
+    // An encrypted chat keeps its draft in the
     // process-wide SecureModel, and the preview's composer is disabled, so a draft cannot be typed in a
     // sample conversation. This checks that the encrypted draft survives the activity being recreated, and
     // that the open screen survives too. (Typing into a real encrypted chat needs a paired contact.)
