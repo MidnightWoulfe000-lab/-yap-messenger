@@ -504,6 +504,7 @@ fn ready_responder_restart_and_resume() {
         remote_commitment: remote,
         cached_bootstrap: Some(cache),
         peer_confirmation: peer03,
+        group_join: None,
         deadline_ms: 600_000,
     };
     let conf = |m: Msg| -> [u8; 101] { m.encode().unwrap()[1..].try_into().unwrap() };
@@ -635,6 +636,7 @@ fn q4_confirmation_record_is_101_bytes_with_the_ypc1_tag() {
         remote_commitment: [4; 32],
         cached_bootstrap: None,
         peer_confirmation: b[1..].try_into().unwrap(),
+        group_join: None,
         deadline_ms: 5,
     };
     assert_eq!(Saved::decode(&good.encode()), Some(good.clone()));

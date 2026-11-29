@@ -308,7 +308,13 @@ one. The inviter checks that the `JoinRequest`'s candidate key **equals the pair
 identity** (the member key is the identity key without its leading `0x05`). After success the
 session becomes that group's pairwise session, as group encryption §3.3 says. If the attempt
 is cancelled or reaches its deadline before the join finishes, it fails and the joiner's
-screen says "Try joining again". **For the joiner's screen** (twenty-fourth review B1): the
+screen says "Try joining again". **Refuse or abort** (owner-approved, 29 November 2026). From
+the bound, authenticated peer, a second `06` for another group, a `07` for another group, and
+a candidate key that is not the peer's are **refused, and the attempt stays alive**. These
+**abort** it: a `07` before any `06`, the wrong role, group content on a non-group attempt,
+and anything before the bootstrap completes. A different second `07` in the same attempt is
+refused. A fresh encryption of the same `06` (same group) is a repeat with no new effect.
+A phone that tries to send out of phase ends the attempt locally. **For the joiner's screen** (twenty-fourth review B1): the
 sponsor publishing is the **sponsor-side completion**; there is **no join-request reply**;
 and publication is **not admission**. The display name travels in `01`, as §2 says it now does.
 

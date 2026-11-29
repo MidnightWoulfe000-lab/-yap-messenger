@@ -230,7 +230,9 @@ native ingress limit of 1 MiB a minute or reduce last-copy radio traffic.
   written. No reservation, no transfer.
 - A manifest larger than the limits in §6, or for which there is no space, is shown as
   "Too big to receive" and nothing is reserved.
-- At most 8 incomplete attachments per chat and 64 per phone. Incomplete small
+- At most 8 incomplete attachments per chat and 64 per phone. **Incomplete means every
+  attachment not yet Published, including Resetting, Publishing and Deleting** (owner-approved,
+  29 November 2026). Incomplete small
   attachments are deleted when their envelopes expire. *Later update:* incomplete big
   ones are deleted when their sender's announcing message is 7 days old.
 - *Later update:* at most 2 big transfers run at once, each with one stream.

@@ -1,3 +1,5 @@
+> Emulator, x86_64, Android 15 API 35 (`yap_test`, emulator-5556), not a real phone. Run 28 November 2026 on the changed schema. An earlier run on the old schema (before the outbox, carrier and epoch changes) was replaced by this file.
+
 # Gate 1 step 2: typed schema, encoded maxima and operation costs
 
 Run by `schema_report` from `experiments/sqlcipher-store/`. Schema: `src/schema_endpoint.sql` and `src/schema_carrier.sql`, from `docs/proposals/storage-schema-v1.md`. **Test harness only, not an audit, not integrated.**
@@ -35,8 +37,8 @@ Run by `schema_report` from `experiments/sqlcipher-store/`. Schema: `src/schema_
 
 ## Schema created
 
-- endpoint database: **45 tables**, 30 explicit indexes, `user_version` 1
-- carrier database: **4 tables**, 4 explicit indexes
+- endpoint database: **46 tables**, 30 explicit indexes, `user_version` 1
+- carrier database: **5 tables**, 4 explicit indexes
 
 ## Encoded maximum row, by table
 
@@ -49,7 +51,7 @@ Every column at its maximum (blobs and text at the figure in the schema document
 | `catchup_served` | 8 | 65651 | 17 | 18 |
 | `contacts` | 12 | 233 | 1 | 300 |
 | `epoch_shares` | 5 | 63 | 1 | 18000 |
-| `epoch_state` | 8 | 78 | 1 | 1 |
+| `epoch_state` | 10 | 119 | 1 | 1 |
 | `file_delete_intents` | 2 | 25 | 1 | 300 |
 | `friend_requests` | 21 | 135394 | 34 | 8 |
 | `group_accepted` | 11 | 65800 | 17 | 18 |
@@ -73,8 +75,9 @@ Every column at its maximum (blobs and text at the figure in the schema document
 | `history` | 12 | 4254 | 2 | 300 |
 | `identity` | 8 | 104 | 1 | 1 |
 | `meta` | 3 | 123 | 1 | 300 |
-| `outbox` | 11 | 65689 | 17 | 120 |
+| `outbox` | 8 | 65668 | 17 | 120 |
 | `outbox_reservations` | 4 | 67 | 1 | 768 |
+| `outbox_state` | 5 | 78 | 1 | 120 |
 | `pairing` | 15 | 131311 | 33 | 9 |
 | `pairing_queue` | 6 | 65580 | 17 | 18 |
 | `pending_inputs` | 7 | 65627 | 17 | 18 |
@@ -92,7 +95,8 @@ Every column at its maximum (blobs and text at the figure in the schema document
 | `carrier_counters` | 5 | 30 | 1 | 1 |
 | `carrier_meta` | 3 | 82 | 1 | 300 |
 | `carrier_reservations` | 4 | 67 | 1 | 768 |
-| `carrier_rows` | 13 | 65693 | 17 | 120 |
+| `carrier_rows` | 5 | 65610 | 17 | 120 |
+| `carrier_state` | 10 | 140 | 1 | 120 |
 
 ## One row, one operation, per table
 
@@ -131,6 +135,7 @@ Each cell is the worst of four runs: Fresh and Used database, each with `cache_s
 | `meta` | 18 | 2 | 2 | 2 | within estimate |
 | `outbox` | 50 | 25 | 25 | 26 | within estimate |
 | `outbox_reservations` | 18 | 3 | 4 | 3 | within estimate |
+| `outbox_state` | 18 | 2 | 2 | 2 | within estimate |
 | `pairing` | 82 | 39 | 36 | 39 | within estimate |
 | `pairing_queue` | 50 | 22 | 19 | 22 | within estimate |
 | `pending_inputs` | 50 | 23 | 20 | 23 | within estimate |
@@ -148,9 +153,10 @@ Each cell is the worst of four runs: Fresh and Used database, each with `cache_s
 | `carrier_counters` | 18 | n/a | 2 | n/a | within estimate |
 | `carrier_meta` | 18 | 2 | 2 | 2 | within estimate |
 | `carrier_reservations` | 18 | 2 | 2 | 2 | within estimate |
-| `carrier_rows` | 50 | 25 | 24 | 25 | within estimate |
+| `carrier_rows` | 50 | 23 | 21 | 23 | within estimate |
+| `carrier_state` | 18 | 4 | 6 | 4 | within estimate |
 
-548 single-table runs, 0 over their estimate.
+572 single-table runs, 0 over their estimate.
 
 ## Whole operations
 
@@ -160,11 +166,12 @@ Run on the Used database (every table preloaded, then every third row deleted), 
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
 | receive one-to-one text (512 KiB session, history row, 64 KiB receipt record) | ordinary 1,024 | 594567 | 162 | 324 | 314 | yes | yes |
 | receive one-to-one text, ROLLED BACK | ordinary 1,024 | 594567 | 151 | 324 | 314 | yes | yes |
-| send one-to-one text (session, history, 64 KiB outbox envelope) | ordinary 1,024 | 594581 | 163 | 322 | 314 | yes | yes |
-| receive receipt (session, history status, outbox row removed) | essential 320 | 594399 | 164 | 318 | 314 | yes | yes |
+| send one-to-one text (session, history, 64 KiB outbox envelope) | ordinary 1,024 | 594638 | 164 | 324 | 314 | yes | yes |
+| receive receipt (session, history status, outbox row removed) | essential 320 | 594456 | 165 | 320 | 314 | yes | yes |
 | complete contact pairing (new session, contact, delete attempt, 2 pre-keys, queue) | essential 320 | 796803 | 221 | 424 | 414 | yes | yes |
-| accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox) | essential 320 | 1370479 | 344 | 714 | 700 | yes | **OVER** |
-| accept a sender-key hand-over, ROLLED BACK | essential 320 | 1370479 | 333 | 714 | 700 | yes | **OVER** |
+| accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox) | hand-over 352 | 1370479 | 344 | 714 | 700 | yes | yes |
+| accept a sender-key hand-over with a TYPICAL sender-key state (600 bytes), 512 KiB session | essential 320 | 1370479 | 244 | 714 | 700 | yes | yes |
+| accept a sender-key hand-over, ROLLED BACK | hand-over 352 | 1370479 | 333 | 714 | 700 | yes | yes |
 | receive group message (sender-key state, history, received record) | ordinary 1,024 | 394569 | 111 | 224 | 214 | yes | yes |
 | accept a catch-up set-up (session, replay record, 64 KiB saved reply, charges) | essential 320 | 655879 | 178 | 352 | 344 | yes | yes |
 | friend bootstrap stage 1 (group session, accepted record, 64 KiB saved input) | essential 320 | 655947 | 176 | 348 | 344 | yes | yes |
@@ -173,13 +180,14 @@ Run on the Used database (every table preloaded, then every third row deleted), 
 | group event waiting for 16 parents (log row, 16 waiting-parent rows) | essential 320 | 9639 | 13 | 54 | 22 | yes | yes |
 | erase a key generation and set the erasure marker | essential 320 | 390073 | 104 | 214 | 212 | yes | yes |
 | admission charge (two rate counters, own small transaction) | essential 320 | 118 | 3 | 20 | 18 | yes | yes |
-| epoch rollover: rewrite 12,000 epoch shares and the epoch row | essential 320 | 756078 | 345 | 24018 | 394 | yes | **OVER** |
+| epoch rollover: ONE batch of 2,000 shares and the resume cursor (six batches for 12,000) | essential 320 | 126119 | 61 | 4018 | 80 | yes | yes |
+| epoch rollover: ONE batch of 1,000 shares and the resume cursor (for comparison) | essential 320 | 63119 | 31 | 2018 | 48 | yes | yes |
 | start-up batch: 128 work records | essential 320 | 8192 | 14 | 272 | 22 | yes | yes |
 | work record done and deleted (one inner completion) | essential 320 | 64 | 3 | 18 | 18 | yes | yes |
 | one seen-last-copy record | ordinary 1,024 | 57 | 3 | 18 | 18 | yes | yes |
 | expire 1,000 seen-last-copy records | cleanup 1,024 | 57000 | 62 | 2016 | 46 | yes | yes |
 | attachment range commit (ranges and charge) | ordinary 1,024 | 8990 | 8 | 24 | 22 | yes | yes |
-| reserve a 64-entry offer from the outbox (64 outbox rows, 64 reservations) | ordinary 1,024 | 4208384 | 1143 | 2320 | 2112 | yes | **OVER** |
+| reserve a 64-entry offer from the outbox (64 outbox rows, 64 reservations) | ordinary 1,024 | 9280 | 27 | 272 | 22 | yes | yes |
 | retire a contact (mark, secrets, generation, erasure marker) | essential 320 | 609 | 6 | 24 | 18 | yes | yes |
 | leave a group: delete own inbox keys, raise generation, mark leaving | essential 320 | 676 | 5 | 28 | 18 | yes | yes |
 | cleanup batch: delete one 512 KiB session | cleanup 1,024 | 524463 | 137 | 280 | 278 | yes | yes |
@@ -187,18 +195,10 @@ Run on the Used database (every table preloaded, then every third row deleted), 
 | cleanup batch: delete 50 history rows | cleanup 1,024 | 212830 | 82 | 218 | 122 | yes | yes |
 | cleanup batch: delete 100 history rows | cleanup 1,024 | 425530 | 143 | 418 | 228 | yes | yes |
 | cleanup batch: delete 200 history rows | cleanup 1,024 | 850930 | 262 | 818 | 440 | yes | yes |
-| carrier: accept one 64 KiB envelope and update the counters | carrier 1,024 | 65723 | 26 | 52 | 50 | yes | yes |
-| carrier: evict one 64 KiB envelope and update the counters | carrier 1,024 | 65723 | 26 | 52 | 50 | yes | yes |
-| carrier: reserve a 64-entry offer (64 row updates, 64 reservations) | carrier 1,024 | 4208640 | 1129 | 2320 | 2112 | yes | **OVER** |
-| carrier: promote an own-only row to the carrier quota | carrier 1,024 | 65723 | 25 | 52 | 50 | yes | yes |
-
-**Operations over their class allowance** (a finding about the layout or the class, not a harness failure):
-
-- accept a sender-key hand-over (group session, new key, erase old key, accepted record, inbox) (344 pages, essential 320)
-- accept a sender-key hand-over, ROLLED BACK (333 pages, essential 320)
-- epoch rollover: rewrite 12,000 epoch shares and the epoch row (345 pages, essential 320)
-- reserve a 64-entry offer from the outbox (64 outbox rows, 64 reservations) (1143 pages, ordinary 1,024)
-- carrier: reserve a 64-entry offer (64 row updates, 64 reservations) (1129 pages, carrier 1,024)
+| carrier: accept one 64 KiB envelope and update the counters | carrier 1,024 | 65780 | 27 | 54 | 50 | yes | yes |
+| carrier: evict one 64 KiB envelope and update the counters | carrier 1,024 | 65780 | 27 | 54 | 50 | yes | yes |
+| carrier: reserve a 64-entry offer (64 state-row updates, 64 reservations) | carrier 1,024 | 13248 | 22 | 272 | 24 | yes | yes |
+| carrier: promote an own-only row to the carrier quota | carrier 1,024 | 170 | 7 | 20 | 18 | yes | yes |
 
 ## A session record at the largest size observed (not the stated 512 KiB)
 
@@ -206,7 +206,8 @@ Run on the Used database (every table preloaded, then every third row deleted), 
 
 | Operation | Pages (frames or peak) | Rule for 512 KiB | Rule for this size | Essential class (320) | Ordinary class (1,024) |
 | --- | ---: | ---: | ---: | --- | --- |
-| update the session row | 1692 | 278 | 3094 | **does not fit** | **does not fit** |
+| update the session row, 6,179,989 bytes (40 archived states, 1 gapped chain each) | 1692 | 278 | 3094 | **does not fit** | **does not fit** |
+| update the session row, 19,131,707 bytes (40 archived states, 5 gapped chains each) | 4954 | 278 | 9544 | **does not fit** | **does not fit** |
 
 ## Write-ahead log reuse across commits
 
@@ -217,10 +218,10 @@ Receive-style commit (512 KiB session update plus a history row), 20 times with 
 
 ## `PRAGMA cipher_integrity_check` and `integrity_check` on the filled databases
 
-- endpoint, Used: file 37208064 bytes (9084 pages); `cipher_integrity_check` returned 0 rows; `integrity_check`: ok.
-- carrier, Used: file 8593408 bytes (2098 pages); `cipher_integrity_check` returned 0 rows; `integrity_check`: ok.
+- endpoint, Used: file 37224448 bytes (9088 pages); `cipher_integrity_check` returned 0 rows; `integrity_check`: ok.
+- carrier, Used: file 8617984 bytes (2104 pages); `cipher_integrity_check` returned 0 rows; `integrity_check`: ok.
 
 ## Result
 
-- elapsed 250 s
+- elapsed 130 s
 - **PASS**: every measured operation stayed within its section 5 estimate; set-up checks passed.

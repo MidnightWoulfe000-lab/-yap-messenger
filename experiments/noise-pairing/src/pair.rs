@@ -30,6 +30,11 @@ pub enum Msg {
     Bootstrap(Vec<u8>),
     /// `05`: the exact cached kind 04 bytes.
     BootstrapReply(Vec<u8>),
+    /// `06` group invitation: one serialised libsignal message (type byte 2 or 3, then library
+    /// bytes); the 2-byte length covers all of it.
+    Invitation(Vec<u8>),
+    /// `07` join request, same nesting.
+    JoinRequest(Vec<u8>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +50,10 @@ pub enum BadMsg {
     ConfirmTag,
     /// A `04` or `05` with a zero length (approved answer Q5).
     EmptyBootstrap,
+    /// A `06`/`07` whose libsignal message is empty.
+    EmptyMessage,
+    /// A `06`/`07` whose first byte is not the libsignal message type 2 or 3.
+    LibsignalType(u8),
     /// Encode side only: a body that cannot carry a 2-byte length.
     TooLong,
 }
@@ -62,6 +71,8 @@ impl Msg {
             Msg::Confirm { .. } => 0x03,
             Msg::Bootstrap(_) => 0x04,
             Msg::BootstrapReply(_) => 0x05,
+            Msg::Invitation(_) => 0x06,
+            Msg::JoinRequest(_) => 0x07,
         }
     }
 
@@ -93,6 +104,11 @@ impl Msg {
                 if b.is_empty() {
                     return Err(BadMsg::EmptyBootstrap);
                 }
+                put_len(&mut v, b.len())?;
+                v.extend_from_slice(b);
+            }
+            Msg::Invitation(b) | Msg::JoinRequest(b) => {
+                check_libsignal(b)?;
                 put_len(&mut v, b.len())?;
                 v.extend_from_slice(b);
             }
@@ -136,6 +152,12 @@ impl Msg {
                     signature: r.take(64)?.try_into().unwrap(),
                 }
             }
+            0x06 | 0x07 => {
+                let n = r.u16()? as usize;
+                let body = r.take(n)?.to_vec();
+                check_libsignal(&body)?;
+                if t == 0x06 { Msg::Invitation(body) } else { Msg::JoinRequest(body) }
+            }
             0x04 | 0x05 => {
                 let n = r.u16()? as usize;
                 if n == 0 {
@@ -150,6 +172,16 @@ impl Msg {
             return Err(BadMsg::Trailing);
         }
         Ok(m)
+    }
+}
+
+/// The existing ciphertext form of the endpoint contract: first byte the libsignal message
+/// type (`2` established, `3` prekey); anything else, or nothing, is refused.
+fn check_libsignal(b: &[u8]) -> Result<(), BadMsg> {
+    match b.first() {
+        None => Err(BadMsg::EmptyMessage),
+        Some(2) | Some(3) => Ok(()),
+        Some(&other) => Err(BadMsg::LibsignalType(other)),
     }
 }
 
@@ -198,7 +230,45 @@ pub enum Abort {
     Duplicate(u8),
     /// A repeat that is not byte-identical to what was accepted.
     DifferentRepeat(u8),
+    /// `06`/`07` in an attempt that is not a group join.
+    NotGroupJoin(u8),
+    /// The YGJ1 kind inside does not match the Noise type (06 holds kind 2, 07 kind 1).
+    WrongYgj(u8),
     Dead,
+}
+
+/// A refusal that leaves the attempt alive (the text says "refused", not "aborts").
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A second `06`, or a `07`, for a group other than the bound one (only after binding).
+    ChangedGroup,
+    /// A second `07` that is not the same request.
+    DifferentRequest,
+    /// The `JoinRequest` candidate key is not the paired peer's identity.
+    CandidateNotPeer,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum GroupError {
+    Abort(Abort),
+    Refused(Refusal),
+}
+
+/// Group-join state of one attempt, saved with it (approved text: encrypted-pairing section 3,
+/// "Group join over this link"). The role comes from who showed the group QR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupJoin {
+    pub inviter: bool,
+    /// The paired peer's 33-byte identity key (the `JoinRequest` candidate must equal it
+    /// without the leading `0x05`).
+    pub peer_identity: [u8; 33],
+    /// The inviter knows the group from QR time; the joiner is "not yet bound" until the
+    /// first accepted `06`.
+    pub bound: Option<[u8; 16]>,
+    /// Inviter: a `06` was sent. (Joiner: unused.)
+    pub invited_sent: bool,
+    /// Inviter: the accepted `07` request bytes (the signed `JoinRequest`).
+    pub request: Option<Vec<u8>>,
 }
 
 /// What one phone has received and sent. The proposal's rule for any mismatch is
@@ -219,6 +289,9 @@ pub struct Phase {
     sent_bootstrap: bool,
     /// Both confirmations valid (set by `confirmed()` after the signatures are checked).
     confirmed: bool,
+    group: Option<GroupJoin>,
+    /// Initiator: `05` received. Responder: `05` sent. (Bootstrap complete.)
+    boot_done: bool,
 }
 
 impl Phase {
@@ -237,6 +310,8 @@ impl Phase {
             sent_confirm: false,
             sent_bootstrap: false,
             confirmed: false,
+            group: None,
+            boot_done: false,
         }
     }
 
@@ -252,6 +327,22 @@ impl Phase {
         p.sent_bundle = true;
         p.sent_secret = role == Role::Initiator;
         p
+    }
+
+    /// Mark this attempt as a group join (set at QR time, or restored from saved state).
+    pub fn with_group_join(mut self, g: GroupJoin) -> Phase {
+        self.group = Some(g);
+        self
+    }
+
+    /// A phone restored after Ready has completed its bootstrap already.
+    pub fn with_bootstrap_done(mut self) -> Phase {
+        self.boot_done = true;
+        self
+    }
+
+    pub fn group_join(&self) -> Option<&GroupJoin> {
+        self.group.as_ref()
     }
 
     pub fn is_dead(&self) -> bool {
@@ -278,6 +369,12 @@ impl Phase {
             }
             Msg::Bootstrap(_) => self.role != Role::Initiator || !self.confirmed,
             Msg::BootstrapReply(_) => self.role != Role::Responder || self.got_bootstrap.is_none(),
+            // 06: the inviter of a group join, after the bootstrap completed, for its own group.
+            Msg::Invitation(_) => !self.boot_done
+                || !matches!(&self.group, Some(g) if g.inviter && g.bound.is_some()),
+            // 07: the joiner, after it accepted a 06 (so it is bound).
+            Msg::JoinRequest(_) => !self.boot_done
+                || !matches!(&self.group, Some(g) if !g.inviter && g.bound.is_some()),
         };
         if bad {
             self.dead = true;
@@ -288,7 +385,13 @@ impl Phase {
             Msg::Secret { .. } => self.sent_secret = true,
             Msg::Confirm { .. } => self.sent_confirm = true,
             Msg::Bootstrap(_) => self.sent_bootstrap = true,
-            Msg::BootstrapReply(_) => {}
+            Msg::BootstrapReply(_) => self.boot_done = true,
+            Msg::Invitation(_) => {
+                if let Some(g) = self.group.as_mut() {
+                    g.invited_sent = true;
+                }
+            }
+            Msg::JoinRequest(_) => {}
         }
         Ok(())
     }
@@ -317,6 +420,10 @@ impl Phase {
 
     fn receive_inner(&mut self, m: &Msg) -> Result<Outcome, Abort> {
         let t = m.type_byte();
+        if matches!(t, 0x06 | 0x07) {
+            // These carry a libsignal message; use `receive_group` with its decrypted plaintext.
+            return Err(Abort::OutOfPhase(t));
+        }
         let bytes = m.encode().map_err(|_| Abort::OutOfPhase(t))?;
         // Role: a responder never sends 02 or 04, an initiator never sends 05.
         match (self.role, t) {
@@ -367,7 +474,88 @@ impl Phase {
             return Err(Abort::OutOfPhase(t));
         }
         *slot = Some(bytes);
+        if t == 0x05 && self.role == Role::Initiator {
+            self.boot_done = true;
+        }
         Ok(Outcome::Accepted)
+    }
+
+    /// Receive a `06` or `07` whose libsignal message has been decrypted to `plaintext` (the
+    /// YGJ1 bytes, directly). `candidate` is the `JoinRequest`'s candidate member key (for `07`),
+    /// which the caller reads from the signed request. Aborts kill the attempt; refusals do not.
+    pub fn receive_group(
+        &mut self,
+        m: &Msg,
+        plaintext: &Ygj1,
+        candidate: Option<&[u8; 32]>,
+    ) -> Result<Outcome, GroupError> {
+        if self.dead {
+            return Err(GroupError::Abort(Abort::Dead));
+        }
+        match self.receive_group_inner(m, plaintext, candidate) {
+            Err(GroupError::Abort(a)) => {
+                self.dead = true;
+                Err(GroupError::Abort(a))
+            }
+            other => other,
+        }
+    }
+
+    fn receive_group_inner(
+        &mut self,
+        m: &Msg,
+        pt: &Ygj1,
+        candidate: Option<&[u8; 32]>,
+    ) -> Result<Outcome, GroupError> {
+        use GroupError::{Abort as A, Refused as R};
+        let t = m.type_byte();
+        let (is06, body) = match m {
+            Msg::Invitation(b) => (true, b),
+            Msg::JoinRequest(b) => (false, b),
+            _ => return Err(A(Abort::OutOfPhase(t))),
+        };
+        check_libsignal(body).map_err(|_| A(Abort::OutOfPhase(t)))?;
+        let Some(g) = self.group.as_mut() else { return Err(A(Abort::NotGroupJoin(t))) };
+        // 06 goes inviter -> joiner, 07 joiner -> inviter.
+        if (is06 && g.inviter) || (!is06 && !g.inviter) {
+            return Err(A(Abort::WrongRole(t)));
+        }
+        if !self.boot_done {
+            return Err(A(Abort::OutOfPhase(t))); // only after 04/05 completed in this attempt
+        }
+        if (is06 && pt.kind != 2) || (!is06 && pt.kind != 1) {
+            return Err(A(Abort::WrongYgj(t)));
+        }
+        if is06 {
+            // Joiner. The first accepted 06 binds the group; only then is a different group refused.
+            return match g.bound {
+                None => {
+                    g.bound = Some(pt.group);
+                    Ok(Outcome::Accepted)
+                }
+                Some(b) if b == pt.group => Ok(Outcome::Repeat), // a fresh encryption of the same invitation
+                Some(_) => Err(R(Refusal::ChangedGroup)),
+            };
+        }
+        // 07, inviter. A 07 before the 06 was sent aborts.
+        let Some(bound) = g.bound else { return Err(A(Abort::OutOfPhase(t))) };
+        if !g.invited_sent {
+            return Err(A(Abort::OutOfPhase(t)));
+        }
+        if pt.group != bound {
+            return Err(R(Refusal::ChangedGroup));
+        }
+        if candidate.map(|c| c[..] != g.peer_identity[1..]).unwrap_or(true) {
+            return Err(R(Refusal::CandidateNotPeer));
+        }
+        match &g.request {
+            None => {
+                g.request = Some(pt.request.clone());
+                Ok(Outcome::Accepted)
+            }
+            Some(old) if *old == pt.request => Ok(Outcome::Repeat),
+            Some(_) => Err(R(Refusal::DifferentRequest)),
+        }
     }
 }
 
@@ -643,6 +831,93 @@ impl Queue {
     }
 }
 
+// ---------------------------------------------------------------- YGJ1 plaintext
+
+pub const YGJ1_MAX_REQUEST: usize = 8_192;
+
+/// The decrypted plaintext of a `06`/`07`: `YGJ1`, creation time (8, big-endian), kind
+/// (1 join request, 2 invitation), group ID (16); kind 1 then has the signed `JoinRequest`
+/// (length 2, at most 8,192). Kind 2 is 29 bytes. group-encryption section 5a.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ygj1 {
+    pub created_ms: u64,
+    pub kind: u8,
+    pub group: [u8; 16],
+    pub request: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BadYgj {
+    Truncated,
+    Tag,
+    Kind,
+    Trailing,
+    RequestTooLong,
+    /// Kind 2 must carry no request.
+    RequestOnInvitation,
+}
+
+impl Ygj1 {
+    pub fn encode(&self) -> Result<Vec<u8>, BadYgj> {
+        let mut v = b"YGJ1".to_vec();
+        v.extend_from_slice(&self.created_ms.to_be_bytes());
+        v.push(self.kind);
+        v.extend_from_slice(&self.group);
+        match self.kind {
+            2 if !self.request.is_empty() => return Err(BadYgj::RequestOnInvitation),
+            2 => {}
+            1 => {
+                if self.request.len() > YGJ1_MAX_REQUEST {
+                    return Err(BadYgj::RequestTooLong);
+                }
+                v.extend_from_slice(&(self.request.len() as u16).to_be_bytes());
+                v.extend_from_slice(&self.request);
+            }
+            _ => return Err(BadYgj::Kind),
+        }
+        Ok(v)
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Ygj1, BadYgj> {
+        if b.len() < 29 {
+            return Err(BadYgj::Truncated);
+        }
+        if &b[..4] != b"YGJ1" {
+            return Err(BadYgj::Tag);
+        }
+        let created_ms = u64::from_be_bytes(b[4..12].try_into().unwrap());
+        let kind = b[12];
+        let group: [u8; 16] = b[13..29].try_into().unwrap();
+        let rest = &b[29..];
+        let request = match kind {
+            2 => {
+                if !rest.is_empty() {
+                    return Err(BadYgj::Trailing);
+                }
+                vec![]
+            }
+            1 => {
+                if rest.len() < 2 {
+                    return Err(BadYgj::Truncated);
+                }
+                let n = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+                if n > YGJ1_MAX_REQUEST {
+                    return Err(BadYgj::RequestTooLong);
+                }
+                if rest.len() - 2 < n {
+                    return Err(BadYgj::Truncated);
+                }
+                if rest.len() - 2 > n {
+                    return Err(BadYgj::Trailing);
+                }
+                rest[2..].to_vec()
+            }
+            _ => return Err(BadYgj::Kind),
+        };
+        Ok(Ygj1 { created_ms, kind, group, request })
+    }
+}
+
 // ---------------------------------------------------------------- saved resume state
 
 /// What each phone keeps, saved so it survives a restart, until the deadline.
@@ -662,6 +937,9 @@ pub struct Saved {
     /// The peer's `03` (the 101-byte `YPC1` record), kept so a restarted phone accepts
     /// only an exact repeat (approved answer Q10).
     pub peer_confirmation: [u8; 101],
+    /// Group join, if this attempt is one: kept in the same record, so a restart (even before
+    /// the first `06`) keeps it.
+    pub group_join: Option<GroupJoin>,
     pub deadline_ms: u64,
 }
 
@@ -675,6 +953,30 @@ impl Saved {
         v.extend_from_slice(&self.local_commitment);
         v.extend_from_slice(&self.remote_commitment);
         v.extend_from_slice(&self.peer_confirmation);
+        match &self.group_join {
+            None => v.push(0),
+            Some(g) => {
+                v.push(1);
+                v.push(g.inviter as u8);
+                v.extend_from_slice(&g.peer_identity);
+                v.push(g.invited_sent as u8);
+                match g.bound {
+                    None => v.push(0),
+                    Some(b) => {
+                        v.push(1);
+                        v.extend_from_slice(&b);
+                    }
+                }
+                match &g.request {
+                    None => v.push(0),
+                    Some(r) => {
+                        v.push(1);
+                        v.extend_from_slice(&(r.len() as u16).to_be_bytes());
+                        v.extend_from_slice(r);
+                    }
+                }
+            }
+        }
         v.extend_from_slice(&self.deadline_ms.to_be_bytes());
         match &self.cached_bootstrap {
             None => v.push(0),
@@ -709,6 +1011,29 @@ impl Saved {
         if &peer_confirmation[..4] != b"YPC1" {
             return None;
         }
+        let group_join = match take(1)?[0] {
+            0 => None,
+            1 => {
+                let inviter = take(1)?[0] == 1;
+                let peer_identity = take(33)?.try_into().ok()?;
+                let invited_sent = take(1)?[0] == 1;
+                let bound = match take(1)?[0] {
+                    0 => None,
+                    1 => Some(take(16)?.try_into().ok()?),
+                    _ => return None,
+                };
+                let request = match take(1)?[0] {
+                    0 => None,
+                    1 => {
+                        let n = u16::from_be_bytes(take(2)?.try_into().ok()?) as usize;
+                        Some(take(n)?.to_vec())
+                    }
+                    _ => return None,
+                };
+                Some(GroupJoin { inviter, peer_identity, bound, invited_sent, request })
+            }
+            _ => return None,
+        };
         let deadline_ms = u64::from_be_bytes(take(8)?.try_into().ok()?);
         let cached_bootstrap = match take(1)?[0] {
             0 => None,
@@ -731,6 +1056,7 @@ impl Saved {
             remote_commitment,
             cached_bootstrap,
             peer_confirmation,
+            group_join,
             deadline_ms,
         })
     }

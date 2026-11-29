@@ -1,0 +1,14 @@
+[package]
+name = "yap-noise-pairing-signature"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+description = "Gate 4: sign and verify the Yap pairing confirm v2 bytes with a real libsignal identity key; not linked into the Yap app"
+
+[dependencies]
+yap-noise-pairing = { path = "../noise-pairing" }
+# The pinned libsignal (v0.104.0, commit 257105c), used from the local checkout. Not modified.
+libsignal-protocol = { path = "../../../.tools/libsignal-v0.104.0/rust/protocol" }
+rand = "=0.9.4"
+sha2 = "=0.10.9"
