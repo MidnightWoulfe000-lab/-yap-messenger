@@ -284,7 +284,7 @@ internal class MeshHub(
                             MeshFrames.BUNDLE -> check(bytes.size in 1883..1883 + MeshFrames.MAX_NAME)
                             MeshFrames.CONFIRM -> check(bytes.size == 101)
                             MeshFrames.ACK, MeshFrames.DELIVERED -> check(bytes.size == 48)
-                            MeshFrames.ENVELOPE -> check(bytes.size >= 1 + EffortStamp.BYTES + 74)
+                            MeshFrames.ENVELOPE -> check(bytes.size >= 1 + EffortStamp.BYTES + 76)
                             MeshFrames.BUNDLE_REQUEST -> check(bytes.size == 32)
                         }
                         record(this, type, bytes)

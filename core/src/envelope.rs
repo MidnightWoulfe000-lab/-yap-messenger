@@ -1,8 +1,21 @@
-//! Experimental v1 relay envelope. Ciphertext is opaque and NOT authenticated here.
+//! Relay envelope, v3.1 layout (70-byte binding, 75-byte header). Ciphertext is opaque and NOT authenticated here.
 use sha2::{Digest, Sha256};
 
 pub const MAX_ENVELOPE_BYTES: usize = 65_536;
-pub const HEADER_BYTES: usize = 73;
+/// The immutable binding: magic and version, class, starting copies, ID, destination, hint, created, expires.
+pub const BINDING_BYTES: usize = 70;
+/// Binding, one mutable hop byte and a 4-byte ciphertext length.
+pub const HEADER_BYTES: usize = 75;
+/// Offset of the (mutable, unbound) hop byte.
+pub const HOPS_AT: usize = BINDING_BYTES;
+/// Magic `YAP` and version 2 (the v3.1 header).
+pub const MAGIC: &[u8; 4] = b"YAP\x02";
+/// Routing classes: 1 for one recipient, 2 for many.
+pub const CLASS_ONE: u8 = 1;
+pub const CLASS_MANY: u8 = 2;
+/// Largest starting copies: 96 for class 1 (one-to-one), 255 for class 2 (group).
+pub const MAX_COPIES_ONE: u8 = 96;
+pub const MAX_COPIES_MANY: u8 = 255;
 pub const MAX_HOPS: u8 = 8;
 pub const MAX_LIFETIME_MS: u64 = 86_400_000;
 pub type Token = [u8; 16];
@@ -15,10 +28,18 @@ pub enum EnvelopeError {
     Length,
     Lifetime,
     Hops,
+    /// A routing class other than 1 or 2.
+    Class,
+    /// Starting copies of 0, or above the class limit.
+    Copies,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
+    /// 1 for one recipient, 2 for many. Part of the binding.
+    pub class: u8,
+    /// The copies the sender started with. Never changes; part of the binding.
+    pub copies: u8,
     pub id: Token,
     pub destination: Token,
     pub sender_hint: Token,
@@ -30,15 +51,30 @@ pub struct Header {
 impl Header {
     /// Canonical immutable metadata to copy INSIDE authenticated plaintext.
     /// The crypto adapter must compare it before committing any staged state.
-    pub fn binding(&self) -> [u8; 68] {
-        let mut bytes = [0; 68];
-        bytes[..4].copy_from_slice(b"YAP\x01");
-        bytes[4..20].copy_from_slice(&self.id);
-        bytes[20..36].copy_from_slice(&self.destination);
-        bytes[36..52].copy_from_slice(&self.sender_hint);
-        bytes[52..60].copy_from_slice(&self.created_ms.to_be_bytes());
-        bytes[60..68].copy_from_slice(&self.expires_ms.to_be_bytes());
+    pub fn binding(&self) -> [u8; BINDING_BYTES] {
+        let mut bytes = [0; BINDING_BYTES];
+        bytes[..4].copy_from_slice(MAGIC);
+        bytes[4] = self.class;
+        bytes[5] = self.copies;
+        bytes[6..22].copy_from_slice(&self.id);
+        bytes[22..38].copy_from_slice(&self.destination);
+        bytes[38..54].copy_from_slice(&self.sender_hint);
+        bytes[54..62].copy_from_slice(&self.created_ms.to_be_bytes());
+        bytes[62..70].copy_from_slice(&self.expires_ms.to_be_bytes());
         bytes
+    }
+
+    /// A class other than 1 or 2, or starting copies of 0 or above the class limit, is refused.
+    pub fn check_class(&self) -> Result<(), EnvelopeError> {
+        let max = match self.class {
+            CLASS_ONE => MAX_COPIES_ONE,
+            CLASS_MANY => MAX_COPIES_MANY,
+            _ => return Err(EnvelopeError::Class),
+        };
+        if self.copies == 0 || self.copies > max {
+            return Err(EnvelopeError::Copies);
+        }
+        Ok(())
     }
 }
 
@@ -55,6 +91,7 @@ impl Envelope {
         if ciphertext.is_empty() || ciphertext.len() > MAX_ENVELOPE_BYTES - HEADER_BYTES {
             return Err(EnvelopeError::Size);
         }
+        header.check_class()?;
         if header.hops > MAX_HOPS {
             return Err(EnvelopeError::Hops);
         }
@@ -86,21 +123,24 @@ impl Envelope {
         if bytes.len() <= HEADER_BYTES || bytes.len() > MAX_ENVELOPE_BYTES {
             return Err(EnvelopeError::Size);
         }
-        if &bytes[..4] != b"YAP\x01" {
+        if &bytes[..4] != MAGIC {
             return Err(EnvelopeError::Version);
         }
-        let length = u32::from_be_bytes(bytes[69..73].try_into().unwrap()) as usize;
+        let length =
+            u32::from_be_bytes(bytes[HOPS_AT + 1..HEADER_BYTES].try_into().unwrap()) as usize;
         if length != bytes.len() - HEADER_BYTES {
             return Err(EnvelopeError::Length);
         }
         Self::new(
             Header {
-                id: bytes[4..20].try_into().unwrap(),
-                destination: bytes[20..36].try_into().unwrap(),
-                sender_hint: bytes[36..52].try_into().unwrap(),
-                created_ms: u64::from_be_bytes(bytes[52..60].try_into().unwrap()),
-                expires_ms: u64::from_be_bytes(bytes[60..68].try_into().unwrap()),
-                hops: bytes[68],
+                class: bytes[4],
+                copies: bytes[5],
+                id: bytes[6..22].try_into().unwrap(),
+                destination: bytes[22..38].try_into().unwrap(),
+                sender_hint: bytes[38..54].try_into().unwrap(),
+                created_ms: u64::from_be_bytes(bytes[54..62].try_into().unwrap()),
+                expires_ms: u64::from_be_bytes(bytes[62..70].try_into().unwrap()),
+                hops: bytes[HOPS_AT],
             },
             bytes[HEADER_BYTES..].to_vec(),
         )
@@ -110,7 +150,7 @@ impl Envelope {
     /// genuine copy's cache entry. The mutable hop byte is the only exclusion.
     pub fn relay_key(&self) -> RelayKey {
         let mut canonical = self.encode();
-        canonical[68] = 0;
+        canonical[HOPS_AT] = 0;
         let mut hash = Sha256::new();
         hash.update(b"Yap relay envelope v1\0");
         hash.update(canonical);

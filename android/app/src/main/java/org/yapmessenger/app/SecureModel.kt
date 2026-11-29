@@ -329,11 +329,11 @@ internal class SecureModel(private val application: Application) {
      * that is not the recipient declines, which is the "wait" half of spray and wait.
      */
     private fun receive(source: String, bytes: ByteArray, expectedKey: String?, copies: Int = 1, stamp: ByteArray? = null, ack: (Boolean) -> Unit) {
-        if (!active || !initialized || bytes.size !in 74..65_536 || !EndpointAdmission.packet(source, bytes.size)) return
+        if (!active || !initialized || bytes.size !in 76..65_536 || !EndpointAdmission.packet(source, bytes.size)) return
         submit(silent = true) {
             if (!active || !initialized) return@submit
             val local = decodeToken(publicState.route)
-            val mine = bytes.copyOfRange(20, 36).contentEquals(local)
+            val mine = bytes.copyOfRange(22, 38).contentEquals(local)
             if (!mine && source != "internet-relay" && encodeToken(envelopeKey(bytes)) in ownKeys) {
                 ack(false); return@submit // our own envelope came back: take it off their hands
             }
@@ -425,10 +425,10 @@ internal class SecureModel(private val application: Application) {
         }
     }
     private fun envelopeKey(raw: ByteArray): ByteArray {
-        require(raw.size >= 74)
-        val normalized = raw.clone(); normalized[68] = 0
+        require(raw.size >= 76)
+        val normalized = raw.clone(); normalized[70] = 0
         val hash = MessageDigest.getInstance("SHA-256").digest("Yap relay envelope v1\u0000".toByteArray() + normalized)
-        return raw.copyOfRange(4, 20) + hash
+        return raw.copyOfRange(6, 22) + hash
     }
     private fun pump(force: Boolean = false) {
         if (!active || !initialized || repository.locked) return

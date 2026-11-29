@@ -128,14 +128,16 @@ fn invalid(message: &'static str) -> Box<dyn Error + Send + Sync> {
 /// (accepted_ms, source, expires_ms, encoded envelope length). Used by scans
 /// that run on every operation, so a 10,000-envelope carrier store stays fast.
 fn peek_stored(value: &[u8]) -> StoreResult<(u64, Token, u64, usize)> {
-    // Envelope header: expires_ms is at bytes 60..68 of the encoded envelope.
-    if value.len() <= STORED_PREFIX + 73 || value.len() > STORED_PREFIX + MAX_ENVELOPE_BYTES {
+    // Envelope header: expires_ms is at bytes 62..70 of the encoded envelope.
+    if value.len() <= STORED_PREFIX + crate::envelope::HEADER_BYTES
+        || value.len() > STORED_PREFIX + MAX_ENVELOPE_BYTES
+    {
         return Err(invalid("invalid stored relay record length"));
     }
     let accepted = u64::from_be_bytes(value[..8].try_into().unwrap());
     let source = value[8..24].try_into().unwrap();
     let expires = u64::from_be_bytes(
-        value[STORED_PREFIX + 60..STORED_PREFIX + 68]
+        value[STORED_PREFIX + 62..STORED_PREFIX + 70]
             .try_into()
             .unwrap(),
     );
