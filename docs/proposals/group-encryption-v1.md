@@ -188,6 +188,21 @@ bundle ID (9). The measurement figure is therefore correct as key material; wher
 kinds 1 and 2, and the named bundle in friend requests and accepts) it is this record,
 and sizes that count the bundle use 1,784, not 1,775.
 
+**Purpose byte rule** (owner decision, 29 November 2026; table entries marked * are the
+planner's reading of the existing text, 29 November 2026, and the owner did not decide
+them). The purpose byte is not covered by the bundle's own signatures. Each route
+accepts exactly one purpose and refuses any other value; no signature and no size change
+is added.
+
+| Route | Purpose |
+| --- | --- |
+| `JoinRequest.catch_up_bundle` (including the second founder's in `Genesis`) | 1 |
+| `AcceptOffer.catch_up_bundle` | 1 |
+| `Genesis` author's own bundle | 1 |
+| `ReplaceBundle` (event 18) | 2 |
+| Friend request and accept (the responder's named bundle) | 2* |
+| `YGC1` kinds 1 and 2 | 2* |
+
 - The joiner's bundle travels in their `JoinRequest`. A new event lets a member
   replace their bundle, for example on a schedule.
 - There are no one-time pre-keys, because a shared log cannot hand each one out
@@ -1465,7 +1480,7 @@ and trailing bytes are refused. Kind 2 is the `YAM1` manifest of
   from the signed revocation event in the member's own log; only the command above
   and its age chain cross the wire.
 
-**`YGC1`:** kind 1 body is R's current signed bundle (a `YGK1` record, length 2, then
+**`YGC1`:** (the bundle's purpose is 2: see the purpose byte rule in §3.2.) Kind 1 body is R's current signed bundle (a `YGK1` record, length 2, then
 1,784 bytes) followed by its log heads (count 1, at most `MAX_PARENTS`, then 32 each),
 and **nothing else**, as
 the permitted first payload (3.11). Kind 2, S's reply in step 3, has the same

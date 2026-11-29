@@ -1,0 +1,16 @@
+[package]
+name = "yap-gate2-vectors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 2 slice 1: YGK1, friend request/accept/route-binding and YGM1 kind 7/8 encode-decode vectors; not linked into the Yap app"
+
+[dependencies]
+# Same pinned libsignal commit (257105c) as groups/, by git revision so both crates share one set of types.
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "257105c55a7389ca6b1e85185e2769465e6729f1" }
+yap-groups = { path = "../../groups" }
+rand = "=0.9.4"
+sha2 = "=0.10.9"
+
+[workspace]
