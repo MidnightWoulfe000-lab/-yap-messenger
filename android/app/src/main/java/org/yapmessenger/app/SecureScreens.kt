@@ -703,8 +703,6 @@ fun PairingScreenPreview() {
         PairingContent(
             offer = PairOffer(
                 qr = "yap://pair/preview-sample-offer-token",
-                bundle = "",
-                pairingPackage = "yap-package-preview",
                 expires = 60_000L,
                 reserved = false
             ),
@@ -733,8 +731,7 @@ fun SecureContactScreenPreview() {
                 ready = true,
                 phase = "Paired · Nearby ready",
                 fingerprint = "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF",
-                route = "ravi-route",
-                pairingPackage = "ravi-package"
+                route = "ravi-route"
             ),
             share = {},
             retireContact = {},

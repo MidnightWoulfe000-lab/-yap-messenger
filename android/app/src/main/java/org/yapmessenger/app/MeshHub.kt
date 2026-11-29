@@ -286,7 +286,6 @@ internal class MeshHub(
                         when (type) {
                             MeshFrames.ACK, MeshFrames.DELIVERED -> check(bytes.size == 48)
                             MeshFrames.ENVELOPE -> check(bytes.size >= 1 + EffortStamp.BYTES + 76)
-                            MeshFrames.BUNDLE_REQUEST -> check(bytes.size == 32)
                             MeshFrames.PAIR_FIND -> check(bytes.size == 33)
                             MeshFrames.PAIR_HANDSHAKE -> check(bytes.size == 48)
                             MeshFrames.PAIR_DATA -> check(bytes.size in 17..65_535)
