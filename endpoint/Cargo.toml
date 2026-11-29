@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 yap-core = { path = "../core" }
+yap-sqlcipher = { path = "../storage" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "257105c55a7389ca6b1e85185e2769465e6729f1" }
 rand = "=0.9.4"
 async-trait = "0.1"
