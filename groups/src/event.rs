@@ -192,7 +192,12 @@ impl JoinRequest {
             )
     }
 
-    fn message(group: GroupId, candidate: MemberKey, bundle: &[u8], fallback: &[u8; 32]) -> Vec<u8> {
+    fn message(
+        group: GroupId,
+        candidate: MemberKey,
+        bundle: &[u8],
+        fallback: &[u8; 32],
+    ) -> Vec<u8> {
         let mut w = Writer::default();
         w.fixed(&group.0);
         w.fixed(&candidate.0);

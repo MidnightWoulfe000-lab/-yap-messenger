@@ -428,6 +428,11 @@ fn members_sign_with_their_libsignal_identity() {
 #[test]
 fn a_second_genesis_is_refused() {
     let (mut log, a, b) = new_group(true, true);
-    let again = founding(&a, &b, log.group(), Settings::new(5, true, true, false, true).unwrap());
+    let again = founding(
+        &a,
+        &b,
+        log.group(),
+        Settings::new(5, true, true, false, true).unwrap(),
+    );
     assert_eq!(log.insert(again), Err(Error::BadRoot));
 }

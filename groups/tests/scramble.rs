@@ -113,10 +113,7 @@ fn dropping_the_last_hops_is_not_detected() {
 }
 
 fn guard_with_password() -> ScrambleGuard {
-    ScrambleGuard::new(
-        id(3).key(),
-        Some(PasswordGuard::new(PASSWORD).unwrap()),
-    )
+    ScrambleGuard::new(id(3).key(), Some(PasswordGuard::new(PASSWORD).unwrap()))
 }
 
 #[test]

@@ -109,7 +109,9 @@ pub fn check_continuity(
     let a = joined(at_heads, author);
     let b = joined(at_heads, candidate);
     if a.is_none() || b.is_none() {
-        return Err(Error::Malformed("a founder is not active at the offered heads"));
+        return Err(Error::Malformed(
+            "a founder is not active at the offered heads",
+        ));
     }
     if a != joined(current, author) || b != joined(current, candidate) {
         return Err(Error::Malformed("a founder's admission has changed"));
