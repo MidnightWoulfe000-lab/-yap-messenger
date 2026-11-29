@@ -27,15 +27,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  * This class has no Android dependencies so it can be unit-tested on the JVM.
  */
 internal object MeshFrames {
-    const val HELLO = 1; const val BUNDLE = 2; const val CONFIRM = 3
+    const val HELLO = 1
     const val ENVELOPE = 4; const val ACK = 5; const val KEEPALIVE = 6
-    /** Ask nearby phones for the public pairing bundle matching a scanned QR commitment. */
-    const val BUNDLE_REQUEST = 7
+    /** `PAIR_FIND`: format version (1) then the 32-byte bundle commitment of the QR the sender scanned. */
+    const val PAIR_FIND = 7
     /** "I am the recipient and have it": the carrier can drop its copy entirely. */
     const val DELIVERED = 8
+    /** `PAIR_HANDSHAKE`: one Noise handshake message, exactly 48 bytes. */
+    const val PAIR_HANDSHAKE = 17
+    /** `PAIR_DATA`: one Noise transport message (17 to 65,535 bytes). */
+    const val PAIR_DATA = 18
     const val MAX_FRAME = 65_537
-    /** A bundle may be followed by the sender's display name (UTF-8, at most 30 characters). Display only. */
-    const val MAX_NAME = 120
     const val ID_BYTES = 16
     const val NONCE_BYTES = 8
     const val HELLO_BYTES = ID_BYTES + NONCE_BYTES
@@ -279,13 +281,14 @@ internal class MeshHub(
                         first = false; changed(connections().size)
                     } else if (type == MeshFrames.KEEPALIVE) check(bytes.isEmpty())
                     else {
-                        check(type in MeshFrames.BUNDLE..MeshFrames.ACK || type == MeshFrames.BUNDLE_REQUEST || type == MeshFrames.DELIVERED)
+                        check(type in MeshFrames.ENVELOPE..MeshFrames.ACK || type == MeshFrames.PAIR_FIND || type == MeshFrames.DELIVERED ||
+                            type == MeshFrames.PAIR_HANDSHAKE || type == MeshFrames.PAIR_DATA)
                         when (type) {
-                            MeshFrames.BUNDLE -> check(bytes.size in 1883..1883 + MeshFrames.MAX_NAME)
-                            MeshFrames.CONFIRM -> check(bytes.size == 101)
                             MeshFrames.ACK, MeshFrames.DELIVERED -> check(bytes.size == 48)
-                            MeshFrames.ENVELOPE -> check(bytes.size >= 1 + EffortStamp.BYTES + 74)
-                            MeshFrames.BUNDLE_REQUEST -> check(bytes.size == 32)
+                            MeshFrames.ENVELOPE -> check(bytes.size >= 1 + EffortStamp.BYTES + 76)
+                            MeshFrames.PAIR_FIND -> check(bytes.size == 33)
+                            MeshFrames.PAIR_HANDSHAKE -> check(bytes.size == 48)
+                            MeshFrames.PAIR_DATA -> check(bytes.size in 17..65_535)
                         }
                         record(this, type, bytes)
                     }

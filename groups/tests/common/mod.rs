@@ -24,26 +24,70 @@ pub fn normal_group(group_revoking: bool) -> (Log, Identity, Identity) {
     new_group_with(Settings::new(1, true, group_revoking, true, false).unwrap())
 }
 
-pub fn new_group_with(settings: Settings) -> (Log, Identity, Identity) {
-    let (a, b) = (id(1), id(2));
-    let group = group_id();
-    let genesis = Event::create(
-        &a,
+/// A test join request: a bundle of the right length filled with one byte (the
+/// endpoint's real `YGK1` record is not built here) and a fallback key.
+pub fn join_request(identity: &Identity, group: GroupId) -> JoinRequest {
+    let k = identity.key().0;
+    JoinRequest::sign(identity, group, vec![k[0]; BUNDLE_LEN], [k[1]; 32]).unwrap()
+}
+
+/// A founding event. A collective can only start as a temporary group (owner
+/// decision, 29 November 2026), so `rejection_review` on builds a temporary
+/// founding with the second founder's embedded `AcceptOffer`.
+pub fn founding(author: &Identity, second: &Identity, group: GroupId, settings: Settings) -> Event {
+    let request = join_request(second, group);
+    let origin = if settings.rejection_review {
+        let accept = Event::create(
+            second,
+            GroupId([5; 16]),
+            vec![],
+            Body::AcceptOffer {
+                temporary_group: group,
+                original_group: GroupId([5; 16]),
+                admitting_event: [2; 32],
+                settings,
+                offer_id: [1; 16],
+                catch_up_bundle: request.catch_up_bundle.clone(),
+                fallback_inbox_key: request.fallback_inbox_key,
+            },
+        )
+        .unwrap();
+        Origin::Temporary {
+            original_group: GroupId([5; 16]),
+            offer_id: [1; 16],
+            heads: vec![[3; 32]],
+            second_accept: Box::new(accept),
+        }
+    } else {
+        Origin::Ordinary
+    };
+    let k = author.key().0;
+    Event::create(
+        author,
         group,
         vec![],
         Body::Genesis {
             settings,
-            second: JoinRequest::sign(&b, group),
+            second: request,
+            author_bundle: vec![k[0]; BUNDLE_LEN],
+            author_fallback: [k[1]; 32],
+            origin,
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+pub fn new_group_with(settings: Settings) -> (Log, Identity, Identity) {
+    let (a, b) = (id(1), id(2));
+    let group = group_id();
+    let genesis = founding(&a, &b, group, settings);
     let mut log = Log::new(group);
     log.insert(genesis).unwrap();
     (log, a, b)
 }
 
 pub fn propose(log: &mut Log, sponsor: &Identity, candidate: &Identity) -> Hash {
-    let request = JoinRequest::sign(candidate, log.group());
+    let request = join_request(candidate, log.group());
     log.append(sponsor, Body::Propose { request }).unwrap()
 }
 

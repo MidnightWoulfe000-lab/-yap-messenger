@@ -422,21 +422,17 @@ fn members_sign_with_their_libsignal_identity() {
     let identity = Identity::from_key_pair(pair);
     assert_eq!(&identity.key().0[..], pair.public_key().public_key_bytes());
     let group = GroupId::random();
-    assert!(JoinRequest::sign(&identity, group).verify());
+    assert!(join_request(&identity, group).verify());
 }
 
 #[test]
 fn a_second_genesis_is_refused() {
     let (mut log, a, b) = new_group(true, true);
-    let again = Event::create(
+    let again = founding(
         &a,
+        &b,
         log.group(),
-        vec![],
-        Body::Genesis {
-            settings: Settings::new(5, true, true, false, true).unwrap(),
-            second: JoinRequest::sign(&b, log.group()),
-        },
-    )
-    .unwrap();
+        Settings::new(5, true, true, false, true).unwrap(),
+    );
     assert_eq!(log.insert(again), Err(Error::BadRoot));
 }

@@ -455,13 +455,11 @@ impl Log {
             return Ok(hash);
         }
 
-        if let Body::Genesis { second, .. } = &event.body {
+        if matches!(event.body, Body::Genesis { .. }) {
             if self.genesis.is_some() || !event.parents.is_empty() {
                 return Err(Error::BadRoot);
             }
-            if second.group != self.group || !second.verify() || second.candidate == event.author {
-                return Err(Error::Malformed("bad second founder"));
-            }
+            crate::founding::validate(&event, self.group)?;
             self.events.insert(
                 hash,
                 Stored {
@@ -561,6 +559,87 @@ impl Log {
         self.derive(&view)
     }
 
+    /// The state as seen from a set of heads (for example the heads a phone
+    /// offered for a temporary group), including those events.
+    pub fn state_at_heads(&self, heads: &[Hash]) -> Result<GroupState> {
+        let mut view = HashSet::new();
+        for head in heads {
+            if !self.events.contains_key(head) {
+                return Err(Error::MissingParents(vec![*head]));
+            }
+            view.extend(self.ancestors(head));
+            view.insert(*head);
+        }
+        self.derive(&view)
+    }
+
+    /// Whether the group-state shortcut may be used for `event`: only when its
+    /// parents are exactly **all** the current heads, so it extends the whole
+    /// history in a straight line and cannot start or join a concurrent branch
+    /// (local storage §6). Anything else is worked out in full.
+    pub fn shortcut_applies(&self, event: &Event) -> bool {
+        let mut heads = self.heads();
+        let mut parents = event.parents.clone();
+        heads.sort_unstable();
+        parents.sort_unstable();
+        parents.dedup();
+        !heads.is_empty()
+            && heads == parents
+            && !matches!(event.body, Body::Genesis { .. })
+            && event.group == self.group
+            && !self.events.contains_key(&event.hash())
+    }
+
+    /// Adds an event and returns the state at the new heads, using the
+    /// shortcut when [`Log::shortcut_applies`] and working it out in full
+    /// otherwise. `state` must be the state at the heads **before** this call
+    /// (what [`Log::state`] returned); the result always equals
+    /// `self.state()` after the insert, which the tests compare on every case.
+    ///
+    /// Why the shortcut is the same: the new event cites every head, so it is
+    /// the deepest event and comes last in the derivation order; it has seen
+    /// every other event, so no clash rule can set it, or an earlier event,
+    /// aside; and `check`/`apply` read only the state of its own history, which
+    /// is exactly `state`.
+    pub fn insert_with_state(
+        &mut self,
+        event: Event,
+        state: &GroupState,
+    ) -> Result<(Hash, GroupState)> {
+        if !self.shortcut_applies(&event) || !event.verify_signature() {
+            let hash = self.insert(event)?;
+            return Ok((hash, self.state()?));
+        }
+        let hash = event.hash();
+        let depth = 1 + event
+            .parents
+            .iter()
+            .map(|p| self.events[p].depth)
+            .max()
+            .unwrap_or(0);
+        let valid = check(state, &event);
+        let by_super = state.is_super_admin(&event.author);
+        let electorate = event
+            .body
+            .electorate()
+            .map(<[MemberKey]>::to_vec)
+            .unwrap_or_default();
+        let stored = Stored {
+            event,
+            depth,
+            valid,
+            active_before: state.active_count(),
+            by_super,
+            electorate,
+        };
+        let mut next = state.clone();
+        if valid {
+            apply(&mut next, hash, &stored);
+        }
+        self.events.insert(hash, stored);
+        Ok((hash, next))
+    }
+
     /// Join history `viewer` may see (§4): founders see everything, later
     /// members see joins from their own admission onwards.
     ///
@@ -605,7 +684,10 @@ impl Log {
             return Err(Error::NoGenesis);
         }
         let root = &self.events[&genesis].event;
-        let Body::Genesis { settings, second } = &root.body else {
+        let Body::Genesis {
+            settings, second, ..
+        } = &root.body
+        else {
             return Err(Error::BadRoot);
         };
         let founder = |sponsor| Member {
@@ -732,6 +814,11 @@ fn check(state: &GroupState, event: &Event) -> bool {
     };
     match &event.body {
         Body::Genesis { .. } => false,
+        // Bundle replacement and a nearby invitation change no group state.
+        Body::ReplaceBundle { .. } | Body::InviteNearby { .. } => true,
+        // An acceptance travels in YGX1 and inside the founding event; it is
+        // not a log event (open question in stage7.md).
+        Body::AcceptOffer { .. } => false,
         // Anyone not currently active can be proposed, including a revoked
         // member coming back (decided, §5). They go through the normal rules.
         Body::Propose { request } => valid_request(request),
@@ -852,7 +939,10 @@ fn apply(state: &mut GroupState, hash: Hash, stored: &Stored) {
         });
     }
     match &event.body {
-        Body::Genesis { .. } => {}
+        Body::Genesis { .. }
+        | Body::ReplaceBundle { .. }
+        | Body::AcceptOffer { .. }
+        | Body::InviteNearby { .. } => {}
         Body::Propose { request } => {
             state.join_proposals.insert(
                 hash,

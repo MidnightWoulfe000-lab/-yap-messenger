@@ -8,3 +8,6 @@ description = "Experimental store-and-forward message engine for Yap"
 [dependencies]
 yap-sqlcipher = { path = "../storage" }
 sha2 = "=0.10.9"
+chacha20poly1305 = "=0.10.1"
+hkdf = "=0.12.4"
+hmac = "=0.12.1"

@@ -124,6 +124,8 @@ fn tls_custody_survives_restart_and_only_the_recipient_can_fetch_or_ack() {
     let now = clock().unwrap().unix_ms;
     let envelope = Envelope::new(
         Header {
+            class: 1,
+            copies: 96,
             id: [5; 16],
             destination: [12; 16],
             sender_hint: [6; 16],
@@ -235,6 +237,8 @@ fn typed_client_submits_and_polls_without_treating_custody_as_delivery() {
     let now = clock().unwrap().unix_ms;
     let envelope = Envelope::new(
         Header {
+            class: 1,
+            copies: 96,
             id: [5; 16],
             destination: [12; 16],
             sender_hint: [6; 16],

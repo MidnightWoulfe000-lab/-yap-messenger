@@ -54,6 +54,8 @@ fn clock(start: Instant, elapsed_ms: u64) -> Clock {
 fn envelope(id: u8, payload: &[u8]) -> Envelope {
     Envelope::new(
         Header {
+            class: 1,
+            copies: 96,
             id: [id; 16],
             destination: [9; 16],
             sender_hint: [8; 16],
@@ -87,7 +89,7 @@ fn forged_id_or_metadata_cannot_poison_the_genuine_envelope() {
             .unwrap(),
     );
     let mut changed_destination = genuine.encode();
-    changed_destination[20] ^= 1;
+    changed_destination[22] ^= 1;
     stored(
         relay
             .admit(&changed_destination, [3; 16], clock(start, 0))

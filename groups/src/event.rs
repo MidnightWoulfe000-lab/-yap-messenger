@@ -26,6 +26,11 @@ const EVENT_CONTEXT: &str = "yap-groups/v1/event";
 const HASH_CONTEXT: &str = "yap-groups/v1/event-hash";
 const JOIN_CONTEXT: &str = "yap-groups/v1/join-request";
 
+/// Length of one `YGK1` bundle record (group encryption §3.2). `groups/` treats
+/// the record as opaque bytes and checks only this length; the record's own
+/// signature and purpose byte are the endpoint's to check.
+pub const BUNDLE_LEN: usize = 1784;
+
 /// Random group identifier, chosen by the founder. Every signature covers it,
 /// so events cannot be replayed into another group.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -55,6 +60,8 @@ pub struct Settings {
     /// "Rejection review": on makes the group a collective, with no admins;
     /// off makes it a normal group, with admins and a SuperAdmin (§3).
     pub rejection_review: bool,
+    /// "Temporary groups enabled" (group §5a, bit 4 of the flags byte).
+    pub temporary_groups: bool,
 }
 
 /// The two kinds of group (§3). Set by [`Settings::rejection_review`].
@@ -85,7 +92,14 @@ impl Settings {
             group_revoking,
             group_scramble,
             rejection_review,
+            temporary_groups: false,
         })
+    }
+
+    /// The same settings with the temporary-groups flag set as given.
+    pub fn with_temporary_groups(mut self, enabled: bool) -> Self {
+        self.temporary_groups = enabled;
+        self
     }
 
     pub fn objection_window_ms(&self) -> u64 {
@@ -105,54 +119,90 @@ impl Settings {
         w.u8(self.independent_approval as u8
             | (self.group_revoking as u8) << 1
             | (self.group_scramble as u8) << 2
-            | (self.rejection_review as u8) << 3);
+            | (self.rejection_review as u8) << 3
+            | (self.temporary_groups as u8) << 4);
     }
 
     fn decode(r: &mut Reader) -> Result<Self> {
         let minutes = r.u64()?;
         let flags = r.u8()?;
-        if flags & !0b1111 != 0 {
+        if flags & !0b1_1111 != 0 {
             return Err(Error::Malformed("unknown settings flag"));
         }
-        Self::new(
+        Ok(Self::new(
             minutes,
             flags & 1 != 0,
             flags & 2 != 0,
             flags & 4 != 0,
             flags & 8 != 0,
-        )
+        )?
+        .with_temporary_groups(flags & 16 != 0))
     }
 }
 
-/// The candidate's own signed consent to join. The sponsor embeds it in a
-/// proposal.
+/// The candidate's own signed consent to join, with their fresh catch-up
+/// bundle and fallback inbox key (group §5a). The signature covers both.
+/// The sponsor embeds it in a proposal.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct JoinRequest {
     pub group: GroupId,
     pub candidate: MemberKey,
     pub signature: [u8; 64],
+    /// One `YGK1` record of purpose 1, [`BUNDLE_LEN`] bytes.
+    pub catch_up_bundle: Vec<u8>,
+    pub fallback_inbox_key: [u8; 32],
 }
 
 impl JoinRequest {
-    pub fn sign(identity: &Identity, group: GroupId) -> Self {
+    pub fn sign(
+        identity: &Identity,
+        group: GroupId,
+        catch_up_bundle: Vec<u8>,
+        fallback_inbox_key: [u8; 32],
+    ) -> Result<Self> {
+        if catch_up_bundle.len() != BUNDLE_LEN {
+            return Err(Error::Malformed("bundle has the wrong length"));
+        }
         let candidate = identity.key();
-        let signature = identity.sign(&Self::message(group, candidate));
-        Self {
+        let signature = identity.sign(&Self::message(
+            group,
+            candidate,
+            &catch_up_bundle,
+            &fallback_inbox_key,
+        ));
+        Ok(Self {
             group,
             candidate,
             signature,
-        }
+            catch_up_bundle,
+            fallback_inbox_key,
+        })
     }
 
     pub fn verify(&self) -> bool {
-        self.candidate
-            .verify(&Self::message(self.group, self.candidate), &self.signature)
+        self.catch_up_bundle.len() == BUNDLE_LEN
+            && self.candidate.verify(
+                &Self::message(
+                    self.group,
+                    self.candidate,
+                    &self.catch_up_bundle,
+                    &self.fallback_inbox_key,
+                ),
+                &self.signature,
+            )
     }
 
-    fn message(group: GroupId, candidate: MemberKey) -> Vec<u8> {
+    fn message(
+        group: GroupId,
+        candidate: MemberKey,
+        bundle: &[u8],
+        fallback: &[u8; 32],
+    ) -> Vec<u8> {
         let mut w = Writer::default();
         w.fixed(&group.0);
         w.fixed(&candidate.0);
+        w.var(bundle);
+        w.fixed(fallback);
         context(JOIN_CONTEXT, &w.0)
     }
 
@@ -160,15 +210,48 @@ impl JoinRequest {
         w.fixed(&self.group.0);
         w.fixed(&self.candidate.0);
         w.fixed(&self.signature);
+        w.var(&self.catch_up_bundle);
+        w.fixed(&self.fallback_inbox_key);
     }
 
     fn decode(r: &mut Reader) -> Result<Self> {
+        let group = GroupId(r.array()?);
+        let candidate = MemberKey(r.array()?);
+        let signature = r.array()?;
+        let catch_up_bundle = decode_bundle(r)?;
         Ok(Self {
-            group: GroupId(r.array()?),
-            candidate: MemberKey(r.array()?),
-            signature: r.array()?,
+            group,
+            candidate,
+            signature,
+            catch_up_bundle,
+            fallback_inbox_key: r.array()?,
         })
     }
+}
+
+fn decode_bundle(r: &mut Reader) -> Result<Vec<u8>> {
+    let bytes = r.var(BUNDLE_LEN)?;
+    if bytes.len() != BUNDLE_LEN {
+        return Err(Error::Malformed("bundle has the wrong length"));
+    }
+    Ok(bytes.to_vec())
+}
+
+/// Where a founding event comes from (group §5a, `Genesis`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Origin {
+    /// An ordinary group. It may not start as a collective (owner decision,
+    /// 29 November 2026); it becomes one later by the existing switch.
+    Ordinary,
+    /// A temporary group offered from an original group.
+    Temporary {
+        original_group: GroupId,
+        offer_id: [u8; 16],
+        /// The offering phone's log heads of the original group (1 to 16).
+        heads: Vec<Hash>,
+        /// The second founder's signed `AcceptOffer`, complete.
+        second_accept: Box<Event>,
+    },
 }
 
 /// What an event says. Ages are the signer's reading of the proposal's age
@@ -179,6 +262,10 @@ pub enum Body {
     Genesis {
         settings: Settings,
         second: JoinRequest,
+        /// The author's own fresh material, under the author's signature.
+        author_bundle: Vec<u8>,
+        author_fallback: [u8; 32],
+        origin: Origin,
     },
     /// The author sponsors a new member.
     Propose {
@@ -259,15 +346,64 @@ pub enum Body {
     VoteRevoke {
         proposal: Hash,
     },
+    /// The monthly bundle replacement (group §5a, 18).
+    ReplaceBundle {
+        bundle: Vec<u8>,
+        current_inbox_key: [u8; 32],
+    },
+    /// A person accepts an offer of a temporary group (19). It travels in
+    /// `YGX1` and inside the founding event; it is not a log event.
+    AcceptOffer {
+        temporary_group: GroupId,
+        original_group: GroupId,
+        admitting_event: Hash,
+        settings: Settings,
+        offer_id: [u8; 16],
+        catch_up_bundle: Vec<u8>,
+        fallback_inbox_key: [u8; 32],
+    },
+    /// A member offers the group to a late arrival (20).
+    InviteNearby {
+        temporary_group: GroupId,
+        original_group: GroupId,
+        invited: MemberKey,
+        offer_id: [u8; 16],
+    },
 }
 
 impl Body {
     fn encode(&self, w: &mut Writer) {
         match self {
-            Body::Genesis { settings, second } => {
+            Body::Genesis {
+                settings,
+                second,
+                author_bundle,
+                author_fallback,
+                origin,
+            } => {
                 w.u8(1);
                 settings.encode(w);
                 second.encode(w);
+                w.var(author_bundle);
+                w.fixed(author_fallback);
+                match origin {
+                    Origin::Ordinary => w.u8(0),
+                    Origin::Temporary {
+                        original_group,
+                        offer_id,
+                        heads,
+                        second_accept,
+                    } => {
+                        w.u8(1);
+                        w.fixed(&original_group.0);
+                        w.fixed(offer_id);
+                        w.u8(heads.len() as u8);
+                        for head in heads {
+                            w.fixed(head);
+                        }
+                        w.var(&second_accept.encode());
+                    }
+                }
             }
             Body::Propose { request } => {
                 w.u8(2);
@@ -357,15 +493,85 @@ impl Body {
                 w.fixed(vacancy);
                 w.fixed(&candidate.0);
             }
+            Body::ReplaceBundle {
+                bundle,
+                current_inbox_key,
+            } => {
+                w.u8(18);
+                w.var(bundle);
+                w.fixed(current_inbox_key);
+            }
+            Body::AcceptOffer {
+                temporary_group,
+                original_group,
+                admitting_event,
+                settings,
+                offer_id,
+                catch_up_bundle,
+                fallback_inbox_key,
+            } => {
+                w.u8(19);
+                w.fixed(&temporary_group.0);
+                w.fixed(&original_group.0);
+                w.fixed(admitting_event);
+                settings.encode(w);
+                w.fixed(offer_id);
+                w.var(catch_up_bundle);
+                w.fixed(fallback_inbox_key);
+            }
+            Body::InviteNearby {
+                temporary_group,
+                original_group,
+                invited,
+                offer_id,
+            } => {
+                w.u8(20);
+                w.fixed(&temporary_group.0);
+                w.fixed(&original_group.0);
+                w.fixed(&invited.0);
+                w.fixed(offer_id);
+            }
         }
     }
 
     fn decode(r: &mut Reader) -> Result<Self> {
         Ok(match r.u8()? {
-            1 => Body::Genesis {
-                settings: Settings::decode(r)?,
-                second: JoinRequest::decode(r)?,
-            },
+            1 => {
+                let settings = Settings::decode(r)?;
+                let second = JoinRequest::decode(r)?;
+                let author_bundle = decode_bundle(r)?;
+                let author_fallback = r.array()?;
+                let origin = match r.u8()? {
+                    0 => Origin::Ordinary,
+                    1 => {
+                        let original_group = GroupId(r.array()?);
+                        let offer_id = r.array()?;
+                        let count = r.u8()? as usize;
+                        if !(1..=MAX_PARENTS).contains(&count) {
+                            return Err(Error::Malformed("bad offered-heads count"));
+                        }
+                        let mut heads = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            heads.push(r.array()?);
+                        }
+                        let second_accept = Box::new(Event::decode(r.var(MAX_EVENT_BYTES)?)?);
+                        Origin::Temporary {
+                            original_group,
+                            offer_id,
+                            heads,
+                            second_accept,
+                        }
+                    }
+                    _ => return Err(Error::Malformed("bad temporary-origin byte")),
+                };
+                Body::Genesis {
+                    settings,
+                    second,
+                    author_bundle,
+                    author_fallback,
+                    origin,
+                }
+            }
             2 => Body::Propose {
                 request: JoinRequest::decode(r)?,
             },
@@ -444,6 +650,25 @@ impl Body {
                 vacancy: r.array()?,
                 candidate: MemberKey(r.array()?),
             },
+            18 => Body::ReplaceBundle {
+                bundle: decode_bundle(r)?,
+                current_inbox_key: r.array()?,
+            },
+            19 => Body::AcceptOffer {
+                temporary_group: GroupId(r.array()?),
+                original_group: GroupId(r.array()?),
+                admitting_event: r.array()?,
+                settings: Settings::decode(r)?,
+                offer_id: r.array()?,
+                catch_up_bundle: decode_bundle(r)?,
+                fallback_inbox_key: r.array()?,
+            },
+            20 => Body::InviteNearby {
+                temporary_group: GroupId(r.array()?),
+                original_group: GroupId(r.array()?),
+                invited: MemberKey(r.array()?),
+                offer_id: r.array()?,
+            },
             _ => return Err(Error::Malformed("unknown event type")),
         })
     }
@@ -477,6 +702,38 @@ impl Body {
             if rejection_ages.windows(2).any(|w| w[0].0 >= w[1].0) {
                 return Err(Error::Malformed("rejections not in canonical order"));
             }
+        }
+        let bundle_ok = |b: &[u8]| b.len() == BUNDLE_LEN;
+        match self {
+            Body::Genesis {
+                author_bundle,
+                second,
+                origin,
+                ..
+            } => {
+                if !bundle_ok(author_bundle) || !bundle_ok(&second.catch_up_bundle) {
+                    return Err(Error::Malformed("bundle has the wrong length"));
+                }
+                if let Origin::Temporary { heads, .. } = origin {
+                    if !(1..=MAX_PARENTS).contains(&heads.len()) {
+                        return Err(Error::Malformed("bad offered-heads count"));
+                    }
+                }
+            }
+            Body::Propose { request } | Body::AdminAdd { request }
+                if !bundle_ok(&request.catch_up_bundle) =>
+            {
+                return Err(Error::Malformed("bundle has the wrong length"));
+            }
+            Body::ReplaceBundle { bundle, .. } if !bundle_ok(bundle) => {
+                return Err(Error::Malformed("bundle has the wrong length"));
+            }
+            Body::AcceptOffer {
+                catch_up_bundle, ..
+            } if !bundle_ok(catch_up_bundle) => {
+                return Err(Error::Malformed("bundle has the wrong length"));
+            }
+            _ => {}
         }
         if let Body::Object { reason, .. } = self {
             if reason.trim().is_empty() {

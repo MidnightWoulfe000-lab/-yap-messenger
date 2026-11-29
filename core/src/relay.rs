@@ -19,8 +19,8 @@ CREATE TABLE relay_meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT, WI
 ";
 /// One row of the queue without its envelope: key, accepted time, source, expiry time and stored
 /// record length, cut out of the record by SQL so scans never load 64 KiB envelopes. The expiry
-/// is bytes 60..68 of the encoded envelope header, which starts after the 24-byte prefix.
-const PEEK: &str = "SELECT key, substr(value, 1, 8), substr(value, 9, 16), substr(value, 85, 8), length(value) FROM relay_queue";
+/// is bytes 62..70 of the encoded envelope header, which starts after the 24-byte prefix.
+const PEEK: &str = "SELECT key, substr(value, 1, 8), substr(value, 9, 16), substr(value, 87, 8), length(value) FROM relay_queue";
 /// Spray-and-wait starting copy budget (owner decision, 25 Nov 2026).
 pub const MAX_COPIES: u8 = 12;
 const STORED_PREFIX: usize = 24;
@@ -160,7 +160,9 @@ fn peek_rows(conn: &Connection) -> StoreResult<Vec<Peek>> {
     let mut result = Vec::new();
     for row in rows {
         let row = row?;
-        if row.4 <= STORED_PREFIX + 73 || row.4 > STORED_PREFIX + MAX_ENVELOPE_BYTES {
+        if row.4 <= STORED_PREFIX + crate::envelope::HEADER_BYTES
+            || row.4 > STORED_PREFIX + MAX_ENVELOPE_BYTES
+        {
             return Err(invalid("invalid stored relay record length"));
         }
         result.push((row.0, row.1, row.2, row.3, row.4 - STORED_PREFIX));

@@ -15,16 +15,20 @@ mod wire;
 
 pub mod age;
 pub mod event;
+pub mod founding;
 pub mod keys;
 pub mod password;
+pub mod retained;
 pub mod scramble;
 pub mod state;
 
 pub use activity::{ActivityLog, ElectorateCheck, ACTIVE_WINDOW_MS};
 pub use age::{AgedItem, Hop};
 pub use error::{Error, Result};
-pub use event::{Body, Event, GroupId, GroupType, Hash, JoinRequest, Settings, MAX_MEMBERS};
-pub use keys::{DeviceKey, Identity, MemberKey};
+pub use event::{
+    Body, Event, GroupId, GroupType, Hash, JoinRequest, Origin, Settings, BUNDLE_LEN, MAX_MEMBERS,
+};
+pub use keys::{Identity, MemberKey};
 pub use password::{Check, PasswordGuard};
 pub use scramble::{Decision, Rejection, Scope, ScrambleCommand, ScrambleGuard, Trigger};
 pub use state::{

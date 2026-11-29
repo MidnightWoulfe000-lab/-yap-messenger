@@ -51,3 +51,13 @@ Anyone forwarding an aged item (a proposal or a scramble command) can **drop the
 ## Not in stage one
 
 Encryption and key rotation, the mesh transport and envelope, confiscation reporting (§7), the temporary room for isolated members (§9), persistence (see the [local storage proposal](../docs/proposals/local-storage-v1.md)), and any Android UI. The owner's password travels as a plain field here; before real use it must be encrypted to the target device.
+
+## Added for the v3.1 update (stage 7)
+
+Still no encryption, transport or storage. New in this crate:
+
+- `JoinRequest` carries a catch-up bundle (1,784 bytes, opaque here) and a fallback inbox key under its signature. `Genesis` carries the author's own bundle and key and an `Origin`: an ordinary group may not start as a collective, a temporary one may. `ReplaceBundle`, `AcceptOffer` and `InviteNearby` are events 18 to 20. Settings have a fifth flag, temporary groups.
+- `founding::check_continuity` compares a temporary group's founders against the original group's states.
+- `DeviceKey` is gone: the scramble target is the member key (owner decision, 29 November 2026). `ScrambleGuard` keeps its handled commands with their times; save `handled_entries()` and restore them with `with_handled` so a restart does not forget them for 24 hours.
+- `retained` models what a receiver keeps per sender for the old-generation exception: the bounded removal set, the 8-generation limit, the 24-hour retention and the evidence bundle held and judged as one.
+- `Log::insert_with_state` is the one-event step: when an event's parents are exactly all the current heads it updates the stored state from that event alone, otherwise it works the state out in full. `Log::shortcut_applies` is the eligibility test. The tests compare it with full derivation on every case; it should not be enabled in the app before the owner accepts that comparison.

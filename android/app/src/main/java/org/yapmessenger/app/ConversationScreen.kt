@@ -1,86 +1,168 @@
 package org.yapmessenger.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import java.time.LocalDate
-import java.time.ZoneId
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, preview: Boolean,
     draft: String, onDraft: (String) -> Unit, pending: Boolean, status: String, send: () -> Unit,
     back: () -> Unit, controls: () -> Unit, group: () -> Unit, details: (Long) -> Unit,
-    maxBytes: Int = 20, sendEnabled: Boolean = true, secure: Boolean = false) {
+    maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false) {
     val listState = rememberLazyListState()
-    val locale = LocalConfiguration.current.locales[0]
-    val zone = ZoneId.systemDefault()
-    val today = LocalDate.now(zone)
-    val rows = remember(messages, today, zone, locale) { withDaySeparators(messages, today, zone, locale) }
-    LaunchedEffect(rows.size, pending) { if (rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex) }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = White) }
-            YapAvatar(if (preview || secure) chat.name else "", chat.group, 42)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f).then(if (chat.group) Modifier.clickable(onClickLabel = "Group details", onClick = group) else Modifier)) {
-                Text(chat.name, color = White, style = MaterialTheme.typography.titleMedium)
-                Text(when {
-                    chat.group -> "Sample group · 6 members"
-                    preview && chat.id == "maya" -> "Internet"
-                    preview && chat.id == "updates" -> "Sample app updates"
-                    secure -> if (sendEnabled) "Paired · end-to-end encrypted" else status
-                    else -> "Sample conversation"
-                },
-                    color = Soft, style = MaterialTheme.typography.labelMedium)
-            }
-            IconButton(onClick = controls) { Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = White) }
-        }
-        HorizontalDivider(color = Surface2)
-        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (messages.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Forum, null, tint = Lime, modifier = Modifier.size(42.dp))
-                    Spacer(Modifier.height(16.dp))
-                    Text("Say something.", style = MaterialTheme.typography.headlineMedium, color = White)
-                    Text(if (secure) "Messages stay queued until a connection is available." else "Two phones. No internet. Just Yap.", color = Soft, modifier = Modifier.padding(top = 8.dp))
+    LaunchedEffect(messages.size, pending) { if (messages.isNotEmpty()) listState.scrollToItem(messages.size) }
+    val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
+    val subtitle = when {
+        chat.group -> "Sample group · 6 members"
+        preview && chat.id == "maya" -> "Internet"
+        preview && chat.id == "updates" -> "Sample app updates"
+        secure -> if (sendEnabled) "End-to-end encrypted" else status
+        else -> "Sample conversation"
+    }
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        // Subtle editorial dot grid across the chat canvas
+        Canvas(Modifier.fillMaxSize()) {
+            val step = 28.dp.toPx()
+            val dotRadius = 0.9.dp.toPx()
+            val dotColor = Color.White.copy(alpha = 0.035f)
+            var y = step / 2
+            while (y < size.height) {
+                var x = step / 2
+                while (x < size.width) {
+                    drawCircle(dotColor, dotRadius, Offset(x, y))
+                    x += step
                 }
-            }
-            items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                when (row) {
-                    is ConversationRow.Day -> DaySeparator(row.label)
-                    is ConversationRow.Message -> MessageBubble(row.message) { details(row.message.id) }
-                }
-            }
-            if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
-                Text(status, style = MaterialTheme.typography.bodySmall, color = Soft,
-                    modifier = Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
+                y += step
             }
         }
-        if (preview) Text("Preview only · Sending is disabled", style = MaterialTheme.typography.labelMedium, color = Soft,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
-        if (secure && !sendEnabled) Text(status, color = Soft, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes)
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxWidth().background(Color(0xFF0A0D15))) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = White) }
+                    YapAvatar(if (preview || secure) chat.name else "", chat.group, 42)
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        Modifier.weight(1f).then(if (chat.group) Modifier.clickable(onClickLabel = "Group details", onClick = group) else Modifier),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            chat.name,
+                            color = White,
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (online) {
+                                Box(Modifier.size(7.dp).background(Lime, CircleShape))
+                            }
+                            if (secure && sendEnabled) {
+                                Icon(Icons.Outlined.Lock, null, tint = Lime, modifier = Modifier.size(12.dp))
+                            }
+                            Text(
+                                subtitle,
+                                color = if (online) Lime else Soft,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (online) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                    IconButton(onClick = controls) { Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = White) }
+                }
+                HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        HorizontalDivider(Modifier.weight(1f), color = Surface2.copy(alpha = 0.35f))
+                        Text(
+                            "TODAY",
+                            color = Soft.copy(alpha = 0.65f),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+                        )
+                        HorizontalDivider(Modifier.weight(1f), color = Surface2.copy(alpha = 0.35f))
+                    }
+                }
+                if (messages.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.Forum, null, tint = Lime, modifier = Modifier.size(40.dp))
+                        Spacer(Modifier.height(14.dp))
+                        Text("Say something.", style = MaterialTheme.typography.headlineMedium, color = White)
+                        Text(
+                            "Messages stay queued until a connection is available.",
+                            color = Soft,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                    val sameAsPrev = index > 0 && messages[index - 1].mine == message.mine
+                    val sameAsNext = index < messages.lastIndex && messages[index + 1].mine == message.mine
+                    if (index > 0) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 14.dp))
+                    MessageBubble(
+                        message = message,
+                        sameAsPrev = sameAsPrev,
+                        sameAsNext = sameAsNext,
+                        showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
+                        details = { details(message.id) }
+                    )
+                }
+                if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = Soft,
+                        modifier = Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+            if (preview) Text("Preview only · Sending is disabled", style = MaterialTheme.typography.labelMedium, color = Soft.copy(alpha = 0.7f),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+            if (secure && !sendEnabled) Text(status, color = Soft, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
+            Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes)
+        }
     }
 }
 
@@ -93,28 +175,160 @@ private fun DaySeparator(label: String) {
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage, details: () -> Unit) {
+private fun MessageBubble(
+    message: ChatMessage,
+    sameAsPrev: Boolean,
+    sameAsNext: Boolean,
+    showMeta: Boolean,
+    details: () -> Unit
+) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
         val file = message.fileName != null
-        val bubble = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (message.mine) 18.dp else 5.dp, bottomEnd = if (message.mine) 5.dp else 18.dp)
-        val look = if (file) Modifier.clip(bubble).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF4A63FF), androidx.compose.ui.graphics.Color(0xFF2238D6))), bubble)
-            else if (message.mine) Modifier.clip(bubble).background(LimeBrush, bubble) else Modifier.yapSurface(bubble)
-        Column(Modifier.widthIn(max = 290.dp).then(look)
-            .clickable(onClickLabel = "Message details", role = Role.Button, onClick = details)
-            .padding(horizontal = 14.dp, vertical = 12.dp)) {
-            if (file) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Description, null, tint = White, modifier = Modifier.size(30.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column { Text(message.fileName.orEmpty(), color = White, fontWeight = FontWeight.SemiBold); Text(message.fileSize.orEmpty(), color = White, style = MaterialTheme.typography.labelMedium) }
-                }
-            } else Text(message.body, color = if (message.mine) Ink else White, style = MaterialTheme.typography.bodyLarge)
-            if (message.createdAt > 0) Text(messageTime(if (file) message.recipientReceiptAt ?: message.acknowledgedAt ?: message.createdAt else message.createdAt),
-                color = if (message.mine && !file) Ink.copy(alpha = .75f) else White,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.End).padding(top = 5.dp))
+        val bubble = RoundedCornerShape(
+            topStart = if (!message.mine && sameAsPrev) 8.dp else 20.dp,
+            topEnd = if (message.mine && sameAsPrev) 8.dp else 20.dp,
+            bottomStart = if (!message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp,
+            bottomEnd = if (message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp
+        )
+        val surfaceColor = Color(0xFF161C2B)
+        val modifier = if (file) {
+            Modifier.clip(bubble)
+                .background(surfaceColor, bubble)
+                .border(1.dp, Blue.copy(alpha = 0.5f), bubble)
+        } else if (message.mine) {
+            Modifier.clip(bubble).background(LimeBrush, bubble)
+        } else {
+            Modifier.clip(bubble)
+                .background(surfaceColor, bubble)
+                .border(1.dp, Color.White.copy(alpha = 0.08f), bubble)
         }
-        if (message.state.isNotEmpty()) Text(message.state, color = if (message.failureReason != null) Coral else Soft,
-            style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 5.dp))
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (message.mine) {
+                Box(Modifier.padding(bottom = 2.dp)) {
+                    DeliveryGlyph(
+                        delivered = message.recipientReceiptAt != null,
+                        sent = message.acknowledgedAt != null,
+                        failed = message.failureReason != null
+                    )
+                }
+            }
+            Column(
+                Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
+                    .then(modifier)
+                    .clickable(onClickLabel = "Message details", role = Role.Button, onClick = details)
+                    .padding(horizontal = 15.dp, vertical = 10.dp)
+            ) {
+                if (file) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(message.fileName.orEmpty(), color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(message.fileSize.orEmpty(), color = Soft, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                } else {
+                    Text(
+                        message.body,
+                        color = if (message.mine) Ink else White,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (message.mine) FontWeight.Medium else FontWeight.Normal
+                        )
+                    )
+                }
+            }
+        }
+        val showStateText = message.failureReason != null || (
+            message.state.isNotEmpty() &&
+                !message.state.equals("Delivered", ignoreCase = true) &&
+                !message.state.equals("Relayed", ignoreCase = true)
+            )
+        if (showMeta && (message.createdAt > 0 || showStateText)) {
+            Row(
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showStateText) {
+                    Text(
+                        message.state,
+                        color = if (message.failureReason != null) Coral else Soft,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (message.createdAt > 0) {
+                    Text(
+                        messageTime(if (file) message.recipientReceiptAt ?: message.acknowledgedAt ?: message.createdAt else message.createdAt),
+                        color = Soft.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
+    if (failed) {
+        Icon(Icons.Outlined.ErrorOutline, "Send not confirmed", tint = Coral, modifier = Modifier.size(16.dp))
+        return
+    }
+    val label = when {
+        delivered -> "Delivered"
+        sent -> "Sent"
+        else -> "Waiting to send"
+    }
+    Canvas(
+        Modifier.size(18.dp)
+            .semantics { contentDescription = label }
+    ) {
+        val s = size.minDimension
+        val radius = s / 2f
+        val center = Offset(radius, radius)
+        val stroke = 1.7.dp.toPx()
+        val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when {
+            delivered -> {
+                drawCircle(Lime, radius = radius, center = center)
+                val firstCheck = Path().apply {
+                    moveTo(0.17f * s, 0.53f * s)
+                    lineTo(0.28f * s, 0.65f * s)
+                    lineTo(0.48f * s, 0.36f * s)
+                }
+                val secondCheck = Path().apply {
+                    moveTo(0.50f * s, 0.55f * s)
+                    lineTo(0.59f * s, 0.65f * s)
+                    lineTo(0.79f * s, 0.36f * s)
+                }
+                drawPath(firstCheck, Ink, style = style)
+                drawPath(secondCheck, Ink, style = style)
+            }
+            sent -> {
+                drawCircle(Lime.copy(alpha = 0.16f), radius = radius, center = center)
+                drawCircle(Lime.copy(alpha = 0.6f), radius = radius - 0.5.dp.toPx(), center = center, style = Stroke(1.dp.toPx()))
+                val check = Path().apply {
+                    moveTo(0.29f * s, 0.52f * s)
+                    lineTo(0.43f * s, 0.66f * s)
+                    lineTo(0.72f * s, 0.35f * s)
+                }
+                drawPath(check, Lime, style = style)
+            }
+            else -> {
+                drawCircle(Surface, radius = radius, center = center)
+                drawCircle(Soft.copy(alpha = 0.45f), radius = radius - 0.5.dp.toPx(), center = center, style = Stroke(1.dp.toPx()))
+                drawLine(Soft.copy(alpha = 0.75f), center, Offset(center.x, center.y - radius * 0.45f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(Soft.copy(alpha = 0.75f), center, Offset(center.x + radius * 0.38f, center.y + radius * 0.12f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+            }
+        }
     }
 }
 
@@ -122,22 +336,104 @@ private fun MessageBubble(message: ChatMessage, details: () -> Unit) {
 private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean, enabled: Boolean, send: () -> Unit, maxBytes: Int) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
     val canSend = enabled && bytes in 1..maxBytes && !pending
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(20.dp)
+    val borderColour = when {
+        bytes > maxBytes -> Coral
+        focused -> Lime.copy(alpha = 0.6f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextField(value = draft, onValueChange = onDraft, enabled = enabled, placeholder = { Text("Message") },
-                singleLine = maxBytes == 20, maxLines = if (maxBytes == 20) 1 else 4, isError = bytes > maxBytes, shape = RoundedCornerShape(16.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { if (canSend) send() }),
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    errorIndicatorColor = Coral, focusedContainerColor = Surface, unfocusedContainerColor = Surface,
-                    disabledContainerColor = Surface, errorContainerColor = Surface, cursorColor = Lime),
-                modifier = Modifier.weight(1f))
-            FilledIconButton(onClick = send, enabled = canSend, modifier = Modifier.size(52.dp), shape = RoundedCornerShape(16.dp)) {
-                Icon(Icons.AutoMirrored.Filled.Send, "Send")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(shape)
+                    .background(Color(0xFF131823), shape)
+                    .border(1.dp, borderColour, shape)
+                    .padding(horizontal = 4.dp)
+            ) {
+                TextField(
+                    value = draft,
+                    onValueChange = onDraft,
+                    enabled = enabled,
+                    placeholder = { Text("Message…", color = Soft.copy(alpha = 0.65f)) },
+                    singleLine = false,
+                    maxLines = 4,
+                    isError = bytes > maxBytes,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { if (canSend) send() }),
+                    colors = TextFieldDefaults.colors(
+                        focusedTextColor = White,
+                        unfocusedTextColor = White,
+                        disabledTextColor = Soft,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        errorContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        errorIndicatorColor = Color.Transparent,
+                        cursorColor = Lime
+                    ),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                )
+            }
+            FilledIconButton(
+                onClick = send,
+                enabled = canSend,
+                modifier = Modifier.size(48.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Lime,
+                    contentColor = Ink,
+                    disabledContainerColor = Surface2,
+                    disabledContentColor = Soft
+                )
+            ) {
+                Icon(Icons.Default.ArrowUpward, "Send", modifier = Modifier.size(22.dp))
             }
         }
-        if (enabled && (pending || bytes >= maxBytes * 7 / 10)) Text(when { pending -> "Saving to queue…"; bytes > maxBytes -> "$bytes / $maxBytes UTF-8 bytes · Shorten your message"; else -> "$bytes / $maxBytes UTF-8 bytes" },
-            color = if (bytes > maxBytes) Coral else Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 14.dp, top = 6.dp))
+        if (enabled && (pending || bytes >= maxBytes * 7 / 10)) {
+            Text(
+                when {
+                    pending -> "Saving to queue…"
+                    bytes > maxBytes -> "$bytes / $maxBytes UTF-8 bytes · Shorten your message"
+                    else -> "$bytes / $maxBytes UTF-8 bytes"
+                },
+                color = if (bytes > maxBytes) Coral else Soft,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(start = 10.dp, top = 6.dp)
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun ConversationScreenPreview() {
+    YapTheme {
+        ConversationScreen(
+            chat = previewChats[0],
+            messages = previewConversation("ravi"),
+            preview = false,
+            draft = "See you soon!",
+            onDraft = {},
+            pending = false,
+            status = "Connected",
+            send = {},
+            back = {},
+            controls = {},
+            group = {},
+            details = {},
+            maxBytes = 4096,
+            sendEnabled = true,
+            secure = true
+        )
     }
 }

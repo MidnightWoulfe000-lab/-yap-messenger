@@ -215,33 +215,16 @@ impl PublicBundle {
             IdentityKey::decode(&self.identity)?,
         )?)
     }
-    pub fn qr(&self) -> Result<String> {
-        let mut qr = b"YPR1".to_vec();
-        qr.extend_from_slice(&self.identity);
-        qr.extend_from_slice(&self.nonce);
-        qr.extend_from_slice(&commitment(&self.encode()?));
-        qr.extend_from_slice(&self.route);
-        Ok(format!("yap:v1:{}", bytes::encode(&qr)))
-    }
-    pub fn check_qr(&self, qr: &str) -> Result<()> {
-        ensure!(qr.len() <= 256, "QR exceeds limit");
-        let raw = bytes::decode(
-            qr.strip_prefix("yap:v1:")
-                .ok_or_else(|| anyhow::anyhow!("not a Yap pairing QR"))?,
-            101,
-        )?;
-        ensure!(
-            raw.len() == 101 && &raw[..4] == b"YPR1",
-            "unknown QR format"
-        );
-        ensure!(
-            raw[4..37] == self.identity
-                && raw[37..53] == self.nonce
-                && raw[53..85] == commitment(&self.encode()?)
-                && raw[85..] == self.route,
-            "QR does not match this public bundle"
-        );
-        Ok(())
+    /// The v2 QR for this bundle: identity, attempt nonce, bundle hash, destination token and
+    /// the fresh 32-byte pairing key (encrypted pairing section 1).
+    pub fn qr_v2(&self, key: [u8; 32]) -> Result<QrV2> {
+        Ok(QrV2 {
+            identity: self.identity.as_slice().try_into()?,
+            nonce: self.nonce,
+            bundle_hash: commitment(&self.encode()?),
+            token: self.route,
+            key,
+        })
     }
     pub fn id(&self) -> String {
         contact_id(&self.identity)
@@ -253,36 +236,117 @@ pub fn commitment(bundle: &[u8]) -> [u8; 32] {
     h.update(bundle);
     h.finalize().into()
 }
-pub fn transcript(first: &[u8], second: &[u8]) -> Result<Vec<u8>> {
-    let a = PublicBundle::decode(first)?;
-    let b = PublicBundle::decode(second)?;
-    ensure!(
-        a.identity != b.identity,
-        "cannot pair this identity with itself"
-    );
-    let (small, large) = if a.identity < b.identity {
-        (first, second)
-    } else {
-        (second, first)
-    };
-    let mut out = b"Yap pairing confirmation v1\0".to_vec();
-    for record in [small, large] {
-        out.extend_from_slice(&(record.len() as u32).to_be_bytes());
-        out.extend_from_slice(record);
-    }
-    Ok(out)
+/// The decoded v2 QR payload: `YPR2`, identity (33), nonce (16), bundle hash (32),
+/// destination token (16), pairing key (32): 133 bytes.
+pub const QR2_BYTES: usize = 133;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QrV2 {
+    pub identity: [u8; 33],
+    pub nonce: Token,
+    pub bundle_hash: [u8; 32],
+    pub token: Token,
+    pub key: [u8; 32],
 }
-pub fn confirmation(store: &CryptoStore, local: &[u8], remote: &[u8]) -> Result<Vec<u8>> {
+impl QrV2 {
+    pub fn payload(&self) -> Vec<u8> {
+        let mut v = b"YPR2".to_vec();
+        v.extend_from_slice(&self.identity);
+        v.extend_from_slice(&self.nonce);
+        v.extend_from_slice(&self.bundle_hash);
+        v.extend_from_slice(&self.token);
+        v.extend_from_slice(&self.key);
+        v
+    }
+    pub fn text(&self) -> String {
+        format!("yap:v2:{}", bytes::encode(&self.payload()))
+    }
+    pub fn from_payload(raw: &[u8]) -> Result<Self> {
+        ensure!(
+            raw.len() == QR2_BYTES && &raw[..4] == b"YPR2",
+            "unknown QR format"
+        );
+        let q = Self {
+            identity: raw[4..37].try_into()?,
+            nonce: raw[37..53].try_into()?,
+            bundle_hash: raw[53..85].try_into()?,
+            token: raw[85..101].try_into()?,
+            key: raw[101..133].try_into()?,
+        };
+        ensure!(
+            q.nonce != [0; 16] && q.token != [0; 16] && q.key != [0; 32],
+            "invalid QR values"
+        );
+        IdentityKey::decode(&q.identity)?;
+        Ok(q)
+    }
+    pub fn parse(text: &str) -> Result<Self> {
+        ensure!(text.len() <= 256, "QR exceeds limit");
+        let raw = bytes::decode(
+            text.strip_prefix("yap:v2:")
+                .ok_or_else(|| anyhow::anyhow!("not a Yap pairing QR"))?,
+            QR2_BYTES,
+        )?;
+        Self::from_payload(&raw)
+    }
+}
+/// A fresh random 32-byte pairing key for one QR.
+pub fn random_key() -> [u8; 32] {
+    OsRng.unwrap_err().random()
+}
+/// Signs the `Yap pairing confirm v2` bytes (domain string, both bundles, handshake hash,
+/// starting week, pair-secret digest) with the identity key; the record is `YPC1`,
+/// identity (33), signature (64), 101 bytes.
+pub fn confirmation_v2(
+    store: &CryptoStore,
+    local: &[u8],
+    remote: &[u8],
+    hash: &[u8; 32],
+    week: u64,
+    secret: &[u8; 32],
+) -> Result<Vec<u8>> {
     let key = store.identity.pair()?;
+    let signed = signed_v2(local, remote, hash, week, secret)?;
     let signature = key
         .private_key()
-        .calculate_signature(&transcript(local, remote)?, &mut OsRng.unwrap_err())?;
+        .calculate_signature(&signed, &mut OsRng.unwrap_err())?;
     let mut out = b"YPC1".to_vec();
     out.extend_from_slice(&key.identity_key().serialize());
     out.extend_from_slice(&signature);
     Ok(out)
 }
-pub fn verify_confirmation(message: &[u8], local: &[u8], remote: &[u8]) -> Result<()> {
+fn signed_v2(
+    local: &[u8],
+    remote: &[u8],
+    hash: &[u8; 32],
+    week: u64,
+    secret: &[u8; 32],
+) -> Result<Vec<u8>> {
+    let a = PublicBundle::decode(local)?;
+    let b = PublicBundle::decode(remote)?;
+    ensure!(
+        a.identity != b.identity,
+        "cannot pair this identity with itself"
+    );
+    let (ka, kb): ([u8; 33], [u8; 33]) = (
+        a.identity.as_slice().try_into()?,
+        b.identity.as_slice().try_into()?,
+    );
+    Ok(crate::pair_link::confirm_v2_bytes(
+        (&ka, local),
+        (&kb, remote),
+        hash,
+        week,
+        secret,
+    ))
+}
+pub fn verify_confirmation_v2(
+    message: &[u8],
+    local: &[u8],
+    remote: &[u8],
+    hash: &[u8; 32],
+    week: u64,
+    secret: &[u8; 32],
+) -> Result<()> {
     ensure!(
         message.len() == 101 && &message[..4] == b"YPC1",
         "invalid confirmation"
@@ -292,7 +356,10 @@ pub fn verify_confirmation(message: &[u8], local: &[u8], remote: &[u8]) -> Resul
     ensure!(
         IdentityKey::decode(&peer.identity)?
             .public_key()
-            .verify_signature(&transcript(local, remote)?, &message[37..]),
+            .verify_signature(
+                &signed_v2(local, remote, hash, week, secret)?,
+                &message[37..]
+            ),
         "invalid pairing confirmation signature"
     );
     Ok(())
