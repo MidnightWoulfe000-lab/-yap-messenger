@@ -250,11 +250,13 @@ mod tests {
         )
         .await
         .map_err(|_| "authentication")?;
-        if clear.get(..68) != Some(envelope.header().binding().as_slice()) {
+        if clear.get(..yap_core::envelope::BINDING_BYTES)
+            != Some(envelope.header().binding().as_slice())
+        {
             return Err("binding");
         }
         *store = staged;
-        Ok(clear[68..].to_vec())
+        Ok(clear[yap_core::envelope::BINDING_BYTES..].to_vec())
     }
 
     #[test]
@@ -292,6 +294,8 @@ mod tests {
             .unwrap();
             let unix_ms = yap_relay_server::clock().unwrap().unix_ms;
             let header = Header {
+                class: 1,
+                copies: 96,
                 id: [1; 16],
                 destination: [2; 16],
                 sender_hint: [3; 16],
