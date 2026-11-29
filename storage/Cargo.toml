@@ -1,0 +1,16 @@
+[package]
+name = "yap-sqlcipher"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Yap's encrypted local storage: SQLCipher 4.20 with LibTomCrypt, opened with the settings gate 1 measured"
+build = "build.rs"
+
+[dependencies]
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+
+[build-dependencies]
+sqlcipher-src = "=420.0.0"
+cc = "1"
