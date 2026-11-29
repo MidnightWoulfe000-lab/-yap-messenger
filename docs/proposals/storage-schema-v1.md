@@ -621,6 +621,15 @@ Index: `scramble_expiry(expires_ms)`. *Answered, item 14:* durable, kept for 24 
 *Answered, item 16:* durable, bounded by the existing offer caps. `temp_group_offers(offer_id BLOB PRIMARY KEY, original_group BLOB, new_group BLOB, kind INTEGER, state INTEGER, from_member BLOB, created_ms INTEGER, deadline_ms INTEGER) STRICT, WITHOUT ROWID`: offer ID 16, group IDs 16 each, `kind` 1 offer, 2 accept, 3 decline, 4 invite nearby, `state` open, accepted, declined, closed, `from_member` 32, deadline 8 (the offer's own deadline). About 130 bytes. **I found no stated offer cap** in the proposals; the bound used for measurement is a proposed 64 rows (question 21). Charged per group.
 Index: `temp_offers_deadline(deadline_ms)`.
 
+
+### 2.11a `join_requests` (`YGJ1` kind 1)
+
+*Owner-approved, 29 November 2026:* the verified join request's exact bytes, keyed by (group ID, candidate member key, attempt ID), so the follow-on resumes from the saved bytes after a restart.
+`join_requests(group_id BLOB, candidate BLOB, attempt_id BLOB, request BLOB, request_ver INTEGER, state INTEGER, created_ms INTEGER, deadline_ms INTEGER, evidence_until_ms INTEGER, PRIMARY KEY (group_id, candidate, attempt_id)) STRICT, WITHOUT ROWID`.
+`state`: 0 pending (bytes kept), 1 published, 2 cancelled or expired (bytes deleted, evidence kept). `deadline_ms` is the attempt's 10-minute deadline; `evidence_until_ms` is the deadline plus 24 hours, after which the row is deleted. Index `join_requests_evidence(evidence_until_ms)`. Not yet in the gate 1 schema SQL.
+
+*Sweeps (owner-approved, 29 November 2026):* every expiry sweep in the completion table runs on start-up and then hourly.
+
 ### 2.12 Records that are not tables
 
 - **Clock** and **the erasure-pending marker**: `meta` keys (§1.1).

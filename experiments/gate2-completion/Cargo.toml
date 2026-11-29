@@ -1,0 +1,14 @@
+[package]
+name = "yap-gate2-completion"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Gate 2 slice 3: storage section 5 completion table tests (fake clock, restarts) on gate 1's SQLCipher store; not linked into the Yap app"
+
+[dependencies]
+yap-sqlcipher-store = { path = "../sqlcipher-store" }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["sqlcipher", "hooks", "functions"] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false, features = ["sqlcipher", "bundled_bindings"] }
+
+[workspace]

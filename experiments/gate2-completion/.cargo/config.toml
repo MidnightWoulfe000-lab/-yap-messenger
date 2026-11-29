@@ -1,0 +1,5 @@
+# Same static SQLCipher archive the gate 1 crate links (built there; read only from here).
+[env]
+SQLCIPHER_STATIC = "1"
+SQLCIPHER_LIB_DIR = { value = "../sqlcipher-store/lib/x86_64-pc-windows-msvc", relative = true }
+SQLCIPHER_INCLUDE_DIR = { value = "../sqlcipher-store/ltc-sys", relative = true }
