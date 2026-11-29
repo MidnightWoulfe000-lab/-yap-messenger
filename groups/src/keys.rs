@@ -35,11 +35,6 @@ impl fmt::Debug for MemberKey {
     }
 }
 
-/// Identifies one of a member's devices. Stage one only records devices; it
-/// does not yet sign with per-device keys.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct DeviceKey(pub [u8; 32]);
-
 /// A member's private identity key pair. Never log it.
 pub struct Identity(IdentityKeyPair);
 

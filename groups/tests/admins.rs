@@ -10,7 +10,7 @@ use yap_groups::*;
 fn normal_of(n: u8, group_revoking: bool) -> (Log, Vec<Identity>) {
     let (mut log, a, b) = normal_group(group_revoking);
     for seed in 3..=n {
-        let request = JoinRequest::sign(&id(seed), log.group());
+        let request = join_request(&id(seed), log.group());
         let added = log.append(&a, Body::AdminAdd { request }).unwrap();
         assert_eq!(log.is_valid(&added), Some(true));
     }
@@ -78,7 +78,7 @@ fn admins_add_members_directly() {
     assert!(state.is_active(&p[2].key()));
     assert_eq!(state.members[&p[2].key()].sponsor, Some(p[0].key()));
 
-    let request = JoinRequest::sign(&id(9), log.group());
+    let request = join_request(&id(9), log.group());
     let not_admin = log.append(&p[1], Body::AdminAdd { request }).unwrap();
     assert_eq!(log.is_valid(&not_admin), Some(false));
 }
@@ -197,7 +197,7 @@ fn the_super_admin_can_be_voted_out_even_with_revoking_off() {
     // every admin goes back to being a normal member.
     assert!(state.uses_rejection_review());
     assert!(state.admins.is_empty());
-    let request = JoinRequest::sign(&id(9), log.group());
+    let request = join_request(&id(9), log.group());
     let added = log.append(b, Body::AdminAdd { request }).unwrap();
     assert_eq!(log.is_valid(&added), Some(false));
 }
@@ -260,7 +260,7 @@ fn switching_rejection_review_on_makes_a_collective() {
     let state = log.state().unwrap();
     assert_eq!(state.group_type(), GroupType::Collective);
     assert!(state.admins.is_empty() && state.super_admin.is_none());
-    let request = JoinRequest::sign(&id(9), log.group());
+    let request = join_request(&id(9), log.group());
     let added = log.append(a, Body::AdminAdd { request }).unwrap();
     assert_eq!(log.is_valid(&added), Some(false));
 }

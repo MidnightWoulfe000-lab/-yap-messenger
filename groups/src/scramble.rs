@@ -16,12 +16,12 @@
 //! other members never see it.
 
 use crate::event::{GroupId, Hash};
-use crate::keys::{DeviceKey, MemberKey};
+use crate::keys::MemberKey;
 use crate::password::{Check, PasswordGuard};
 use crate::state::{GroupState, MemberStatus};
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 pub const SCRAMBLE_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -53,12 +53,14 @@ impl std::fmt::Debug for Trigger {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScrambleCommand {
     pub id: [u8; 16],
-    pub target: DeviceKey,
+    /// The member key of the phone that should wipe. One device per person
+    /// (owner decision, 29 November 2026), so there is no separate device key.
+    pub target: MemberKey,
     pub trigger: Trigger,
 }
 
 impl ScrambleCommand {
-    pub fn owner(target: DeviceKey, password: &str) -> Self {
+    pub fn owner(target: MemberKey, password: &str) -> Self {
         Self {
             id: random_id(),
             target,
@@ -68,7 +70,7 @@ impl ScrambleCommand {
         }
     }
 
-    pub fn group(target: DeviceKey, group: GroupId, revocation: Hash) -> Self {
+    pub fn group(target: MemberKey, group: GroupId, revocation: Hash) -> Self {
         Self {
             id: random_id(),
             target,
@@ -130,20 +132,35 @@ pub enum Rejection {
 /// Lives on each device and decides what to do with incoming commands.
 #[derive(Debug)]
 pub struct ScrambleGuard {
-    pub device: DeviceKey,
+    /// The member key of this phone's owner: the only target it obeys.
     pub owner: MemberKey,
     pub password: Option<PasswordGuard>,
-    handled: BTreeSet<[u8; 16]>,
+    /// Command IDs already acted on, with the working time they were handled.
+    /// Kept for [`SCRAMBLE_LIFETIME_MS`] and meant to be saved by the caller
+    /// (see [`ScrambleGuard::handled_entries`]) so a restart does not forget.
+    handled: BTreeMap<[u8; 16], u64>,
 }
 
 impl ScrambleGuard {
-    pub fn new(device: DeviceKey, owner: MemberKey, password: Option<PasswordGuard>) -> Self {
+    pub fn new(owner: MemberKey, password: Option<PasswordGuard>) -> Self {
         Self {
-            device,
             owner,
             password,
-            handled: BTreeSet::new(),
+            handled: BTreeMap::new(),
         }
+    }
+
+    /// Restores the handled list the caller saved before a restart. Entries
+    /// are dropped at exactly `handled_at + 24 hours` (a period ends at start
+    /// + period), so stale ones are harmless.
+    pub fn with_handled(mut self, entries: impl IntoIterator<Item = ([u8; 16], u64)>) -> Self {
+        self.handled.extend(entries);
+        self
+    }
+
+    /// The handled list to save: (command ID, working time handled).
+    pub fn handled_entries(&self) -> Vec<([u8; 16], u64)> {
+        self.handled.iter().map(|(id, at)| (*id, *at)).collect()
     }
 
     /// `age_ms` is the command's verified age plus this device's own holding
@@ -157,10 +174,12 @@ impl ScrambleGuard {
         group: Option<&GroupState>,
     ) -> Decision {
         use Decision::Reject;
-        if command.target != self.device {
+        self.handled
+            .retain(|_, at| now_ms < at.saturating_add(SCRAMBLE_LIFETIME_MS));
+        if command.target != self.owner {
             return Reject(Rejection::NotThisDevice);
         }
-        if self.handled.contains(&command.id) {
+        if self.handled.contains_key(&command.id) {
             return Reject(Rejection::AlreadyHandled);
         }
         if age_ms >= SCRAMBLE_LIFETIME_MS {
@@ -209,7 +228,7 @@ impl ScrambleGuard {
                 Scope::Group(*id)
             }
         };
-        self.handled.insert(command.id);
+        self.handled.insert(command.id, now_ms);
         Decision::Wipe(scope)
     }
 }
