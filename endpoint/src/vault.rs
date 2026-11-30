@@ -4,24 +4,42 @@
 //!
 //! Stage 1 keeps the engine's state as one snapshot row in `meta` inside the typed schema.
 //! Moving the contents into the typed tables follows with the stages that change the engine.
+//!
+//! Attachments (stage 4): the vault encrypts and cuts a file for sending, keeps incoming
+//! manifests and pieces in the staged attachment store, and sends the profile photo to a
+//! contact as soon as pairing is complete.
+use crate::attachments::{PUBLISHED, Store};
 use crate::bytes;
-use crate::engine::{self, State};
-use anyhow::{Result, ensure};
+use crate::engine::{self, AVATAR_NAME, State};
+use anyhow::{Result, anyhow, ensure};
+use rand::{TryRngCore, rngs::OsRng};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
+use yap_core::attachment::{
+    self, CLASS_SMALL, KIND_FILE, KIND_PHOTO, KIND_VOICE, MAX_THUMB, Manifest, PIECE_MAX_BYTES,
+    Piece, Yam1,
+};
 use yap_core::envelope::Envelope;
 use yap_sqlcipher::{
-    ENDPOINT_SQL, Key, checkpoint_truncate, finish_erasure, open, rusqlite::Connection,
-    rusqlite::params, set_erasure_pending,
+    ENDPOINT_SQL, Key, checkpoint_truncate, finish_erasure, open, rusqlite::params,
+    set_erasure_pending,
 };
 
 const STATE_KEY: &str = "endpoint.state.v1";
 const SETTINGS_KEY: &str = "host.settings.v1";
+const PHOTO_KEY: &str = "profile.photo.v1";
 const SETTINGS_MAX: usize = 64 * 1024;
+/// Space for attachments, in bytes (a starting value; the owner's setting is not built yet).
+pub const ATTACHMENT_SPACE: u64 = 64 * 1024 * 1024;
+/// The largest plaintext that still fits the small-attachment limit (262,144 bytes encrypted).
+pub const SMALL_PLAINTEXT_MAX: usize = attachment::SMALL_MAX_ENCRYPTED - 4 * attachment::TAG;
+/// Pieces that arrive before their manifest are kept this long, and at most this many.
+const EARLY_KEEP_MS: i64 = 60 * 60 * 1000;
+const EARLY_MAX: i64 = 40;
 
 pub struct Vault {
-    conn: Connection,
+    store: Store,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +49,32 @@ struct Request {
     args: Value,
 }
 
+fn random<const N: usize>() -> [u8; N] {
+    let mut out = [0u8; N];
+    OsRng
+        .try_fill_bytes(&mut out)
+        .expect("the system random source is available");
+    out
+}
+
+fn id_of(hex: &str) -> Result<[u8; 16]> {
+    ensure!(hex.len() == 32, "invalid attachment id");
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)?;
+    }
+    Ok(out)
+}
+
+fn stream_manifest(m: &Yam1) -> Manifest {
+    Manifest {
+        plaintext_size: m.plaintext_size as usize,
+        encrypted_size: m.encrypted_size as usize,
+        segment_count: m.segments as usize,
+        encrypted_sha256: m.sha256,
+    }
+}
+
 impl Vault {
     /// Opens or creates the database. A wrong key or a damaged file is an error. If a key
     /// deletion was left half-finished by a stop or crash, the log is cleaned first.
@@ -38,21 +82,33 @@ impl Vault {
         let conn = open(path, key, ENDPOINT_SQL)?;
         // The nearby carrier writes the same file from another connection.
         conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
-        let vault = Self { conn };
-        finish_erasure(&vault.conn)?;
-        Ok(vault)
+        finish_erasure(&conn)?;
+        let mut store = Store::attach(conn, &path.with_extension("attachments"), ATTACHMENT_SPACE)
+            .map_err(|e| anyhow!("attachment folder: {e:?}"))?;
+        store
+            .recover()
+            .map_err(|e| anyhow!("attachment recovery: {e:?}"))?;
+        Ok(Self { store })
     }
 
     fn state(&self) -> Result<Option<State>> {
-        let bytes: Option<Vec<u8>> = self
-            .conn
-            .query_row("SELECT bval FROM meta WHERE key = ?1", [STATE_KEY], |r| {
-                r.get(0)
-            })
-            .ok();
-        bytes
+        self.meta_get(STATE_KEY)
             .map(|b| serde_json::from_slice(&b).map_err(Into::into))
             .transpose()
+    }
+
+    fn meta_has(&self, key: &str) -> bool {
+        self.store
+            .conn
+            .query_row("SELECT 1 FROM meta WHERE key = ?1", [key], |_| Ok(()))
+            .is_ok()
+    }
+
+    fn meta_get(&self, key: &str) -> Option<Vec<u8>> {
+        self.store
+            .conn
+            .query_row("SELECT bval FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .ok()
     }
 
     /// Runs one request and returns the JSON answer. Operations that delete key material set the
@@ -73,13 +129,7 @@ impl Vault {
         match request.op.as_str() {
             "settings_get" => {
                 let text: Option<String> = self
-                    .conn
-                    .query_row(
-                        "SELECT bval FROM meta WHERE key = ?1",
-                        [SETTINGS_KEY],
-                        |r| r.get::<_, Vec<u8>>(0),
-                    )
-                    .ok()
+                    .meta_get(SETTINGS_KEY)
                     .and_then(|b| String::from_utf8(b).ok());
                 let settings: Value = match text {
                     Some(t) => serde_json::from_str(&t)?,
@@ -97,23 +147,77 @@ impl Vault {
                     !text.is_empty() && text.len() <= SETTINGS_MAX,
                     "settings too large"
                 );
-                self.conn.execute(
+                self.store.conn.execute(
                     "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
                     params![SETTINGS_KEY, text.as_bytes()],
                 )?;
                 return Ok(json!({"ok":true,"data":{}}));
             }
+            "profile_photo_get" => {
+                let photo = self.meta_get(PHOTO_KEY).map(|b| bytes::encode(&b));
+                return Ok(json!({"ok":true,"data":{"photo":photo}}));
+            }
+            "profile_photo_set" => {
+                match request.args.get("data").and_then(Value::as_str) {
+                    Some(data) => {
+                        let photo = bytes::decode(data, SMALL_PLAINTEXT_MAX)?;
+                        ensure!(!photo.is_empty(), "empty photo");
+                        self.store.conn.execute(
+                            "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                            params![PHOTO_KEY, photo],
+                        )?;
+                    }
+                    None => {
+                        self.store
+                            .conn
+                            .execute("DELETE FROM meta WHERE key = ?1", [PHOTO_KEY])?;
+                    }
+                }
+                return Ok(json!({"ok":true,"data":{}}));
+            }
+            "attachment_get" => {
+                let id = id_of(request.args.get("id").and_then(Value::as_str).unwrap_or(""))?;
+                let (plain, m) = self.open_attachment(&id)?;
+                return Ok(json!({"ok":true,"data":{"bytes":bytes::encode(&plain),
+                    "mime":m.mime,"kind":m.kind,"name":m.name,"voice_ms":m.voice_ms}}));
+            }
             _ => {}
         }
+        self.prune_early(now);
+        let sending = request.op == "send_attachment";
+        let args = if sending {
+            // The vault encrypts and stores the file, then hands the engine the manifest and pieces.
+            self.prepare_attachment(&request.args, now)?
+        } else {
+            request.args.clone()
+        };
+        let result = self.step(&request.op, &args, now);
+        if result.is_err()
+            && sending
+            && let Some(id) = args.get("local_id").and_then(Value::as_str)
+            && let Ok(id) = id_of(id)
+        {
+            let _ = self.store.delete(&id, None);
+        }
+        let (data, mut view) = result?;
+        if let Some(v) = self.send_avatars(&view, now)? {
+            view = v;
+        }
+        self.add_attachments(&mut view);
+        Ok(json!({"ok":true,"view":view,"data":data}))
+    }
+
+    /// One engine operation: run it, apply what it says about attachments, commit the new state.
+    fn step(&mut self, op: &str, args: &Value, now: u64) -> Result<(Value, Value)> {
         let mut state = self.state()?;
         // "init" on an existing identity is a plain view: the identity is never replaced.
-        let op = if request.op == "init" && state.is_some() {
+        let op = if op == "init" && state.is_some() {
             "view"
         } else {
-            request.op.as_str()
+            op
         };
         let (mut state, mut data) =
-            futures::executor::block_on(engine::transact(state.take(), op, &request.args, now))?;
+            futures::executor::block_on(engine::transact(state.take(), op, args, now))?;
         let view = state.view()?;
         let queued = state.take_new_outbox();
         let kept = state.outbox_keys();
@@ -121,8 +225,17 @@ impl Vault {
             self.fill_pending(&mut data)?;
         }
         let snapshot = serde_json::to_vec(&state)?;
+        // Stored first: if the commit below fails, the sender's resend finds the bytes already there.
+        if let Some(event) = data.get("attachment").filter(|e| e.is_object()) {
+            self.apply_event(event, now);
+        }
         let deletes_keys = matches!(op, "retire" | "clear_history");
-        let tx = self.conn.transaction()?;
+        let doomed = if deletes_keys {
+            self.doomed(op, args)
+        } else {
+            vec![]
+        };
+        let tx = self.store.conn.transaction()?;
         sync_outbox(&tx, &queued, &kept, now)?;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
@@ -132,11 +245,289 @@ impl Vault {
             set_erasure_pending(&tx, now as i64)?;
         }
         tx.commit()?;
+        for id in doomed {
+            let _ = self.store.delete(&id, None);
+        }
         if deletes_keys {
             // Best effort here; the marker survives a failure and every start retries it.
-            let _ = finish_erasure(&self.conn);
+            let _ = finish_erasure(&self.store.conn);
         }
-        Ok(json!({"ok":true,"view":view,"data":data}))
+        Ok((data, view))
+    }
+
+    /// The attachments a retire or a clear removes: the contact's, or all of them.
+    fn doomed(&self, op: &str, args: &Value) -> Vec<[u8; 16]> {
+        let contact = args.get("contact").and_then(Value::as_str);
+        self.store
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, chat, ..)| {
+                op == "clear_history" || Some(chat.as_slice()) == contact.map(str::as_bytes)
+            })
+            .map(|(id, ..)| id)
+            .collect()
+    }
+
+    // ------------------------------------------------------------------ sending
+
+    /// Encrypts a file, keeps it in the store as the sender's own copy and returns the arguments
+    /// of the engine's `send_attachment`.
+    fn prepare_attachment(&mut self, args: &Value, now: u64) -> Result<Value> {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
+        let contact = text("contact");
+        ensure!(!contact.is_empty(), "missing contact");
+        let kind = match args.get("kind").and_then(Value::as_u64).unwrap_or(0) {
+            1 => KIND_PHOTO,
+            2 => KIND_VOICE,
+            3 => KIND_FILE,
+            _ => return Err(anyhow!("unknown attachment kind")),
+        };
+        let plain = bytes::decode(text("data"), SMALL_PLAINTEXT_MAX)?;
+        let thumb = match args.get("thumb").and_then(Value::as_str) {
+            Some(t) => bytes::decode(t, MAX_THUMB)?,
+            None => vec![],
+        };
+        let (id, key, nonce) = (random::<16>(), random::<32>(), random::<19>());
+        let encrypted = attachment::encrypt(&key, &nonce, &plain);
+        let manifest = Manifest::new(plain.len(), &encrypted);
+        let yam = Yam1 {
+            id,
+            key,
+            nonce,
+            kind,
+            class: CLASS_SMALL,
+            plaintext_size: plain.len() as u64,
+            encrypted_size: encrypted.len() as u64,
+            segments: manifest.segment_count as u32,
+            sha256: manifest.encrypted_sha256,
+            voice_ms: args.get("voice_ms").and_then(Value::as_u64).unwrap_or(0) as u32,
+            thumb,
+            name: text("name").to_owned(),
+            mime: text("mime").to_owned(),
+        };
+        let manifest_bytes = yam
+            .encode()
+            .map_err(|e| anyhow!("invalid attachment: {e:?}"))?;
+        self.store
+            .admit(
+                &id,
+                contact.as_bytes(),
+                kind as i64,
+                yam.plaintext_size,
+                yam.encrypted_size,
+                yam.segments as u64,
+                &manifest_bytes,
+                now as i64,
+            )
+            .map_err(|e| anyhow!("attachment refused: {e:?}"))?;
+        let stored = self
+            .store
+            .write_range(&id, 0, &encrypted, None)
+            .and_then(|_| self.store.finish(&id, |_| true, None));
+        if stored != Ok(PUBLISHED) {
+            let _ = self.store.delete(&id, None);
+            return Err(anyhow!("attachment could not be stored: {stored:?}"));
+        }
+        let mut offset = 0u32;
+        let mut pieces = Vec::new();
+        for chunk in encrypted.chunks(PIECE_MAX_BYTES) {
+            let piece = Piece {
+                id,
+                offset,
+                total: encrypted.len() as u32,
+                bytes: chunk.to_vec(),
+            };
+            offset += chunk.len() as u32;
+            pieces.push(bytes::encode(&piece.encode()));
+        }
+        Ok(
+            json!({"contact":contact,"manifest":bytes::encode(&manifest_bytes),
+            "pieces":pieces,"local_id":bytes::hex(&id)}),
+        )
+    }
+
+    /// Sends the profile photo to every contact that became ready since the last time, as the
+    /// first message to them. Whatever the outcome of having no photo, the contact is marked, so a
+    /// photo chosen later is never pushed to existing contacts.
+    fn send_avatars(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        let ready: Vec<String> = view["contacts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|c| c["ready"] == true)
+                    .filter_map(|c| c["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut latest = None;
+        for contact in ready {
+            let marker = format!("avatar.done.{contact}");
+            if self.meta_has(&marker) {
+                continue;
+            }
+            if let Some(photo) = self.meta_get(PHOTO_KEY) {
+                let args = json!({"contact":contact,"kind":1,"name":AVATAR_NAME,
+                    "mime":"image/jpeg","data":bytes::encode(&photo)});
+                let sent = self
+                    .prepare_attachment(&args, now)
+                    .and_then(|prepared| self.step("send_attachment", &prepared, now));
+                match sent {
+                    Ok((_, v)) => latest = Some(v),
+                    // Not sent (for example the store is full): try again with the next request.
+                    Err(_) => continue,
+                }
+            }
+            self.store.conn.execute(
+                "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, ?2)",
+                params![marker, now as i64],
+            )?;
+        }
+        Ok(latest)
+    }
+
+    // ------------------------------------------------------------------ receiving
+
+    fn prune_early(&mut self, now: u64) {
+        let _ = self.store.conn.execute(
+            "DELETE FROM meta WHERE key LIKE 'early.%' AND ival < ?1",
+            [now as i64 - EARLY_KEEP_MS],
+        );
+    }
+
+    /// A manifest or a piece the engine accepted. Refusals are dropped quietly: the sender has its
+    /// receipt either way, and the view shows the attachment as unavailable.
+    fn apply_event(&mut self, event: &Value, now: u64) {
+        let text = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("");
+        let Ok(id) = id_of(text("id")) else { return };
+        match text("type") {
+            "manifest" => {
+                let Ok(manifest) = bytes::decode(text("manifest"), 4_096 + 512) else {
+                    return;
+                };
+                let Ok(yam) = Yam1::decode(&manifest) else {
+                    return;
+                };
+                let admitted = self.store.admit(
+                    &id,
+                    text("contact").as_bytes(),
+                    yam.kind as i64,
+                    yam.plaintext_size,
+                    yam.encrypted_size,
+                    yam.segments as u64,
+                    &manifest,
+                    now as i64,
+                );
+                if admitted.is_ok() {
+                    self.drain_early(&id, text("id"));
+                }
+            }
+            "piece" => {
+                let Ok(piece) = bytes::decode(text("bytes"), PIECE_MAX_BYTES) else {
+                    return;
+                };
+                let offset = event.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                let total = event.get("total").and_then(Value::as_u64).unwrap_or(0);
+                if self.store.state(&id).is_some() {
+                    self.write_piece(&id, offset, total, &piece);
+                } else {
+                    let count: i64 = self
+                        .store
+                        .conn
+                        .query_row(
+                            "SELECT COUNT(*) FROM meta WHERE key LIKE 'early.%'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(EARLY_MAX);
+                    if count < EARLY_MAX {
+                        let mut held = (total as u32).to_be_bytes().to_vec();
+                        held.extend_from_slice(&piece);
+                        let _ = self.store.conn.execute(
+                            "INSERT OR IGNORE INTO meta(key, ival, bval) VALUES (?1, ?2, ?3)",
+                            params![format!("early.{}.{offset}", text("id")), now as i64, held],
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn drain_early(&mut self, id: &[u8; 16], hex: &str) {
+        let rows: Vec<(String, Vec<u8>)> = self
+            .store
+            .conn
+            .prepare("SELECT key, bval FROM meta WHERE key LIKE ?1")
+            .and_then(|mut s| {
+                s.query_map([format!("early.{hex}.%")], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .and_then(|m| m.collect())
+            })
+            .unwrap_or_default();
+        for (key, held) in rows {
+            let _ = self
+                .store
+                .conn
+                .execute("DELETE FROM meta WHERE key = ?1", [&key]);
+            let offset: u64 = key
+                .rsplit('.')
+                .next()
+                .and_then(|o| o.parse().ok())
+                .unwrap_or(0);
+            if held.len() > 4 {
+                let total = u32::from_be_bytes(held[..4].try_into().unwrap()) as u64;
+                self.write_piece(id, offset, total, &held[4..]);
+            }
+        }
+    }
+
+    fn write_piece(&mut self, id: &[u8; 16], offset: u64, total: u64, piece: &[u8]) {
+        let Some(m) = self.store.manifest(id).and_then(|m| Yam1::decode(&m).ok()) else {
+            return;
+        };
+        // The piece's stated total must equal the manifest's encrypted size.
+        if total != m.encrypted_size {
+            return;
+        }
+        if self.store.write_range(id, offset, piece, None).is_ok()
+            && self.store.complete(id).unwrap_or(false)
+        {
+            let wanted = stream_manifest(&m);
+            let check =
+                move |data: &[u8]| attachment::decrypt(&m.key, &m.nonce, &wanted, data).is_ok();
+            let _ = self.store.finish(id, check, None);
+        }
+    }
+
+    /// The decrypted file of a published attachment, with its manifest.
+    fn open_attachment(&self, id: &[u8; 16]) -> Result<(Vec<u8>, Yam1)> {
+        let m = self
+            .store
+            .manifest(id)
+            .and_then(|m| Yam1::decode(&m).ok())
+            .ok_or_else(|| anyhow!("attachment not found"))?;
+        let encrypted = self
+            .store
+            .read_published(id)
+            .ok_or_else(|| anyhow!("attachment is not complete"))?;
+        let plain = attachment::decrypt(&m.key, &m.nonce, &stream_manifest(&m), &encrypted)
+            .map_err(|_| anyhow!("attachment failed its check"))?;
+        Ok((plain, m))
+    }
+
+    /// `view.attachments`: for each stored attachment, its state (1 receiving ... 3 published)
+    /// and the bytes received so far.
+    fn add_attachments(&self, view: &mut Value) {
+        let map: serde_json::Map<String, Value> = self
+            .store
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, _, state, got)| (bytes::hex(&id), json!({"state":state,"received":got})))
+            .collect();
+        if let Some(o) = view.as_object_mut() {
+            o.insert("attachments".into(), Value::Object(map));
+        }
     }
 
     /// The engine lists what is due by relay key; the destination and bytes come from the `outbox`
@@ -153,6 +544,7 @@ impl Vault {
             }
             let key = bytes::decode(packet["key"].as_str().unwrap_or(""), 48)?;
             let row: Option<Vec<u8>> = self
+                .store
                 .conn
                 .query_row(
                     "SELECT envelope FROM outbox WHERE relay_key = ?1",
@@ -173,7 +565,7 @@ impl Vault {
     /// Truncates the write-ahead log. For tests and orderly shutdown.
     pub fn checkpoint(&self) -> Result<()> {
         ensure!(
-            checkpoint_truncate(&self.conn)?.0 == 0,
+            checkpoint_truncate(&self.store.conn)?.0 == 0,
             "checkpoint blocked"
         );
         Ok(())

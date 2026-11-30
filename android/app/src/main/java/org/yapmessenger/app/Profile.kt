@@ -75,7 +75,7 @@ internal fun avatarColour(index: Int): Color = AvatarColours[index.coerceIn(0, A
  * scan this phone's pairing code, so they see who you are. It is not signed and takes no part in
  * pairing or identity checks. The colour stays on this phone.
  */
-internal class ProfileStore(context: Context) {
+internal class ProfileStore(context: Context, private val secure: SecureModel? = null) {
     private val appContext = context.applicationContext ?: context
     private val prefs = appContext.getSharedPreferences("yap_profile", Context.MODE_PRIVATE)
     private val photoFile by lazy { File(File(appContext.noBackupFilesDir, "messaging").apply { mkdirs() }, "profile-photo-v2.bin") }
@@ -83,34 +83,25 @@ internal class ProfileStore(context: Context) {
     var colour by mutableIntStateOf(prefs.getInt("colour", 0).coerceIn(0, AvatarColours.lastIndex)); private set
     var avatarShape by mutableIntStateOf(prefs.getInt("avatar_shape", 1).coerceIn(0, AvatarShapeNames.lastIndex)); private set
     var onboarded by mutableStateOf(prefs.getBoolean("onboarded", false)); private set
-    var photo by mutableStateOf<ImageBitmap?>(loadPhoto()); private set
+    private var photoCache: Pair<ByteArray, ImageBitmap?>? = null
+    /** The profile photo, kept in the encrypted endpoint database; shown once the identity is open. */
+    val photo: ImageBitmap?
+        get() {
+            val jpeg = secure?.profileJpeg ?: return null
+            photoCache?.let { if (it.first === jpeg) return it.second }
+            val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap()
+            photoCache = jpeg to bitmap
+            return bitmap
+        }
     var photoSaving by mutableStateOf(false); private set
     var photoError by mutableStateOf(""); private set
 
     var reduceMotion by mutableStateOf(prefs.getBoolean("reduce_motion", false))
         private set
 
-    /**
-     * The photo is encrypted with AES-256-GCM under a random key that Android Keystore wraps (the
-     * same way as the database keys), so no picture is left readable on the phone. It is not
-     * inside the endpoint database: the profile opens before the identity does.
-     */
-    private fun photoKey() = javax.crypto.spec.SecretKeySpec(
-        KeystoreDatabaseKeys(appContext).key("profile-photo", create = true).chunked(2).map { it.toInt(16).toByte() }.toByteArray(), "AES")
-
-    private fun loadPhoto(): ImageBitmap? = try {
-        // Yap is unreleased: the old plain photo file is deleted, not migrated.
-        File(appContext.filesDir, "profile_photo.jpg").delete()
-        if (photoFile.isFile) {
-            val bytes = photoFile.readBytes()
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, photoKey(), javax.crypto.spec.GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            cipher.updateAAD("Yap profile photo v2".toByteArray())
-            val jpeg = cipher.doFinal(bytes.copyOfRange(12, bytes.size))
-            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap()
-        } else null
-    } catch (_: Throwable) {
-        null
+    init {
+        // Yap is unreleased: the old photo file (Keystore-wrapped, outside the database) is deleted, not migrated.
+        runCatching { photoFile.delete(); File(appContext.filesDir, "profile_photo.jpg").delete() }
     }
 
     fun updateReduceMotion(enabled: Boolean) {
@@ -136,19 +127,11 @@ internal class ProfileStore(context: Context) {
         photoError = ""
         val decoded = withContext(Dispatchers.IO) { decodeAndStoreAvatar(uri) }
         photoSaving = false
-        if (decoded != null) {
-            photo = decoded
-        } else {
-            photoError = "Could not load that picture. Try another image."
-        }
+        if (decoded == null) photoError = "Could not load that picture. Try another image."
     }
 
     fun removePhoto() {
-        try {
-            if (photoFile.exists()) photoFile.delete()
-        } catch (_: Throwable) {
-        }
-        photo = null
+        secure?.setProfilePhoto(null)
         photoError = ""
     }
 
@@ -176,16 +159,7 @@ internal class ProfileStore(context: Context) {
             val target = minOf(512, side)
             val scaled = if (side > target) Bitmap.createScaledBitmap(square, target, target, true) else square
             if (scaled !== square) square.recycle()
-            val jpeg = java.io.ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, photoKey())
-            cipher.updateAAD("Yap profile photo v2".toByteArray())
-            val temp = File(photoFile.parentFile, "profile-photo-v2.tmp")
-            FileOutputStream(temp).use { out -> out.write(cipher.iv + cipher.doFinal(jpeg)) }
-            if (!temp.renameTo(photoFile)) {
-                photoFile.delete()
-                temp.renameTo(photoFile)
-            }
+            secure?.setProfilePhoto(encodeUnderLimit(scaled))
             scaled.asImageBitmap()
         } catch (_: Throwable) {
             null

@@ -14,6 +14,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, UNIX_EPOCH},
 };
+use yap_core::attachment::{CLASS_SMALL, OuterKind, Piece, Yam1};
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
 mod pair_ops;
@@ -125,6 +126,27 @@ pub struct StoredMessage {
     pub status: String,
     pub generation: String,
     pub acknowledged_at: Option<u64>,
+    /// Set for an attachment message (`YEP1` kind 5); the bytes live in the attachment store.
+    #[serde(default)]
+    pub attachment: Option<AttachmentInfo>,
+}
+/// What a manifest says about an attachment, without its key.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct AttachmentInfo {
+    pub id: String,
+    pub kind: u8,
+    pub size: u64,
+    pub encrypted_size: u64,
+    pub name: String,
+    pub mime: String,
+    pub voice_ms: u32,
+}
+/// The file name that marks a profile photo sent automatically after pairing (a local convention:
+/// the manifest has no field for it, see `stage4.md`).
+pub const AVATAR_NAME: &str = "yap-avatar";
+/// Message kinds that carry user content and are counted as such.
+fn is_data(kind: u8) -> bool {
+    matches!(kind, 1 | 5 | 6)
 }
 
 impl State {
@@ -158,10 +180,10 @@ impl State {
         ))
     }
     fn control_count(&self) -> usize {
-        self.outbox.values().filter(|v| v.kind != 1).count()
+        self.outbox.values().filter(|v| !is_data(v.kind)).count()
     }
     fn text_count(&self) -> usize {
-        self.outbox.values().filter(|v| v.kind == 1).count()
+        self.outbox.values().filter(|v| is_data(v.kind)).count()
     }
     fn generation(contact: &Contact) -> Result<String> {
         Ok(bytes::hex(&PublicBundle::decode(&contact.local.0)?.hint))
@@ -343,7 +365,7 @@ impl State {
         }
         ensure!(
             self.outbox.len() < 512
-                && (if kind == 1 {
+                && (if is_data(kind) {
                     self.text_count() < 448
                 } else {
                     self.control_count() < 64
@@ -393,9 +415,70 @@ impl State {
             status: "Queued".into(),
             generation: Self::generation(&contact)?,
             acknowledged_at: None,
+            attachment: None,
         });
         self.next_ui += 1;
         self.queue(id, envelope, 1, now)?;
+        Ok(json!({"message":message_id}))
+    }
+    /// Queues an attachment: its manifest (kind 5) and every piece (kind 6), each as its own
+    /// envelope. The host has already encrypted the file and holds the bytes in the store.
+    async fn send_attachment(
+        &mut self,
+        id: &str,
+        manifest: &[u8],
+        pieces: &[Vec<u8>],
+        now: u64,
+    ) -> Result<Value> {
+        let m = Yam1::decode(manifest)
+            .map_err(|e| anyhow::anyhow!("invalid attachment manifest: {e:?}"))?;
+        ensure!(m.equations_hold(), "invalid attachment manifest");
+        ensure!(
+            m.class == CLASS_SMALL && !pieces.is_empty() && pieces.len() <= 5,
+            "an attachment is 1 to 5 pieces"
+        );
+        let mut total = 0u64;
+        for raw in pieces {
+            let piece = Piece::decode(raw, OuterKind::Contact, false)
+                .map_err(|e| anyhow::anyhow!("invalid attachment piece: {e:?}"))?;
+            ensure!(
+                piece.id == m.id && piece.check_manifest(&m).is_ok(),
+                "piece does not match its manifest"
+            );
+            total += piece.bytes.len() as u64;
+        }
+        ensure!(total == m.encrypted_size, "pieces do not cover the file");
+        ensure!(
+            self.messages.len() < 512 && self.text_count() + 1 + pieces.len() <= 448,
+            "message storage is full; wait for receipts"
+        );
+        let contact = self
+            .contacts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("contact not found"))?;
+        ensure!(contact.ready, "mutual pairing is not complete");
+        let envelope = self.encrypt(id, &contact, 5, manifest, now).await?;
+        let message_id = bytes::hex(&envelope.header().id);
+        self.messages.push(StoredMessage {
+            id: message_id.clone(),
+            ui_id: self.next_ui,
+            contact: id.to_owned(),
+            mine: true,
+            body: attachment_label(&m),
+            created: now,
+            receipt_at: None,
+            status: "Queued".into(),
+            generation: Self::generation(&contact)?,
+            acknowledged_at: None,
+            attachment: Some(attachment_info(&m)),
+        });
+        self.next_ui += 1;
+        self.queue(id, envelope, 5, now)?;
+        for raw in pieces {
+            let piece = self.encrypt(id, &contact, 6, raw, now).await?;
+            self.queue(id, piece, 6, now)?;
+        }
         Ok(json!({"message":message_id}))
     }
     fn ready(&mut self, id: &str) -> Result<()> {
@@ -549,19 +632,44 @@ impl State {
         );
         let kind = plain[4 + BINDING_BYTES];
         let payload = &plain[4 + BINDING_BYTES + 1..];
+        let mut event = Value::Null;
         match kind {
-            1 => {
+            1 | 5 | 6 => {
                 ensure!(
                     contact.ready || contact.setup_id.is_some(),
                     "session bootstrap is required first"
                 );
-                ensure!(payload.len() >= 4, "truncated text");
-                let length = u32::from_be_bytes(payload[..4].try_into()?) as usize;
-                ensure!(
-                    length > 0 && length <= 4096 && payload.len() == 4 + length,
-                    "invalid text length"
-                );
-                let text = std::str::from_utf8(&payload[4..])?;
+                // What the message shows (nothing for a piece) and what the host must store.
+                let mut text = String::new();
+                let mut info = None;
+                match kind {
+                    1 => {
+                        ensure!(payload.len() >= 4, "truncated text");
+                        let length = u32::from_be_bytes(payload[..4].try_into()?) as usize;
+                        ensure!(
+                            length > 0 && length <= 4096 && payload.len() == 4 + length,
+                            "invalid text length"
+                        );
+                        text = std::str::from_utf8(&payload[4..])?.to_owned();
+                    }
+                    5 => {
+                        let m = Yam1::decode(payload)
+                            .map_err(|e| anyhow::anyhow!("invalid attachment manifest: {e:?}"))?;
+                        ensure!(m.equations_hold(), "invalid attachment manifest");
+                        text = attachment_label(&m);
+                        event = json!({"type":"manifest","contact":id,"id":bytes::hex(&m.id),
+                            "kind":m.kind,"plaintext":m.plaintext_size,"encrypted":m.encrypted_size,
+                            "segments":m.segments,"manifest":bytes::encode(payload),
+                            "message":bytes::hex(&header.id),"created":header.created_ms});
+                        info = Some(attachment_info(&m));
+                    }
+                    _ => {
+                        let piece = Piece::decode(payload, OuterKind::Contact, false)
+                            .map_err(|e| anyhow::anyhow!("invalid attachment piece: {e:?}"))?;
+                        event = json!({"type":"piece","contact":id,"id":bytes::hex(&piece.id),
+                            "offset":piece.offset,"total":piece.total,"bytes":bytes::encode(&piece.bytes)});
+                    }
+                }
                 ensure!(
                     self.messages.len() < 512
                         && self.texts.len() < 4096
@@ -579,19 +687,22 @@ impl State {
                     },
                 );
                 self.queue(&id, receipt, 2, now)?;
-                self.messages.push(StoredMessage {
-                    id: bytes::hex(&header.id),
-                    ui_id: self.next_ui,
-                    contact: id.clone(),
-                    mine: false,
-                    body: text.to_owned(),
-                    created: header.created_ms,
-                    receipt_at: None,
-                    status: "Received · verified contact".into(),
-                    generation: Self::generation(&contact)?,
-                    acknowledged_at: None,
-                });
-                self.next_ui += 1;
+                if kind != 6 {
+                    self.messages.push(StoredMessage {
+                        id: bytes::hex(&header.id),
+                        ui_id: self.next_ui,
+                        contact: id.clone(),
+                        mine: false,
+                        body: text,
+                        created: header.created_ms,
+                        receipt_at: None,
+                        status: "Received · verified contact".into(),
+                        generation: Self::generation(&contact)?,
+                        acknowledged_at: None,
+                        attachment: info,
+                    });
+                    self.next_ui += 1;
+                }
                 self.ready(&id)?;
             }
             2 => {
@@ -601,7 +712,7 @@ impl State {
                 let queued = self
                     .outbox
                     .get(&original)
-                    .is_some_and(|p| p.contact == id && p.kind == 1);
+                    .is_some_and(|p| p.contact == id && is_data(p.kind));
                 let message = self.messages.iter_mut().find(|m| {
                     m.mine && m.contact == id && m.id == original && m.generation == generation
                 });
@@ -656,7 +767,7 @@ impl State {
             }
             _ => bail!("unsupported authenticated message kind"),
         }
-        Ok(json!({"custody":bytes::encode(&key),"duplicate":false}))
+        Ok(json!({"custody":bytes::encode(&key),"duplicate":false,"attachment":event}))
     }
     fn remember_control(&mut self, key: String, digest: [u8; 48], expires: u64, now: u64) {
         while self.controls.len() >= 512 {
@@ -685,7 +796,7 @@ impl State {
         let mut order: Vec<_> = self
             .outbox
             .iter()
-            .map(|(id, p)| (id.clone(), p.kind == 1, p.created))
+            .map(|(id, p)| (id.clone(), is_data(p.kind), p.created))
             .collect();
         order.sort_by_key(|(_, data, time)| (*data, *time));
         for (id, _, _) in order {
@@ -720,7 +831,7 @@ impl State {
             .find(|(_, p)| p.key.0 == key)
             .map(|(id, p)| (id.clone(), p.kind));
         if let Some((id, kind)) = found {
-            if kind == 1 {
+            if is_data(kind) {
                 if let Some(m) = self
                     .messages
                     .iter_mut()
@@ -798,7 +909,7 @@ impl State {
             })
             .transpose()?;
         let contacts=self.contacts.iter().map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
-            let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0)).count();
+            let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0) && m.attachment.as_ref().is_none_or(|a|a.name!=AVATAR_NAME)).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
                 "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint)}))}).collect::<Result<Vec<_>>>()?;
         Ok(
@@ -850,6 +961,19 @@ pub async fn transact(
         "link_frame" => state.link_frame(args, now).await?,
         "link_lost" => state.link_lost(args, now)?,
         "send" => state.send(text("contact")?, text("text")?, now).await?,
+        "send_attachment" => {
+            let pieces = args
+                .get("pieces")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow::anyhow!("missing pieces"))?
+                .iter()
+                .map(|v| bytes::decode(v.as_str().unwrap_or(""), 61_440 + 25))
+                .collect::<Result<Vec<_>>>()?;
+            let manifest = bytes::decode(text("manifest")?, 4_096 + 512)?;
+            state
+                .send_attachment(text("contact")?, &manifest, &pieces, now)
+                .await?
+        }
         "receive" => {
             let raw = bytes::decode(text("bytes")?, 65536)?;
             state.receive(&raw, now).await?
@@ -915,5 +1039,26 @@ pub fn execute(input: &str, now: u64) -> String {
     match result {
         Ok(value) => value.to_string(),
         Err(error) => json!({"ok":false,"error":error.to_string()}).to_string(),
+    }
+}
+
+fn attachment_label(m: &Yam1) -> String {
+    match m.kind {
+        yap_core::attachment::KIND_PHOTO => "Photo".into(),
+        yap_core::attachment::KIND_VOICE => "Voice note".into(),
+        _ if !m.name.is_empty() => m.name.clone(),
+        _ => "File".into(),
+    }
+}
+
+fn attachment_info(m: &Yam1) -> AttachmentInfo {
+    AttachmentInfo {
+        id: bytes::hex(&m.id),
+        kind: m.kind,
+        size: m.plaintext_size,
+        encrypted_size: m.encrypted_size,
+        name: m.name.clone(),
+        mime: m.mime.clone(),
+        voice_ms: m.voice_ms,
     }
 }

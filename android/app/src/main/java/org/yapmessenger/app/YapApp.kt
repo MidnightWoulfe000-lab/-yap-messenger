@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun YapApp(
@@ -29,11 +30,12 @@ internal fun YapApp(
     val secureId = selectedChat.removePrefix("secure:").takeIf { selectedChat.startsWith("secure:") && !preview }
     val secureContact = secure.snapshot.contacts.firstOrNull { it.id == secureId }
     val messages = if (preview) previewConversation(selectedChat) else if (secureId != null) secure.snapshot.history.filter { it.contact == secureId }.map { it.message } else emptyList()
+    fun avatarOf(contact: String) = secure.snapshot.avatars[contact]?.let { secure.images[it] }
     val chat = if (preview) previewChats.firstOrNull { it.id == selectedChat } ?: previewChats.first()
-        else if (secureId != null) ChatSummary(selectedChat, secureContact?.name ?: "Retired contact", secureContact?.phase ?: "Session retired") else ChatSummary("", "No conversation", "")
+        else if (secureId != null) ChatSummary(selectedChat, secureContact?.name ?: "Retired contact", secureContact?.phase ?: "Session retired", photo = avatarOf(secureId)) else ChatSummary("", "No conversation", "")
     val realChats = secure.snapshot.contacts.map { contact ->
         val latest = secure.snapshot.history.lastOrNull { it.contact == contact.id }?.message
-        ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread)
+        ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id))
     }
     fun back() {
         screen = when (screen) {
@@ -46,6 +48,14 @@ internal fun YapApp(
             "preference" -> "settings"
             "settings" -> "profile"
             else -> "chats"
+        }
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && secureId != null) scope.launch {
+            val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, uri) }
+            if (jpeg != null) secure.sendPhoto(secureId, jpeg)
         }
     }
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
@@ -94,7 +104,8 @@ internal fun YapApp(
                     group = { screen = "group" }, details = { selectedMessage = it; screen = "details" },
                     maxBytes = if (secureId != null) 4096 else 20,
                     sendEnabled = secureId == null || secureContact?.ready == true && !secure.locked,
-                    secure = secureId != null)
+                    secure = secureId != null, images = secure.images,
+                    onPhoto = if (secureId != null) ({ pickPhoto.launch("image/*") }) else null)
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
                     meshPeers = secure.localPeers, internet = secure.internetConnected, meshVisible = secure.meshDiscoverable,
