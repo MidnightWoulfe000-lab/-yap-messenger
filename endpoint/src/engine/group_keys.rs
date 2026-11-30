@@ -24,12 +24,17 @@ const YGH1: &[u8; 4] = b"YGH1";
 const YGM1: &[u8; 4] = b"YGM1";
 const KIND_HANDOVER_WEEKLY: u8 = 2;
 const KIND_TEXT: u8 = 1;
+const KIND_EVENT: u8 = 3;
 const MAX_SKDM: usize = 256;
 const MAX_HEADS: usize = 16;
 /// A piece older than 32 days, or more than 2 days ahead, is refused (group 3.4).
 const MAX_AGE_MS: u64 = 32 * 86_400_000;
 const MAX_FUTURE_MS: u64 = 2 * 86_400_000;
 const CHAT_MAX: usize = 200;
+/// An older generation is kept this long after a newer one replaces it, and at most this many
+/// generations are kept (group 3.6, "Keeping old keys"). A period ends at exactly start + period.
+const RETENTION_MS: u64 = 86_400_000;
+const MAX_GENERATIONS: usize = 8;
 
 /// `libsignal`'s sender-key records, one per (member, distribution ID), in the snapshot.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -325,6 +330,7 @@ impl State {
         &mut self,
         group: &str,
         recipient: &str,
+        rotate: bool,
         now: u64,
     ) -> Result<Value> {
         let (_, me) = self.group_me()?;
@@ -341,15 +347,25 @@ impl State {
             .try_into()
             .map_err(|_| anyhow::anyhow!("group id"))?;
         let mut rng = OsRng.unwrap_err();
-        let own = match self.groups.keys.own.get(group) {
-            Some(k) => k.clone(),
+        // A new generation replaces the sending key: new distribution ID, label key and chain.
+        let next = match self.groups.keys.own.get(group) {
+            Some(k) if rotate => Some(k.generation.saturating_add(1)),
+            Some(_) => None,
+            None => Some(1),
+        };
+        let own = match next
+            .is_none()
+            .then(|| self.groups.keys.own.get(group).cloned())
+            .flatten()
+        {
+            Some(k) => k,
             None => {
                 let mut dist = [0u8; 16];
                 rand::Rng::fill(&mut rng, &mut dist);
                 let mut label_key = [0u8; 32];
                 rand::Rng::fill(&mut rng, &mut label_key);
                 let k = OwnKey {
-                    generation: 1,
+                    generation: next.unwrap_or(1),
                     dist,
                     label_key: Bytes(label_key.to_vec()),
                 };
@@ -436,6 +452,47 @@ impl State {
         text: &str,
         now: u64,
     ) -> Result<Value> {
+        let sent = self
+            .group_send_kind(group, KIND_TEXT, text_body(text)?, now)
+            .await?;
+        let (_, me) = self.group_me()?;
+        self.push_chat(
+            group,
+            GroupMessage {
+                id: sent["message"].as_str().unwrap_or_default().to_owned(),
+                mine: true,
+                sender: member_name(&me),
+                text: text.to_owned(),
+                created: now,
+            },
+        );
+        Ok(sent)
+    }
+
+    /// Sends a signed governance event to the group as `YGM1` kind 3 (the payload is the event).
+    pub(in crate::engine) async fn group_send_event(
+        &mut self,
+        group: &str,
+        event: &[u8],
+        now: u64,
+    ) -> Result<Value> {
+        let parsed = yap_groups::Event::decode(event).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        ensure!(
+            bytes::encode(&parsed.group.0) == group,
+            "the event belongs to another group"
+        );
+        self.group_send_kind(group, KIND_EVENT, event.to_vec(), now)
+            .await
+    }
+
+    /// Sends one group message of `kind` with `payload` (the kind's own layout).
+    async fn group_send_kind(
+        &mut self,
+        group: &str,
+        kind: u8,
+        payload: Vec<u8>,
+        now: u64,
+    ) -> Result<Value> {
         let (_, me) = self.group_me()?;
         ensure!(
             self.active_member_of(group, &me)?,
@@ -463,13 +520,13 @@ impl State {
         rand::Rng::fill(&mut rng, &mut id);
         let plain = Ygm {
             creation: now,
-            kind: KIND_TEXT,
+            kind,
             group: gid,
             sender: me.0,
             id,
             dist: own.dist,
             heads,
-            payload: text_body(text)?,
+            payload,
         }
         .encode();
         let skm = group_encrypt(
@@ -512,17 +569,90 @@ impl State {
                 attempts: 0,
             },
         );
-        self.push_chat(
-            group,
-            GroupMessage {
-                id: bytes::hex(&id),
-                mine: true,
-                sender: member_name(&me),
-                text: text.to_owned(),
-                created: now,
-            },
-        );
         Ok(json!({"message": bytes::hex(&id)}))
+    }
+
+    /// The generations of `member`'s key held for `group`, oldest first (for tests and the view).
+    pub fn group_key_generations(&self, group: &str, member_hex: &str) -> Vec<u32> {
+        self.groups
+            .keys
+            .peers
+            .get(&format!("{group}:{member_hex}"))
+            .map(|l| l.iter().map(|k| k.generation).collect())
+            .unwrap_or_default()
+    }
+
+    /// A removed member's keys go at once: their label entries, sender keys and generations.
+    pub(in crate::engine) fn drop_removed_keys(&mut self, group: &str) -> Result<()> {
+        let Some(gid) = bytes::decode(group, 16)
+            .ok()
+            .and_then(|b| <[u8; 16]>::try_from(b).ok())
+        else {
+            return Ok(());
+        };
+        let Some(state) = self.groups.state_of(&GroupId(gid))? else {
+            return Ok(());
+        };
+        let prefix = format!("{group}:");
+        let gone: Vec<String> = self
+            .groups
+            .keys
+            .peers
+            .keys()
+            .filter(|slot| slot.starts_with(&prefix))
+            .filter(|slot| {
+                hex_to_32(&slot[prefix.len()..])
+                    .map(|m| !state.is_active(&MemberKey(m)))
+                    .unwrap_or(true)
+            })
+            .cloned()
+            .collect();
+        for slot in gone {
+            let member = slot[prefix.len()..].to_owned();
+            self.groups.keys.peers.remove(&slot);
+            self.groups
+                .keys
+                .sender_keys
+                .0
+                .retain(|k, _| !k.starts_with(&format!("{member}:")));
+        }
+        Ok(())
+    }
+
+    /// Old generations: kept 24 hours after the next one was installed (gone at exactly that
+    /// time) and no more than 8 in all; their sender-key records go with them.
+    pub(in crate::engine) fn prune_group_keys(&mut self, now: u64) {
+        let mut dead: Vec<(String, [u8; 16])> = Vec::new();
+        for (slot, list) in self.groups.keys.peers.iter_mut() {
+            let member = slot
+                .split_once(':')
+                .map(|(_, m)| m.to_owned())
+                .unwrap_or_default();
+            list.sort_by_key(|k| k.generation);
+            let installed: Vec<u64> = list.iter().map(|k| k.installed).collect();
+            let mut keep = Vec::new();
+            for (i, k) in list.iter().enumerate() {
+                let superseded = installed.get(i + 1).copied();
+                if superseded.is_some_and(|t| now >= t.saturating_add(RETENTION_MS)) {
+                    dead.push((member.clone(), k.dist));
+                } else {
+                    keep.push(k.clone());
+                }
+            }
+            while keep.len() > MAX_GENERATIONS {
+                let k = keep.remove(0);
+                dead.push((member.clone(), k.dist));
+            }
+            *list = keep;
+        }
+        for (member, dist) in dead {
+            self.groups
+                .keys
+                .sender_keys
+                .0
+                .remove(&format!("{member}:{}", Uuid::from_bytes(dist)));
+        }
+        self.groups.keys.peers.retain(|_, l| !l.is_empty());
     }
 
     fn push_chat(&mut self, group: &str, m: GroupMessage) {
@@ -608,7 +738,21 @@ impl State {
                 sender != me && self.active_member_of(&group, &sender)?,
                 "the sender is not an active member"
             );
-            ensure!(m.kind == KIND_TEXT, "only group text is handled");
+            if m.kind == KIND_EVENT {
+                // One signed governance event: the log's own rules decide what it is worth.
+                self.groups.keys.sender_keys = keys;
+                let taken = self.group_event(&m.payload, now)?;
+                ensure!(
+                    bytes::encode(&gid) == taken["group"].as_str().unwrap_or(&group)
+                        || taken["parked"] == true,
+                    "event is for another group"
+                );
+                return Ok(json!({"group": group, "event": true}));
+            }
+            ensure!(
+                m.kind == KIND_TEXT,
+                "only group text and events are handled"
+            );
             let text = read_text(&m.payload)?;
             let id = bytes::hex(&m.id);
             if self

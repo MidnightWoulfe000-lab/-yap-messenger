@@ -227,6 +227,7 @@ impl State {
         if member {
             self.groups.waiting.remove(&id);
         }
+        self.drop_removed_keys(&id)?;
         let _ = now;
         Ok(json!({"group": id, "member": member, "events": log.len()}))
     }

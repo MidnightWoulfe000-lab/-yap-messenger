@@ -214,6 +214,7 @@ impl State {
     }
     fn prune(&mut self, now: u64) -> Result<()> {
         self.prune_attempts(now)?;
+        self.prune_group_keys(now);
         let expired: Vec<String> = self
             .offers
             .iter()
@@ -983,7 +984,12 @@ pub async fn transact(
         "group_join_send" => state.group_join_send(args, now).await?,
         "group_key_new" => {
             state
-                .group_key_new(text("group")?, text("recipient")?, now)
+                .group_key_new(
+                    text("group")?,
+                    text("recipient")?,
+                    args.get("rotate").and_then(Value::as_bool).unwrap_or(false),
+                    now,
+                )
                 .await?
         }
         "group_key_install" => {
@@ -991,6 +997,10 @@ pub async fn transact(
             state.group_key_install(text("sender")?, &raw, now).await?
         }
         "group_send" => state.group_send(text("group")?, text("text")?, now).await?,
+        "group_send_event" => {
+            let raw = bytes::decode(text("event")?, 16 * 1024)?;
+            state.group_send_event(text("group")?, &raw, now).await?
+        }
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {
