@@ -6,17 +6,37 @@ use yap_endpoint::engine::{State, transact};
 pub struct Phone {
     pub state: State,
     pub now: u64,
+    /// Stands in for the vault's `outbox` table: envelope bytes by relay key.
+    pub outbox: std::collections::HashMap<Vec<u8>, Vec<u8>>,
 }
 impl Phone {
     pub async fn new(now: u64) -> Self {
         Self {
             state: transact(None, "init", &json!({}), now).await.unwrap().0,
             now,
+            outbox: Default::default(),
         }
     }
     pub async fn call(&mut self, op: &str, args: Value) -> anyhow::Result<Value> {
-        let (state, result) = transact(Some(self.state.clone()), op, &args, self.now).await?;
+        let (mut state, mut result) =
+            transact(Some(self.state.clone()), op, &args, self.now).await?;
+        for n in state.take_new_outbox() {
+            self.outbox.insert(n.key, n.bytes);
+        }
         self.state = state;
+        if op == "pending" {
+            for packet in result["packets"].as_array_mut().into_iter().flatten() {
+                if packet.get("bytes").is_none() {
+                    let key =
+                        yap_endpoint::bytes::decode(packet["key"].as_str().unwrap(), 48).unwrap();
+                    let raw = self.outbox[&key].clone();
+                    let envelope = yap_core::envelope::Envelope::decode(&raw).unwrap();
+                    packet["bytes"] = json!(yap_endpoint::bytes::encode(&raw));
+                    packet["destination"] =
+                        json!(yap_endpoint::bytes::encode(&envelope.header().destination));
+                }
+            }
+        }
         Ok(result)
     }
     pub fn view(&self) -> Value {

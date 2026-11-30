@@ -7,5 +7,6 @@ pub mod noise_link;
 pub mod offers;
 pub mod pair_link;
 pub mod pairing;
+pub mod seen;
 pub mod store;
 pub mod vault;

@@ -71,10 +71,24 @@ struct Contact {
     setup_id: Option<Token>,
     created: u64,
 }
+/// One envelope for the vault to store (stage 5a).
+pub struct NewOutbox {
+    pub message_id: String,
+    pub contact: String,
+    pub key: Vec<u8>,
+    pub created: u64,
+    pub bytes: Vec<u8>,
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
     contact: String,
+    /// The encoded envelope. Not saved in the snapshot: the vault keeps it in the typed `outbox`
+    /// table (stage 5a) and fills it in again where it is needed.
+    #[serde(skip)]
     bytes: Bytes,
+    /// The envelope's relay key.
+    #[serde(default)]
+    key: Bytes,
     kind: u8,
     expires: u64,
     created: u64,
@@ -340,6 +354,7 @@ impl State {
             key,
             Pending {
                 contact: id.to_owned(),
+                key: Bytes(envelope.relay_key().to_vec()),
                 bytes: Bytes(envelope.encode()),
                 kind,
                 expires: envelope.header().expires_ms,
@@ -683,9 +698,14 @@ impl State {
                 || pending.last_sent == 0
                 || now.saturating_sub(pending.last_sent) >= seconds * 1000
             {
-                let envelope = Envelope::decode(&pending.bytes.0)
-                    .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
-                packets.push(json!({"kind":"envelope","destination":bytes::encode(&envelope.header().destination),"key":bytes::encode(&envelope.relay_key()),"bytes":bytes::encode(&pending.bytes.0)}));
+                if pending.bytes.0.is_empty() {
+                    // The vault adds the destination and bytes from the `outbox` table.
+                    packets.push(json!({"kind":"envelope","key":bytes::encode(&pending.key.0)}));
+                } else {
+                    let envelope = Envelope::decode(&pending.bytes.0)
+                        .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
+                    packets.push(json!({"kind":"envelope","destination":bytes::encode(&envelope.header().destination),"key":bytes::encode(&envelope.relay_key()),"bytes":bytes::encode(&pending.bytes.0)}));
+                }
                 pending.last_sent = now;
                 pending.attempts = pending.attempts.saturating_add(1);
             }
@@ -694,12 +714,11 @@ impl State {
     }
     fn ack(&mut self, key: &[u8], now: u64) -> Result<Value> {
         ensure!(key.len() == 48, "invalid custody key");
-        let found = self.outbox.iter().find_map(|(id, p)| {
-            Envelope::decode(&p.bytes.0)
-                .ok()
-                .filter(|e| e.relay_key() == key)
-                .map(|_| (id.clone(), p.kind))
-        });
+        let found = self
+            .outbox
+            .iter()
+            .find(|(_, p)| p.key.0 == key)
+            .map(|(id, p)| (id.clone(), p.kind));
         if let Some((id, kind)) = found {
             if kind == 1 {
                 if let Some(m) = self
@@ -742,6 +761,27 @@ impl State {
             }
         }
         Ok(())
+    }
+    /// Envelopes queued since the last call, with their bytes, for the vault to write to the
+    /// `outbox` table. The bytes are taken out of the state: it keeps only the key.
+    pub fn take_new_outbox(&mut self) -> Vec<NewOutbox> {
+        let mut out = Vec::new();
+        for (id, p) in self.outbox.iter_mut() {
+            if !p.bytes.0.is_empty() {
+                out.push(NewOutbox {
+                    message_id: id.clone(),
+                    contact: p.contact.clone(),
+                    key: p.key.0.clone(),
+                    created: p.created,
+                    bytes: std::mem::take(&mut p.bytes.0),
+                });
+            }
+        }
+        out
+    }
+    /// The relay keys of everything still in the outbox.
+    pub fn outbox_keys(&self) -> std::collections::HashSet<Vec<u8>> {
+        self.outbox.values().map(|p| p.key.0.clone()).collect()
     }
     pub fn view(&self) -> Result<Value> {
         let identity = self.crypto.identity.pair()?;

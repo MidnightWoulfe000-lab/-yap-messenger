@@ -4,11 +4,13 @@
 //!
 //! Stage 1 keeps the engine's state as one snapshot row in `meta` inside the typed schema.
 //! Moving the contents into the typed tables follows with the stages that change the engine.
+use crate::bytes;
 use crate::engine::{self, State};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
+use yap_core::envelope::Envelope;
 use yap_sqlcipher::{
     ENDPOINT_SQL, Key, checkpoint_truncate, finish_erasure, open, rusqlite::Connection,
     rusqlite::params, set_erasure_pending,
@@ -108,12 +110,18 @@ impl Vault {
         } else {
             request.op.as_str()
         };
-        let (state, data) =
+        let (mut state, mut data) =
             futures::executor::block_on(engine::transact(state.take(), op, &request.args, now))?;
         let view = state.view()?;
+        let queued = state.take_new_outbox();
+        let kept = state.outbox_keys();
+        if op == "pending" {
+            self.fill_pending(&mut data)?;
+        }
         let snapshot = serde_json::to_vec(&state)?;
         let deletes_keys = matches!(op, "retire" | "clear_history");
         let tx = self.conn.transaction()?;
+        sync_outbox(&tx, &queued, &kept, now)?;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
             params![STATE_KEY, snapshot],
@@ -129,6 +137,37 @@ impl Vault {
         Ok(json!({"ok":true,"view":view,"data":data}))
     }
 
+    /// The engine lists what is due by relay key; the destination and bytes come from the `outbox`
+    /// table. A key whose row is missing is dropped from the answer.
+    fn fill_pending(&self, data: &mut Value) -> Result<()> {
+        let Some(list) = data.get_mut("packets").and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        let mut filled = Vec::new();
+        for packet in list.drain(..) {
+            if packet.get("bytes").is_some() {
+                filled.push(packet);
+                continue;
+            }
+            let key = bytes::decode(packet["key"].as_str().unwrap_or(""), 48)?;
+            let row: Option<Vec<u8>> = self
+                .conn
+                .query_row(
+                    "SELECT envelope FROM outbox WHERE relay_key = ?1",
+                    [&key],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(raw) = row {
+                let envelope = Envelope::decode(&raw)
+                    .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
+                filled.push(json!({"kind":"envelope","destination":bytes::encode(&envelope.header().destination),"key":packet["key"],"bytes":bytes::encode(&raw)}));
+            }
+        }
+        *list = filled;
+        Ok(())
+    }
+
     /// Truncates the write-ahead log. For tests and orderly shutdown.
     pub fn checkpoint(&self) -> Result<()> {
         ensure!(
@@ -137,4 +176,50 @@ impl Vault {
         );
         Ok(())
     }
+}
+
+/// Writes new envelopes to `outbox` and `outbox_state` (all copies available, none spent) and
+/// removes rows the engine no longer lists, with their state and reservations, in one
+/// transaction with the snapshot. Copy counts are changed only by the offer code.
+fn sync_outbox(
+    tx: &yap_sqlcipher::rusqlite::Transaction<'_>,
+    queued: &[engine::NewOutbox],
+    kept: &std::collections::HashSet<Vec<u8>>,
+    now: u64,
+) -> Result<()> {
+    for item in queued {
+        let envelope = Envelope::decode(&item.bytes)
+            .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
+        let header = envelope.header();
+        tx.execute(
+            "INSERT OR IGNORE INTO outbox(relay_key, chat_id, message_id, class, starting_copies, created_ms, expires_ms, envelope)              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                item.key,
+                item.contact.as_bytes(),
+                item.message_id.as_bytes(),
+                header.class,
+                header.copies,
+                item.created as i64,
+                header.expires_ms as i64,
+                item.bytes
+            ],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO outbox_state(relay_key, copies_available, copies_spent, retired, updated_ms)              VALUES (?1, ?2, 0, 0, ?3)",
+            params![item.key, header.copies, now as i64],
+        )?;
+    }
+    let stored: Vec<Vec<u8>> = {
+        let mut q = tx.prepare("SELECT relay_key FROM outbox")?;
+        q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+    };
+    for key in stored.iter().filter(|k| !kept.contains(*k)) {
+        tx.execute(
+            "DELETE FROM outbox_reservations WHERE relay_key = ?1",
+            [key],
+        )?;
+        tx.execute("DELETE FROM outbox_state WHERE relay_key = ?1", [key])?;
+        tx.execute("DELETE FROM outbox WHERE relay_key = ?1", [key])?;
+    }
+    Ok(())
 }
