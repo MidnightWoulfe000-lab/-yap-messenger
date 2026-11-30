@@ -31,13 +31,20 @@ internal object MeshFrames {
     const val ENVELOPE = 4; const val ACK = 5; const val KEEPALIVE = 6
     /** `PAIR_FIND`: format version (1) then the 32-byte bundle commitment of the QR the sender scanned. */
     const val PAIR_FIND = 7
-    /** "I am the recipient and have it": the carrier can drop its copy entirely. */
-    const val DELIVERED = 8
+    /** Retired in v3.1 (frame type 8 is never reused): a phone ignores one that arrives. */
+    const val DELIVERED_RETIRED = 8
+    /** `GROUP_ENVELOPE`: laid out like `ENVELOPE`, for routing class 2. */
+    const val GROUP_ENVELOPE = 9
+    /** `OFFER`: offer ID (8), entry count (1, 1 to 64), then per entry relay key (48), class (1), given (1). */
+    const val OFFER = 11
+    /** `WANT`: offer ID (8), status (1), 64-bit map (8): exactly 17 bytes. */
+    const val WANT = 12
     /** `PAIR_HANDSHAKE`: one Noise handshake message, exactly 48 bytes. */
     const val PAIR_HANDSHAKE = 17
     /** `PAIR_DATA`: one Noise transport message (17 to 65,535 bytes). */
     const val PAIR_DATA = 18
-    const val MAX_FRAME = 65_537
+    /** A full envelope (65,536) plus offer ID (8), index (1), given (1), stamp (8) and the type byte. */
+    const val MAX_FRAME = 65_555
     const val ID_BYTES = 16
     const val NONCE_BYTES = 8
     const val HELLO_BYTES = ID_BYTES + NONCE_BYTES
@@ -281,11 +288,15 @@ internal class MeshHub(
                         first = false; changed(connections().size)
                     } else if (type == MeshFrames.KEEPALIVE) check(bytes.isEmpty())
                     else {
-                        check(type in MeshFrames.ENVELOPE..MeshFrames.ACK || type == MeshFrames.PAIR_FIND || type == MeshFrames.DELIVERED ||
+                        check(type in MeshFrames.ENVELOPE..MeshFrames.ACK || type == MeshFrames.PAIR_FIND || type == MeshFrames.DELIVERED_RETIRED ||
+                            type == MeshFrames.GROUP_ENVELOPE || type == MeshFrames.OFFER || type == MeshFrames.WANT ||
                             type == MeshFrames.PAIR_HANDSHAKE || type == MeshFrames.PAIR_DATA)
+                        if (type == MeshFrames.DELIVERED_RETIRED) continue // ignored, never acted on
                         when (type) {
-                            MeshFrames.ACK, MeshFrames.DELIVERED -> check(bytes.size == 48)
-                            MeshFrames.ENVELOPE -> check(bytes.size >= 1 + EffortStamp.BYTES + 76)
+                            MeshFrames.ACK -> check(bytes.size == 9)
+                            MeshFrames.WANT -> check(bytes.size == 17)
+                            MeshFrames.OFFER -> check(bytes.size in 59..3_209 && (bytes.size - 9) % 50 == 0)
+                            MeshFrames.ENVELOPE, MeshFrames.GROUP_ENVELOPE -> check(bytes.size >= 18 + 76)
                             MeshFrames.PAIR_FIND -> check(bytes.size == 33)
                             MeshFrames.PAIR_HANDSHAKE -> check(bytes.size == 48)
                             MeshFrames.PAIR_DATA -> check(bytes.size in 17..65_535)

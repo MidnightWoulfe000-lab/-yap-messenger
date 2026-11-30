@@ -51,32 +51,3 @@ internal object EffortStamp {
         for (i in stamp.indices.reversed()) { stamp[i] = (stamp[i] + 1).toByte(); if (stamp[i] != 0.toByte()) return }
     }
 }
-
-/**
- * Spray and wait (owner decision, 25 Nov 2026: 12 copies). Every nearby ENVELOPE
- * frame is `copies (1) + effort stamp (8) + envelope`. A holder with more than one
- * copy hands half to the next phone; with one copy left it only delivers straight
- * to the recipient. See docs/proposals/local-mesh-v2.md.
- */
-internal object Spray {
-    const val MAX_COPIES = 12
-    private const val PREFIX = 1 + EffortStamp.BYTES
-    private const val MIN_ENVELOPE = 76
-
-    class Frame(val copies: Int, val stamp: ByteArray, val envelope: ByteArray)
-
-    /** Copies to give the next phone. With one copy left, it goes only to the recipient. */
-    fun give(copies: Int): Int = if (copies > 1) copies / 2 else 1
-
-    fun encode(copies: Int, stamp: ByteArray, envelope: ByteArray): ByteArray {
-        require(copies in 1..MAX_COPIES && stamp.size == EffortStamp.BYTES)
-        return byteArrayOf(copies.toByte()) + stamp + envelope
-    }
-
-    fun decode(payload: ByteArray): Frame? {
-        if (payload.size < PREFIX + MIN_ENVELOPE) return null
-        val copies = payload[0].toInt() and 255
-        if (copies !in 1..MAX_COPIES) return null
-        return Frame(copies, payload.copyOfRange(1, PREFIX), payload.copyOfRange(PREFIX, payload.size))
-    }
-}

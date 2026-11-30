@@ -21,3 +21,9 @@ CREATE TABLE carrier_counters(id INTEGER PRIMARY KEY CHECK (id = 1), carrier_row
   own_rows INTEGER NOT NULL, own_bytes INTEGER NOT NULL) STRICT;
 
 CREATE TABLE carrier_meta(key TEXT PRIMARY KEY, ival INTEGER, bval BLOB) STRICT, WITHOUT ROWID;
+
+-- The sender's effort stamp, carried unchanged (mesh v3.1 section 1.8). Stage 5b addition: the
+-- proposal's schema has no place for it. Removed with the row.
+CREATE TABLE carrier_stamps(relay_key BLOB PRIMARY KEY, stamp BLOB NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TRIGGER carrier_stamps_cleanup AFTER DELETE ON carrier_rows
+BEGIN DELETE FROM carrier_stamps WHERE relay_key = old.relay_key; END;
