@@ -73,6 +73,10 @@ pub struct Pieces {
     /// Sessions I accepted: I owe a hand-over after the other side's first reply.
     owed: BTreeSet<String>,
     served: BTreeMap<String, Served>,
+    /// Removal proposals (hex) whose key change this phone has already made.
+    pub(super) handled: BTreeSet<String>,
+    /// Evidence pieces held until their bundle can be judged together: (group, event bytes, when).
+    pub(super) held: Vec<(String, Bytes, u64)>,
     /// Rate windows: key -> (window start, count).
     rate: BTreeMap<String, (u64, u32)>,
 }
@@ -732,8 +736,24 @@ impl State {
     /// Makes my sending key for the group (the first time) and sends its hand-over to `member`
     /// over their session.
     async fn send_handover(&mut self, group: &str, member: &MemberKey, now: u64) -> Result<()> {
+        self.send_handover_with(group, member, false, &[], now)
+            .await
+    }
+
+    /// As [`send_handover`], and with `rotate` it first makes the next generation; `answered`
+    /// names the removal proposals the key change answers.
+    pub(in crate::engine) async fn send_handover_with(
+        &mut self,
+        group: &str,
+        member: &MemberKey,
+        rotate: bool,
+        answered: &[[u8; 32]],
+        now: u64,
+    ) -> Result<()> {
         let member_hex = bytes::hex(&member.0);
-        let made = self.group_key_new(group, &member_hex, false, now).await?;
+        let made = self
+            .group_key_new(group, &member_hex, rotate, answered, now)
+            .await?;
         let handover = bytes::decode(made["handover"].as_str().unwrap_or(""), 4096)?;
         // My new inbox key for this hand-over is mine from now on.
         if let Ok(h) = super::group_keys::Handover::decode(&handover) {
@@ -764,6 +784,15 @@ impl State {
         self.groups.pieces.sessions = sessions;
         self.crypto.identity = identity;
         Ok(())
+    }
+
+    /// Whether a pairwise session to `member` exists for `group`.
+    pub(in crate::engine) fn has_group_session(&self, group: &str, member_hex: &str) -> bool {
+        self.groups
+            .pieces
+            .sessions
+            .0
+            .contains_key(address_of(group, member_hex).name())
     }
 
     /// For the view and tests: the generations of my own pieces' state.

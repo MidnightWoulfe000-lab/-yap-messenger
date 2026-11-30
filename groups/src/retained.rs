@@ -131,6 +131,13 @@ impl Keyring {
         }
     }
 
+    /// A keyring from generations the caller already tracks (their real numbers, oldest first).
+    /// `gens` must not be empty.
+    pub fn from_parts(sender: MemberKey, gens: Vec<Generation>) -> Self {
+        assert!(!gens.is_empty(), "a keyring holds at least one generation");
+        Self { sender, gens }
+    }
+
     pub fn current(&self) -> u32 {
         self.gens.last().expect("always one").number
     }

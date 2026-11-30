@@ -22,6 +22,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 const YGH1: &[u8; 4] = b"YGH1";
 const YGM1: &[u8; 4] = b"YGM1";
+const KIND_HANDOVER_JUSTIFIED: u8 = 1;
 const KIND_HANDOVER_WEEKLY: u8 = 2;
 const KIND_TEXT: u8 = 1;
 const KIND_EVENT: u8 = 3;
@@ -72,6 +73,9 @@ pub struct OwnKey {
     pub generation: u32,
     pub dist: [u8; 16],
     pub label_key: Bytes,
+    /// This generation's current inbox key: the same for every recipient of its hand-overs.
+    #[serde(default)]
+    pub inbox: Bytes,
 }
 
 /// What this phone holds of another member's key for one generation.
@@ -81,6 +85,10 @@ pub struct PeerKey {
     pub dist: [u8; 16],
     pub label_key: Bytes,
     pub installed: u64,
+    /// The removal proposals the hand-over of this generation answered (it replaced the one
+    /// before it, which therefore covers them).
+    #[serde(default)]
+    pub answered: Vec<Bytes>,
 }
 
 /// One group text message, mine or received.
@@ -153,6 +161,8 @@ pub struct Handover {
     pub inbox_key: [u8; 32],
     pub skdm: Vec<u8>,
     pub creation: u64,
+    /// The governance events (removal proposals) this key change answers; none for a weekly one.
+    pub answered: Vec<[u8; 32]>,
 }
 
 impl Handover {
@@ -163,12 +173,20 @@ impl Handover {
         );
         let mut v = YGH1.to_vec();
         v.extend_from_slice(&self.creation.to_be_bytes());
-        v.push(KIND_HANDOVER_WEEKLY);
+        v.push(if self.answered.is_empty() {
+            KIND_HANDOVER_WEEKLY
+        } else {
+            KIND_HANDOVER_JUSTIFIED
+        });
         v.extend_from_slice(&self.group);
         v.extend_from_slice(&self.recipient);
         v.extend_from_slice(&self.generation.to_be_bytes());
         v.extend_from_slice(&self.hour_ms.to_be_bytes());
-        v.push(0); // weekly: no events answered
+        ensure!(self.answered.len() <= MAX_HEADS, "too many events answered");
+        v.push(self.answered.len() as u8);
+        for h in &self.answered {
+            v.extend_from_slice(h);
+        }
         v.extend_from_slice(&self.dist);
         v.extend_from_slice(&self.label_key);
         v.extend_from_slice(&self.inbox_key);
@@ -193,7 +211,10 @@ impl Handover {
             kind == 1 || answered == 0,
             "events answered on a non-justified hand-over"
         );
-        r.take(32 * answered)?;
+        let mut hashes = Vec::new();
+        for _ in 0..answered {
+            hashes.push(r.take(32)?.try_into()?);
+        }
         let dist = r.take(16)?.try_into()?;
         let label_key = r.take(32)?.try_into()?;
         let inbox_key = r.take(32)?.try_into()?;
@@ -211,6 +232,7 @@ impl Handover {
             inbox_key,
             skdm,
             creation,
+            answered: hashes,
         })
     }
 }
@@ -331,6 +353,7 @@ impl State {
         group: &str,
         recipient: &str,
         rotate: bool,
+        answered: &[[u8; 32]],
         now: u64,
     ) -> Result<Value> {
         let (_, me) = self.group_me()?;
@@ -364,10 +387,13 @@ impl State {
                 rand::Rng::fill(&mut rng, &mut dist);
                 let mut label_key = [0u8; 32];
                 rand::Rng::fill(&mut rng, &mut label_key);
+                let mut inbox = [0u8; 32];
+                rand::Rng::fill(&mut rng, &mut inbox);
                 let k = OwnKey {
                     generation: next.unwrap_or(1),
                     dist,
                     label_key: Bytes(label_key.to_vec()),
+                    inbox: Bytes(inbox.to_vec()),
                 };
                 self.groups.keys.own.insert(group.to_owned(), k.clone());
                 k
@@ -380,8 +406,13 @@ impl State {
             &mut rng,
         )
         .await?;
-        let mut inbox = [0u8; 32];
-        rand::Rng::fill(&mut rng, &mut inbox);
+        let inbox: [u8; 32] = if own.inbox.0.len() == 32 {
+            own.inbox.0.as_slice().try_into()?
+        } else {
+            let mut fresh = [0u8; 32];
+            rand::Rng::fill(&mut rng, &mut fresh);
+            fresh
+        };
         let handover = Handover {
             group: gid,
             recipient,
@@ -392,6 +423,7 @@ impl State {
             inbox_key: inbox,
             skdm: skdm.serialized().to_vec(),
             creation: now,
+            answered: answered.to_vec(),
         };
         Ok(json!({"handover": bytes::encode(&handover.encode()?), "generation": own.generation}))
     }
@@ -441,6 +473,7 @@ impl State {
             dist: h.dist,
             label_key: Bytes(h.label_key.to_vec()),
             installed: now,
+            answered: h.answered.iter().map(|x| Bytes(x.to_vec())).collect(),
         });
         Ok(json!({"installed": true, "generation": h.generation}))
     }
@@ -751,6 +784,25 @@ impl State {
                 sender != me && self.active_member_of(&group, &sender)?,
                 "the sender is not an active member"
             );
+            if let Some(cover) = self.covering_removals(&group, &sender, key.generation) {
+                // A key change that answered removals replaced this generation: only that
+                // removal's evidence is accepted under it.
+                ensure!(
+                    m.kind == KIND_EVENT,
+                    "only removal evidence is accepted under a replaced generation"
+                );
+                self.groups.keys.sender_keys = keys;
+                return self
+                    .old_generation_evidence(
+                        &group,
+                        &sender,
+                        key.generation,
+                        cover,
+                        &m.payload,
+                        now,
+                    )
+                    .await;
+            }
             if m.kind == KIND_EVENT {
                 // One signed governance event: the log's own rules decide what it is worth.
                 self.groups.keys.sender_keys = keys;

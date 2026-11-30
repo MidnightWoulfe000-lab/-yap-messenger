@@ -21,6 +21,7 @@ mod catchup;
 mod group_keys;
 mod groups;
 mod pair_ops;
+mod removals;
 pub use groups::{GroupStore, JoinRow, LogRow};
 pub use pair_ops::Attempt;
 
@@ -1033,6 +1034,7 @@ pub async fn transact(
                     text("group")?,
                     text("recipient")?,
                     args.get("rotate").and_then(Value::as_bool).unwrap_or(false),
+                    &[],
                     now,
                 )
                 .await?
@@ -1056,6 +1058,7 @@ pub async fn transact(
                 .await?
         }
         "group_catchup_tick" => state.group_catchup_tick(now)?,
+        "group_removals_handle" => state.group_removals_handle(now).await?,
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {
