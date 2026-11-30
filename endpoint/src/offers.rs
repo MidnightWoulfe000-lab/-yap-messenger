@@ -105,6 +105,67 @@ impl Store {
         }
     }
 
+    /// Production open (stage 5b): opens or creates the database at `path` with the carrier or
+    /// endpoint schema, waits up to 5 s for another connection's write, and counts every
+    /// reservation left by a crash as spent.
+    pub fn attach(path: &Path, key: &[u8; 32], flavour: Flavour) -> R<Store> {
+        let conn = yap_sqlcipher::open(
+            path,
+            key,
+            match flavour {
+                Flavour::Carrier => CARRIER_SQL,
+                Flavour::Outbox => ENDPOINT_SQL,
+            },
+        )?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        if flavour == Flavour::Carrier {
+            conn.execute(
+                "INSERT OR IGNORE INTO carrier_counters VALUES (1,0,0,0,0)",
+                [],
+            )?;
+        }
+        let mut s = Store {
+            conn,
+            flavour,
+            path: path.to_path_buf(),
+            key: *key,
+        };
+        s.recover()?;
+        Ok(s)
+    }
+
+    /// The stored envelope: (class, starting copies, bytes).
+    pub fn envelope(&self, key: &[u8]) -> Option<(i64, i64, Vec<u8>)> {
+        let sql = match self.flavour {
+            Flavour::Carrier => {
+                "SELECT class, starting_copies, ciphertext FROM carrier_rows WHERE relay_key = ?1"
+            }
+            Flavour::Outbox => {
+                "SELECT class, starting_copies, envelope FROM outbox WHERE relay_key = ?1"
+            }
+        };
+        self.conn
+            .query_row(sql, params![key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Carrier only: the stored effort stamp of a row.
+    pub fn stamp(&self, key: &[u8]) -> Option<[u8; 8]> {
+        let v: Vec<u8> = self
+            .conn
+            .query_row(
+                "SELECT stamp FROM carrier_stamps WHERE relay_key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        v.try_into().ok()
+    }
+
     /// A restart: close, open again, and count every reservation left behind as spent (storage §1.9, §3.2).
     pub fn reopen(self) -> Store {
         let (path, key, flavour) = (self.path.clone(), self.key, self.flavour);

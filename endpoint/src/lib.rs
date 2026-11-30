@@ -3,6 +3,7 @@
 pub mod bytes;
 pub mod carrying;
 pub mod engine;
+pub mod mesh;
 pub mod noise_link;
 pub mod offers;
 pub mod pair_link;

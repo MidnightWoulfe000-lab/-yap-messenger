@@ -527,9 +527,22 @@ pub struct Outcome {
     pub refused: bool,
 }
 
+/// The real bytes of the envelope being admitted (stage 5b). Without one, rows get a zero-filled
+/// body and one copy, as the gate 6 tests expect.
+#[derive(Clone)]
+pub struct Payload {
+    pub body: Vec<u8>,
+    pub starting: i64,
+    /// The copies this row holds: the number given in a split, or 1 for a last copy.
+    pub copies: i64,
+    pub last_copy: bool,
+    pub stamp: Option<[u8; 8]>,
+}
+
 pub struct Carrier {
     pub conn: Connection,
     pub limits: Limits,
+    payload: std::cell::RefCell<Option<Payload>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -547,11 +560,19 @@ impl Carrier {
             "INSERT OR IGNORE INTO carrier_counters VALUES(1,0,0,0,0)",
             [],
         )?;
-        Ok(Carrier { conn, limits })
+        Ok(Carrier {
+            conn,
+            limits,
+            payload: Default::default(),
+        })
     }
 
     pub fn reopened(conn: Connection, limits: Limits) -> Carrier {
-        Carrier { conn, limits }
+        Carrier {
+            conn,
+            limits,
+            payload: Default::default(),
+        }
     }
 
     pub fn counters(&self) -> Res<Counters> {
@@ -674,6 +695,11 @@ impl Carrier {
         Ok(())
     }
 
+    /// The next admission stores this payload (the real envelope) instead of a placeholder.
+    pub fn set_payload(&self, payload: Payload) {
+        *self.payload.borrow_mut() = Some(payload);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn insert_row(
         &self,
@@ -685,15 +711,26 @@ impl Carrier {
         mark: bool,
         owner: Option<&Owner>,
     ) -> Res<()> {
+        let payload = self.payload.borrow_mut().take();
+        let (body, starting, copies, last) = match &payload {
+            Some(p) => (p.body.clone(), p.starting, p.copies, p.last_copy as i64),
+            None => (vec![0u8; len as usize], 1, 1, 1),
+        };
         self.conn.execute(
-            "INSERT INTO carrier_rows(relay_key,class,starting_copies,expires_ms,ciphertext) VALUES(?1,?2,1,?3,?4)",
-            params![key, class, now + ENVELOPE_LIFE_MS, vec![0u8; len as usize]],
+            "INSERT INTO carrier_rows(relay_key,class,starting_copies,expires_ms,ciphertext) VALUES(?1,?2,?3,?4,?5)",
+            params![key, class, starting, now + ENVELOPE_LIFE_MS, body],
         )?;
         self.conn.execute(
             "INSERT INTO carrier_state(relay_key,kind,copies_available,copies_spent,last_copy,accepted_ms,own_mark,\
-             own_owner_kind,own_owner_id,bytes) VALUES(?1,?2,1,0,1,?3,?4,?5,?6,?7)",
-            params![key, kind, now, mark as i64, owner.map(|o| o.0), owner.map(|o| o.1.clone()), len],
+             own_owner_kind,own_owner_id,bytes) VALUES(?1,?2,?8,0,?9,?3,?4,?5,?6,?7)",
+            params![key, kind, now, mark as i64, owner.map(|o| o.0), owner.map(|o| o.1.clone()), len, copies, last],
         )?;
+        if let Some(stamp) = payload.and_then(|p| p.stamp) {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO carrier_stamps(relay_key,stamp) VALUES(?1,?2)",
+                params![key, stamp.as_slice()],
+            )?;
+        }
         let (col_rows, col_bytes) = if kind == KIND_OWN_ONLY {
             ("own_rows", "own_bytes")
         } else {
@@ -975,6 +1012,9 @@ impl Phone {
                     {
                         out.kept = Kept::Own;
                     }
+                }
+                (Arrival::GroupLast, None) if recognised.is_none() => {
+                    // A stranger drops a group last copy; only a member keeps it.
                 }
                 (_, None) => {
                     if let Some(ev) = self
