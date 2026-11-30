@@ -104,8 +104,6 @@ async fn pump_link(a: &mut Phone, b: &mut Phone, link: u32) {
 async fn carry(from: &mut Phone, to: &mut Phone) {
     for p in from.envelopes().await {
         let _ = to.call("receive", json!({"bytes": p["bytes"]})).await;
-            r.map(|v| v.to_string()).map_err(|e| e.to_string())
-        );
     }
 }
 
