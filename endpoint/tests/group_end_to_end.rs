@@ -173,7 +173,7 @@ fn revocation_of(p: &Phone, target: &str) -> String {
             }
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("a removal proposal is in the log")
 }
 
