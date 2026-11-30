@@ -74,17 +74,19 @@ This comes from the [0.2.0 debug release notes](docs/debug-release-0.2.md). It i
 - Keys and history are stored encrypted on the phone, with backup and transfer switched off.
 - Nearby messaging over Bluetooth and Wi-Fi, which needs Android 10 or newer.
 - Old unencrypted Bluetooth chat has been removed.
+- Group chats (new, 30 November 2026). You can create a group and invite people in person with a QR code, and they join the same way. The group has one setting, group scramble, which you choose when you create it. Members send text to the group. A new member's request to join is shown to the group. Members can vote to remove someone, any member can propose a removal, and a member can leave on their own with no vote. After a removal or a leave the group changes its keys, so the person who went can't read later messages. Group hand-overs, messages and pieces expire 32 days after the group was created. Groups have been tested on an emulator, not yet on real phones.
 
 ### What is not proven yet
 
 - Nearby messaging has been tried on several real phones by the project owner (November 2026), including a message passed on through a middle phone, and it works, in the background as well as with the app open. These were the owner's own hands-on checks. Radio range, how many phone models it works on, and battery use haven't been measured yet.
+- Group chats have only been tested on an emulator and in automated tests, not on real phones.
 - Android only. There is no iOS version, and no attachments or lost-phone recovery.
 - If you lose the phone's keys, your saved identity and history are gone.
 - The [security audit notes](docs/audit/2026-11-25-security-audit.md) list open problems found in a manual review by the project's own team. That review is not independent.
 
 ### What is being built
 
-Group chats and a larger "v3.1" update (new pairing, new storage) are designed in [docs/proposals/](docs/proposals/). They are being built one stage at a time as separate, tested experiments in [experiments/](experiments/). **None of this is in the app yet.** Some group rules, such as voting thresholds, still need a project decision.
+Group chats are now in the app (see above). The screens for them are being redesigned. The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is still being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them, for example how a new SuperAdmin is voted in after a removal.
 
 ### No independent audit
 
@@ -101,7 +103,7 @@ Nobody outside the project has reviewed Yap's security. Until that happens, trea
 | `endpoint/` | The Rust encrypted messaging endpoint |
 | `native/` | The bridge between the Android app and the Rust code |
 | `relay-server/` | The internet relay (set aside for now) |
-| `groups/` | Group code |
+| `groups/` | Group rules and engine, used by the app's group chats |
 | `experiments/` | Isolated, tested experiments for the v3.1 update. Not in the app |
 | `docs/` | Architecture, security, proposals and audit notes |
 
