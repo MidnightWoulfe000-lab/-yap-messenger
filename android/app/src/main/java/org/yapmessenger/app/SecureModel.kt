@@ -18,10 +18,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val unread: Int = 0)
+/** A group this person asked to join and has not been let into yet (the chat list shows "Waiting to be let in"). */
+internal data class WaitingGroup(val group: String, val since: Long)
 internal data class PairOffer(val qr: String, val expires: Long, val reserved: Boolean)
 internal data class SecureHistory(val contact: String, val message: ChatMessage)
 internal data class SecureSnapshot(val identity: String = "", val route: String = "", val offer: PairOffer? = null,
-    val contacts: List<SecureContact> = emptyList(), val history: List<SecureHistory> = emptyList(), val queued: Int = 0)
+    val contacts: List<SecureContact> = emptyList(), val history: List<SecureHistory> = emptyList(), val queued: Int = 0,
+    val waiting: List<WaitingGroup> = emptyList())
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -159,7 +162,9 @@ internal class SecureModel(private val application: Application) {
                 failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true))
         } } }
         val offer = view.optJSONObject("offer")?.let { PairOffer(it.getString("qr"), it.getLong("expires"), it.getBoolean("reserved")) }
-        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"))
+        val waiting = view.optJSONObject("groups")?.optJSONArray("waiting")?.let { items -> (0 until items.length()).map { i ->
+            items.getJSONObject(i).let { WaitingGroup(it.getString("group"), it.getLong("since")) } } }.orEmpty()
+        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting)
         publicState = next
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
@@ -289,6 +294,8 @@ internal class SecureModel(private val application: Application) {
     fun retry() { submit { if (active) pump(force = true); else say("Open Yap to retry saved messages") } }
     fun retire(contact: String) { submit { call("retire", JSONObject().put("contact", contact)); say("Old session retired. Existing relay copies cannot be recalled.") } }
     fun clearHistory() { submit { call("clear_history"); say("Visible encrypted history cleared. Queued ciphertext and replay protection remain.") } }
+    /** Removes a "Waiting to be let in" entry. A real group chat is never removed this way. */
+    fun removeWaiting(group: String) { submit { call("group_waiting_remove", JSONObject().put("group", group)) } }
     fun markRead(contact: String) { submit(silent = true) { call("mark_read", JSONObject().put("contact", contact)) } }
     fun saveRelay(url: String, credential: String, ca: String = "") { submit {
         val settings = repository.settings()

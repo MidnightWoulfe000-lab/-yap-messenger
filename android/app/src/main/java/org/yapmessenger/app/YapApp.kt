@@ -34,6 +34,8 @@ internal fun YapApp(
     val realChats = secure.snapshot.contacts.map { contact ->
         val latest = secure.snapshot.history.lastOrNull { it.contact == contact.id }?.message
         ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread)
+    } + secure.snapshot.waiting.map { w ->
+        ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true)
     }
     fun back() {
         screen = when (screen) {
@@ -79,7 +81,7 @@ internal fun YapApp(
                 "chats" -> ChatsScreen(
                     chats = if (preview) previewChats else realChats,
                     preview = preview,
-                    open = { selectedChat = it; screen = "conversation" },
+                    open = { if (!it.startsWith("waiting:")) { selectedChat = it; screen = "conversation" } },
                     newChat = { if (preview) { selectedChat = "ravi"; screen = "conversation" } else pair() },
                     pairFirst = !preview && secure.snapshot.contacts.isEmpty(),
                     myName = profile.name, myColour = avatarColour(profile.colour), myPhoto = profile.photo, myAvatarShape = profile.avatarShape, meshLine = meshLine,
