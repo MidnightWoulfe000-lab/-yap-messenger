@@ -20,11 +20,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val unread: Int = 0)
 /** A group this person asked to join and has not been let into yet (the chat list shows "Waiting to be let in"). */
 internal data class WaitingGroup(val group: String, val since: Long)
+/** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
+internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?)
 internal data class PairOffer(val qr: String, val expires: Long, val reserved: Boolean)
 internal data class SecureHistory(val contact: String, val message: ChatMessage)
 internal data class SecureSnapshot(val identity: String = "", val route: String = "", val offer: PairOffer? = null,
     val contacts: List<SecureContact> = emptyList(), val history: List<SecureHistory> = emptyList(), val queued: Int = 0,
-    val waiting: List<WaitingGroup> = emptyList())
+    val waiting: List<WaitingGroup> = emptyList(), val joins: List<GroupJoinView> = emptyList())
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -164,7 +166,9 @@ internal class SecureModel(private val application: Application) {
         val offer = view.optJSONObject("offer")?.let { PairOffer(it.getString("qr"), it.getLong("expires"), it.getBoolean("reserved")) }
         val waiting = view.optJSONObject("groups")?.optJSONArray("waiting")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { WaitingGroup(it.getString("group"), it.getLong("since")) } } }.orEmpty()
-        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting)
+        val joins = view.optJSONObject("groups")?.optJSONArray("joins")?.let { items -> (0 until items.length()).map { i ->
+            items.getJSONObject(i).let { GroupJoinView(it.getString("attempt"), it.getBoolean("inviter"), it.getString("state"), it.optString("group").ifEmpty { null }) } } }.orEmpty()
+        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting, joins)
         publicState = next
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
@@ -236,10 +240,14 @@ internal class SecureModel(private val application: Application) {
         if (initialized && offer?.reserved != true) call("offer")
     } }
     fun ensureOffer() { submit { if (initialized && publicState.offer == null) call("offer") } }
-    fun importPairing(text: String, name: String) {
+    /** Marks the code on screen as an invitation to `group` (hex-free: the engine's own id text). Both people still scan each other's codes. */
+    fun inviteToGroup(group: String) { submit { call("group_invite", JSONObject().put("group", group)) } }
+    /** The joiner has seen the invitation and chooses to ask. Sends the request over the open link. */
+    fun sendJoinRequest(attempt: String) { submit { sendPairFrames(call("group_join_send", JSONObject().put("attempt", attempt))) } }
+    fun importPairing(text: String, name: String, joinGroup: Boolean = false) {
         if (text.length > 256) { say("Not a Yap pairing code"); return }
         submit {
-            val data = call("scan", JSONObject().put("qr", text.trim()).put("name", name))
+            val data = call("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup))
             scanTarget = data.getString("attempt"); scanStartedAt = SystemClock.elapsedRealtime()
             main.post { searching = true }
             say("Looking for that phone nearby. Keep both phones close with nearby messaging on.")
@@ -273,7 +281,7 @@ internal class SecureModel(private val application: Application) {
         val links = radio.connections().map { pairLinkId(it) }
         // Two different messages after 30 seconds: no phone in range, or a phone that does not answer.
         if (scanStartedAt != 0L && SystemClock.elapsedRealtime() - scanStartedAt > 30_000) {
-            if (publicState.contacts.any { it.id == scanTarget }) { scanStartedAt = 0L; main.post { searching = false } }
+            if (publicState.contacts.any { it.id == scanTarget } || publicState.joins.any { it.attempt == scanTarget }) { scanStartedAt = 0L; main.post { searching = false } }
             else {
                 scanStartedAt = 0L; main.post { searching = false }
                 say(if (links.isEmpty()) "Other phone not found. Turn on nearby messaging on both phones and keep them close."
@@ -366,7 +374,7 @@ internal class SecureModel(private val application: Application) {
                     val data = call("link_frame", JSONObject().put("link", pairLinkId(peer)).put("kind", type)
                         .put("bytes", encodeToken(bytes)).put("my_name", myProfileName()))
                     sendPairFrames(data)
-                    if (publicState.contacts.any { it.id == scanTarget }) main.post { searching = false }
+                    if (publicState.contacts.any { it.id == scanTarget } || publicState.joins.any { it.attempt == scanTarget }) main.post { searching = false }
                 }
             }
             MeshFrames.ENVELOPE -> {
