@@ -1,0 +1,661 @@
+//! Group sending keys and group text messages (group encryption 3.4, 3.6 and 5a).
+//!
+//! Built here: the `YGH1` hand-over and `YGM1` text layouts, a libsignal sender-key store kept
+//! in the snapshot, a member's own key generations, installing another member's key from a
+//! hand-over, the group address label, the outer layer (from `yap-core`), and sending and
+//! receiving one group text message with the receiver's checks.
+//!
+//! **Not built, and not guessed at:** the carriage of a hand-over (the group's pairwise session
+//! and inbox key, 3.2 and 3.11: needs the catch-up bundle exchange), acknowledgement
+//! sending, resends and the per-hour hand-over cap, key changes on a removal and the 8-generation
+//! and 24-hour retention of old generations. The operations take and return the plain `YGH1`
+//! bytes; whoever carries them must encrypt them to the recipient with a pairwise session.
+use super::*;
+use async_trait::async_trait;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use uuid::Uuid;
+use yap_core::outer;
+use yap_groups::{GroupId, Identity, MemberKey};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const YGH1: &[u8; 4] = b"YGH1";
+const YGM1: &[u8; 4] = b"YGM1";
+const KIND_HANDOVER_WEEKLY: u8 = 2;
+const KIND_TEXT: u8 = 1;
+const MAX_SKDM: usize = 256;
+const MAX_HEADS: usize = 16;
+/// A piece older than 32 days, or more than 2 days ahead, is refused (group 3.4).
+const MAX_AGE_MS: u64 = 32 * 86_400_000;
+const MAX_FUTURE_MS: u64 = 2 * 86_400_000;
+const CHAT_MAX: usize = 200;
+
+/// `libsignal`'s sender-key records, one per (member, distribution ID), in the snapshot.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SenderKeys(BTreeMap<String, Bytes>);
+
+#[async_trait(?Send)]
+impl SenderKeyStore for SenderKeys {
+    async fn store_sender_key(
+        &mut self,
+        sender: &ProtocolAddress,
+        distribution_id: Uuid,
+        record: &SenderKeyRecord,
+    ) -> std::result::Result<(), SignalProtocolError> {
+        self.0.insert(
+            format!("{}:{distribution_id}", sender.name()),
+            Bytes(record.serialize()?),
+        );
+        Ok(())
+    }
+    async fn load_sender_key(
+        &mut self,
+        sender: &ProtocolAddress,
+        distribution_id: Uuid,
+    ) -> std::result::Result<Option<SenderKeyRecord>, SignalProtocolError> {
+        self.0
+            .get(&format!("{}:{distribution_id}", sender.name()))
+            .map(|b| SenderKeyRecord::deserialize(&b.0))
+            .transpose()
+    }
+}
+
+/// A member's own current sending key for one group.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct OwnKey {
+    pub generation: u32,
+    pub dist: [u8; 16],
+    pub label_key: Bytes,
+}
+
+/// What this phone holds of another member's key for one generation.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PeerKey {
+    pub generation: u32,
+    pub dist: [u8; 16],
+    pub label_key: Bytes,
+    pub installed: u64,
+}
+
+/// One group text message, mine or received.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GroupMessage {
+    pub id: String,
+    pub mine: bool,
+    pub sender: String,
+    pub text: String,
+    pub created: u64,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct KeyStore {
+    pub(super) sender_keys: SenderKeys,
+    /// Own key per group.
+    pub(super) own: BTreeMap<String, OwnKey>,
+    /// Others' keys: "group:member hex" -> installed generations, newest last.
+    pub(super) peers: BTreeMap<String, Vec<PeerKey>>,
+    pub(super) chats: BTreeMap<String, Vec<GroupMessage>>,
+}
+
+fn member_name(m: &MemberKey) -> String {
+    bytes::hex(&m.0)
+}
+
+fn sender_address(m: &MemberKey) -> ProtocolAddress {
+    ProtocolAddress::new(member_name(m), DeviceId::new(1).unwrap())
+}
+
+/// `HMAC-SHA256(labelKey, "Yap group label v1" 0x00 group hour)[0..16]` (group 3.4).
+pub fn group_label(label_key: &[u8; 32], group: &[u8; 16], hour: u64) -> [u8; 16] {
+    let mut mac = HmacSha256::new_from_slice(label_key).expect("HMAC takes any key length");
+    mac.update(b"Yap group label v1");
+    mac.update(&[0]);
+    mac.update(group);
+    mac.update(&hour.to_be_bytes());
+    mac.finalize().into_bytes()[..16].try_into().unwrap()
+}
+
+fn outer_key(
+    label_key: &[u8; 32],
+    group: &[u8; 16],
+    sender: &[u8; 32],
+    created_ms: u64,
+) -> [u8; 32] {
+    outer::derive_key(
+        label_key,
+        &outer::info(
+            outer::KIND_GROUP,
+            group,
+            sender,
+            &[0; 32],
+            outer::hour_of(created_ms),
+        ),
+    )
+}
+
+// ------------------------------------------------------------------ YGH1
+
+/// The hand-over body (group 5a): group, recipient, generation, hour created, events answered
+/// (none for the weekly kind), distribution ID, label key, new inbox key, distribution message.
+pub struct Handover {
+    pub group: [u8; 16],
+    pub recipient: [u8; 32],
+    pub generation: u32,
+    pub hour_ms: u64,
+    pub dist: [u8; 16],
+    pub label_key: [u8; 32],
+    pub inbox_key: [u8; 32],
+    pub skdm: Vec<u8>,
+    pub creation: u64,
+}
+
+impl Handover {
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        ensure!(
+            !self.skdm.is_empty() && self.skdm.len() <= MAX_SKDM,
+            "distribution message size"
+        );
+        let mut v = YGH1.to_vec();
+        v.extend_from_slice(&self.creation.to_be_bytes());
+        v.push(KIND_HANDOVER_WEEKLY);
+        v.extend_from_slice(&self.group);
+        v.extend_from_slice(&self.recipient);
+        v.extend_from_slice(&self.generation.to_be_bytes());
+        v.extend_from_slice(&self.hour_ms.to_be_bytes());
+        v.push(0); // weekly: no events answered
+        v.extend_from_slice(&self.dist);
+        v.extend_from_slice(&self.label_key);
+        v.extend_from_slice(&self.inbox_key);
+        v.extend_from_slice(&(self.skdm.len() as u16).to_be_bytes());
+        v.extend_from_slice(&self.skdm);
+        Ok(v)
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Self> {
+        let mut r = Rd(b);
+        ensure!(r.take(4)? == YGH1, "not a hand-over");
+        let creation = u64::from_be_bytes(r.take(8)?.try_into()?);
+        let kind = r.take(1)?[0];
+        ensure!(matches!(kind, 1..=3), "unknown hand-over kind");
+        let group = r.take(16)?.try_into()?;
+        let recipient = r.take(32)?.try_into()?;
+        let generation = u32::from_be_bytes(r.take(4)?.try_into()?);
+        let hour_ms = u64::from_be_bytes(r.take(8)?.try_into()?);
+        let answered = r.take(1)?[0] as usize;
+        ensure!(answered <= MAX_HEADS, "too many events answered");
+        ensure!(
+            kind == 1 || answered == 0,
+            "events answered on a non-justified hand-over"
+        );
+        r.take(32 * answered)?;
+        let dist = r.take(16)?.try_into()?;
+        let label_key = r.take(32)?.try_into()?;
+        let inbox_key = r.take(32)?.try_into()?;
+        let n = u16::from_be_bytes(r.take(2)?.try_into()?) as usize;
+        ensure!(n > 0 && n <= MAX_SKDM, "distribution message size");
+        let skdm = r.take(n)?.to_vec();
+        ensure!(r.0.is_empty(), "trailing bytes");
+        Ok(Self {
+            group,
+            recipient,
+            generation,
+            hour_ms,
+            dist,
+            label_key,
+            inbox_key,
+            skdm,
+            creation,
+        })
+    }
+}
+
+struct Rd<'a>(&'a [u8]);
+impl<'a> Rd<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        ensure!(self.0.len() >= n, "truncated");
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Ok(a)
+    }
+}
+
+// ------------------------------------------------------------------ YGM1
+
+struct Ygm {
+    creation: u64,
+    kind: u8,
+    group: [u8; 16],
+    sender: [u8; 32],
+    id: [u8; 16],
+    dist: [u8; 16],
+    heads: Vec<[u8; 32]>,
+    payload: Vec<u8>,
+}
+
+impl Ygm {
+    fn encode(&self) -> Vec<u8> {
+        let mut v = YGM1.to_vec();
+        v.extend_from_slice(&self.creation.to_be_bytes());
+        v.push(self.kind);
+        v.extend_from_slice(&self.group);
+        v.extend_from_slice(&self.sender);
+        v.extend_from_slice(&self.id);
+        v.extend_from_slice(&self.dist);
+        v.push(self.heads.len() as u8);
+        for h in &self.heads {
+            v.extend_from_slice(h);
+        }
+        v.extend_from_slice(&self.payload);
+        v
+    }
+    fn decode(b: &[u8]) -> Result<Self> {
+        let mut r = Rd(b);
+        ensure!(r.take(4)? == YGM1, "not a group message");
+        let creation = u64::from_be_bytes(r.take(8)?.try_into()?);
+        let kind = r.take(1)?[0];
+        let group = r.take(16)?.try_into()?;
+        let sender = r.take(32)?.try_into()?;
+        let id = r.take(16)?.try_into()?;
+        let dist = r.take(16)?.try_into()?;
+        let count = r.take(1)?[0] as usize;
+        ensure!(count <= MAX_HEADS, "too many log heads");
+        let mut heads = Vec::new();
+        for _ in 0..count {
+            heads.push(r.take(32)?.try_into()?);
+        }
+        Ok(Self {
+            creation,
+            kind,
+            group,
+            sender,
+            id,
+            dist,
+            heads,
+            payload: r.0.to_vec(),
+        })
+    }
+}
+
+/// Kind 1 payload: the `YEP1` text body: a 4-byte length, 1 to 4,096 bytes of UTF-8, nothing more.
+fn text_body(text: &str) -> Result<Vec<u8>> {
+    ensure!(
+        !text.is_empty() && text.len() <= 4096,
+        "messages must be 1–4096 UTF-8 bytes"
+    );
+    let mut v = (text.len() as u32).to_be_bytes().to_vec();
+    v.extend_from_slice(text.as_bytes());
+    Ok(v)
+}
+
+fn read_text(payload: &[u8]) -> Result<String> {
+    ensure!(payload.len() >= 4, "truncated text");
+    let n = u32::from_be_bytes(payload[..4].try_into()?) as usize;
+    ensure!(
+        n >= 1 && n <= 4096 && payload.len() == 4 + n,
+        "text length does not match"
+    );
+    Ok(String::from_utf8(payload[4..].to_vec())?)
+}
+
+// ------------------------------------------------------------------ engine operations
+
+impl State {
+    fn group_me(&self) -> Result<(Identity, MemberKey)> {
+        let id = Identity::from_key_pair(self.crypto.identity.pair()?);
+        let key = id.key();
+        Ok((id, key))
+    }
+
+    fn active_member_of(&self, group: &str, who: &MemberKey) -> Result<bool> {
+        let gid = GroupId(
+            bytes::decode(group, 16)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("group id"))?,
+        );
+        Ok(self
+            .groups
+            .state_of(&gid)?
+            .is_some_and(|s| s.is_active(who)))
+    }
+
+    /// Makes this phone's next sending key generation for `group` and returns the plain `YGH1`
+    /// bytes for `recipient` (a member key, hex). The caller encrypts and carries it.
+    pub(in crate::engine) async fn group_key_new(
+        &mut self,
+        group: &str,
+        recipient: &str,
+        now: u64,
+    ) -> Result<Value> {
+        let (_, me) = self.group_me()?;
+        ensure!(
+            self.active_member_of(group, &me)?,
+            "only a member makes a group key"
+        );
+        let recipient: [u8; 32] = hex_to_32(recipient)?;
+        ensure!(
+            self.active_member_of(group, &MemberKey(recipient))? && recipient != me.0,
+            "the recipient is not another member"
+        );
+        let gid: [u8; 16] = bytes::decode(group, 16)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("group id"))?;
+        let mut rng = OsRng.unwrap_err();
+        let own = match self.groups.keys.own.get(group) {
+            Some(k) => k.clone(),
+            None => {
+                let mut dist = [0u8; 16];
+                rand::Rng::fill(&mut rng, &mut dist);
+                let mut label_key = [0u8; 32];
+                rand::Rng::fill(&mut rng, &mut label_key);
+                let k = OwnKey {
+                    generation: 1,
+                    dist,
+                    label_key: Bytes(label_key.to_vec()),
+                };
+                self.groups.keys.own.insert(group.to_owned(), k.clone());
+                k
+            }
+        };
+        let skdm = create_sender_key_distribution_message(
+            &sender_address(&me),
+            Uuid::from_bytes(own.dist),
+            &mut self.groups.keys.sender_keys,
+            &mut rng,
+        )
+        .await?;
+        let mut inbox = [0u8; 32];
+        rand::Rng::fill(&mut rng, &mut inbox);
+        let handover = Handover {
+            group: gid,
+            recipient,
+            generation: own.generation,
+            hour_ms: now / outer::HOUR_MS * outer::HOUR_MS,
+            dist: own.dist,
+            label_key: own.label_key.0.as_slice().try_into()?,
+            inbox_key: inbox,
+            skdm: skdm.serialized().to_vec(),
+            creation: now,
+        };
+        Ok(json!({"handover": bytes::encode(&handover.encode()?), "generation": own.generation}))
+    }
+
+    /// Installs another member's key from the plain `YGH1` bytes the caller decrypted. Only a
+    /// newer generation from an active member, addressed to this phone, is taken.
+    pub(in crate::engine) async fn group_key_install(
+        &mut self,
+        sender_hex: &str,
+        raw: &[u8],
+        now: u64,
+    ) -> Result<Value> {
+        let (_, me) = self.group_me()?;
+        let sender = MemberKey(hex_to_32(sender_hex)?);
+        let h = Handover::decode(raw)?;
+        ensure!(h.recipient == me.0, "hand-over is for someone else");
+        ensure!(
+            h.creation <= now.saturating_add(MAX_FUTURE_MS)
+                && now <= h.creation.saturating_add(MAX_AGE_MS),
+            "hand-over is too old or from the future"
+        );
+        let group = bytes::encode(&h.group);
+        ensure!(
+            self.active_member_of(&group, &sender)? && sender != me,
+            "the sender is not another member"
+        );
+        let slot = format!("{group}:{}", member_name(&sender));
+        let held = self.groups.keys.peers.get(&slot);
+        if held.is_some_and(|v| v.iter().any(|k| k.generation >= h.generation)) {
+            // At or below a generation already held: dropped, no state change.
+            return Ok(json!({"installed": false}));
+        }
+        let skdm = SenderKeyDistributionMessage::try_from(h.skdm.as_slice())?;
+        ensure!(
+            skdm.distribution_id()?.as_bytes() == &h.dist,
+            "distribution ID differs from the key"
+        );
+        process_sender_key_distribution_message(
+            &sender_address(&sender),
+            &skdm,
+            &mut self.groups.keys.sender_keys,
+        )
+        .await?;
+        let list = self.groups.keys.peers.entry(slot).or_default();
+        list.push(PeerKey {
+            generation: h.generation,
+            dist: h.dist,
+            label_key: Bytes(h.label_key.to_vec()),
+            installed: now,
+        });
+        Ok(json!({"installed": true, "generation": h.generation}))
+    }
+
+    /// Sends one group text message as a class-2 envelope through the normal outbox.
+    pub(in crate::engine) async fn group_send(
+        &mut self,
+        group: &str,
+        text: &str,
+        now: u64,
+    ) -> Result<Value> {
+        let (_, me) = self.group_me()?;
+        ensure!(
+            self.active_member_of(group, &me)?,
+            "you are not a member of this group"
+        );
+        let own = self
+            .groups
+            .keys
+            .own
+            .get(group)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("this group has no sending key yet"))?;
+        ensure!(
+            self.outbox.len() < 512 && self.text_count() < 448,
+            "outgoing storage full; retry later"
+        );
+        let gid: [u8; 16] = bytes::decode(group, 16)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("group id"))?;
+        let log = self.groups.log(group)?;
+        let mut heads = log.heads();
+        heads.truncate(MAX_HEADS);
+        let mut id = [0u8; 16];
+        let mut rng = OsRng.unwrap_err();
+        rand::Rng::fill(&mut rng, &mut id);
+        let plain = Ygm {
+            creation: now,
+            kind: KIND_TEXT,
+            group: gid,
+            sender: me.0,
+            id,
+            dist: own.dist,
+            heads,
+            payload: text_body(text)?,
+        }
+        .encode();
+        let skm = group_encrypt(
+            &mut self.groups.keys.sender_keys,
+            &sender_address(&me),
+            Uuid::from_bytes(own.dist),
+            &plain,
+            &mut rng,
+        )
+        .await?;
+        let label_key: [u8; 32] = own.label_key.0.as_slice().try_into()?;
+        let mut nonce = [0u8; outer::NONCE_BYTES];
+        rand::Rng::fill(&mut rng, &mut nonce);
+        let key = outer_key(&label_key, &gid, &me.0, now);
+        let sealed = outer::seal(&key, &nonce, &[], outer::CT_MESSAGE, skm.serialized());
+        let header = Header {
+            class: yap_core::envelope::CLASS_MANY,
+            copies: yap_core::envelope::MAX_COPIES_MANY,
+            id: pairing::random_token(),
+            destination: group_label(&label_key, &gid, outer::hour_of(now)),
+            sender_hint: pairing::random_token(),
+            created_ms: now,
+            expires_ms: now
+                .checked_add(MAX_LIFETIME_MS)
+                .ok_or_else(|| anyhow::anyhow!("clock overflow"))?,
+            hops: yap_core::envelope::MAX_HOPS,
+        };
+        let envelope = Envelope::new(header, sealed)
+            .map_err(|_| anyhow::anyhow!("group message exceeds the envelope bound"))?;
+        let key = bytes::hex(&envelope.header().id);
+        self.outbox.insert(
+            key.clone(),
+            Pending {
+                contact: group.to_owned(),
+                bytes: Bytes(envelope.encode()),
+                kind: 1,
+                expires: envelope.header().expires_ms,
+                created: now,
+                last_sent: 0,
+                attempts: 0,
+            },
+        );
+        self.push_chat(
+            group,
+            GroupMessage {
+                id: bytes::hex(&id),
+                mine: true,
+                sender: member_name(&me),
+                text: text.to_owned(),
+                created: now,
+            },
+        );
+        Ok(json!({"message": bytes::hex(&id)}))
+    }
+
+    fn push_chat(&mut self, group: &str, m: GroupMessage) {
+        let chat = self.groups.keys.chats.entry(group.to_owned()).or_default();
+        chat.push(m);
+        if chat.len() > CHAT_MAX {
+            chat.remove(0);
+        }
+    }
+
+    /// A class-2 envelope arrived. Finds the sender by label over every active member's held
+    /// generations (27 hours), opens the outer layer, decrypts and applies the checks. Anything
+    /// that fails changes nothing and is reported as dropped.
+    pub(in crate::engine) async fn group_receive(
+        &mut self,
+        envelope: &Envelope,
+        now: u64,
+    ) -> Result<Value> {
+        let header = envelope.header();
+        ensure!(
+            header.expires_ms > now && header.created_ms <= now.saturating_add(MAX_FUTURE_MS),
+            "envelope expired or future-dated"
+        );
+        let (_, me) = self.group_me()?;
+        let this_hour = outer::hour_of(now);
+        // Candidates: (group, member, key) whose label for some hour in the window matches.
+        let mut found: Vec<(String, MemberKey, PeerKey, u64)> = Vec::new();
+        for (slot, keys) in &self.groups.keys.peers {
+            let (group, member_hex) = slot.split_once(':').unwrap();
+            let gid: [u8; 16] = bytes::decode(group, 16)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("group id"))?;
+            for k in keys {
+                let lk: [u8; 32] = k.label_key.0.as_slice().try_into()?;
+                for hour in this_hour.saturating_sub(25)..=this_hour + 1 {
+                    if group_label(&lk, &gid, hour) == header.destination {
+                        found.push((
+                            group.to_owned(),
+                            MemberKey(hex_to_32(member_hex)?),
+                            k.clone(),
+                            hour,
+                        ));
+                    }
+                }
+            }
+        }
+        ensure!(
+            !found.is_empty() && found.len() <= 4,
+            "no matching group label"
+        );
+        for (group, sender, key, _hour) in found {
+            let gid: [u8; 16] = bytes::decode(&group, 16)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("group id"))?;
+            let lk: [u8; 32] = key.label_key.0.as_slice().try_into()?;
+            let okey = outer_key(&lk, &gid, &sender.0, header.created_ms);
+            let Ok((_, skm)) =
+                outer::open(&okey, &[], outer::KIND_GROUP, false, envelope.ciphertext())
+            else {
+                continue;
+            };
+            // Decrypt on a copy of the sender-key store so a refused message advances nothing.
+            let mut keys = self.groups.keys.sender_keys.clone();
+            let Ok(plain) = group_decrypt(&skm, &mut keys, &sender_address(&sender)).await else {
+                continue;
+            };
+            let m = Ygm::decode(&plain)?;
+            ensure!(
+                m.group == gid && m.sender == sender.0 && m.dist == key.dist,
+                "header does not match how the message was received"
+            );
+            ensure!(
+                m.creation == header.created_ms
+                    && m.creation <= now.saturating_add(MAX_FUTURE_MS)
+                    && now <= m.creation.saturating_add(MAX_AGE_MS),
+                "creation time out of range"
+            );
+            ensure!(
+                group_label(&lk, &gid, outer::hour_of(m.creation)) == header.destination,
+                "label does not match the creation time"
+            );
+            ensure!(
+                sender != me && self.active_member_of(&group, &sender)?,
+                "the sender is not an active member"
+            );
+            ensure!(m.kind == KIND_TEXT, "only group text is handled");
+            let text = read_text(&m.payload)?;
+            let id = bytes::hex(&m.id);
+            if self
+                .groups
+                .keys
+                .chats
+                .get(&group)
+                .is_some_and(|c| c.iter().any(|x| x.id == id))
+            {
+                return Ok(json!({"duplicate": true}));
+            }
+            self.groups.keys.sender_keys = keys;
+            self.push_chat(
+                &group,
+                GroupMessage {
+                    id,
+                    mine: false,
+                    sender: member_name(&sender),
+                    text,
+                    created: m.creation,
+                },
+            );
+            return Ok(json!({"group": group, "duplicate": false}));
+        }
+        bail!("no key opened the message")
+    }
+
+    pub(in crate::engine) fn group_chats_view(&self) -> Value {
+        json!(
+            self.groups
+                .keys
+                .chats
+                .iter()
+                .map(|(g, c)| (g.clone(), json!(c)))
+                .collect::<serde_json::Map<_, _>>()
+        )
+    }
+}
+
+fn hex_to_32(text: &str) -> Result<[u8; 32]> {
+    ensure!(
+        text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+        "member key must be 64 hex characters"
+    );
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)?;
+    }
+    Ok(out)
+}

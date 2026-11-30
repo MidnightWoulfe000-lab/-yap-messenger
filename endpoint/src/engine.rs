@@ -16,6 +16,7 @@ use std::{
 };
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
+mod group_keys;
 mod groups;
 mod pair_ops;
 pub use groups::GroupStore;
@@ -463,6 +464,9 @@ impl State {
     async fn receive(&mut self, raw: &[u8], now: u64) -> Result<Value> {
         let envelope = Envelope::decode(raw).map_err(|_| anyhow::anyhow!("malformed envelope"))?;
         let header = envelope.header();
+        if header.class == yap_core::envelope::CLASS_MANY {
+            return self.group_receive(&envelope, now).await;
+        }
         ensure!(
             header.destination == self.route,
             "envelope is for another device"
@@ -853,6 +857,16 @@ pub async fn transact(
         "group_join_request" => state.group_join_request(text("group")?, now)?,
         "group_invite" => state.group_invite(text("group")?)?,
         "group_join_send" => state.group_join_send(args, now).await?,
+        "group_key_new" => {
+            state
+                .group_key_new(text("group")?, text("recipient")?, now)
+                .await?
+        }
+        "group_key_install" => {
+            let raw = bytes::decode(text("handover")?, 1024)?;
+            state.group_key_install(text("sender")?, &raw, now).await?
+        }
+        "group_send" => state.group_send(text("group")?, text("text")?, now).await?,
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

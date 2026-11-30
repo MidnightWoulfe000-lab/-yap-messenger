@@ -62,6 +62,7 @@ pub struct JobEvidence {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct GroupStore {
+    pub(super) keys: super::group_keys::KeyStore,
     pub(super) jobs: BTreeMap<String, JoinJob>,
     pub(super) evidence: BTreeMap<String, JobEvidence>,
     bundles: BTreeMap<u32, StoredBundle>,
@@ -155,6 +156,7 @@ impl State {
             "list": self.groups.summary(&me),
             "parked": self.groups.parked.len(),
             "joins": self.group_joins_view(),
+            "chats": self.group_chats_view(),
             "waiting": waiting,
         }))
     }
