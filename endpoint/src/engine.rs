@@ -869,7 +869,7 @@ impl State {
             })
             .transpose()?;
         let contacts=self.contacts.iter().map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
-            let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0)).count();
+            let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0) && m.attachment.as_ref().is_none_or(|a|a.name!=AVATAR_NAME)).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
                 "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint)}))}).collect::<Result<Vec<_>>>()?;
         Ok(

@@ -30,7 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 
-internal data class ChatSummary(val id: String, val name: String, val snippet: String, val time: String = "", val unread: Int = 0, val group: Boolean = false)
+internal data class ChatSummary(val id: String, val name: String, val snippet: String, val time: String = "", val unread: Int = 0, val group: Boolean = false,
+    val photo: androidx.compose.ui.graphics.ImageBitmap? = null)
 
 @Composable
 internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (String) -> Unit, newChat: () -> Unit, pairFirst: Boolean = false,
@@ -193,7 +194,8 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                         chat.name.takeIf { preview || chat.id.startsWith("secure:") } ?: "",
                         chat.group,
                         size = 52,
-                        shape = CircleShape
+                        shape = CircleShape,
+                        photo = chat.photo
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {

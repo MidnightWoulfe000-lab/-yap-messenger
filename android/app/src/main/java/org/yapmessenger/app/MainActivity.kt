@@ -17,7 +17,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : ComponentActivity() {
     private val secure by lazy { SecureModel.get(application) }
-    private val profile by lazy { ProfileStore(applicationContext) }
+    private val profile by lazy { ProfileStore(applicationContext, secure) }
     private val scan = registerForActivityResult(ScanContract()) { result -> result.contents?.let { secure.scannedQr = it } }
     private var permissionAction: (() -> Unit)? = null
     private var batteryPrompt by mutableStateOf(false)
