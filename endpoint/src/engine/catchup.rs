@@ -18,7 +18,7 @@
 use super::group_keys::{MAX_FUTURE_MS, MAX_HEADS, hex_to_32};
 use super::groups::StoredBundle;
 use super::*;
-use crate::pieces::{self, InboxKeys, Ygc1};
+use crate::pieces::{self, InboxKeys, Ygc1, Ygr1Reply};
 use crate::store::{Records, Sessions};
 use crate::ygk1::{Route, Ygk1};
 use async_trait::async_trait;
@@ -73,6 +73,19 @@ pub struct Pieces {
     /// Sessions I accepted: I owe a hand-over after the other side's first reply.
     owed: BTreeSet<String>,
     served: BTreeMap<String, Served>,
+    /// The log heads each peer sent in its `YGC1`, keyed "group:member".
+    pub(super) peer_heads: BTreeMap<String, Vec<Bytes>>,
+    /// The generation of my own key last handed to a member, keyed "group:member".
+    pub(super) handed: BTreeMap<String, u32>,
+    /// Sessions on which the other side has answered (a reply, a hand-over or log from them was
+    /// opened): only then does my hand-over go ("sent only after the receiver's first reply").
+    pub(super) confirmed: BTreeSet<String>,
+    /// Sessions that came from a pairing (a join), keyed "group:member": the sponsor welcomes them.
+    pub(super) pairing: BTreeSet<String>,
+    /// Events this phone authored and has sent to the group, by hash (hex).
+    pub(super) announced: BTreeSet<String>,
+    /// Members this phone has welcomed as their sponsor: "group:member:joined_at hex".
+    pub(super) welcomed: BTreeSet<String>,
     /// Removal proposals (hex) whose key change this phone has already made.
     pub(super) handled: BTreeSet<String>,
     /// Evidence pieces held until their bundle can be judged together: (group, event bytes, when).
@@ -81,11 +94,22 @@ pub struct Pieces {
     rate: BTreeMap<String, (u64, u32)>,
 }
 
+impl Pieces {
+    /// What a rejoin starts again: handed-over generations, my inbox keys, welcome records.
+    pub(super) fn forget_group(&mut self, group: &str) {
+        let prefix = format!("{group}:");
+        self.handed.retain(|k, _| !k.starts_with(&prefix));
+        self.owed.retain(|k| !k.starts_with(&prefix));
+        self.welcomed.retain(|k| !k.starts_with(&prefix));
+        self.mine.remove(group);
+    }
+}
+
 fn session_name(group: &str, member: &str) -> String {
     format!("{group}:{member}")
 }
 
-fn address_of(group: &str, member: &str) -> ProtocolAddress {
+pub(super) fn address_of(group: &str, member: &str) -> ProtocolAddress {
     crate::pairing::address(&format!("g:{}", session_name(group, member)))
 }
 
@@ -166,6 +190,7 @@ type PieceMatch = (String, MemberKey, [u8; 32], u64);
 enum Body3 {
     Ygc1(Ygc1),
     Handover(Vec<u8>),
+    Log(Ygr1Reply),
 }
 
 impl State {
@@ -444,7 +469,14 @@ impl State {
         let me = self.me()?;
         let hour = outer::hour_of(now);
         let mut found = Vec::new();
-        for group in self.groups.groups.keys() {
+        let mut names: Vec<&String> = self.groups.groups.keys().collect();
+        names.extend(
+            self.groups
+                .waiting
+                .keys()
+                .filter(|g| !self.groups.groups.contains_key(*g)),
+        );
+        for group in names {
             let mut keys = Vec::new();
             if let Some(f) = self.groups.inboxes.get(group)
                 && let Ok(k) = <[u8; 32]>::try_from(f.0.as_slice())
@@ -457,10 +489,20 @@ impl State {
             if keys.is_empty() {
                 continue;
             }
-            let Some(state) = self.groups.state_of(&GroupId(Self::gid_of(group)?))? else {
-                continue;
-            };
-            for member in state.active_members() {
+            // With no log yet, a joiner can only expect pieces from its sponsor.
+            let members: Vec<MemberKey> =
+                match self.groups.state_of(&GroupId(Self::gid_of(group)?))? {
+                    Some(state) => state.active_members(),
+                    None => self
+                        .groups
+                        .waiting
+                        .get(group)
+                        .and_then(|w| w.sponsor.as_ref())
+                        .and_then(|s| <[u8; 32]>::try_from(s.0.as_slice()).ok())
+                        .map(|k| vec![MemberKey(k)])
+                        .unwrap_or_default(),
+                };
+            for member in members {
                 if member == me {
                     continue;
                 }
@@ -507,8 +549,11 @@ impl State {
             ) else {
                 continue;
             };
-            // Step 2: the cheap check, the sender is an active member.
-            if !self.active_member_of(&group, &sender)? {
+            // Step 2: the cheap check, the sender is an active member. A joiner who has no log
+            // yet accepts only the sponsor it just paired with.
+            if !self.active_member_of(&group, &sender)?
+                && !self.is_sponsor_of_waiting(&group, &sender)
+            {
                 continue;
             }
             return self.handle_piece(&group, &sender, &inner, now).await;
@@ -619,16 +664,35 @@ impl State {
         self.groups.pieces.used = used;
         let body = if plain.starts_with(b"YGC1") {
             Body3::Ygc1(Ygc1::decode(&plain)?)
+        } else if plain.starts_with(b"YGR1") {
+            Body3::Log(Ygr1Reply::decode(&plain)?)
         } else if plain.starts_with(YGH1) {
             Body3::Handover(plain)
         } else {
             bail!("unknown piece body")
         };
+        if !matches!(&body, Body3::Ygc1(y) if y.kind == 1) {
+            self.groups.pieces.confirmed.insert(slot.clone());
+        }
         match body {
             Body3::Ygc1(y) => {
                 self.handle_ygc1(group, sender, y, cipher, digest, now)
                     .await
             }
+            Body3::Log(reply) => {
+                ensure!(
+                    reply.group == Self::gid_of(group)? && reply.sender == sender.0,
+                    "log reply does not match the piece it came in"
+                );
+                let mut taken = 0;
+                for e in &reply.events {
+                    if self.group_event(e, now).is_ok() {
+                        taken += 1;
+                    }
+                }
+                Ok(json!({"log_events": taken}))
+            }
+
             Body3::Handover(raw) => {
                 let installed = self.group_key_install(&member_hex, &raw, now).await?;
                 if let Ok(h) = super::group_keys::Handover::decode(&raw) {
@@ -640,8 +704,25 @@ impl State {
                         .or_insert_with(|| InboxKeys::new([0; 32]));
                     theirs.install(h.generation, h.inbox_key, now);
                 }
+                // They handed theirs over: mine goes too, if it has not gone yet.
+                if self.has_group_session(group, &member_hex)
+                    && !self.groups.pieces.handed.contains_key(&slot)
+                    && !self.groups.pieces.owed.contains(&slot)
+                {
+                    self.send_handover(group, sender, now).await?;
+                }
                 // Their first message after my reply: now my hand-over goes.
                 if self.groups.pieces.owed.remove(&slot) {
+                    let heads: Vec<[u8; 32]> = self
+                        .groups
+                        .pieces
+                        .peer_heads
+                        .remove(&slot)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|b| b.0.as_slice().try_into().ok())
+                        .collect();
+                    self.send_missing_log(group, sender, &heads, now).await?;
                     self.send_handover(group, sender, now).await?;
                 }
                 Ok(json!({"handover": installed}))
@@ -680,6 +761,10 @@ impl State {
                     "answer limit reached"
                 );
                 self.groups.pieces.requested.remove(&slot);
+                self.groups.pieces.peer_heads.insert(
+                    slot.clone(),
+                    y.heads.iter().map(|h| Bytes(h.to_vec())).collect(),
+                );
                 let log = self.groups.log(group)?;
                 let mut heads = log.heads();
                 heads.truncate(MAX_HEADS);
@@ -727,6 +812,7 @@ impl State {
                     self.groups.pieces.requested.remove(&slot).is_some(),
                     "no catch-up was waiting for this reply"
                 );
+                self.send_missing_log(group, sender, &y.heads, now).await?;
                 self.send_handover(group, sender, now).await?;
                 Ok(json!({"settled": true}))
             }
@@ -754,6 +840,17 @@ impl State {
         let made = self
             .group_key_new(group, &member_hex, rotate, answered, now)
             .await?;
+        let generation = made["generation"].as_u64().unwrap_or(0) as u32;
+        let slot = session_name(group, &member_hex);
+        if self
+            .groups
+            .pieces
+            .handed
+            .get(&slot)
+            .is_some_and(|g| *g >= generation)
+        {
+            return Ok(());
+        }
         let handover = bytes::decode(made["handover"].as_str().unwrap_or(""), 4096)?;
         // My new inbox key for this hand-over is mine from now on.
         if let Ok(h) = super::group_keys::Handover::decode(&handover) {
@@ -783,7 +880,273 @@ impl State {
         self.queue_piece(group, member, &out, false, now)?;
         self.groups.pieces.sessions = sessions;
         self.crypto.identity = identity;
+        self.groups.pieces.handed.insert(slot, generation);
         Ok(())
+    }
+
+    fn is_sponsor_of_waiting(&self, group: &str, who: &MemberKey) -> bool {
+        self.groups
+            .waiting
+            .get(group)
+            .and_then(|w| w.sponsor.as_ref())
+            .is_some_and(|s| s.0 == who.0)
+    }
+
+    /// Sends `member` the log events they do not have, judged from the heads they sent: every
+    /// event that is not one of their heads or an ancestor of one, parents first, in replies of
+    /// at most 16 events.
+    pub(in crate::engine) async fn send_missing_log(
+        &mut self,
+        group: &str,
+        member: &MemberKey,
+        their_heads: &[[u8; 32]],
+        now: u64,
+    ) -> Result<usize> {
+        let log = self.groups.log(group)?;
+        let mut known = std::collections::HashSet::new();
+        for h in their_heads {
+            if log.contains(h) {
+                known.insert(*h);
+                known.extend(log.ancestors(h));
+            }
+        }
+        let mut missing: Vec<_> = log
+            .events()
+            .into_iter()
+            .filter(|e| !known.contains(&e.hash()))
+            .map(|e| (log.ancestors(&e.hash()).len(), e.encode()))
+            .collect();
+        missing.sort();
+        let gid = Self::gid_of(group)?;
+        let me = self.me()?;
+        let mut sent = 0;
+        let mut chunk: Vec<Vec<u8>> = Vec::new();
+        let mut size = 0usize;
+        let mut batches = Vec::new();
+        for (_, e) in missing {
+            if !chunk.is_empty()
+                && (chunk.len() == pieces::YGR1_EVENTS_MAX || size + e.len() > 12_000)
+            {
+                batches.push(std::mem::take(&mut chunk));
+                size = 0;
+            }
+            size += e.len();
+            chunk.push(e);
+            sent += 1;
+        }
+        if !chunk.is_empty() {
+            batches.push(chunk);
+        }
+        for events in batches {
+            let body = Ygr1Reply {
+                group: gid,
+                sender: me.0,
+                events,
+            }
+            .encode()?;
+            self.queue_session_message(group, member, &body, now)
+                .await?;
+        }
+        Ok(sent)
+    }
+
+    /// Encrypts `plain` over the session with `member` and queues it as a piece.
+    async fn queue_session_message(
+        &mut self,
+        group: &str,
+        member: &MemberKey,
+        plain: &[u8],
+        now: u64,
+    ) -> Result<()> {
+        let address = address_of(group, &bytes::hex(&member.0));
+        let local = pairing::address(&self.local_id()?);
+        let mut sessions = self.groups.pieces.sessions.clone();
+        let mut identity = self.crypto.identity.clone();
+        let message = message_encrypt(
+            plain,
+            &address,
+            &local,
+            &mut sessions,
+            &mut identity,
+            UNIX_EPOCH + Duration::from_millis(now),
+            &mut OsRng.unwrap_err(),
+        )
+        .await?;
+        let mut out = vec![message.message_type() as u8];
+        out.extend_from_slice(message.serialize());
+        self.queue_piece(group, member, &out, false, now)?;
+        self.groups.pieces.sessions = sessions;
+        self.crypto.identity = identity;
+        Ok(())
+    }
+
+    /// The pairing session of an accepted join becomes the pairwise session of the group: the
+    /// same libsignal record, now kept under the group and member (group encryption 3.3).
+    pub(in crate::engine) fn move_pairing_session(
+        &mut self,
+        contact_id: &str,
+        group: &str,
+        member: &[u8; 32],
+    ) -> Result<()> {
+        let hex = bytes::hex(member);
+        if let Some(record) = self.crypto.sessions.0.get(contact_id).cloned() {
+            let address = address_of(group, &hex);
+            self.crypto.identity.pin(&address, &identity_of(member)?)?;
+            self.groups
+                .pieces
+                .sessions
+                .0
+                .insert(address.name().to_owned(), record);
+            self.groups.pieces.pairing.insert(session_name(group, &hex));
+            self.groups
+                .pieces
+                .confirmed
+                .insert(session_name(group, &hex));
+            // A fresh pairing is a fresh start with that member (a rejoin makes new inbox keys,
+            // and they need my current generation again).
+            self.groups.pieces.theirs.remove(&session_name(group, &hex));
+            self.groups.pieces.handed.remove(&session_name(group, &hex));
+        }
+        Ok(())
+    }
+
+    /// Sends the governance events this phone authored but has not yet sent to the group (for
+    /// example the proposal its join job published), once it holds a sending key.
+    pub(in crate::engine) async fn group_announce(&mut self, now: u64) -> Result<Value> {
+        let me = self.me()?;
+        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        let mut sent = 0;
+        for group in groups {
+            if !self.groups.keys.own.contains_key(&group) {
+                continue;
+            }
+            let log = self.groups.log(&group)?;
+            let mine: Vec<(String, Vec<u8>)> = log
+                .events()
+                .into_iter()
+                .filter(|e| e.author == me)
+                .map(|e| (bytes::hex(&e.hash()), e.encode()))
+                .filter(|(h, _)| !self.groups.pieces.announced.contains(h))
+                .collect();
+            for (hash, event) in mine {
+                self.group_send_event(&group, &event, now).await?;
+                self.groups.pieces.announced.insert(hash);
+                sent += 1;
+            }
+        }
+        Ok(json!({"announced": sent}))
+    }
+
+    /// As the sponsor of a member this phone has not welcomed yet: send them the whole log and
+    /// my hand-over over the moved pairing session.
+    pub(in crate::engine) async fn group_welcome(&mut self, now: u64) -> Result<Value> {
+        let me = self.me()?;
+        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        let mut welcomed = Vec::new();
+        for group in groups {
+            let log = self.groups.log(&group)?;
+            let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            if !state.is_active(&me) {
+                continue;
+            }
+            for (member, m) in &state.members {
+                let hex = bytes::hex(&member.0);
+                if *member == me
+                    || !state.is_active(member)
+                    || !self
+                        .groups
+                        .pieces
+                        .pairing
+                        .contains(&session_name(&group, &hex))
+                {
+                    continue;
+                }
+                let tag = format!("{group}:{hex}:{}", bytes::hex(&m.joined_at));
+                if self.groups.pieces.welcomed.contains(&tag)
+                    || !self.has_group_session(&group, &hex)
+                {
+                    continue;
+                }
+                self.send_missing_log(&group, member, &[], now).await?;
+                self.send_handover(&group, member, now).await?;
+                self.groups.pieces.welcomed.insert(tag);
+                welcomed.push(hex);
+            }
+        }
+        Ok(json!({"welcomed": welcomed}))
+    }
+
+    /// Hands my current generation to every active member that has answered on our session and
+    /// has not had it yet (the weekly or recovery case, and a member who came back).
+    pub(in crate::engine) async fn group_distribute(&mut self, now: u64) -> Result<Value> {
+        let me = self.me()?;
+        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        let mut sent = Vec::new();
+        for group in groups {
+            let state = self
+                .groups
+                .log(&group)?
+                .state()
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            if !state.is_active(&me) {
+                continue;
+            }
+            for member in state.active_members() {
+                let hex = bytes::hex(&member.0);
+                let slot = session_name(&group, &hex);
+                if member == me
+                    || !self.groups.pieces.confirmed.contains(&slot)
+                    || !self.has_group_session(&group, &hex)
+                {
+                    continue;
+                }
+                let current = self.groups.keys.own.get(&group).map(|k| k.generation);
+                if current.is_some_and(|g| {
+                    self.groups
+                        .pieces
+                        .handed
+                        .get(&slot)
+                        .is_some_and(|h| *h >= g)
+                }) {
+                    continue;
+                }
+                self.send_handover(&group, &member, now).await?;
+                sent.push(hex);
+            }
+        }
+        Ok(json!({"handed_over": sent}))
+    }
+
+    /// Opens a catch-up session to every active member this phone has no session with yet.
+    pub(in crate::engine) async fn group_connect(&mut self, now: u64) -> Result<Value> {
+        let me = self.me()?;
+        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        let mut opened = Vec::new();
+        for group in groups {
+            let log = self.groups.log(&group)?;
+            let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            if !state.is_active(&me) {
+                continue;
+            }
+            for member in state.active_members() {
+                let hex = bytes::hex(&member.0);
+                if member == me
+                    || self.has_group_session(&group, &hex)
+                    || self
+                        .groups
+                        .pieces
+                        .requested
+                        .contains_key(&session_name(&group, &hex))
+                    || Self::member_join_data(&log, &member).is_none()
+                {
+                    continue;
+                }
+                if self.group_catchup_open(&group, &hex, now).await.is_ok() {
+                    opened.push(hex);
+                }
+            }
+        }
+        Ok(json!({"opened": opened}))
     }
 
     /// Whether a pairwise session to `member` exists for `group`.

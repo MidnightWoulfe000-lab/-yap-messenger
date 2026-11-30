@@ -17,6 +17,7 @@ use std::{
 use yap_core::attachment::{CLASS_SMALL, OuterKind, Piece, Yam1};
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
+mod authoring;
 mod catchup;
 mod group_keys;
 mod groups;
@@ -1059,6 +1060,24 @@ pub async fn transact(
         }
         "group_catchup_tick" => state.group_catchup_tick(now)?,
         "group_removals_handle" => state.group_removals_handle(now).await?,
+        "group_welcome" => state.group_welcome(now).await?,
+        "group_create" => state.group_create(args, now)?,
+        "group_approve" | "group_admit" | "group_propose_revoke" | "group_vote_revoke" => {
+            let action = op.trim_start_matches("group_");
+            state
+                .group_author(text("group")?, action, args, now)
+                .await?
+        }
+        "group_connect" => state.group_connect(now).await?,
+        "group_tick" => {
+            let removed = state.group_removals_handle(now).await?;
+            let announced = state.group_announce(now).await?;
+            let welcomed = state.group_welcome(now).await?;
+            let distributed = state.group_distribute(now).await?;
+            let connected = state.group_connect(now).await?;
+            let retried = state.group_catchup_tick(now)?;
+            json!({"removals": removed, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
+        }
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

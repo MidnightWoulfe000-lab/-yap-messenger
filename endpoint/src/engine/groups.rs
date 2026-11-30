@@ -74,6 +74,10 @@ pub struct LogRow {
 pub struct Waiting {
     /// When the join request was sent (working time).
     since: u64,
+    /// The member key of the sponsor this phone paired with: until the log arrives, the only
+    /// sender a joiner accepts group pieces from.
+    #[serde(default)]
+    pub(super) sponsor: Option<Bytes>,
 }
 
 /// The private half of a bundle this phone published, kept to answer a first message from it.
@@ -119,9 +123,12 @@ pub struct GroupStore {
     pub(super) inboxes: BTreeMap<String, Bytes>,
     pub(super) groups: BTreeMap<String, GroupRecord>,
     parked: Vec<(String, Bytes)>,
-    waiting: BTreeMap<String, Waiting>,
+    pub(super) waiting: BTreeMap<String, Waiting>,
     /// Pairwise group sessions, inbox keys, catch-up records (see `catchup.rs`).
     pub(super) pieces: super::catchup::Pieces,
+    /// Groups this phone is making: settings chosen, second founder not yet joined.
+    #[serde(default)]
+    pub(super) creating: BTreeMap<String, super::authoring::Creating>,
 }
 
 fn group_id(text: &str) -> Result<GroupId> {
@@ -428,8 +435,18 @@ impl State {
         self.groups
             .waiting
             .entry(group.to_owned())
-            .or_insert(Waiting { since: now });
+            .or_insert(Waiting {
+                since: now,
+                sponsor: None,
+            });
         Ok(json!({}))
+    }
+
+    /// Remembers who sponsors a waiting entry (the paired peer's member key).
+    pub(super) fn group_waiting_sponsor(&mut self, group: &str, sponsor: [u8; 32]) {
+        if let Some(w) = self.groups.waiting.get_mut(group) {
+            w.sponsor = Some(Bytes(sponsor.to_vec()));
+        }
     }
 
     /// The person removes a waiting entry. A real group chat is never removed this way.
@@ -446,6 +463,10 @@ impl State {
             self.groups.bundles.len() < BUNDLES_MAX,
             "too many unused group bundles"
         );
+        // A new request starts this phone's part of the group again: no sending key, no record of
+        // having handed one over, no inbox keys (a rejoining member makes new ones).
+        self.groups.keys.own.remove(group);
+        self.groups.pieces.forget_group(group);
         let pair = self.crypto.identity.pair()?;
         let bundle_id = self.groups.next_bundle.max(1);
         self.groups.next_bundle = bundle_id + 1;

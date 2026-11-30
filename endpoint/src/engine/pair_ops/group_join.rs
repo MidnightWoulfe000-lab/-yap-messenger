@@ -80,9 +80,11 @@ impl State {
         let gid = group_arg(group)?;
         let me = self.me()?;
         ensure!(
-            self.groups
-                .state_of(&gid)?
-                .is_some_and(|s| s.is_active(&me)),
+            self.groups.creating.contains_key(group)
+                || self
+                    .groups
+                    .state_of(&gid)?
+                    .is_some_and(|s| s.is_active(&me)),
             "only a member can invite people to a group"
         );
         let nonce = self
@@ -388,6 +390,14 @@ impl State {
             js.own_request = Some(Bytes(request));
         }
         self.group_waiting_add(&group, now)?;
+        if let Some(bundle) = &at.remote_bundle
+            && let Ok(remote) = PublicBundle::decode(&bundle.0)
+            && remote.identity.len() == 33
+        {
+            let sponsor: [u8; 32] = remote.identity[1..].try_into()?;
+            self.group_waiting_sponsor(&group, sponsor);
+            self.move_pairing_session(&at.remote_id, &group, &sponsor)?;
+        }
         Ok(json!({"frames": frames}))
     }
 
@@ -403,7 +413,12 @@ impl State {
         };
         self.groups.jobs.insert(jk.clone(), job);
         let _ = key;
-        self.run_job(&jk, now)
+        self.run_job(&jk, now)?;
+        // Published: the pairing session now belongs to the group (the sponsor-side completion).
+        if self.groups.evidence.get(&jk).is_some_and(|e| e.published) {
+            self.move_pairing_session(&at.remote_id, &group, &req.candidate.0)?;
+        }
+        Ok(())
     }
 
     pub(super) fn run_job(&mut self, jk: &str, now: u64) -> Result<()> {
@@ -427,6 +442,20 @@ impl State {
     fn publish_proposal(&mut self, job: &JoinJob, now: u64) -> Result<bool> {
         let _ = now;
         let req = JoinRequest::from_bytes(&job.request.0).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        if self.groups.creating.contains_key(&job.group) {
+            // The second founder of a group being made: the request goes into the Genesis.
+            let genesis = self.genesis_for(&job.group, req)?;
+            let mut log = Log::new(genesis.group);
+            let hash = log
+                .insert(genesis.clone())
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            if log.genesis() != Some(hash) {
+                return Ok(false);
+            }
+            self.groups.push_event(&job.group, genesis.encode());
+            self.groups.creating.remove(&job.group);
+            return Ok(true);
+        }
         let mut log: Log = self.groups.log(&job.group)?;
         let identity = yap_groups::Identity::from_key_pair(self.crypto.identity.pair()?);
         let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;

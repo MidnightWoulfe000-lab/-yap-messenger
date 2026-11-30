@@ -1,0 +1,164 @@
+//! Making a group, and authoring governance events from this phone (group mechanics §3, §5).
+//!
+//! `group_create` makes the pending group the first founder shows a code for; the second
+//! founder's join request, arriving on the pairing link, becomes the signed `Genesis`. The
+//! other operations make one signed event each (`approve`, `admit`, `propose_revoke`,
+//! `vote_revoke`), add it to this phone's log and send it to the group when this phone holds a
+//! sending key.
+//!
+//! Gap, stated: `approve` and `admit` carry the proposal's age as the caller reads it (the age
+//! counter). Nothing here measures that age; the host or test passes `age_ms`.
+use super::group_keys::hex_to_32;
+use super::*;
+use yap_groups::{Body, Event, GroupId, Identity, Origin, Settings};
+
+/// What the first founder chose, kept until the second founder's request arrives.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Creating {
+    pub minutes: u64,
+    pub independent_approval: bool,
+    pub group_revoking: bool,
+    pub group_scramble: bool,
+    pub rejection_review: bool,
+}
+
+impl Creating {
+    pub fn settings(&self) -> Result<Settings> {
+        Settings::new(
+            self.minutes,
+            self.independent_approval,
+            self.group_revoking,
+            self.group_scramble,
+            self.rejection_review,
+        )
+        .map_err(|e| anyhow::anyhow!("{e:?}"))
+    }
+}
+
+impl State {
+    /// Starts a group: a fresh group ID, the chosen settings, and this phone's own catch-up bundle
+    /// and fallback inbox for it. Nothing is in the log until the second founder joins.
+    pub(in crate::engine) fn group_create(&mut self, args: &Value, now: u64) -> Result<Value> {
+        let flag = |k: &str, d: bool| args.get(k).and_then(Value::as_bool).unwrap_or(d);
+        let creating = Creating {
+            minutes: args.get("minutes").and_then(Value::as_u64).unwrap_or(5),
+            independent_approval: flag("independent_approval", true),
+            group_revoking: flag("group_revoking", true),
+            group_scramble: flag("group_scramble", false),
+            // An ordinary group cannot start as a collective (owner decision, 29 Nov 2026).
+            rejection_review: false,
+        };
+        creating.settings()?;
+        ensure!(self.groups.creating.len() < 4, "too many groups being made");
+        let mut id = [0u8; 16];
+        rand::Rng::fill(&mut OsRng.unwrap_err(), &mut id);
+        let group = bytes::encode(&id);
+        self.group_join_request(&group, now)?;
+        self.groups.creating.insert(group.clone(), creating);
+        Ok(json!({"group": group}))
+    }
+
+    /// The Genesis for a group being made, with the second founder's signed request.
+    pub(in crate::engine) fn genesis_for(
+        &self,
+        group: &str,
+        second: yap_groups::JoinRequest,
+    ) -> Result<Event> {
+        let creating = self
+            .groups
+            .creating
+            .get(group)
+            .ok_or_else(|| anyhow::anyhow!("no group is being made with that ID"))?;
+        let (_, bundle) = self
+            .groups
+            .bundles
+            .iter()
+            .find(|(_, b)| b.group == group && b.purpose == 1)
+            .ok_or_else(|| anyhow::anyhow!("no catch-up bundle for the new group"))?;
+        let fallback: [u8; 32] = self
+            .groups
+            .inboxes
+            .get(group)
+            .ok_or_else(|| anyhow::anyhow!("no fallback inbox for the new group"))?
+            .0
+            .as_slice()
+            .try_into()?;
+        let identity = Identity::from_key_pair(self.crypto.identity.pair()?);
+        let gid = GroupId(
+            bytes::decode(group, 16)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("group id"))?,
+        );
+        Event::create(
+            &identity,
+            gid,
+            vec![],
+            Body::Genesis {
+                settings: creating.settings()?,
+                second,
+                author_bundle: bundle.public.0.clone(),
+                author_fallback: fallback,
+                origin: Origin::Ordinary,
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e:?}"))
+    }
+
+    async fn author(&mut self, group: &str, body: Body, now: u64) -> Result<Value> {
+        let identity = Identity::from_key_pair(self.crypto.identity.pair()?);
+        let mut log = self.groups.log(group)?;
+        let hash = log
+            .append(&identity, body)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        ensure!(
+            log.is_valid(&hash) == Some(true),
+            "the group's rules do not allow that"
+        );
+        let event = log
+            .get(&hash)
+            .ok_or_else(|| anyhow::anyhow!("event missing"))?
+            .encode();
+        self.groups.push_event(group, event.clone());
+        // Sent to the group when this phone has a sending key; others learn it by catch-up.
+        if self.groups.keys.own.contains_key(group) {
+            self.group_send_event(group, &event, now).await?;
+            self.groups.pieces.announced.insert(bytes::hex(&hash));
+        }
+        Ok(json!({"event": bytes::hex(&hash), "valid": true}))
+    }
+
+    pub(in crate::engine) async fn group_author(
+        &mut self,
+        group: &str,
+        action: &str,
+        args: &Value,
+        now: u64,
+    ) -> Result<Value> {
+        let hash_arg = |k: &str| -> Result<[u8; 32]> { hex_to_32(args[k].as_str().unwrap_or("")) };
+        let age = args.get("age_ms").and_then(Value::as_u64).unwrap_or(0);
+        let body = match action {
+            "approve" => Body::Approve {
+                proposal: hash_arg("proposal")?,
+                age_ms: age,
+            },
+            "admit" => Body::Admit {
+                proposal: hash_arg("proposal")?,
+                age_ms: age,
+                rejection_ages: vec![],
+            },
+            "propose_revoke" => {
+                let log = self.groups.log(group)?;
+                let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                Body::ProposeRevoke {
+                    electorate: state.active_members(),
+                    target: yap_groups::MemberKey(hash_arg("target")?),
+                }
+            }
+            "vote_revoke" => Body::VoteRevoke {
+                proposal: hash_arg("proposal")?,
+            },
+            _ => bail!("unknown governance action"),
+        };
+        self.author(group, body, now).await
+    }
+}

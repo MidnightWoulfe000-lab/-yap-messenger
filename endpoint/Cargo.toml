@@ -22,3 +22,8 @@ snow = { version = "=0.10.0", default-features = false, features = ["use-chacha2
 hkdf = "=0.12.4"
 hmac = "=0.12.1"
 uuid = "1"
+
+# Debug-mode post-quantum and curve code makes the in-process group tests take minutes; optimise
+# the dependencies (not this crate) in the test profile.
+[profile.dev.package."*"]
+opt-level = 2

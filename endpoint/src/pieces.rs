@@ -337,3 +337,71 @@ impl Ygc1 {
         })
     }
 }
+
+// ------------------------------------------------------------------ YGR1 kind 3
+
+const YGR1: &[u8; 4] = b"YGR1";
+/// Most events in one reply, and the most bytes in one event (group 5a).
+pub const YGR1_EVENTS_MAX: usize = 16;
+pub const YGR1_EVENT_MAX: usize = 8192;
+
+/// `YGR1` kind 3, a reply with log events: group, sender, then count (1, at most 16) and each
+/// signed event as length (2) and bytes (at most 8,192). Written as tag, kind, then the body
+/// (the same open point as `YGC1`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ygr1Reply {
+    pub group: [u8; 16],
+    pub sender: [u8; 32],
+    pub events: Vec<Vec<u8>>,
+}
+
+impl Ygr1Reply {
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        ensure!(
+            !self.events.is_empty() && self.events.len() <= YGR1_EVENTS_MAX,
+            "a reply holds 1 to 16 events"
+        );
+        let mut v = YGR1.to_vec();
+        v.push(3);
+        v.extend_from_slice(&self.group);
+        v.extend_from_slice(&self.sender);
+        v.push(self.events.len() as u8);
+        for e in &self.events {
+            ensure!(
+                !e.is_empty() && e.len() <= YGR1_EVENT_MAX,
+                "event size out of range"
+            );
+            v.extend_from_slice(&(e.len() as u16).to_be_bytes());
+            v.extend_from_slice(e);
+        }
+        Ok(v)
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Self> {
+        ensure!(b.len() > 4 + 1 + 16 + 32 && &b[..4] == YGR1, "not a YGR1");
+        ensure!(b[4] == 3, "only reply kind 3 is read here");
+        let group = b[5..21].try_into()?;
+        let sender = b[21..53].try_into()?;
+        let count = b[53] as usize;
+        ensure!((1..=YGR1_EVENTS_MAX).contains(&count), "event count");
+        let mut at = 54;
+        let mut events = Vec::new();
+        for _ in 0..count {
+            ensure!(b.len() >= at + 2, "truncated reply");
+            let n = u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+            at += 2;
+            ensure!(
+                (1..=YGR1_EVENT_MAX).contains(&n) && b.len() >= at + n,
+                "event length"
+            );
+            events.push(b[at..at + n].to_vec());
+            at += n;
+        }
+        ensure!(at == b.len(), "trailing bytes");
+        Ok(Self {
+            group,
+            sender,
+            events,
+        })
+    }
+}

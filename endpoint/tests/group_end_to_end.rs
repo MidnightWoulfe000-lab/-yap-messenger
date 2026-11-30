@@ -1,0 +1,333 @@
+//! A real group between in-process phones, through the engine's own operations only: create,
+//! join by scanning, keys and the log carried as pieces, text both ways, a removal by vote, and a
+//! rejoin. Nothing is passed between phones except the envelopes and link frames they produce.
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use yap_endpoint::bytes;
+use yap_groups::{Body, Event};
+
+fn run<F: std::future::Future>(f: F) -> F::Output {
+    futures::executor::block_on(f)
+}
+
+fn member_hex(p: &Phone) -> String {
+    let id = yap_groups::Identity::from_key_pair(p.state.crypto.identity.pair().unwrap());
+    bytes::hex(&id.key().0)
+}
+
+/// `inviter` shows the group code, `joiner` scans it and asks to join; the sponsor's job runs.
+async fn join(inviter: &mut Phone, joiner: &mut Phone, group: &str, link: u32) {
+    inviter.call("offer", json!({})).await.unwrap();
+    joiner.call("offer", json!({})).await.unwrap();
+    inviter
+        .call("group_invite", json!({"group": group}))
+        .await
+        .unwrap();
+    let (qa, qb) = (
+        inviter.view()["offer"]["qr"].clone(),
+        joiner.view()["offer"]["qr"].clone(),
+    );
+    inviter
+        .call("scan", json!({"qr": qb, "name": "Joiner"}))
+        .await
+        .unwrap();
+    joiner
+        .call(
+            "scan",
+            json!({"qr": qa, "name": "Inviter", "join_group": true}),
+        )
+        .await
+        .unwrap();
+    pump_link(inviter, joiner, link).await;
+    let attempt = inviter.view()["identity"].clone();
+    let out = joiner
+        .call("group_join_send", json!({"attempt": attempt}))
+        .await
+        .unwrap();
+    for f in out["frames"].as_array().unwrap() {
+        inviter
+            .call(
+                "link_frame",
+                json!({"link":link,"kind":f["kind"],"bytes":f["bytes"]}),
+            )
+            .await
+            .unwrap();
+    }
+    // The link is done: the host closes it on both phones.
+    for p in [&mut *inviter, &mut *joiner] {
+        p.call("link_lost", json!({"link": link})).await.unwrap();
+    }
+}
+
+/// The shared `pump`, for a chosen link number (the host gives every connection its own).
+async fn pump_link(a: &mut Phone, b: &mut Phone, link: u32) {
+    let mut to_b = std::collections::VecDeque::new();
+    let mut to_a = std::collections::VecDeque::new();
+    let fa = a
+        .call("pair_tick", json!({"links":[link],"my_name":"PhoneA"}))
+        .await
+        .unwrap();
+    let fb = b
+        .call("pair_tick", json!({"links":[link],"my_name":"PhoneB"}))
+        .await
+        .unwrap();
+    to_b.extend(fa["frames"].as_array().unwrap().iter().cloned());
+    to_a.extend(fb["frames"].as_array().unwrap().iter().cloned());
+    let mut n = 0;
+    while !to_a.is_empty() || !to_b.is_empty() {
+        n += 1;
+        assert!(n < 200, "frames did not settle");
+        if let Some(f) = to_b.pop_front() {
+            let r = b
+                .call(
+                    "link_frame",
+                    json!({"link":link,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneB"}),
+                )
+                .await
+                .unwrap_or_else(|_| json!({"frames":[]}));
+            to_a.extend(r["frames"].as_array().unwrap().iter().cloned());
+        }
+        if let Some(f) = to_a.pop_front() {
+            let r = a
+                .call(
+                    "link_frame",
+                    json!({"link":link,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneA"}),
+                )
+                .await
+                .unwrap_or_else(|_| json!({"frames":[]}));
+            to_b.extend(r["frames"].as_array().unwrap().iter().cloned());
+        }
+    }
+}
+
+async fn carry(from: &mut Phone, to: &mut Phone) {
+    for p in from.envelopes().await {
+        let _ = to.call("receive", json!({"bytes": p["bytes"]})).await;
+    }
+}
+
+/// Every phone does its housekeeping and every pair swaps what they have, a few times.
+async fn settle(phones: &mut [&mut Phone]) {
+    for _ in 0..5 {
+        for p in phones.iter_mut() {
+            p.call("group_tick", json!({})).await.unwrap();
+        }
+        let n = phones.len();
+        for i in 0..n {
+            for j in 0..n {
+                if i != j {
+                    let (a, b) = if i < j {
+                        let (l, r) = phones.split_at_mut(j);
+                        (&mut *l[i], &mut *r[0])
+                    } else {
+                        let (l, r) = phones.split_at_mut(i);
+                        (&mut *r[0], &mut *l[j])
+                    };
+                    carry(a, b).await;
+                }
+            }
+        }
+    }
+}
+
+fn group_of(p: &Phone) -> Option<Value> {
+    p.view()["groups"]["list"].as_array()?.first().cloned()
+}
+
+fn texts(p: &Phone, group: &str) -> Vec<String> {
+    p.view()["groups"]["chats"][group]
+        .as_array()
+        .map(|c| {
+            c.iter()
+                .map(|m| m["text"].as_str().unwrap_or("").to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The hash of the newest `Propose` for `candidate` in this phone's log (the deepest one).
+fn proposal_for(p: &Phone, candidate: &str) -> String {
+    p.state
+        .group_log_rows()
+        .unwrap()
+        .iter()
+        .filter_map(|r| Some((r.depth, Event::decode(&r.event).ok()?)))
+        .filter(|(_, e)| {
+            matches!(&e.body, Body::Propose { request } if bytes::hex(&request.candidate.0) == candidate)
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, e)| bytes::hex(&e.hash()))
+        .expect("a proposal for the candidate is in the log")
+}
+
+fn revocation_of(p: &Phone, target: &str) -> String {
+    p.state
+        .group_log_rows()
+        .unwrap()
+        .iter()
+        .filter_map(|r| Event::decode(&r.event).ok())
+        .filter_map(|e| match &e.body {
+            Body::ProposeRevoke { target: t, .. } if bytes::hex(&t.0) == target => {
+                Some(bytes::hex(&e.hash()))
+            }
+            _ => None,
+        })
+        .last()
+        .expect("a removal proposal is in the log")
+}
+
+async fn admit(
+    sponsor: &mut Phone,
+    approver: &mut Phone,
+    others: &mut [&mut Phone],
+    candidate: &str,
+    group: &str,
+) {
+    let mut all: Vec<&mut Phone> = vec![&mut *sponsor, &mut *approver];
+    all.append(&mut others.iter_mut().map(|p| &mut **p).collect());
+    settle(&mut all).await;
+    let proposal = proposal_for(approver, candidate);
+    approver
+        .call(
+            "group_approve",
+            json!({"group": group, "proposal": proposal, "age_ms": 1_000}),
+        )
+        .await
+        .unwrap();
+    let mut all: Vec<&mut Phone> = vec![&mut *sponsor, &mut *approver];
+    all.append(&mut others.iter_mut().map(|p| &mut **p).collect());
+    settle(&mut all).await;
+    sponsor
+        .call(
+            "group_admit",
+            json!({"group": group, "proposal": proposal, "age_ms": 60_000}),
+        )
+        .await
+        .unwrap();
+}
+
+#[test]
+fn create_join_send_remove_and_rejoin() {
+    run(async {
+        let now = now_ms();
+        let (mut a, mut b, mut c) = (
+            Phone::new(now).await,
+            Phone::new(now).await,
+            Phone::new(now).await,
+        );
+        let (ha, hb, hc) = (member_hex(&a), member_hex(&b), member_hex(&c));
+
+        // A makes a group; B scans A's code and is the second founder.
+        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let group = made["group"].as_str().unwrap().to_owned();
+        join(&mut a, &mut b, &group, 1).await;
+        assert_eq!(
+            group_of(&a).unwrap()["events"],
+            1,
+            "A published the Genesis"
+        );
+        assert!(group_of(&b).is_none(), "B has no log yet");
+        assert_eq!(b.view()["groups"]["waiting"].as_array().unwrap().len(), 1);
+
+        // A sends B the log and its key; B answers with its own.
+        settle(&mut [&mut a, &mut b]).await;
+        assert_eq!(group_of(&b).unwrap()["members"], 2);
+        assert!(
+            b.view()["groups"]["waiting"].as_array().unwrap().is_empty(),
+            "the waiting entry became the group"
+        );
+        assert_eq!(a.state.group_key_generations(&group, &hb), vec![1]);
+        assert_eq!(b.state.group_key_generations(&group, &ha), vec![1]);
+
+        // Text both ways.
+        a.call("group_send", json!({"group": group, "text": "hello B"}))
+            .await
+            .unwrap();
+        b.call("group_send", json!({"group": group, "text": "hello A"}))
+            .await
+            .unwrap();
+        settle(&mut [&mut a, &mut b]).await;
+        assert!(texts(&b, &group).contains(&"hello B".to_owned()));
+        assert!(texts(&a, &group).contains(&"hello A".to_owned()));
+
+        // C joins through A: proposal, approval by B, admission by A.
+        join(&mut a, &mut c, &group, 2).await;
+        admit(&mut a, &mut b, &mut [&mut c], &hc, &group).await;
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert_eq!(group_of(&c).unwrap()["members"], 3, "C has the whole log");
+        for (x, y, hx, hy) in [(&a, &c, &ha, &hc), (&b, &c, &hb, &hc), (&c, &b, &hc, &hb)] {
+            let _ = (hx, hy);
+            assert!(!x.state.group_key_generations(&group, hy).is_empty());
+            let _ = y;
+        }
+        c.call("group_send", json!({"group": group, "text": "hi from C"}))
+            .await
+            .unwrap();
+        a.call("group_send", json!({"group": group, "text": "welcome C"}))
+            .await
+            .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert!(texts(&a, &group).contains(&"hi from C".to_owned()));
+        assert!(texts(&b, &group).contains(&"hi from C".to_owned()));
+        assert!(texts(&c, &group).contains(&"welcome C".to_owned()));
+
+        // A and B vote C out. C gets the evidence; nobody gets a key to C.
+        a.call(
+            "group_propose_revoke",
+            json!({"group": group, "target": hc}),
+        )
+        .await
+        .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        let proposal = revocation_of(&b, &hc);
+        b.call(
+            "group_vote_revoke",
+            json!({"group": group, "proposal": proposal}),
+        )
+        .await
+        .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert_eq!(group_of(&a).unwrap()["members"], 2);
+        assert_eq!(group_of(&b).unwrap()["members"], 2);
+        assert_eq!(a.state.group_key_generations(&group, &hb), vec![1, 2]);
+        assert_eq!(b.state.group_key_generations(&group, &ha), vec![1, 2]);
+        assert_eq!(c.state.group_key_generations(&group, &ha), vec![1]);
+        a.call(
+            "group_send",
+            json!({"group": group, "text": "after removal"}),
+        )
+        .await
+        .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert!(texts(&b, &group).contains(&"after removal".to_owned()));
+        assert!(
+            !texts(&c, &group).contains(&"after removal".to_owned()),
+            "C cannot read the new generation"
+        );
+
+        // C rejoins with a fresh scan and request, and reads again.
+        // An hour on: the first pairing's hidden record is gone, so C can pair again.
+        for p in [&mut a, &mut b, &mut c] {
+            p.now += 3_600_000;
+            p.call("view", json!({})).await.unwrap();
+        }
+        join(&mut a, &mut c, &group, 3).await;
+        admit(&mut a, &mut b, &mut [&mut c], &hc, &group).await;
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert_eq!(group_of(&a).unwrap()["members"], 3);
+        a.call(
+            "group_send",
+            json!({"group": group, "text": "welcome back"}),
+        )
+        .await
+        .unwrap();
+        c.call("group_send", json!({"group": group, "text": "I am back"}))
+            .await
+            .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert!(texts(&c, &group).contains(&"welcome back".to_owned()));
+        assert!(texts(&a, &group).contains(&"I am back".to_owned()));
+        assert!(texts(&b, &group).contains(&"I am back".to_owned()));
+    });
+}
