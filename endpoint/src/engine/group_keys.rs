@@ -292,7 +292,7 @@ fn read_text(payload: &[u8]) -> Result<String> {
     ensure!(payload.len() >= 4, "truncated text");
     let n = u32::from_be_bytes(payload[..4].try_into()?) as usize;
     ensure!(
-        n >= 1 && n <= 4096 && payload.len() == 4 + n,
+        (1..=4096).contains(&n) && payload.len() == 4 + n,
         "text length does not match"
     );
     Ok(String::from_utf8(payload[4..].to_vec())?)
