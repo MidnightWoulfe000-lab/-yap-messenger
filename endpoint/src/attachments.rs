@@ -56,6 +56,8 @@ impl From<std::io::Error> for Err {
     }
 }
 type R<T> = Result<T, Err>;
+/// `(id, chat, state, bytes received)`.
+pub type Listed = ([u8; 16], Vec<u8>, i64, u64);
 
 /// Where an injected crash happens. Each is "after this step has happened".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -626,6 +628,52 @@ impl Store {
         } else {
             Some(self.path(&fin))
         }
+    }
+
+    /// The stored manifest bytes (the `YAM1` record, with the file key).
+    pub fn manifest(&self, id: &[u8; 16]) -> Option<Vec<u8>> {
+        self.conn
+            .query_row(
+                "SELECT manifest FROM attachments WHERE attachment_id=?1",
+                [&id[..]],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// `(id, chat, state, bytes received)` for every row.
+    pub fn list(&self) -> R<Vec<Listed>> {
+        let mut st = self.conn.prepare(
+            "SELECT attachment_id, chat_id, state, ranges, encrypted_size FROM attachments",
+        )?;
+        let rows = st.query_map([], |r| {
+            let ranges: Vec<u8> = r.get(3)?;
+            let enc: i64 = r.get(4)?;
+            let state: i64 = r.get(2)?;
+            let got = if state == PUBLISHED {
+                enc as u64
+            } else {
+                decode_ranges(&ranges).iter().map(|(s, e)| e - s).sum()
+            };
+            Ok((
+                r.get::<_, Vec<u8>>(0)?.try_into().unwrap_or([0; 16]),
+                r.get(1)?,
+                state,
+                got,
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The published encrypted file, or `None` while it is not finished.
+    pub fn read_published(&self, id: &[u8; 16]) -> Option<Vec<u8>> {
+        let (state, _, fin, ..) = self.row(id).ok()?;
+        if state != PUBLISHED {
+            return None;
+        }
+        fs::read(self.path(&fin)).ok()
     }
 
     pub fn staging_path(&self, id: &[u8; 16]) -> Option<PathBuf> {
