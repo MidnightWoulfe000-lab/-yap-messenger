@@ -8,6 +8,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -22,11 +24,16 @@ internal data class SecureContact(val id: String, val name: String, val ready: B
 internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
 internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?)
+/** A group this phone belongs to (or has the log of). */
+internal data class SecureGroup(val id: String, val members: Int, val member: Boolean)
 internal data class PairOffer(val qr: String, val expires: Long, val reserved: Boolean)
 internal data class SecureHistory(val contact: String, val message: ChatMessage)
 internal data class SecureSnapshot(val identity: String = "", val route: String = "", val offer: PairOffer? = null,
     val contacts: List<SecureContact> = emptyList(), val history: List<SecureHistory> = emptyList(), val queued: Int = 0,
-    val waiting: List<WaitingGroup> = emptyList(), val joins: List<GroupJoinView> = emptyList())
+    val waiting: List<WaitingGroup> = emptyList(), val joins: List<GroupJoinView> = emptyList(),
+    val groups: List<SecureGroup> = emptyList(), val groupChats: Map<String, List<ChatMessage>> = emptyMap(),
+    /** For each contact, the attachment that holds their profile photo (sent after pairing). */
+    val avatars: Map<String, String> = emptyMap())
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -76,6 +83,11 @@ internal class SecureModel(private val application: Application) {
     var relayConfigured by mutableStateOf(false); private set
     var relayQueued by mutableIntStateOf(0); private set
     var draft by mutableStateOf("")
+    /** Decoded pictures of ready attachments, by attachment id. */
+    val images = mutableStateMapOf<String, ImageBitmap>()
+    /** The user's own profile photo (JPEG), kept in the encrypted endpoint database. */
+    var profileJpeg by mutableStateOf<ByteArray?>(null); private set
+    private val requested = HashSet<String>()
     var scannedQr by mutableStateOf("")
     /** True while we are asking nearby phones for the code we just scanned. */
     var searching by mutableStateOf(false); private set
@@ -155,21 +167,42 @@ internal class SecureModel(private val application: Application) {
         val contacts = view.getJSONArray("contacts").let { items -> (0 until items.length()).map { i -> items.getJSONObject(i).let {
             SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.optInt("unread"))
         } } }
-        val history = view.getJSONArray("messages").let { items -> (0 until items.length()).map { i -> items.getJSONObject(i).let {
+        val states = view.optJSONObject("attachments") ?: JSONObject()
+        val avatars = HashMap<String, String>()
+        val history = view.getJSONArray("messages").let { items -> (0 until items.length()).mapNotNull { i -> items.getJSONObject(i).let {
             val receipt = if (it.isNull("receipt_at")) null else it.getLong("receipt_at")
             val ack = if (it.isNull("acknowledged_at")) null else it.getLong("acknowledged_at")
             val state = it.getString("status")
-            SecureHistory(it.getString("contact"), ChatMessage(it.getBoolean("mine"), it.getString("body"), state,
+            val attachment = it.optJSONObject("attachment")?.let { a ->
+                val stored = states.optJSONObject(a.getString("id"))
+                AttachmentRef(a.getString("id"), a.getInt("kind"), a.getString("name"), a.getString("mime"), a.getLong("size"),
+                    stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"))
+            }
+            if (attachment != null && attachment.name == AvatarFileName) {
+                // A profile photo is not a chat message: it becomes the contact's picture.
+                if (!it.getBoolean("mine") && attachment.ready) avatars[it.getString("contact")] = attachment.id
+                null
+            } else SecureHistory(it.getString("contact"), ChatMessage(it.getBoolean("mine"), it.getString("body"), state,
                 it.getLong("ui_id"), it.getLong("created"), ack,
-                failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true))
+                failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true,
+                attachment = attachment,
+                fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { it.getString("body") } },
+                fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }))
         } } }
         val offer = view.optJSONObject("offer")?.let { PairOffer(it.getString("qr"), it.getLong("expires"), it.getBoolean("reserved")) }
         val waiting = view.optJSONObject("groups")?.optJSONArray("waiting")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { WaitingGroup(it.getString("group"), it.getLong("since")) } } }.orEmpty()
         val joins = view.optJSONObject("groups")?.optJSONArray("joins")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { GroupJoinView(it.getString("attempt"), it.getBoolean("inviter"), it.getString("state"), it.optString("group").ifEmpty { null }) } } }.orEmpty()
-        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting, joins)
+        val groups = view.optJSONObject("groups")?.optJSONArray("list")?.let { items -> (0 until items.length()).map { i ->
+            items.getJSONObject(i).let { SecureGroup(it.getString("id"), it.getInt("members"), it.getBoolean("member")) } } }.orEmpty()
+        val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
+            val items = chats.getJSONArray(group)
+            (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created")) } } } }.orEmpty()
+        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars)
         publicState = next
+        // Pictures that are ready are decoded once, here, off the main thread.
+        (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
         val unread = contacts.sumOf { it.unread }
@@ -181,8 +214,42 @@ internal class SecureModel(private val application: Application) {
         check(initialized || operation == "init" || operation == "view") { "Wait for protected identity to open" }
         val result = repository.call(operation, args); publish(result); return result.optJSONObject("data") ?: JSONObject()
     }
+    /** Decodes a ready photo attachment once and keeps it for the screens. */
+    private fun loadImage(id: String) {
+        if (!requested.add(id)) return
+        submit(silent = true) {
+            val data = repository.call("attachment_get", JSONObject().put("id", id)).getJSONObject("data")
+            val raw = android.util.Base64.decode(data.getString("bytes"), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            if (bitmap != null) main.post { if (!closed.get()) images[id] = bitmap.asImageBitmap() } else requested.remove(id)
+        }
+    }
+    /** Sends a photo (already a JPEG within the small-attachment limit) to a contact. */
+    fun sendPhoto(contact: String, jpeg: ByteArray) {
+        submit {
+            call("send_attachment", JSONObject().put("contact", contact).put("kind", 1).put("name", "photo.jpg").put("mime", "image/jpeg")
+                .put("data", android.util.Base64.encodeToString(jpeg, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)))
+            say("Encrypted photo saved to the outgoing queue")
+        }
+    }
+    /** Keeps (or removes, with null) the user's profile photo in the encrypted database. */
+    fun setProfilePhoto(jpeg: ByteArray?) {
+        main.post { profileJpeg = jpeg }
+        submit {
+            val args = JSONObject()
+            if (jpeg != null) args.put("data", android.util.Base64.encodeToString(jpeg, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP))
+            repository.call("profile_photo_set", args)
+        }
+    }
     private fun openIdentity() {
         val result = repository.open(); initialized = true; publish(result)
+        val photoData = repository.call("profile_photo_get").getJSONObject("data")
+        val photo = if (photoData.isNull("photo")) "" else photoData.getString("photo")
+        main.post { profileJpeg = if (photo.isEmpty()) null else android.util.Base64.decode(photo, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING) }
         val settings = repository.settings()
         main.post { meshEnabled = settings.optBoolean("mesh"); relayUrl = settings.optString("relay_url"); relayConfigured = settings.optString("relay_url").isNotEmpty(); locked = false }
         say("Identity ready · experimental debug build")
@@ -290,6 +357,15 @@ internal class SecureModel(private val application: Application) {
         }
         if (links.isEmpty()) return
         sendPairFrames(call("pair_tick", JSONObject().put("links", org.json.JSONArray(links)).put("my_name", myProfileName())))
+    }
+    /** Sends a text to a group this phone belongs to. Same limits as a one-to-one text. */
+    fun sendGroup(group: String) {
+        if (busy) return
+        val body = draft; busy = true
+        if (!submit {
+            try { call("group_send", JSONObject().put("group", group).put("text", body)); main.post { if (draft == body) draft = "" }; say("Group message saved to the outgoing queue") }
+            finally { main.post { busy = false } }
+        }) busy = false
     }
     fun send(contact: String) {
         if (busy) return

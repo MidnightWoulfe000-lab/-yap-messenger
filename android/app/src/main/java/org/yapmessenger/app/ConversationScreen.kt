@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
@@ -28,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -44,7 +47,8 @@ import androidx.compose.ui.unit.sp
 internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, preview: Boolean,
     draft: String, onDraft: (String) -> Unit, pending: Boolean, status: String, send: () -> Unit,
     back: () -> Unit, controls: () -> Unit, group: () -> Unit, details: (Long) -> Unit,
-    maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false) {
+    maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false,
+    images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null) {
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size, pending) { if (messages.isNotEmpty()) listState.scrollToItem(messages.size) }
     val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
@@ -78,7 +82,7 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = White) }
-                    YapAvatar(if (preview || secure) chat.name else "", chat.group, 42)
+                    YapAvatar(if (preview || secure) chat.name else "", chat.group, 42, photo = chat.photo)
                     Spacer(Modifier.width(12.dp))
                     Column(
                         Modifier.weight(1f).then(if (chat.group) Modifier.clickable(onClickLabel = "Group details", onClick = group) else Modifier),
@@ -150,6 +154,7 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                         sameAsPrev = sameAsPrev,
                         sameAsNext = sameAsNext,
                         showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
+                        image = message.attachment?.let { images[it.id] },
                         details = { details(message.id) }
                     )
                 }
@@ -161,7 +166,8 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
             if (preview) Text("Preview only · Sending is disabled", style = MaterialTheme.typography.labelMedium, color = Soft.copy(alpha = 0.7f),
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
             if (secure && !sendEnabled) Text(status, color = Soft, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
-            Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes)
+            Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes,
+                onPhoto = if (preview) null else onPhoto)
         }
     }
 }
@@ -180,10 +186,12 @@ private fun MessageBubble(
     sameAsPrev: Boolean,
     sameAsNext: Boolean,
     showMeta: Boolean,
+    image: ImageBitmap? = null,
     details: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
         val file = message.fileName != null
+        val photo = message.attachment?.takeIf { it.kind == 1 }
         val bubble = RoundedCornerShape(
             topStart = if (!message.mine && sameAsPrev) 8.dp else 20.dp,
             topEnd = if (message.mine && sameAsPrev) 8.dp else 20.dp,
@@ -221,7 +229,27 @@ private fun MessageBubble(
                     .clickable(onClickLabel = "Message details", role = Role.Button, onClick = details)
                     .padding(horizontal = 15.dp, vertical = 10.dp)
             ) {
-                if (file) {
+                if (photo != null) {
+                    val frame = RoundedCornerShape(14.dp)
+                    if (image != null) {
+                        androidx.compose.foundation.Image(
+                            image, "Photo",
+                            Modifier.widthIn(max = 240.dp).heightIn(max = 300.dp).clip(frame),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Box(Modifier.size(width = 200.dp, height = 140.dp).clip(frame).background(Surface2.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                            Text(
+                                when {
+                                    photo.ready -> "Opening photo…"
+                                    photo.state == 0 -> "Photo not available"
+                                    else -> "Receiving photo · ${if (photo.encryptedSize > 0) photo.received * 100 / photo.encryptedSize else 0}%"
+                                },
+                                color = if (message.mine) White else Soft, style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                } else if (file) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
@@ -333,7 +361,7 @@ private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
 }
 
 @Composable
-private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean, enabled: Boolean, send: () -> Unit, maxBytes: Int) {
+private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean, enabled: Boolean, send: () -> Unit, maxBytes: Int, onPhoto: (() -> Unit)? = null) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
     val canSend = enabled && bytes in 1..maxBytes && !pending
     var focused by remember { mutableStateOf(false) }
@@ -349,6 +377,9 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (onPhoto != null) IconButton(onClick = onPhoto, enabled = enabled && !pending, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Outlined.Image, "Send a photo", tint = if (enabled && !pending) Lime else Soft)
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
