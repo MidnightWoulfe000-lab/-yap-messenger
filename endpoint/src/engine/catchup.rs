@@ -529,6 +529,11 @@ impl State {
             header.expires_ms > now && header.created_ms <= now.saturating_add(MAX_FUTURE_MS),
             "envelope expired or future-dated"
         );
+        // Too old at exactly creation + 32 days (owner-approved, 29 November 2026).
+        ensure!(
+            now < header.created_ms.saturating_add(32 * DAY_MS),
+            "piece is too old"
+        );
         let found = self.piece_matches(&header.destination, now)?;
         ensure!(
             !found.is_empty() && found.len() <= 4,

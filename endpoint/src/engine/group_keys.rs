@@ -442,7 +442,7 @@ impl State {
         ensure!(h.recipient == me.0, "hand-over is for someone else");
         ensure!(
             h.creation <= now.saturating_add(MAX_FUTURE_MS)
-                && now <= h.creation.saturating_add(MAX_AGE_MS),
+                && now < h.creation.saturating_add(MAX_AGE_MS),
             "hand-over is too old or from the future"
         );
         let group = bytes::encode(&h.group);
@@ -773,7 +773,7 @@ impl State {
             ensure!(
                 m.creation == header.created_ms
                     && m.creation <= now.saturating_add(MAX_FUTURE_MS)
-                    && now <= m.creation.saturating_add(MAX_AGE_MS),
+                    && now < m.creation.saturating_add(MAX_AGE_MS),
                 "creation time out of range"
             );
             ensure!(
