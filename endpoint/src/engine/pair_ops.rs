@@ -17,6 +17,9 @@ use crate::{
     pairing::QrV2,
 };
 use snow::{HandshakeState, TransportState};
+
+mod group_join;
+use group_join::JoinState;
 use std::sync::{Mutex, OnceLock};
 
 pub const PAIR_FIND: u8 = 7;
@@ -42,6 +45,9 @@ pub struct Attempt {
     week: u64,
     own_confirmation: Option<Bytes>,
     peer_confirmation: Option<Bytes>,
+    /// Set when this attempt is a group join (stage 7).
+    #[serde(default)]
+    group_join: Option<JoinState>,
 }
 
 struct LinkRt {
@@ -50,6 +56,8 @@ struct LinkRt {
     tr: Option<TransportState>,
     hash: [u8; 32],
     phase: Option<Phase>,
+    /// The group join message for this link was sent (06, or 07 again after a resume).
+    group_sent: bool,
 }
 
 #[derive(Default)]
@@ -107,7 +115,13 @@ impl State {
 
     /// Scan the other phone's QR: records the attempt (Scanned) and returns the `PAIR_FIND`
     /// body for the links the host has.
-    pub(super) async fn scan(&mut self, qr: &str, name: &str, now: u64) -> Result<Value> {
+    pub(super) async fn scan(
+        &mut self,
+        qr: &str,
+        name: &str,
+        join_group: bool,
+        now: u64,
+    ) -> Result<Value> {
         ensure!(name.chars().count() <= 80, "contact name is too long");
         let remote = QrV2::parse(qr)?;
         let id = pairing::contact_id(&remote.identity);
@@ -147,6 +161,17 @@ impl State {
         );
         let psk = noise::derive_psk(&lq, &rq);
         let initiator = local_qr.identity < remote.identity;
+        // The role comes from who showed the group code, recorded at scan time.
+        let group_join = if join_group {
+            ensure!(offer.group.is_none(), "this code invites people to a group");
+            Some(JoinState::new(false, remote.identity, None)?)
+        } else {
+            offer
+                .group
+                .as_deref()
+                .map(|g| JoinState::new(true, remote.identity, Some(g)))
+                .transpose()?
+        };
         let attempt = Attempt {
             remote_id: id.clone(),
             offer_nonce: nonce.clone(),
@@ -163,6 +188,7 @@ impl State {
             week: 0,
             own_confirmation: None,
             peer_confirmation: None,
+            group_join,
         };
         self.offers.get_mut(&nonce).unwrap().bound = Some(id.clone());
         self.attempts.insert(id.clone(), attempt);
@@ -231,7 +257,8 @@ impl State {
         let Some(a) = self.attempts.remove(id) else {
             return Ok(());
         };
-        let finishing = self.contacts.get(id).is_some_and(|c| !c.ready);
+        let finishing = self.contacts.get(id).is_some_and(|c| !c.ready || c.hidden);
+        self.cancel_jobs_of(id, &a);
         if finishing {
             self.retire(id)?;
         } else if let Some(offer) = self.offers.remove(&a.offer_nonce) {
@@ -252,6 +279,7 @@ impl State {
     }
 
     pub(super) fn prune_attempts(&mut self, now: u64) -> Result<()> {
+        self.sweep_jobs(now)?;
         let due: Vec<String> = self
             .attempts
             .iter()
@@ -262,6 +290,15 @@ impl State {
             // At the deadline every saved value is erased, whatever the state.
             let ready = self.contacts.get(&id).is_some_and(|c| c.ready);
             if ready {
+                let hidden = self.contacts.get(&id).is_some_and(|c| c.hidden);
+                if hidden {
+                    // The session is not moved into the group yet (needs group keys); the
+                    // record and its session go with the attempt.
+                    self.retire(&id)?;
+                }
+                if let Some(a) = self.attempts.get(&id).cloned() {
+                    self.cancel_jobs_of(&id, &a);
+                }
                 self.attempts.remove(&id);
                 if let Ok(me) = self.local_id()
                     && let Some(live) = live_map().get_mut(&me)
@@ -306,7 +343,8 @@ impl State {
             }
             let mut sent = false;
             for a in self.attempts.values() {
-                if matches!(a.stage, 0 | 3)
+                if (matches!(a.stage, 0 | 3)
+                    || a.stage == 4 && a.group_join.as_ref().is_some_and(JoinState::pending))
                     && let Ok(q) = QrV2::from_payload(&a.remote_qr.0)
                 {
                     frames.push(out(link, PAIR_FIND, &find_body(&q.bundle_hash)));
@@ -358,6 +396,7 @@ impl State {
             PAIR_DATA => self.on_data(link, &raw, now, &mut frames).await?,
             _ => {}
         }
+        self.group_pump(link, now, &mut frames).await?;
         Ok(json!({"frames":frames}))
     }
 
@@ -401,7 +440,7 @@ impl State {
         let psk: [u8; 32] = a.psk.0.as_slice().try_into()?;
         let (prologue, resume) = match a.stage {
             0 => (noise::original_prologue(&lq, &rq), false),
-            3 => {
+            3 | 4 if a.stage == 3 || a.group_join.as_ref().is_some_and(JoinState::pending) => {
                 let h = a
                     .original_hash
                     .as_ref()
@@ -426,6 +465,7 @@ impl State {
                 tr: None,
                 hash: [0; 32],
                 phase: None,
+                group_sent: false,
             },
         );
         let _ = resume;
@@ -555,6 +595,17 @@ impl State {
         } else {
             Phase::new(role, Link::Original)
         };
+        let phase = match &a.group_join {
+            Some(js) => {
+                let p = phase.with_group_join(js.to_phase()?);
+                if resume && a.stage == 4 {
+                    p.with_bootstrap_done()
+                } else {
+                    p
+                }
+            }
+            None => phase,
+        };
         let me = self.local_id()?;
         {
             let mut map = live_map();
@@ -567,6 +618,7 @@ impl State {
                     tr: Some(tr),
                     hash,
                     phase: Some(phase),
+                    group_sent: false,
                 },
             );
             if resume && let Some(&aid) = live.ids.get(key) {
@@ -663,6 +715,12 @@ impl State {
         let Ok(msg) = Msg::decode(&plain) else {
             return self.abort_link(link, &key);
         };
+        if matches!(msg, Msg::Invitation(_) | Msg::JoinRequest(_)) {
+            return match self.on_group_msg(link, &key, msg, now).await {
+                Ok(()) => Ok(()),
+                Err(_) => self.abort_link(link, &key),
+            };
+        }
         let verdict = {
             let mut map = live_map();
             let live = map.entry(self.local_id()?).or_default();
@@ -885,6 +943,7 @@ impl State {
         self.contacts.insert(
             id.clone(),
             Contact {
+                hidden: at.group_join.is_some(),
                 name,
                 local: offer.public.clone(),
                 remote: remote.clone(),

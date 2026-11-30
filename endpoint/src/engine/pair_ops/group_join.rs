@@ -1,0 +1,543 @@
+//! Group join over the pairing link: `PAIR_DATA` 06 (invitation) and 07 (join request).
+//!
+//! Follows encrypted-pairing section 3, "Group join over this link", and group encryption 3.3
+//! and 5a. The pairing is the ordinary mutual scan: the inviter's own code is marked as a group
+//! invitation locally (`Offer.group`), the joiner marks the scan as "join a group". Joining never
+//! creates a visible contact: the bootstrap needs a contact record for its session, so the
+//! record is kept `hidden` and removed with the attempt.
+//!
+//! Not built here (needs group keys, stage 7 later): moving the session into the group's
+//! pairwise sessions on completion. The hidden record is removed at the deadline instead.
+use super::*;
+use crate::engine::groups::{JobEvidence, JoinJob};
+use crate::pair_link::{GroupError, GroupJoin, Outcome, Ygj1};
+use yap_groups::{Body, JoinRequest, Log};
+
+/// Evidence of a finished join job is kept this long after the attempt deadline.
+const EVIDENCE_MS: u64 = 86_400_000;
+
+/// What an attempt remembers about its group join (saved with it).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct JoinState {
+    inviter: bool,
+    /// The paired peer's 33-byte identity key.
+    peer: Bytes,
+    bound: Option<Bytes>,
+    invited_sent: bool,
+    /// Inviter: the accepted `07` request bytes.
+    request: Option<Bytes>,
+    /// Joiner: the request this phone sent, kept so a resumed link can send it again.
+    own_request: Option<Bytes>,
+}
+
+impl JoinState {
+    pub(super) fn new(inviter: bool, peer: [u8; 33], group: Option<&str>) -> Result<Self> {
+        let bound = group.map(|g| bytes::decode(g, 16)).transpose()?.map(Bytes);
+        Ok(Self {
+            inviter,
+            peer: Bytes(peer.to_vec()),
+            bound,
+            invited_sent: false,
+            request: None,
+            own_request: None,
+        })
+    }
+    pub(super) fn to_phase(&self) -> Result<GroupJoin> {
+        Ok(GroupJoin {
+            inviter: self.inviter,
+            peer_identity: self.peer.0.as_slice().try_into()?,
+            bound: self
+                .bound
+                .as_ref()
+                .map(|b| b.0.as_slice().try_into())
+                .transpose()?,
+            invited_sent: self.invited_sent,
+            request: self.request.as_ref().map(|r| r.0.clone()),
+        })
+    }
+    fn take(&mut self, g: &GroupJoin) {
+        self.bound = g.bound.map(|b| Bytes(b.to_vec()));
+        self.invited_sent = g.invited_sent;
+        self.request = g.request.clone().map(Bytes);
+    }
+    /// The inviter is finished with the link once it holds the request.
+    pub(super) fn pending(&self) -> bool {
+        if self.inviter {
+            self.request.is_none()
+        } else {
+            true
+        }
+    }
+}
+
+fn libsignal_type(cipher: &[u8]) -> Option<u8> {
+    cipher.first().copied().filter(|t| matches!(t, 2 | 3))
+}
+
+impl State {
+    /// Marks the code on screen as a group invitation, locally. Only an active member can.
+    pub(in crate::engine) fn group_invite(&mut self, group: &str) -> Result<Value> {
+        let gid = group_arg(group)?;
+        let me = self.me()?;
+        ensure!(
+            self.groups
+                .state_of(&gid)?
+                .is_some_and(|s| s.is_active(&me)),
+            "only a member can invite people to a group"
+        );
+        let nonce = self
+            .current_offer
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("create a fresh pairing code first"))?;
+        let offer = self
+            .offers
+            .get_mut(&nonce)
+            .ok_or_else(|| anyhow::anyhow!("pairing offer missing"))?;
+        ensure!(offer.bound.is_none(), "this code is already in use");
+        offer.group = Some(group.to_owned());
+        Ok(json!({}))
+    }
+
+    async fn pair_encrypt(&mut self, peer: &str, plain: &[u8], now: u64) -> Result<Vec<u8>> {
+        let local = pairing::address(&self.local_id()?);
+        let message = message_encrypt(
+            plain,
+            &pairing::address(peer),
+            &local,
+            &mut self.crypto.sessions,
+            &mut self.crypto.identity,
+            UNIX_EPOCH + Duration::from_millis(now),
+            &mut OsRng.unwrap_err(),
+        )
+        .await?;
+        let mut out = vec![message.message_type() as u8];
+        out.extend_from_slice(message.serialize());
+        Ok(out)
+    }
+
+    async fn pair_decrypt(&mut self, peer: &str, cipher: &[u8]) -> Result<Vec<u8>> {
+        let message = match libsignal_type(cipher) {
+            Some(2) => CiphertextMessage::SignalMessage(SignalMessage::try_from(&cipher[1..])?),
+            Some(3) => {
+                CiphertextMessage::PreKeySignalMessage(PreKeySignalMessage::try_from(&cipher[1..])?)
+            }
+            _ => bail!("unsupported ciphertext type"),
+        };
+        let local = pairing::address(&self.local_id()?);
+        Ok(message_decrypt(
+            &message,
+            &pairing::address(peer),
+            &local,
+            &mut self.crypto.sessions,
+            &mut self.crypto.identity,
+            &mut self.crypto.prekeys,
+            &self.crypto.signed,
+            &mut self.crypto.pq,
+            &mut OsRng.unwrap_err(),
+        )
+        .await?)
+    }
+
+    /// Sends a fresh encryption of `YGJ1` as `06` (kind 2) or `07` (kind 1).
+    #[allow(clippy::too_many_arguments)]
+    async fn send_ygj(
+        &mut self,
+        link: u32,
+        key: &str,
+        kind: u8,
+        group: [u8; 16],
+        request: Vec<u8>,
+        now: u64,
+        frames: &mut Vec<Value>,
+    ) -> Result<()> {
+        let plain = Ygj1 {
+            created_ms: now,
+            kind,
+            group,
+            request,
+        }
+        .encode()
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let cipher = self.pair_encrypt(key, &plain, now).await?;
+        let m = if kind == 2 {
+            Msg::Invitation(cipher)
+        } else {
+            Msg::JoinRequest(cipher)
+        };
+        self.send_msg(link, &m, frames)
+    }
+
+    /// The bootstrap just completed, or the link resumed: the inviter sends (or resends) `06`
+    /// until it holds the join request; the joiner resends the request it already sent.
+    pub(super) async fn group_after_ready(
+        &mut self,
+        link: u32,
+        key: &str,
+        now: u64,
+        frames: &mut Vec<Value>,
+    ) -> Result<()> {
+        let Some(gj) = self.attempts.get(key).and_then(|a| a.group_join.clone()) else {
+            return Ok(());
+        };
+        if gj.inviter {
+            if gj.request.is_none()
+                && let Some(b) = &gj.bound
+            {
+                let group: [u8; 16] = b.0.as_slice().try_into()?;
+                self.send_ygj(link, key, 2, group, vec![], now, frames)
+                    .await?;
+                self.sync_join(key, link);
+            }
+        } else if let (Some(b), Some(r)) = (&gj.bound, &gj.own_request) {
+            let group: [u8; 16] = b.0.as_slice().try_into()?;
+            self.send_ygj(link, key, 1, group, r.0.clone(), now, frames)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// After any frame: once the bootstrap is complete on a group join, send what this side owes
+    /// (06 from the inviter, the saved 07 from a joiner) once per link.
+    pub(super) async fn group_pump(
+        &mut self,
+        link: u32,
+        now: u64,
+        frames: &mut Vec<Value>,
+    ) -> Result<()> {
+        let me = self.local_id()?;
+        let key = {
+            let mut map = live_map();
+            let live = map.entry(me.clone()).or_default();
+            let Some(l) = live.links.get_mut(&link) else {
+                return Ok(());
+            };
+            if l.group_sent || l.tr.is_none() {
+                return Ok(());
+            }
+            l.attempt.clone()
+        };
+        let ready = self
+            .attempts
+            .get(&key)
+            .is_some_and(|a| a.stage == 4 && a.deadline > now && a.group_join.is_some());
+        if !ready {
+            return Ok(());
+        }
+        if let Some(l) = live_map()
+            .get_mut(&me)
+            .and_then(|live| live.links.get_mut(&link))
+        {
+            l.group_sent = true;
+        }
+        self.group_after_ready(link, &key, now, frames).await
+    }
+
+    /// Copies the phase's group-join progress into the saved attempt.
+    fn sync_join(&mut self, key: &str, link: u32) {
+        let g = {
+            let Ok(me) = self.local_id() else { return };
+            let map = live_map();
+            map.get(&me)
+                .and_then(|live| live.links.get(&link))
+                .and_then(|l| l.phase.as_ref())
+                .and_then(|p| p.group_join().cloned())
+        };
+        if let (Some(g), Some(a)) = (g, self.attempts.get_mut(key))
+            && let Some(js) = a.group_join.as_mut()
+        {
+            js.take(&g);
+        }
+    }
+
+    /// A `06` or `07` arrived: decrypt it with the pairwise session, check it and act. A
+    /// libsignal duplicate, a bad ciphertext and a bad plaintext are dropped (the sender can
+    /// send again inside the deadline); a refusal keeps the attempt; an abort ends it.
+    pub(super) async fn on_group_msg(
+        &mut self,
+        link: u32,
+        key: &str,
+        msg: Msg,
+        now: u64,
+    ) -> Result<()> {
+        let (is06, body) = match &msg {
+            Msg::Invitation(b) => (true, b.clone()),
+            Msg::JoinRequest(b) => (false, b.clone()),
+            _ => return Ok(()),
+        };
+        // The phase checks role and order before any decryption (a 07 before the 06, a wrong
+        // role, or no bootstrap yet all abort), so decrypt only when the phase would accept.
+        {
+            let me = self.local_id()?;
+            let map = live_map();
+            let Some(p) = map
+                .get(&me)
+                .and_then(|l| l.links.get(&link))
+                .and_then(|l| l.phase.as_ref())
+            else {
+                return Ok(());
+            };
+            if p.is_dead() {
+                return Ok(());
+            }
+        }
+        let Ok(plain) = self.pair_decrypt(key, &body).await else {
+            return Ok(());
+        };
+        let Ok(y) = Ygj1::decode(&plain) else {
+            return Ok(());
+        };
+        let at = self.attempts.get(key).cloned().unwrap();
+        // For 07 the signed request is checked before the phase sees it.
+        let mut candidate = None;
+        let mut request = None;
+        if !is06 {
+            let Ok(req) = JoinRequest::from_bytes(&y.request) else {
+                return Ok(());
+            };
+            if req.group.0 != y.group {
+                return Ok(());
+            }
+            candidate = Some(req.candidate.0);
+            let late = job_key(&at, &y.group, &req.candidate.0);
+            request = Some(req);
+            // Evidence of an earlier outcome refuses a late copy.
+            if let Some(ev) = self.groups.evidence_for(&late)
+                && now < ev.keep_until
+            {
+                return Ok(());
+            }
+        }
+        let verdict = {
+            let me = self.local_id()?;
+            let mut map = live_map();
+            let live = map.entry(me).or_default();
+            let l = live.links.get_mut(&link).unwrap();
+            l.phase
+                .as_mut()
+                .unwrap()
+                .receive_group(&msg, &y, candidate.as_ref())
+        };
+        match verdict {
+            Ok(Outcome::Accepted) => {}
+            Ok(Outcome::Repeat) => return Ok(()),
+            Err(GroupError::Refused(_)) => return Ok(()),
+            Err(GroupError::Abort(a)) => bail!("group join aborted: {a:?}"),
+        }
+        self.sync_join(key, link);
+        if let Some(req) = request {
+            self.start_job(key, &at, req, now)?;
+        }
+        Ok(())
+    }
+
+    /// Joiner: send the join request for the group the invitation named. The person has seen the
+    /// screen and chosen to ask. Also puts "Waiting to be let in" in the chat list.
+    pub(in crate::engine) async fn group_join_send(
+        &mut self,
+        args: &Value,
+        now: u64,
+    ) -> Result<Value> {
+        let key = args
+            .get("attempt")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("missing attempt"))?
+            .to_owned();
+        let at = self
+            .attempts
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("attempt not found"))?;
+        ensure!(at.deadline > now, "the attempt has ended");
+        let gj = at
+            .group_join
+            .clone()
+            .filter(|g| !g.inviter)
+            .ok_or_else(|| anyhow::anyhow!("not a group join"))?;
+        let bound = gj
+            .bound
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("no invitation has arrived"))?;
+        let group = bytes::encode(&bound.0);
+        let link = {
+            let me = self.local_id()?;
+            let map = live_map();
+            map.get(&me).and_then(|live| {
+                live.links
+                    .iter()
+                    .find(|(_, l)| l.attempt == key && l.tr.is_some())
+                    .map(|(id, _)| *id)
+            })
+        }
+        .ok_or_else(|| anyhow::anyhow!("the link is not up"))?;
+        let request = match gj.own_request.clone() {
+            Some(r) => r.0,
+            None => {
+                let made = self.group_join_request(&group, now)?;
+                bytes::decode(made["request"].as_str().unwrap_or_default(), 4096)?
+            }
+        };
+        let mut frames = Vec::new();
+        let group16: [u8; 16] = bound.0.as_slice().try_into()?;
+        self.send_ygj(link, &key, 1, group16, request.clone(), now, &mut frames)
+            .await?;
+        if let Some(js) = self
+            .attempts
+            .get_mut(&key)
+            .and_then(|a| a.group_join.as_mut())
+        {
+            js.own_request = Some(Bytes(request));
+        }
+        self.group_waiting_add(&group, now)?;
+        Ok(json!({"frames": frames}))
+    }
+
+    /// The sponsor's durable job: publish the proposal strictly before the deadline, with the
+    /// authority checked again inside this same transaction, or cancel.
+    fn start_job(&mut self, key: &str, at: &Attempt, req: JoinRequest, now: u64) -> Result<()> {
+        let group = bytes::encode(&req.group.0);
+        let jk = job_key(at, &req.group.0, &req.candidate.0);
+        let job = JoinJob {
+            group: group.clone(),
+            request: Bytes(req.to_bytes()),
+            deadline: at.deadline,
+        };
+        self.groups.jobs.insert(jk.clone(), job);
+        let _ = key;
+        self.run_job(&jk, now)
+    }
+
+    pub(super) fn run_job(&mut self, jk: &str, now: u64) -> Result<()> {
+        let Some(job) = self.groups.jobs.get(jk).cloned() else {
+            return Ok(());
+        };
+        let published = now < job.deadline && self.publish_proposal(&job, now).unwrap_or(false);
+        self.groups.jobs.remove(jk);
+        self.groups.evidence.insert(
+            jk.to_owned(),
+            JobEvidence {
+                published,
+                keep_until: job.deadline.saturating_add(EVIDENCE_MS),
+            },
+        );
+        Ok(())
+    }
+
+    /// Recheck and publish: this phone is still an active member, the candidate is not already
+    /// one, and the group's own rules accept the proposal.
+    fn publish_proposal(&mut self, job: &JoinJob, now: u64) -> Result<bool> {
+        let _ = now;
+        let req = JoinRequest::from_bytes(&job.request.0).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let mut log: Log = self.groups.log(&job.group)?;
+        let identity = yap_groups::Identity::from_key_pair(self.crypto.identity.pair()?);
+        let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        if !state.is_active(&identity.key()) || state.is_active(&req.candidate) {
+            return Ok(false);
+        }
+        let hash = log
+            .append(&identity, Body::Propose { request: req })
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        if log.is_valid(&hash) != Some(true) {
+            return Ok(false);
+        }
+        let event = log
+            .get(&hash)
+            .ok_or_else(|| anyhow::anyhow!("event missing"))?
+            .encode();
+        self.groups.push_event(&job.group, event);
+        Ok(true)
+    }
+
+    /// Deadline sweep: pending jobs past their deadline cancel; old evidence goes.
+    pub(super) fn sweep_jobs(&mut self, now: u64) -> Result<()> {
+        let due: Vec<String> = self
+            .groups
+            .jobs
+            .iter()
+            .filter(|(_, j)| now >= j.deadline)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in due {
+            self.run_job(&k, now)?;
+        }
+        self.groups.evidence.retain(|_, e| now < e.keep_until);
+        Ok(())
+    }
+
+    /// Cancels the pending job of one attempt (a replacement) at once.
+    pub(super) fn cancel_jobs_of(&mut self, key: &str, attempt: &Attempt) {
+        let tag = attempt_tag(attempt);
+        let keys: Vec<String> = self
+            .groups
+            .jobs
+            .keys()
+            .filter(|k| k.ends_with(&tag))
+            .cloned()
+            .collect();
+        for k in keys {
+            if let Some(job) = self.groups.jobs.remove(&k) {
+                self.groups.evidence.insert(
+                    k,
+                    JobEvidence {
+                        published: false,
+                        keep_until: job.deadline.saturating_add(EVIDENCE_MS),
+                    },
+                );
+            }
+        }
+        let _ = key;
+    }
+
+    /// What the host shows for group joins: one entry per attempt that is one.
+    pub(in crate::engine) fn group_joins_view(&self) -> Vec<Value> {
+        self.attempts
+            .iter()
+            .filter_map(|(id, a)| {
+                let g = a.group_join.as_ref()?;
+                let state = if g.inviter {
+                    if g.request.is_some() {
+                        "request_received"
+                    } else {
+                        "inviting"
+                    }
+                } else if g.own_request.is_some() {
+                    "request_sent"
+                } else if g.bound.is_some() {
+                    "invitation_received"
+                } else if a.stage >= 4 {
+                    "waiting_for_invitation"
+                } else {
+                    "connecting"
+                };
+                Some(json!({
+                    "attempt": id,
+                    "inviter": g.inviter,
+                    "state": state,
+                    "group": g.bound.as_ref().map(|b| bytes::encode(&b.0)),
+                    "deadline": a.deadline,
+                }))
+            })
+            .collect()
+    }
+}
+
+fn group_arg(text: &str) -> Result<yap_groups::GroupId> {
+    let raw = bytes::decode(text, 16)?;
+    ensure!(raw.len() == 16, "group id must be 16 bytes");
+    Ok(yap_groups::GroupId(raw.try_into().unwrap()))
+}
+
+fn attempt_tag(a: &Attempt) -> String {
+    a.original_hash
+        .as_ref()
+        .map(|h| bytes::hex(&h.0[..16.min(h.0.len())]))
+        .unwrap_or_default()
+}
+
+fn job_key(a: &Attempt, group: &[u8; 16], candidate: &[u8; 32]) -> String {
+    format!(
+        "{}:{}:{}",
+        bytes::hex(group),
+        bytes::hex(candidate),
+        attempt_tag(a)
+    )
+}

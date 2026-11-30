@@ -50,6 +50,9 @@ pub struct State {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Offer {
+    /// Group this code invites people to (set locally on the inviter's phone only).
+    #[serde(default)]
+    group: Option<String>,
     public: Bytes,
     /// The fresh 32-byte pairing key shown in this QR (never reused).
     key: Bytes,
@@ -60,6 +63,9 @@ struct Offer {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Contact {
+    /// A record kept only for a group join's pairwise session: never shown, removed with the attempt.
+    #[serde(default)]
+    hidden: bool,
     name: String,
     local: Bytes,
     remote: Bytes,
@@ -266,6 +272,7 @@ impl State {
         self.offers.insert(
             nonce.clone(),
             Offer {
+                group: None,
                 public: Bytes(bundle.encode()?),
                 key: Bytes(pairing::random_key().to_vec()),
                 handed: false,
@@ -763,7 +770,7 @@ impl State {
                 Ok(json!({"qr":qr,"expires":b.expires,"reserved":offer.bound.is_some() || offer.handed}))
             })
             .transpose()?;
-        let contacts=self.contacts.iter().map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
+        let contacts=self.contacts.iter().filter(|(_,c)|!c.hidden).map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
             let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0)).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
                 "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint)}))}).collect::<Result<Vec<_>>>()?;
@@ -808,6 +815,9 @@ pub async fn transact(
                 .scan(
                     text("qr")?,
                     args.get("name").and_then(Value::as_str).unwrap_or(""),
+                    args.get("join_group")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     now,
                 )
                 .await?
@@ -841,6 +851,8 @@ pub async fn transact(
             state.group_event(&raw, now)?
         }
         "group_join_request" => state.group_join_request(text("group")?, now)?,
+        "group_invite" => state.group_invite(text("group")?)?,
+        "group_join_send" => state.group_join_send(args, now).await?,
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

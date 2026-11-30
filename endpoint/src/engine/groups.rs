@@ -45,8 +45,25 @@ pub struct StoredBundle {
     created: u64,
 }
 
+/// A join request accepted on the pairing link, waiting to be published as a proposal.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct JoinJob {
+    pub group: String,
+    pub request: Bytes,
+    pub deadline: u64,
+}
+
+/// What became of a job; refuses a late copy of the same request until `keep_until`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct JobEvidence {
+    pub published: bool,
+    pub keep_until: u64,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct GroupStore {
+    pub(super) jobs: BTreeMap<String, JoinJob>,
+    pub(super) evidence: BTreeMap<String, JobEvidence>,
     bundles: BTreeMap<u32, StoredBundle>,
     next_bundle: u32,
     /// Fallback inbox key per group this phone asked to join (32 random bytes).
@@ -63,7 +80,32 @@ fn group_id(text: &str) -> Result<GroupId> {
 }
 
 impl GroupStore {
-    fn log(&self, id: &str) -> Result<Log> {
+    pub(super) fn state_of(&self, id: &GroupId) -> Result<Option<yap_groups::state::GroupState>> {
+        let key = bytes::encode(&id.0);
+        if !self.groups.contains_key(&key) {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.log(&key)?
+                .state()
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?,
+        ))
+    }
+
+    pub(super) fn evidence_for(&self, key: &str) -> Option<&JobEvidence> {
+        self.evidence.get(key)
+    }
+
+    /// Appends an event the local log already accepted.
+    pub(super) fn push_event(&mut self, group: &str, event: Vec<u8>) {
+        self.groups
+            .entry(group.to_owned())
+            .or_default()
+            .events
+            .push(Bytes(event));
+    }
+
+    pub(super) fn log(&self, id: &str) -> Result<Log> {
         let mut log = Log::new(group_id(id)?);
         if let Some(record) = self.groups.get(id) {
             for raw in &record.events {
@@ -96,7 +138,7 @@ impl GroupStore {
 }
 
 impl State {
-    fn me(&self) -> Result<MemberKey> {
+    pub(super) fn me(&self) -> Result<MemberKey> {
         Ok(Identity::from_key_pair(self.crypto.identity.pair()?).key())
     }
 
@@ -112,6 +154,7 @@ impl State {
         Ok(json!({
             "list": self.groups.summary(&me),
             "parked": self.groups.parked.len(),
+            "joins": self.group_joins_view(),
             "waiting": waiting,
         }))
     }
