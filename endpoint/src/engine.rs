@@ -840,6 +840,7 @@ pub async fn transact(
             let raw = bytes::decode(text("event")?, 16 * 1024)?;
             state.group_event(&raw, now)?
         }
+        "group_join_request" => state.group_join_request(text("group")?, now)?,
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

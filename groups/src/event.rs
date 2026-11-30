@@ -179,6 +179,24 @@ impl JoinRequest {
         })
     }
 
+    /// The request as it travels (inside `YGJ1` kind 1 and `YGX1`).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut w = Writer(Vec::new());
+        self.encode(&mut w);
+        w.0
+    }
+
+    /// Reads a request, checking its structure and signature. Trailing bytes are refused.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(bytes);
+        let request = Self::decode(&mut r)?;
+        r.finish()?;
+        if !request.verify() {
+            return Err(Error::BadSignature);
+        }
+        Ok(request)
+    }
+
     pub fn verify(&self) -> bool {
         self.catch_up_bundle.len() == BUNDLE_LEN
             && self.candidate.verify(

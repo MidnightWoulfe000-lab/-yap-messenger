@@ -7,3 +7,4 @@ pub mod pair_link;
 pub mod pairing;
 pub mod store;
 pub mod vault;
+pub mod ygk1;

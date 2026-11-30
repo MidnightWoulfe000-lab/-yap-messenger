@@ -9,12 +9,17 @@
 //! group sessions and the wire (see `stage7b.md`). Nothing here invents policy: every accept or
 //! refuse decision is the `groups/` crate's own.
 use super::*;
-use yap_groups::{Event, GroupId, Identity, Log, MemberKey};
+use crate::ygk1::Ygk1;
+use libsignal_protocol::GenericSignedPreKey;
+use rand::{Rng, TryRngCore, rngs::OsRng};
+use yap_groups::{Event, GroupId, Identity, JoinRequest, Log, MemberKey};
 
 /// Most parked events (their parents have not arrived) across all groups.
 const PARKED_MAX: usize = 256;
 /// Most groups one phone holds.
 const GROUPS_MAX: usize = 64;
+/// Most unused group bundles kept at once.
+const BUNDLES_MAX: usize = 32;
 /// Most waiting entries.
 const WAITING_MAX: usize = 16;
 
@@ -30,8 +35,22 @@ pub struct Waiting {
     since: u64,
 }
 
+/// The private half of a bundle this phone published, kept to answer a first message from it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StoredBundle {
+    group: String,
+    purpose: u8,
+    signed: Bytes,
+    kyber: Bytes,
+    created: u64,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct GroupStore {
+    bundles: BTreeMap<u32, StoredBundle>,
+    next_bundle: u32,
+    /// Fallback inbox key per group this phone asked to join (32 random bytes).
+    inboxes: BTreeMap<String, Bytes>,
     groups: BTreeMap<String, GroupRecord>,
     parked: Vec<(String, Bytes)>,
     waiting: BTreeMap<String, Waiting>,
@@ -185,5 +204,45 @@ impl State {
     pub(super) fn group_waiting_remove(&mut self, group: &str) -> Result<Value> {
         self.groups.waiting.remove(group);
         Ok(json!({}))
+    }
+
+    /// Builds the signed request to join `group`: a fresh purpose-1 bundle, a fresh fallback
+    /// inbox key, and the candidate's signature over both. The private pre-keys stay here.
+    pub(super) fn group_join_request(&mut self, group: &str, now: u64) -> Result<Value> {
+        let gid = group_id(group)?;
+        ensure!(
+            self.groups.bundles.len() < BUNDLES_MAX,
+            "too many unused group bundles"
+        );
+        let pair = self.crypto.identity.pair()?;
+        let bundle_id = self.groups.next_bundle.max(1);
+        self.groups.next_bundle = bundle_id + 1;
+        let (bundle, signed, kyber) = Ygk1::create(
+            &pair,
+            1,
+            bundle_id,
+            self.crypto.identity.registration(),
+            now,
+        )
+        .map_err(|e| anyhow::anyhow!("bundle: {e:?}"))?;
+        let mut fallback = [0u8; 32];
+        OsRng.unwrap_err().fill(&mut fallback);
+        let identity = Identity::from_key_pair(pair);
+        let request = JoinRequest::sign(&identity, gid, bundle.encode(), fallback)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        self.groups.bundles.insert(
+            bundle_id,
+            StoredBundle {
+                group: group.to_owned(),
+                purpose: 1,
+                signed: Bytes(signed.serialize()?),
+                kyber: Bytes(kyber.serialize()?),
+                created: now,
+            },
+        );
+        self.groups
+            .inboxes
+            .insert(group.to_owned(), Bytes(fallback.to_vec()));
+        Ok(json!({"request": bytes::encode(&request.to_bytes()), "bundle_id": bundle_id}))
     }
 }

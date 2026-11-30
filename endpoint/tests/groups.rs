@@ -225,3 +225,39 @@ fn bad_input_is_refused_and_leaves_no_trace() {
         );
     });
 }
+
+#[test]
+fn a_join_request_is_signed_carries_a_valid_bundle_and_survives_a_restart() {
+    run(async {
+        let state = engine::State::new(NOW).await.unwrap();
+        let me = local(&state);
+        let gid = bytes::encode(&[8u8; 16]);
+        let (state, out) = call(state, "group_join_request", json!({"group": gid}))
+            .await
+            .unwrap();
+        let raw = bytes::decode(out["request"].as_str().unwrap(), 4096).unwrap();
+        let request = JoinRequest::from_bytes(&raw).unwrap();
+        assert_eq!(request.candidate, me.key());
+        assert_eq!(request.group, GroupId([8; 16]));
+        let bundle = yap_endpoint::ygk1::Ygk1::decode_on(
+            &request.catch_up_bundle,
+            yap_endpoint::ygk1::Route::JoinRequest,
+        )
+        .unwrap();
+        assert_eq!(bundle.bundle_id, 1);
+        // A second request uses a new bundle and a new fallback key.
+        let state = restart(&state);
+        let (_, again) = call(state, "group_join_request", json!({"group": gid}))
+            .await
+            .unwrap();
+        assert_eq!(again["bundle_id"], 2);
+        let raw2 = bytes::decode(again["request"].as_str().unwrap(), 4096).unwrap();
+        let r2 = JoinRequest::from_bytes(&raw2).unwrap();
+        assert_ne!(r2.fallback_inbox_key, request.fallback_inbox_key);
+        // A damaged request is refused.
+        let mut bad = raw.clone();
+        let n = bad.len();
+        bad[n - 1] ^= 1;
+        assert!(JoinRequest::from_bytes(&bad).is_err());
+    });
+}
