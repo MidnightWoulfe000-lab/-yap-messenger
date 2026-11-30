@@ -42,6 +42,22 @@ impl State {
                 })
                 .map(|(h, _)| *h)
                 .collect();
+            // A member who left is handled the same way: the Leave event is the evidence, and the
+            // key change answers it.
+            for (member, m) in &state.members {
+                if let yap_groups::state::MemberStatus::Revoked { revocation } = m.status
+                    && *member != me
+                    && matches!(log.get(&revocation).map(|e| &e.body), Some(Body::Leave))
+                    && !self
+                        .groups
+                        .pieces
+                        .handled
+                        .contains(&bytes::hex(&revocation))
+                    && !pending.contains(&revocation)
+                {
+                    pending.push(revocation);
+                }
+            }
             pending.sort();
             if pending.is_empty() {
                 continue;

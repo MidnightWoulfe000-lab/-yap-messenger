@@ -35,14 +35,19 @@ impl RemovalSet {
     /// identity replaces the earlier entry. Returns false if `proposal` is not
     /// a `ProposeRevoke` the log holds.
     pub fn record(&mut self, log: &Log, proposal: Hash) -> bool {
-        let Some(Event {
-            body: Body::ProposeRevoke { target, .. },
-            ..
-        }) = log.get(&proposal)
-        else {
-            return false;
+        let target = match log.get(&proposal) {
+            Some(Event {
+                body: Body::ProposeRevoke { target, .. },
+                ..
+            }) => *target,
+            // A member who leaves is covered the same way: the Leave event stands for the removal.
+            Some(Event {
+                body: Body::Leave,
+                author,
+                ..
+            }) => *author,
+            _ => return false,
         };
-        let target = *target;
         self.entries.retain(|e| e.target != target);
         self.entries.push(Entry { target, proposal });
         while self.entries.len() > MAX_ENTRIES {
@@ -56,10 +61,7 @@ impl RemovalSet {
     pub fn refresh(&mut self, log: &Log) {
         let Ok(state) = log.state() else { return };
         self.entries.retain(|e| {
-            let carried = state
-                .revocations
-                .get(&e.proposal)
-                .is_some_and(|r| r.carried);
+            let carried = removal_in_force(&state, &e.proposal);
             !(carried && state.is_active(&e.target))
         });
     }
@@ -187,7 +189,7 @@ impl Keyring {
         match item {
             Item::Evidence(ev) => {
                 let proposal = match &ev.body {
-                    Body::ProposeRevoke { .. } => ev.hash(),
+                    Body::ProposeRevoke { .. } | Body::Leave => ev.hash(),
                     Body::VoteRevoke { proposal } => *proposal,
                     _ => return Verdict::NotInSet,
                 };
@@ -230,11 +232,7 @@ impl Keyring {
                 return Verdict::Later;
             }
         }
-        let carried = trial
-            .state()
-            .ok()
-            .and_then(|s| s.revocations.get(&p).map(|r| r.carried))
-            .unwrap_or(false);
+        let carried = trial.state().ok().is_some_and(|s| removal_in_force(&s, &p));
         if !carried {
             return Verdict::Later;
         }
@@ -333,7 +331,7 @@ pub fn judge_together(ring: &Keyring, log: &mut Log, number: u32, pieces: &[&Eve
     let mut proposal = None;
     for ev in pieces {
         let p = match &ev.body {
-            Body::ProposeRevoke { .. } => ev.hash(),
+            Body::ProposeRevoke { .. } | Body::Leave => ev.hash(),
             Body::VoteRevoke { proposal } => *proposal,
             _ => return Verdict::NotInSet,
         };
@@ -357,15 +355,20 @@ pub fn judge_together(ring: &Keyring, log: &mut Log, number: u32, pieces: &[&Eve
             break;
         }
     }
-    let carried = left.is_empty()
-        && trial
-            .state()
-            .ok()
-            .and_then(|s| s.revocations.get(&p).map(|r| r.carried))
-            .unwrap_or(false);
+    let carried = left.is_empty() && trial.state().ok().is_some_and(|s| removal_in_force(&s, &p));
     if !carried {
         return Verdict::Later;
     }
     *log = trial;
     Verdict::Accepted
+}
+
+/// Whether the removal named by `proposal` has taken effect in this state: a removal vote that
+/// carried, or a member's own `Leave` (whose hash is the revocation its author is listed under).
+fn removal_in_force(state: &crate::state::GroupState, proposal: &Hash) -> bool {
+    state.revocations.get(proposal).is_some_and(|r| r.carried)
+        || state.members.values().any(|m| {
+            matches!(m.status, crate::state::MemberStatus::Revoked { revocation } if revocation == *proposal)
+                && !state.revocations.contains_key(proposal)
+        })
 }

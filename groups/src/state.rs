@@ -934,6 +934,8 @@ fn check(state: &GroupState, event: &Event) -> bool {
                 && state.is_active(&r.target)
                 && r.electorate.contains(&author)
         }),
+        // A member may remove only themselves without a vote.
+        Body::Leave => state.is_active(&author),
     }
 }
 
@@ -1107,6 +1109,12 @@ fn apply(state: &mut GroupState, hash: Hash, stored: &Stored) {
                 r.supporters.insert(author);
             }
             carry(state, *proposal);
+        }
+        Body::Leave => {
+            // Dropped at once, with no vote. If the leaver was the SuperAdmin the group works
+            // as a collective and a new SuperAdmin is elected, as after a removal.
+            let electorate = state.active_members();
+            remove_member(state, author, hash, electorate);
         }
     }
 }

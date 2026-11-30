@@ -65,7 +65,7 @@ pub struct Pieces {
     /// My own inbox keys per group (the fallback is `GroupStore.inboxes`).
     mine: BTreeMap<String, InboxKeys>,
     /// What I know of another member's inbox keys, keyed "group:member".
-    theirs: BTreeMap<String, InboxKeys>,
+    pub(super) theirs: BTreeMap<String, InboxKeys>,
     /// Used set-up base keys: (bundle id, member hex, base key).
     used: BTreeSet<(u32, String, Vec<u8>)>,
     /// Sessions I opened and have not yet seen a reply on, keyed "group:member".

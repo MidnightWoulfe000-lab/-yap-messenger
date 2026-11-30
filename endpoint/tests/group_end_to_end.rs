@@ -365,14 +365,38 @@ fn create_join_send_remove_and_rejoin() {
         assert!(texts(&c, &group).contains(&"welcome back".to_owned()));
         assert!(texts(&a, &group).contains(&"I am back".to_owned()));
         assert!(texts(&b, &group).contains(&"I am back".to_owned()));
-        // Leaving takes the group off this phone only.
+        // B leaves with one signed event and no vote: A and C drop B and change keys, so B cannot
+        // read what is sent afterwards.
+        let before = c.state.group_key_generations(&group, &ha);
+        b.call("group_leave", json!({"group": group}))
+            .await
+            .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert_eq!(group_of(&a).unwrap()["members"], 2);
+        assert_eq!(group_of(&c).unwrap()["members"], 2);
+        assert_eq!(
+            c.state.group_key_generations(&group, &ha).len(),
+            before.len() + 1,
+            "A changed its key after B left"
+        );
+        a.call(
+            "group_send",
+            json!({"group": group, "text": "after B left"}),
+        )
+        .await
+        .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        assert!(texts(&c, &group).contains(&"after B left".to_owned()));
+        assert!(!texts(&b, &group).contains(&"after B left".to_owned()));
+
+        // Leaving here only (a separate local action) takes the group off this phone alone.
         c.call("group_leave_local", json!({"group": group}))
             .await
             .unwrap();
         assert!(group_of(&c).is_none());
         assert_eq!(
             group_of(&a).unwrap()["members"],
-            3,
+            2,
             "the others still list C"
         );
     });

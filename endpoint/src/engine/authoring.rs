@@ -118,10 +118,15 @@ impl State {
             .get(&hash)
             .ok_or_else(|| anyhow::anyhow!("event missing"))?
             .encode();
-        self.groups.push_event(group, event.clone());
-        // Sent to the group when this phone has a sending key; others learn it by catch-up.
-        if self.groups.keys.own.contains_key(group) {
+        // Sent first: a member who has just left may no longer send as a member of the group.
+        let sent = if self.groups.keys.own.contains_key(group) {
             self.group_send_event(group, &event, now).await?;
+            true
+        } else {
+            false
+        };
+        self.groups.push_event(group, event);
+        if sent {
             self.groups.pieces.announced.insert(bytes::hex(&hash));
         }
         Ok(json!({"event": bytes::hex(&hash), "valid": true}))
@@ -154,6 +159,8 @@ impl State {
                     target: yap_groups::MemberKey(hash_arg("target")?),
                 }
             }
+            // Leaving: one signed event from this member, no vote (owner decision, 29 to 30 Nov).
+            "leave" => Body::Leave,
             "vote_revoke" => Body::VoteRevoke {
                 proposal: hash_arg("proposal")?,
             },

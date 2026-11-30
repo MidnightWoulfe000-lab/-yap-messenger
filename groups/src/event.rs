@@ -364,6 +364,9 @@ pub enum Body {
     VoteRevoke {
         proposal: Hash,
     },
+    /// The author leaves the group. No vote: a member may remove only themselves (group
+    /// mechanics section 5, owner decision, 29 to 30 November 2026).
+    Leave,
     /// The monthly bundle replacement (group §5a, 18).
     ReplaceBundle {
         bundle: Vec<u8>,
@@ -467,6 +470,7 @@ impl Body {
                 w.u8(7);
                 w.fixed(proposal);
             }
+            Body::Leave => w.u8(21),
             Body::Override {
                 proposal,
                 rejection,
@@ -635,6 +639,7 @@ impl Body {
             7 => Body::VoteRevoke {
                 proposal: r.array()?,
             },
+            21 => Body::Leave,
             10 => Body::Override {
                 proposal: r.array()?,
                 rejection: r.array()?,

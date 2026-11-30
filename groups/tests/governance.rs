@@ -436,3 +436,60 @@ fn a_second_genesis_is_refused() {
     );
     assert_eq!(log.insert(again), Err(Error::BadRoot));
 }
+
+// ---------------------------------------------------------------- leaving (owner decision)
+
+#[test]
+fn a_member_leaves_with_no_vote_and_cannot_act_afterwards() {
+    let (mut log, p) = group_of(4, true, true);
+    let left = log.append(&p[3], Body::Leave).unwrap();
+    assert_eq!(log.is_valid(&left), Some(true));
+    let state = log.state().unwrap();
+    assert!(!state.is_active(&p[3].key()));
+    assert_eq!(state.active_count(), 3);
+    assert_eq!(state.revoked_by(&p[3].key()), Some(left));
+    // The event round-trips on the wire.
+    let event = log.get(&left).unwrap().clone();
+    assert_eq!(Event::decode(&event.encode()).unwrap(), event);
+    // Nothing the leaver signs afterwards counts.
+    let after = propose(&mut log, &p[3], &id(9));
+    assert_eq!(log.is_valid(&after), Some(false));
+}
+
+#[test]
+fn only_a_member_can_leave_and_only_oneself() {
+    let (mut log, p) = group_of(3, true, true);
+    // A stranger's Leave is not valid.
+    let stranger = log.append(&id(9), Body::Leave).unwrap();
+    assert_eq!(log.is_valid(&stranger), Some(false));
+    // A Leave never removes anyone but its author.
+    log.append(&p[2], Body::Leave).unwrap();
+    let state = log.state().unwrap();
+    assert!(state.is_active(&p[0].key()) && state.is_active(&p[1].key()));
+    // A second Leave from someone already gone is not valid.
+    let again = log.append(&p[2], Body::Leave).unwrap();
+    assert_eq!(log.is_valid(&again), Some(false));
+}
+
+#[test]
+fn someone_who_left_can_come_back_through_a_new_proposal() {
+    let (mut log, p) = group_of(3, true, true);
+    log.append(&p[2], Body::Leave).unwrap();
+    add(&mut log, &p[1], &p[0], &p[2]);
+    assert!(log.state().unwrap().is_active(&p[2].key()));
+}
+
+#[test]
+fn when_the_super_admin_leaves_the_group_runs_as_a_collective_until_a_new_one_is_chosen() {
+    let (mut log, a, _b) = normal_group(true);
+    assert!(log.state().unwrap().is_super_admin(&a.key()));
+    log.append(&a, Body::Leave).unwrap();
+    let state = log.state().unwrap();
+    assert!(!state.is_active(&a.key()));
+    assert_eq!(state.super_admin, None);
+    assert!(state.admins.is_empty());
+    assert!(
+        state.open_election().is_some(),
+        "members now elect a SuperAdmin"
+    );
+}

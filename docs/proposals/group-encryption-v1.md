@@ -437,6 +437,16 @@ A change of keys is either:
 - **recovery:** a fresh generation for receivers that fell too far behind
   (below).
 
+**Leaving** (owner decision, 29 to 30 November 2026). A member leaves with one signed
+governance event of its own, `Leave`, which names nothing and carries no vote. The other
+members drop that member at once, because a member may remove only themselves without a vote.
+It is handled exactly as a removal for the keys: the leaver's departure is a justified key
+change (the hand-over names the `Leave` event it answers, as it names a removal proposal),
+and each continuing member sends the signed event, then changes keys, as above. The group
+scramble command is not sent for a leave (it follows a group vote, group mechanics §6). If the
+leaver is the SuperAdmin, the existing rule applies: the group runs as a collective until a
+new SuperAdmin is chosen. No new cryptography: the event is signed like every other one.
+
 **Group scramble: send before the key change** (owner decision, 28 November 2026;
 nineteenth review A2). When a removal **by group vote** passes in a group with group
 scramble on, the phone that sends the removal sends, **in this order**: (1) the signed

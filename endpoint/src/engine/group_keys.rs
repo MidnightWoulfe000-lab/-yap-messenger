@@ -633,6 +633,9 @@ impl State {
         for slot in gone {
             let member = slot[prefix.len()..].to_owned();
             self.groups.keys.peers.remove(&slot);
+            // They start from nothing if they come back: no inbox key of theirs, nothing handed.
+            self.groups.pieces.theirs.remove(&slot);
+            self.groups.pieces.handed.remove(&slot);
             self.groups
                 .keys
                 .sender_keys
