@@ -25,7 +25,7 @@ internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
 internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?)
 /** A group this phone belongs to (or has the log of). */
-internal data class SecureGroup(val id: String, val members: Int, val member: Boolean)
+internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false)
 internal data class PairOffer(val qr: String, val expires: Long, val reserved: Boolean)
 internal data class SecureHistory(val contact: String, val message: ChatMessage)
 internal data class SecureSnapshot(val identity: String = "", val route: String = "", val offer: PairOffer? = null,
@@ -195,7 +195,8 @@ internal class SecureModel(private val application: Application) {
         val joins = view.optJSONObject("groups")?.optJSONArray("joins")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { GroupJoinView(it.getString("attempt"), it.getBoolean("inviter"), it.getString("state"), it.optString("group").ifEmpty { null }) } } }.orEmpty()
         val groups = view.optJSONObject("groups")?.optJSONArray("list")?.let { items -> (0 until items.length()).map { i ->
-            items.getJSONObject(i).let { SecureGroup(it.getString("id"), it.getInt("members"), it.getBoolean("member")) } } }.orEmpty()
+            items.getJSONObject(i).let { SecureGroup(it.getString("id"), it.getInt("members"), it.getBoolean("member"),
+                it.optJSONArray("keys")?.let { k -> (0 until k.length()).map { j -> k.getString(j) } }.orEmpty(), it.optString("me"), it.optBoolean("collective")) } } }.orEmpty()
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)
             (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created")) } } } }.orEmpty()

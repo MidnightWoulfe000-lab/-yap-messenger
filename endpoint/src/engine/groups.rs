@@ -131,6 +131,8 @@ impl GroupStore {
                     "member": state.is_active(me),
                     "collective": state.uses_rejection_review(),
                     "events": log.len(),
+                    "keys": state.active_members().iter().map(|m| bytes::hex(&m.0)).collect::<Vec<_>>(),
+                    "me": bytes::hex(&me.0),
                     "heads": log.heads().len(),
                 }))
             })

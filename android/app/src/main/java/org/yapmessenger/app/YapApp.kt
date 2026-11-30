@@ -107,7 +107,7 @@ internal fun YapApp(
                     if (secureId != null) secureContact?.phase ?: secure.status else "",
                     // The sample conversations in the design preview never send anything.
                     if (secureId != null) ({ secure.send(secureId) }) else if (groupId != null) ({ secure.sendGroup(groupId) }) else ({}),
-                    back = { back() }, controls = { if (secureId != null) screen = "contact_identity" else if (!inGroup) connections("conversation") },
+                    back = { back() }, controls = { if (secureId != null) screen = "contact_identity" else if (inGroup) screen = "group" else connections("conversation") },
                     group = { screen = "group" }, details = { selectedMessage = it; screen = "details" },
                     maxBytes = if (secureId != null || inGroup) 4096 else 20,
                     sendEnabled = if (inGroup) !secure.locked else secureId == null || secureContact?.ready == true && !secure.locked,
@@ -136,7 +136,8 @@ internal fun YapApp(
                 "licences" -> MessagingLicencesScreen(back = { back() })
                 "details" -> messages.firstOrNull { it.id == selectedMessage }?.let { MessageDetailsScreen(it, preview) { back() } }
                     ?: MissingMessageScreen { back() }
-                "group" -> GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
+                "group" -> if (inGroup) RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, back = { back() }, message = { screen = "conversation" })
+                    else GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
             }
         }
     }
