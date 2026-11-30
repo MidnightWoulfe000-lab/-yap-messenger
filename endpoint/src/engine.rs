@@ -1060,6 +1060,7 @@ pub async fn transact(
         }
         "group_catchup_tick" => state.group_catchup_tick(now)?,
         "group_removals_handle" => state.group_removals_handle(now).await?,
+        "group_leave_local" => state.group_leave_local(text("group")?)?,
         "group_welcome" => state.group_welcome(now).await?,
         "group_create" => state.group_create(args, now)?,
         "group_approve" | "group_admit" | "group_propose_revoke" | "group_vote_revoke" => {

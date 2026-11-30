@@ -188,6 +188,14 @@ async fn admit(
     all.append(&mut others.iter_mut().map(|p| &mut **p).collect());
     settle(&mut all).await;
     let proposal = proposal_for(approver, candidate);
+    let open = approver.view()["groups"]["list"][0]["requests"].clone();
+    assert_eq!(
+        open.as_array().unwrap().len(),
+        1,
+        "one open request: {open}"
+    );
+    assert_eq!(open[0]["candidate"], candidate);
+    assert_eq!(open[0]["approved_by_me"], false);
     approver
         .call(
             "group_approve",
@@ -272,6 +280,29 @@ fn create_join_send_remove_and_rejoin() {
         assert!(texts(&b, &group).contains(&"hi from C".to_owned()));
         assert!(texts(&c, &group).contains(&"welcome C".to_owned()));
 
+        // The host can tell a piece for this phone from one that is not, with no state change.
+        a.call("group_send", json!({"group": group, "text": "probe"}))
+            .await
+            .unwrap();
+        let pieces: Vec<Vec<u8>> = a
+            .envelopes()
+            .await
+            .iter()
+            .map(|p| bytes::decode(p["bytes"].as_str().unwrap(), 70_000).unwrap())
+            .filter(|raw| {
+                yap_core::envelope::Envelope::decode(raw)
+                    .unwrap()
+                    .header()
+                    .class
+                    == 1
+            })
+            .collect();
+        assert!(!pieces.is_empty());
+        let known =
+            |p: &Phone, raw: &[u8]| p.state.group_label_known(raw, p.now).unwrap()["known"].clone();
+        assert!(pieces.iter().any(|raw| known(&b, raw) == json!(true)));
+        assert!(pieces.iter().all(|raw| known(&a, raw) == json!(false)));
+
         // A and B vote C out. C gets the evidence; nobody gets a key to C.
         a.call(
             "group_propose_revoke",
@@ -281,6 +312,11 @@ fn create_join_send_remove_and_rejoin() {
         .unwrap();
         settle(&mut [&mut a, &mut b, &mut c]).await;
         let proposal = revocation_of(&b, &hc);
+        let open = b.view()["groups"]["list"][0]["removals"].clone();
+        assert_eq!(open.as_array().unwrap().len(), 1, "{open}");
+        assert_eq!(open[0]["target"], hc);
+        assert_eq!(open[0]["voted"], false);
+        assert_eq!(open[0]["supporters"], 1);
         b.call(
             "group_vote_revoke",
             json!({"group": group, "proposal": proposal}),
@@ -329,5 +365,15 @@ fn create_join_send_remove_and_rejoin() {
         assert!(texts(&c, &group).contains(&"welcome back".to_owned()));
         assert!(texts(&a, &group).contains(&"I am back".to_owned()));
         assert!(texts(&b, &group).contains(&"I am back".to_owned()));
+        // Leaving takes the group off this phone only.
+        c.call("group_leave_local", json!({"group": group}))
+            .await
+            .unwrap();
+        assert!(group_of(&c).is_none());
+        assert_eq!(
+            group_of(&a).unwrap()["members"],
+            3,
+            "the others still list C"
+        );
     });
 }

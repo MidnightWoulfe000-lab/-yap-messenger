@@ -96,6 +96,23 @@ pub struct Pieces {
 
 impl Pieces {
     /// What a rejoin starts again: handed-over generations, my inbox keys, welcome records.
+    /// Everything this phone holds for `group` in the pieces store (a local leave).
+    pub(super) fn forget_group_all(&mut self, group: &str) {
+        self.forget_group(group);
+        let prefix = format!("{group}:");
+        self.sessions
+            .0
+            .retain(|k, _| !k.starts_with(&format!("g:{prefix}")));
+        self.theirs.retain(|k, _| !k.starts_with(&prefix));
+        self.requested.retain(|k, _| !k.starts_with(&prefix));
+        self.served.retain(|k, _| !k.starts_with(&prefix));
+        self.pairing.retain(|k| !k.starts_with(&prefix));
+        self.confirmed.retain(|k| !k.starts_with(&prefix));
+        self.peer_heads.retain(|k, _| !k.starts_with(&prefix));
+        self.held.retain(|(g, ..)| g != group);
+        self.handled.clear();
+    }
+
     pub(super) fn forget_group(&mut self, group: &str) {
         let prefix = format!("{group}:");
         self.handed.retain(|k, _| !k.starts_with(&prefix));
@@ -465,7 +482,7 @@ impl State {
 
     /// Finds the pieces for me: the labels I can compute over my groups, active members, the hour
     /// window and my inbox keys.
-    fn piece_matches(&self, label: &[u8; 16], now: u64) -> Result<Vec<PieceMatch>> {
+    pub(super) fn piece_matches(&self, label: &[u8; 16], now: u64) -> Result<Vec<PieceMatch>> {
         let me = self.me()?;
         let hour = outer::hour_of(now);
         let mut found = Vec::new();

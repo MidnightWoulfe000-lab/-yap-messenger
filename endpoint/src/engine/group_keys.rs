@@ -39,7 +39,7 @@ const MAX_GENERATIONS: usize = 8;
 
 /// `libsignal`'s sender-key records, one per (member, distribution ID), in the snapshot.
 #[derive(Clone, Default, Serialize, Deserialize)]
-pub struct SenderKeys(BTreeMap<String, Bytes>);
+pub struct SenderKeys(pub(super) BTreeMap<String, Bytes>);
 
 #[async_trait(?Send)]
 impl SenderKeyStore for SenderKeys {
@@ -723,6 +723,12 @@ impl State {
             return Ok(json!({"known": false}));
         };
         let header = envelope.header();
+        if header.class == yap_core::envelope::CLASS_ONE {
+            // A piece addressed by label to one of my groups' members (not my contact route).
+            let known = header.destination != self.route
+                && !self.piece_matches(&header.destination, now)?.is_empty();
+            return Ok(json!({"known": known}));
+        }
         if header.class != yap_core::envelope::CLASS_MANY {
             return Ok(json!({"known": false}));
         }

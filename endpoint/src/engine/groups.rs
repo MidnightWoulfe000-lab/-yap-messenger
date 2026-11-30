@@ -36,6 +36,53 @@ pub struct GroupRecord {
     pub(super) events: Vec<Bytes>,
 }
 
+/// Removal votes still open, for the group screen: who is the target, how many have voted and
+/// how many are needed.
+fn open_removals(state: &yap_groups::state::GroupState, me: &MemberKey) -> Vec<Value> {
+    state
+        .revocations
+        .iter()
+        .filter(|(_, r)| !r.carried && state.is_active(&r.target))
+        .map(|(h, r)| {
+            json!({
+                "proposal": bytes::hex(h),
+                "target": bytes::hex(&r.target.0),
+                "supporters": r.supporters.len(),
+                "threshold": r.threshold,
+                "voted": r.supporters.contains(me),
+            })
+        })
+        .collect()
+}
+
+/// Join proposals still waiting for an admission: the candidate is not a member now, and the
+/// proposal belongs to this absence (a proposal from an earlier one cannot be reused).
+fn open_requests(state: &yap_groups::state::GroupState, me: &MemberKey) -> Vec<Value> {
+    use yap_groups::state::MemberStatus;
+    state
+        .join_proposals
+        .iter()
+        .filter(|(_, p)| {
+            let current = match state.members.get(&p.candidate).map(|m| &m.status) {
+                Some(MemberStatus::Active) => return false,
+                Some(MemberStatus::Revoked { revocation }) => Some(*revocation),
+                None => None,
+            };
+            p.candidate_revoked_by == current
+        })
+        .map(|(h, p)| {
+            json!({
+                "proposal": bytes::hex(h),
+                "candidate": bytes::hex(&p.candidate.0),
+                "sponsor": bytes::hex(&p.sponsor.0),
+                "approvals": state.eligible_approvals(p),
+                "approved_by_me": p.approvals.contains(me),
+                "mine": p.sponsor == *me,
+            })
+        })
+        .collect()
+}
+
 /// One row of the typed `join_requests` table (storage schema 2.11a).
 pub struct JoinRow {
     pub group: Vec<u8>,
@@ -291,6 +338,9 @@ impl GroupStore {
                     "keys": state.active_members().iter().map(|m| bytes::hex(&m.0)).collect::<Vec<_>>(),
                     "me": bytes::hex(&me.0),
                     "heads": log.heads().len(),
+                    "window_ms": state.settings.objection_window_ms(),
+                    "removals": open_removals(&state, me),
+                    "requests": open_requests(&state, me),
                 }))
             })
             .collect()
@@ -447,6 +497,42 @@ impl State {
         if let Some(w) = self.groups.waiting.get_mut(group) {
             w.sponsor = Some(Bytes(sponsor.to_vec()));
         }
+    }
+
+    /// Takes a group off this phone only: its log, keys, sessions and chat. Nothing is sent: the
+    /// governance rules have no leave event, so the other members still list this person.
+    pub(super) fn group_leave_local(&mut self, group: &str) -> Result<Value> {
+        group_id(group)?;
+        let prefix = format!("{group}:");
+        self.groups.groups.remove(group);
+        self.groups.waiting.remove(group);
+        self.groups.creating.remove(group);
+        self.groups.inboxes.remove(group);
+        self.groups.parked.retain(|(g, _)| g != group);
+        self.groups.bundles.retain(|_, b| b.group != group);
+        self.groups.keys.own.remove(group);
+        self.groups.keys.chats.remove(group);
+        let peers: Vec<String> = self
+            .groups
+            .keys
+            .peers
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for slot in peers {
+            if let Some((_, member)) = slot.split_once(':') {
+                self.groups
+                    .keys
+                    .sender_keys
+                    .0
+                    .retain(|k, _| !k.starts_with(&format!("{member}:")));
+            }
+            self.groups.keys.peers.remove(&slot);
+        }
+        self.groups.pieces.forget_group_all(group);
+        self.groups.jobs.retain(|_, j| j.group != group);
+        Ok(json!({}))
     }
 
     /// The person removes a waiting entry. A real group chat is never removed this way.
