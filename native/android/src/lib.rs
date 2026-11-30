@@ -13,11 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 use yap_core::relay::{Admission, Budget, Clock, Relay, RelayConfig};
-use yap_endpoint::{bytes, vault::Vault};
+use yap_endpoint::{bytes, carrying::Limits, mesh::Mesh, offers::Err as OfferErr, vault::Vault};
 
 static RELAYS: OnceLock<Mutex<BTreeMap<String, Relay>>> = OnceLock::new();
 /// Open endpoint databases by handle. The app opens one; tests open several.
 static ENDPOINT: OnceLock<Mutex<(u64, BTreeMap<u64, Vault>)>> = OnceLock::new();
+/// The nearby carrier (stage 5b): one per carrier database path.
+static MESH: OnceLock<Mutex<BTreeMap<String, Mesh>>> = OnceLock::new();
 static PANIC_HOOK: Once = Once::new();
 
 /// Host-supplied filesystem paths must be absolute, free of `..` and NUL, and
@@ -267,6 +269,119 @@ fn relay_call(input: &str, now: u64) -> Result<Value> {
     Ok(json!({"ok":true,"data":data}))
 }
 
+/// Nearby-messaging operations of mesh v3.1 §1.3–§1.4. Frames cross as base64url payloads (the type
+/// byte is separate). A frame the rules refuse or ignore is `{"refused":true}`, never an error.
+fn mesh_call(input: &str, now: u64) -> Result<Value> {
+    let request: Value = serde_json::from_str(input)?;
+    let op = request["op"].as_str().unwrap_or_default();
+    let args = &request["args"];
+    let path = args["path"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("carrier path missing"))?;
+    check_path(path)?;
+    let mut meshes = match MESH.get_or_init(|| Mutex::new(BTreeMap::new())).lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            guard.clear();
+            if let Some(m) = MESH.get() {
+                m.clear_poison();
+            }
+            guard
+        }
+    };
+    if op == "mesh_close" {
+        meshes.remove(path);
+        return Ok(json!({"ok":true}));
+    }
+    if !meshes.contains_key(path) {
+        ensure!(meshes.len() < 4, "too many nearby carriers");
+        let endpoint_path = args["endpoint_path"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("endpoint path missing"))?;
+        check_path(endpoint_path)?;
+        let mesh = Mesh::open(
+            std::path::Path::new(path),
+            &parse_key(&args["db_key"])?,
+            std::path::Path::new(endpoint_path),
+            &parse_key(&args["endpoint_key"])?,
+            Limits::REAL,
+        )
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        meshes.insert(path.to_owned(), mesh);
+    }
+    let mesh = meshes.get_mut(path).unwrap();
+    let link = args["link"].as_u64().unwrap_or(0) as u32;
+    let payload = |name: &str, max: usize| -> Result<Vec<u8>> {
+        bytes::decode(
+            args[name]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("{name} missing"))?,
+            max,
+        )
+    };
+    fn refusal<T>(r: std::result::Result<T, OfferErr>) -> Result<Option<T>> {
+        match r {
+            Ok(v) => Ok(Some(v)),
+            Err(OfferErr::Refused(_)) | Err(OfferErr::Ignored) => Ok(None),
+            Err(OfferErr::Db(e)) => anyhow::bail!("{e}"),
+        }
+    }
+    let data = match op {
+        "mesh_link_open" => {
+            mesh.link_open(link);
+            json!({})
+        }
+        "mesh_link_close" => {
+            refusal(mesh.link_close(link, now))?;
+            json!({})
+        }
+        "mesh_tick" => {
+            refusal(mesh.tick(link, now))?;
+            json!({})
+        }
+        "mesh_stamp" => {
+            let key = payload("key", 48)?;
+            let stamp: [u8; 8] = payload("stamp", 8)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("invalid stamp"))?;
+            mesh.set_own_stamp(&key, stamp);
+            json!({})
+        }
+        "mesh_offer" => match refusal(mesh.next_offer(link, now))?.flatten() {
+            Some(frame) => json!({"frame":bytes::encode(&frame)}),
+            None => json!({}),
+        },
+        "mesh_offered" => match refusal(mesh.on_offer(link, &payload("bytes", 4096)?, now))? {
+            Some(want) => json!({"frame":bytes::encode(&want)}),
+            None => json!({"refused":true}),
+        },
+        "mesh_want" => match refusal(mesh.on_want(link, &payload("bytes", 32)?, now))? {
+            Some(frames) => json!({"frames":frames.iter()
+                .map(|(t, f)| json!({"type":t,"bytes":bytes::encode(f)})).collect::<Vec<_>>()}),
+            None => json!({"refused":true}),
+        },
+        "mesh_ack" => match refusal(mesh.on_ack(link, &payload("bytes", 32)?))? {
+            Some(()) => json!({}),
+            None => json!({"refused":true}),
+        },
+        "mesh_envelope" => {
+            let kind = args["type"].as_u64().unwrap_or(0) as u8;
+            let mine = args["mine"].as_bool().unwrap_or(false);
+            match refusal(mesh.on_envelope(link, kind, &payload("bytes", 65_600)?, mine, now))? {
+                Some(got) => json!({
+                    "ack":got.ack.as_deref().map(bytes::encode),
+                    "deliver":got.deliver.as_deref().map(bytes::encode),
+                }),
+                None => json!({"refused":true}),
+            }
+        }
+        "mesh_count" => json!({"carried":mesh.carrier_rows(),"own":mesh.outbox_rows()}),
+        _ => anyhow::bail!("unknown native mesh operation"),
+    };
+    Ok(json!({"ok":true,"data":data}))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_execute(
     mut env: JNIEnv,
@@ -297,6 +412,8 @@ pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_execute(
             );
             std::fs::File::open(path)?.sync_all()?;
             Ok(json!({"ok":true}).to_string())
+        } else if operation.op.starts_with("mesh_") {
+            Ok(mesh_call(&input, now as u64)?.to_string())
         } else if operation.op.starts_with("relay_") {
             Ok(relay_call(&input, now as u64)?.to_string())
         } else {

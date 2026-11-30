@@ -82,22 +82,24 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// Opens both databases (creating them when new). `key` encrypts both here; the host passes
-    /// the same key it gives the endpoint vault.
+    /// Opens both databases (creating them when new): the carrier with its own key, the endpoint
+    /// database (outbox, seen table, work records) with the vault's key.
     pub fn open(
         carrier_path: &Path,
+        carrier_key: &[u8; 32],
         endpoint_path: &Path,
-        key: &[u8; 32],
+        endpoint_key: &[u8; 32],
         limits: Limits,
     ) -> R<Mesh> {
-        let carrier = Store::attach(carrier_path, key, Flavour::Carrier)?;
-        let outbox = Store::attach(endpoint_path, key, Flavour::Outbox)?;
+        let carrier = Store::attach(carrier_path, carrier_key, Flavour::Carrier)?;
+        let outbox = Store::attach(endpoint_path, endpoint_key, Flavour::Outbox)?;
         let rules = Carrier::create(
-            yap_sqlcipher::open(carrier_path, key, yap_sqlcipher::CARRIER_SQL)?,
+            yap_sqlcipher::open(carrier_path, carrier_key, yap_sqlcipher::CARRIER_SQL)?,
             limits,
         )?;
         rules.conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
-        let endpoint = yap_sqlcipher::open(endpoint_path, key, yap_sqlcipher::ENDPOINT_SQL)?;
+        let endpoint =
+            yap_sqlcipher::open(endpoint_path, endpoint_key, yap_sqlcipher::ENDPOINT_SQL)?;
         endpoint.execute_batch("PRAGMA busy_timeout = 5000;")?;
         let phone = Phone::new(endpoint, rules)?;
         phone.startup_reconcile()?;

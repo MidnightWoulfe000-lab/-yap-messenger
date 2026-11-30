@@ -36,6 +36,8 @@ impl Vault {
     /// deletion was left half-finished by a stop or crash, the log is cleaned first.
     pub fn open(path: &Path, key: &Key) -> Result<Self> {
         let conn = open(path, key, ENDPOINT_SQL)?;
+        // The nearby carrier writes the same file from another connection.
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
         let vault = Self { conn };
         finish_erasure(&vault.conn)?;
         Ok(vault)

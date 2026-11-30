@@ -23,6 +23,7 @@ fn phone(name: &str) -> P {
     std::fs::create_dir_all(&dir).unwrap();
     let m = Mesh::open(
         &dir.join("carrier.db"),
+        &KEY,
         &dir.join("endpoint.db"),
         &KEY,
         Limits::REAL,
@@ -35,6 +36,7 @@ fn reopen(p: P) -> P {
     drop(p.m);
     let m = Mesh::open(
         &dir.join("carrier.db"),
+        &KEY,
         &dir.join("endpoint.db"),
         &KEY,
         Limits::REAL,
