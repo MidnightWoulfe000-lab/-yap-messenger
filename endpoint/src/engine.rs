@@ -20,7 +20,7 @@ use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token
 mod group_keys;
 mod groups;
 mod pair_ops;
-pub use groups::{GroupStore, LogRow};
+pub use groups::{GroupStore, JoinRow, LogRow};
 pub use pair_ops::Attempt;
 
 pub const SNAPSHOT_MAX: usize = 8 * 1024 * 1024 - 64 * 1024; // reserve host settings/format overhead

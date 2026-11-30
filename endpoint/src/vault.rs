@@ -108,6 +108,24 @@ impl Vault {
             .filter_map(|(g, e)| Some((g.try_into().ok()?, e)))
             .collect();
         state.hydrate_group_log(events);
+        let mut stmt = self.store.conn.prepare(
+            "SELECT group_id, candidate, attempt_id, request, state, deadline_ms, evidence_until_ms              FROM join_requests",
+        )?;
+        let joins = stmt
+            .query_map([], |r| {
+                Ok(engine::JoinRow {
+                    group: r.get(0)?,
+                    candidate: r.get(1)?,
+                    attempt: r.get(2)?,
+                    request: r.get(3)?,
+                    state: r.get(4)?,
+                    deadline: r.get::<_, i64>(5)? as u64,
+                    evidence_until: r.get::<_, i64>(6)? as u64,
+                })
+            })?
+            .filter_map(|row| row.ok())
+            .collect();
+        state.hydrate_joins(joins);
         Ok(Some(state))
     }
 
@@ -269,6 +287,7 @@ impl Vault {
         let tx = self.store.conn.transaction()?;
         sync_outbox(&tx, &queued, &kept, now)?;
         sync_group_log(&tx, &state, now)?;
+        sync_join_requests(&tx, &state, now)?;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
             params![STATE_KEY, snapshot],
@@ -681,6 +700,47 @@ fn sync_group_log(
     for group in held {
         if !rows.iter().any(|r| r.group.as_slice() == group.as_slice()) {
             tx.execute("DELETE FROM group_log WHERE group_id = ?1", [group])?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the typed `join_requests` table match the pending jobs and their evidence. A row is kept
+/// until its evidence ends; the request bytes are empty once the job has published or cancelled.
+fn sync_join_requests(
+    tx: &yap_sqlcipher::rusqlite::Transaction<'_>,
+    state: &State,
+    now: u64,
+) -> Result<()> {
+    let rows = state.join_rows();
+    for r in &rows {
+        tx.execute(
+            "INSERT INTO join_requests(group_id, candidate, attempt_id, request, request_ver, state,              created_ms, deadline_ms, evidence_until_ms) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8)              ON CONFLICT(group_id, candidate, attempt_id) DO UPDATE SET request = excluded.request,              state = excluded.state, deadline_ms = excluded.deadline_ms,              evidence_until_ms = excluded.evidence_until_ms",
+            params![
+                r.group,
+                r.candidate,
+                r.attempt,
+                r.request,
+                r.state,
+                now as i64,
+                r.deadline as i64,
+                r.evidence_until as i64
+            ],
+        )?;
+    }
+    let mut stmt = tx.prepare("SELECT group_id, candidate, attempt_id FROM join_requests")?;
+    let held: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, yap_sqlcipher::rusqlite::Error>>()?;
+    for (g, c, a) in held {
+        if !rows
+            .iter()
+            .any(|r| r.group == g && r.candidate == c && r.attempt == a)
+        {
+            tx.execute(
+                "DELETE FROM join_requests WHERE group_id = ?1 AND candidate = ?2 AND attempt_id = ?3",
+                params![g, c, a],
+            )?;
         }
     }
     Ok(())

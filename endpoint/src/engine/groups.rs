@@ -15,6 +15,9 @@ use libsignal_protocol::GenericSignedPreKey;
 use rand::{Rng, TryRngCore, rngs::OsRng};
 use yap_groups::{Event, GroupId, Identity, JoinRequest, Log, MemberKey};
 
+/// Completion evidence for a join job is kept this long after its deadline (24 hours).
+pub(crate) const EVIDENCE_MS: u64 = 86_400_000;
+
 /// Most parked events (their parents have not arrived) across all groups.
 const PARKED_MAX: usize = 256;
 /// Most groups one phone holds.
@@ -31,6 +34,29 @@ pub struct GroupRecord {
     /// writes new events in the same transaction as the snapshot.
     #[serde(skip)]
     pub(super) events: Vec<Bytes>,
+}
+
+/// One row of the typed `join_requests` table (storage schema 2.11a).
+pub struct JoinRow {
+    pub group: Vec<u8>,
+    pub candidate: Vec<u8>,
+    pub attempt: Vec<u8>,
+    /// The verified request's exact bytes while pending; empty once published or cancelled.
+    pub request: Vec<u8>,
+    /// 0 pending, 1 published, 2 cancelled.
+    pub state: i64,
+    pub deadline: u64,
+    pub evidence_until: u64,
+}
+
+fn split_key(key: &str) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    let mut parts = key.split(':');
+    let (g, c, a) = (parts.next()?, parts.next()?, parts.next().unwrap_or(""));
+    Some((
+        bytes::unhex(g).ok()?,
+        bytes::unhex(c).ok()?,
+        bytes::unhex(a).ok()?,
+    ))
 }
 
 /// One row of the typed `group_log` table.
@@ -78,7 +104,11 @@ pub struct JobEvidence {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct GroupStore {
     pub(super) keys: super::group_keys::KeyStore,
+    /// Pending join jobs and their evidence: kept in the typed `join_requests` table (the vault
+    /// fills these in after loading the state and writes them in the snapshot's transaction).
+    #[serde(skip)]
     pub(super) jobs: BTreeMap<String, JoinJob>,
+    #[serde(skip)]
     pub(super) evidence: BTreeMap<String, JobEvidence>,
     bundles: BTreeMap<u32, StoredBundle>,
     next_bundle: u32,
@@ -159,6 +189,68 @@ impl GroupStore {
         Ok(rows)
     }
 
+    pub fn join_rows(&self) -> Vec<JoinRow> {
+        let mut rows = Vec::new();
+        for (key, job) in &self.jobs {
+            if let Some((group, candidate, attempt)) = split_key(key) {
+                rows.push(JoinRow {
+                    group,
+                    candidate,
+                    attempt,
+                    request: job.request.0.clone(),
+                    state: 0,
+                    deadline: job.deadline,
+                    evidence_until: job.deadline.saturating_add(EVIDENCE_MS),
+                });
+            }
+        }
+        for (key, ev) in &self.evidence {
+            if let Some((group, candidate, attempt)) = split_key(key) {
+                rows.push(JoinRow {
+                    group,
+                    candidate,
+                    attempt,
+                    request: Vec::new(),
+                    state: if ev.published { 1 } else { 2 },
+                    deadline: ev.keep_until.saturating_sub(EVIDENCE_MS),
+                    evidence_until: ev.keep_until,
+                });
+            }
+        }
+        rows
+    }
+
+    pub fn hydrate_joins(&mut self, rows: Vec<JoinRow>) {
+        self.jobs.clear();
+        self.evidence.clear();
+        for r in rows {
+            let key = format!(
+                "{}:{}:{}",
+                bytes::hex(&r.group),
+                bytes::hex(&r.candidate),
+                bytes::hex(&r.attempt)
+            );
+            if r.state == 0 {
+                self.jobs.insert(
+                    key,
+                    JoinJob {
+                        group: bytes::encode(&r.group),
+                        request: Bytes(r.request),
+                        deadline: r.deadline,
+                    },
+                );
+            } else {
+                self.evidence.insert(
+                    key,
+                    JobEvidence {
+                        published: r.state == 1,
+                        keep_until: r.evidence_until,
+                    },
+                );
+            }
+        }
+    }
+
     /// Puts the events read from the `group_log` table back, in the order given (parents first).
     pub fn hydrate(&mut self, events: Vec<([u8; 16], Vec<u8>)>) {
         for record in self.groups.values_mut() {
@@ -199,6 +291,14 @@ impl State {
         self.groups.log_rows()
     }
 
+    pub fn join_rows(&self) -> Vec<JoinRow> {
+        self.groups.join_rows()
+    }
+
+    pub fn hydrate_joins(&mut self, rows: Vec<JoinRow>) {
+        self.groups.hydrate_joins(rows);
+    }
+
     /// Fills the groups' events in from the typed table after loading the snapshot.
     pub fn hydrate_group_log(&mut self, events: Vec<([u8; 16], Vec<u8>)>) {
         self.groups.hydrate(events);
@@ -208,6 +308,7 @@ impl State {
     /// group events from the `group_log` rows (the vault reads them from the table).
     pub fn reloaded(&self) -> Result<State> {
         let rows = self.group_log_rows()?;
+        let rows_joins = self.join_rows();
         let mut state: State = serde_json::from_slice(&serde_json::to_vec(self)?)?;
         let mut events: Vec<_> = rows
             .iter()
@@ -215,6 +316,7 @@ impl State {
             .collect();
         events.sort_by_key(|(depth, group, hash, _)| (*group, *depth, *hash));
         state.hydrate_group_log(events.into_iter().map(|(_, g, _, e)| (g, e)).collect());
+        state.hydrate_joins(rows_joins);
         Ok(state)
     }
 

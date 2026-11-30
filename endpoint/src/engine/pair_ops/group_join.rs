@@ -14,7 +14,7 @@ use crate::pair_link::{GroupError, GroupJoin, Outcome, Ygj1};
 use yap_groups::{Body, JoinRequest, Log};
 
 /// Evidence of a finished join job is kept this long after the attempt deadline.
-const EVIDENCE_MS: u64 = 86_400_000;
+use crate::engine::groups::EVIDENCE_MS;
 
 /// What an attempt remembers about its group join (saved with it).
 #[derive(Clone, Serialize, Deserialize)]

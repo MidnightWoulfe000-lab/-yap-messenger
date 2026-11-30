@@ -36,3 +36,11 @@ pub fn decode(text: &str, maximum: usize) -> anyhow::Result<Vec<u8>> {
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|v| format!("{v:02x}")).collect()
 }
+
+/// The bytes of a lower-case hex string (the reverse of [`hex`]); an empty string is no bytes.
+pub fn unhex(text: &str) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(text.len().is_multiple_of(2), "odd hex length");
+    (0..text.len() / 2)
+        .map(|i| Ok(u8::from_str_radix(&text[2 * i..2 * i + 2], 16)?))
+        .collect()
+}
