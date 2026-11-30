@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 internal data class ChatSummary(val id: String, val name: String, val snippet: String, val time: String = "", val unread: Int = 0, val group: Boolean = false,
     val photo: androidx.compose.ui.graphics.ImageBitmap? = null)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (String) -> Unit, newChat: () -> Unit, pairFirst: Boolean = false,
     newGroup: (() -> Unit)? = null, joinGroup: (() -> Unit)? = null,
@@ -40,6 +41,8 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
     var filter by rememberSaveable(preview) { mutableStateOf("All") }
     var search by rememberSaveable(preview) { mutableStateOf(false) }
     var query by rememberSaveable(preview) { mutableStateOf("") }
+    var chooser by rememberSaveable { mutableStateOf(false) }
+    val hasGroups = !preview && newGroup != null && joinGroup != null
     val visible = chats.filter { (filter != "Groups" || it.group) && (filter != "Unread" || it.unread > 0) &&
         (query.isBlank() || it.name.contains(query, true) || it.snippet.contains(query, true)) }
     val tabs = listOf("All", "Groups", "Unread")
@@ -79,10 +82,6 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                             YapAvatar(myName, size = 38, tint = myColour, shape = CircleShape, photo = myPhoto, avatarShape = myAvatarShape)
                         }
                     }
-                }
-                if (!preview && (newGroup != null || joinGroup != null)) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    newGroup?.let { OutlinedButton(it, Modifier.heightIn(min = 48.dp).weight(1f)) { Text("New group") } }
-                    joinGroup?.let { OutlinedButton(it, Modifier.heightIn(min = 48.dp).weight(1f)) { Text("Join a group") } }
                 }
                 if (search) {
                     Spacer(Modifier.height(10.dp))
@@ -182,6 +181,11 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                             onClick = newChat,
                             modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 52.dp)
                         ) { Text("Add a friend") }
+                        if (hasGroups) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { newGroup?.invoke() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a group") }
+                            Text("·", color = Soft)
+                            TextButton(onClick = { joinGroup?.invoke() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Join a group") }
+                        }
                     }
                     Spacer(Modifier.height(16.dp))
                 }
@@ -262,7 +266,7 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
         }
         if (!pairFirst) {
             FloatingActionButton(
-                onClick = newChat,
+                onClick = { if (hasGroups) chooser = true else newChat() },
                 shape = RoundedCornerShape(18.dp),
                 containerColor = Lime,
                 contentColor = Ink,
@@ -272,8 +276,28 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                     .padding(end = 24.dp, bottom = 24.dp)
                     .size(58.dp)
             ) {
-                Icon(Icons.Outlined.PersonAdd, "Add a friend", modifier = Modifier.size(25.dp))
+                Icon(if (hasGroups) Icons.Default.Add else Icons.Outlined.PersonAdd, if (hasGroups) "New chat" else "Add a friend", modifier = Modifier.size(25.dp))
             }
+        }
+        if (chooser) ModalBottomSheet(onDismissRequest = { chooser = false }, containerColor = Surface, contentColor = White) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+                ChooserRow(Icons.Outlined.PersonAdd, "Add a friend", "Scan each other's codes to start a private chat.") { chooser = false; newChat() }
+                ChooserRow(Icons.Outlined.GroupAdd, "New group", "Make a group, then invite the second person.") { chooser = false; newGroup?.invoke() }
+                ChooserRow(Icons.Outlined.QrCodeScanner, "Join a group", "Scan someone who is already in a group.") { chooser = false; joinGroup?.invoke() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChooserRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).background(Surface2, CircleShape), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Lime, modifier = Modifier.size(22.dp)) }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = White)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Soft)
         }
     }
 }

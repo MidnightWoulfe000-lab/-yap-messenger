@@ -47,7 +47,7 @@ internal fun YapApp(
     fun back() {
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
-            "pairing" -> { secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack }
+            "pairing", "group_invite", "group_join" -> { secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack }
             "group_create" -> "chats"
             "network" -> "chats"
             "profile" -> profileBack
@@ -68,8 +68,8 @@ internal fun YapApp(
     }
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
     fun pair() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
-    fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; pairingBack = "chats"; screen = "pairing" }
-    fun joinGroupFlow() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = true; pairingBack = "chats"; screen = "pairing" }
+    fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; pairingBack = "chats"; screen = "group_invite" }
+    fun joinGroupFlow() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = true; pairingBack = "chats"; screen = "group_join" }
     fun profileScreen() { profileBack = screen; screen = "profile" }
     LaunchedEffect(screen, preview) {
         focus.clearFocus()
@@ -134,6 +134,8 @@ internal fun YapApp(
                         { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
+                "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() })
+                "group_join" -> GroupJoinScreen(secure, scan, discoverMesh, back = { back() })
                 "pairing" -> PairingScreen(secure, scan, share, discoverMesh, profile.name, back = { back() })
                 "profile" -> ProfileScreen(profile, secure.snapshot.identity, addFriend = { pair() }, openSettings = { screen = "settings" }, back = { back() })
                 "contact_identity" -> SecureContactScreen(secureContact, secure, share, back = { back() })

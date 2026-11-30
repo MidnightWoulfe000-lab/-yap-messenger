@@ -1,6 +1,12 @@
 package org.yapmessenger.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,23 +48,95 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
     }
 }
 
-/** What the code screen says while a group invitation or a group join is in progress. */
+/** One step of a flow: a number, a tick once done, or a spinner while it waits on someone else. */
 @Composable
-internal fun GroupFlowBanner(model: SecureModel) {
-    val inviting = model.inviteGroup != null
-    if (!inviting && !model.joinGroupScan) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        InfoNote(
-            if (inviting) "Inviting someone to a group. Show your code and scan theirs."
-            else "Joining a group. Scan the code of someone in it, and let them scan yours."
-        )
-        for (join in model.snapshot.joins) {
-            if (join.inviter == inviting) when (join.state) {
-                "invitation_received" -> if (!inviting) ArrowButton("Ask to join", { model.sendJoinRequest(join.attempt) })
-                "request_sent" -> InfoNote("Request sent. The group shows in your chats as \"Waiting to be let in\" until you are let in.")
-                "request_received" -> InfoNote("Request received. The group's rules decide when they are let in.")
-                else -> {}
+private fun StepRow(number: Int, title: String, detail: String, done: Boolean = false, waiting: Boolean = false, active: Boolean = true) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+            when {
+                done -> Icon(Icons.Default.CheckCircle, null, tint = Lime, modifier = Modifier.size(26.dp))
+                waiting -> CircularProgressIndicator(Modifier.size(22.dp), color = Lime, strokeWidth = 2.dp)
+                else -> Text("$number", color = if (active) White else Soft, style = MaterialTheme.typography.titleMedium)
             }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (active || done || waiting) White else Soft, style = MaterialTheme.typography.titleMedium)
+            Text(detail, color = Soft, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Inviting someone into a group: our code, marked for the group, and where their request has got to. */
+@Composable
+internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
+    val group = model.snapshot.groups.firstOrNull { it.id == model.inviteGroup }
+    val code = rememberPairingCode(model, startNearby)
+    val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        // A group has no name in its records, so it is called "Group" everywhere, as in the chats list.
+        PageHeader("Invite to Group", back)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                YapAvatar(group = true, size = 52)
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text("Group", color = White, style = MaterialTheme.typography.titleLarge)
+                    if (group != null) Text("${group.members} member" + if (group.members == 1) "" else "s", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Text("This code invites the person into this group, not just as a friend. They scan it, then you scan theirs.", color = Soft,
+                style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
+            PairingCodeView(code, model.locked)
+            Button(onClick = scan, enabled = !model.locked && code.offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Scan their code")
+            }
+            FormCard {
+                if (received) StepRow(1, "Request received", "The group's rules decide when they are let in. You can see it under the group's details.", done = true)
+                else StepRow(1, "Waiting for them to scan", "Keep both phones close while they connect.", waiting = true)
+            }
+            StatusNoteText(model.status, model.locked)
+            if (received) ArrowButton("Done", back, icon = Icons.Default.Check)
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Joining a group: scan someone who is in it. Showing our own code is the second choice. */
+@Composable
+internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
+    val code = rememberPairingCode(model, startNearby)
+    var showCode by remember { mutableStateOf(false) }
+    val join = model.snapshot.joins.firstOrNull { !it.inviter }
+    val scanned = join != null
+    val sent = join?.state == "request_sent"
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        PageHeader("Join a group", back)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Someone who is already in the group has to scan you, or you scan them. Meet in person first.", color = Soft,
+                style = MaterialTheme.typography.bodyLarge)
+            Button(onClick = scan, enabled = !model.locked && code.offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                Text("Scan the group invite", style = MaterialTheme.typography.titleMedium)
+            }
+            FormCard("Steps") {
+                StepRow(1, "Scan a member", if (scanned) "Invitation received." else "Scan the code on a member's phone, under Invite someone.", done = scanned, active = !scanned)
+                StepRow(2, if (sent) "Request sent" else "Ask to join", if (sent) "The group shows in your chats as \"Waiting to be let in\"." else "Send your request to the group.", done = sent, active = scanned && !sent)
+                if (join?.state == "invitation_received") ArrowButton("Ask to join", { model.sendJoinRequest(join.attempt) })
+                StepRow(3, "Get let in", "The group's rules decide when. It then opens in your chats.", active = sent)
+            }
+            StatusNoteText(model.status, model.locked)
+            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button, onClick = { showCode = !showCode }).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (showCode) "Hide my code" else "Show my code instead", color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Icon(if (showCode) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Soft)
+            }
+            if (showCode) {
+                Text("A member scans this code, then you scan theirs.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                PairingCodeView(code, model.locked)
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

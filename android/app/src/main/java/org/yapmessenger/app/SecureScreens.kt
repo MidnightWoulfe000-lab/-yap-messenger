@@ -49,8 +49,15 @@ import kotlin.math.hypot
 
 private const val CODE_LIFETIME_MS = 60_000L
 
+/** What the code panel shows: the current offer, its countdown, and friends added during this visit. */
+internal class PairingCode(val offer: PairOffer?, val remainingMs: Long, val added: List<SecureContact>)
+
+/**
+ * The logic every code screen shares: keep an offer alive, import what the scanner returns, rotate the
+ * code every minute (and re-mark it for a group invitation), and track friends added during the visit.
+ */
 @Composable
-internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String) -> Unit, startNearby: () -> Unit, myName: String, back: () -> Unit) {
+internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit): PairingCode {
     val offer = model.snapshot.offer
     // Friends added during this visit, so the screen can show them progressing to "added".
     val knownIds = remember { model.snapshot.contacts.map { it.id }.toSet() }
@@ -71,10 +78,9 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
         val group = model.inviteGroup
         if (group != null && offer != null) model.inviteToGroup(group)
     }
-    // The code changes every minute. A code a friend has already scanned is left alone:
+    // A code a friend has already scanned is left alone:
     // reserved once we scanned them, held once their phone found it (it sent a PAIR_FIND for it).
     val reserved = offer?.reserved == true
-    val held = reserved && !model.searching && added.isEmpty()
     val born = remember(offer?.qr) { SystemClock.elapsedRealtime() }
     var remaining by remember(offer?.qr) { mutableLongStateOf(CODE_LIFETIME_MS) }
     LaunchedEffect(offer?.qr, reserved) {
@@ -85,64 +91,69 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
             delay(250)
         }
     }
-    Column(Modifier.fillMaxSize()) {
-    GroupFlowBanner(model)
-    Box(Modifier.weight(1f)) {
-    PairingContent(
-        offer = offer,
-        remainingMs = remaining,
-        locked = model.locked,
-        searching = model.searching,
-        added = added,
-        identity = model.snapshot.identity,
-        status = model.status,
-        scan = scan,
-        share = share,
-        importPairing = model::importPairing,
-        back = back
-    )
-    }
+    return PairingCode(offer, remaining, added)
+}
+
+/** The QR, its countdown and the "locked" placeholder: the same on every screen that shows our code. */
+@Composable
+internal fun PairingCodeView(code: PairingCode, locked: Boolean) {
+    val offer = code.offer
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (offer != null) {
+            PairingQr(offer.qr)
+            if (offer.reserved) {
+                Text("Your code was scanned. Now scan theirs to finish connecting.", color = Soft, style = MaterialTheme.typography.bodySmall)
+            } else {
+                LinearProgressIndicator(progress = { code.remainingMs / CODE_LIFETIME_MS.toFloat() }, color = Lime, trackColor = Surface2,
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 340.dp).height(4.dp).clip(RoundedCornerShape(2.dp)))
+                Text("New code in ${(code.remainingMs + 999) / 1000}s", color = Soft, style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            Box(Modifier.size(264.dp), contentAlignment = Alignment.Center) {
+                if (locked) Text("Protected identity is locked", color = Soft) else CircularProgressIndicator(color = Lime)
+            }
+        }
     }
 }
 
 @Composable
+internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String) -> Unit, startNearby: () -> Unit, myName: String, back: () -> Unit) {
+    val code = rememberPairingCode(model, startNearby)
+    PairingContent(
+        code = code,
+        locked = model.locked,
+        searching = model.searching,
+        identity = model.snapshot.identity,
+        status = model.status,
+        scan = scan,
+        importPairing = model::importPairing,
+        back = back
+    )
+}
+
+@Composable
 private fun PairingContent(
-    offer: PairOffer?,
-    remainingMs: Long,
+    code: PairingCode,
     locked: Boolean,
     searching: Boolean,
-    added: List<SecureContact>,
     identity: String,
     status: String,
     scan: () -> Unit,
-    share: (String) -> Unit,
     importPairing: (String, String) -> Unit,
     back: () -> Unit
 ) {
+    val offer = code.offer
+    val added = code.added
     var more by remember { mutableStateOf(false) }
     var packageText by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
-    val reserved = offer?.reserved == true
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader("Add a friend", back)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Both phones need to scan — let your friend scan your code, and scan theirs back.", color = Soft,
                 style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
-            if (offer != null) {
-                PairingQr(offer.qr)
-                if (reserved) {
-                    Text("Your code was scanned. Now scan theirs to finish connecting.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                } else {
-                    LinearProgressIndicator(progress = { remainingMs / CODE_LIFETIME_MS.toFloat() }, color = Lime, trackColor = Surface2,
-                        modifier = Modifier.fillMaxWidth().widthIn(max = 340.dp).height(4.dp).clip(RoundedCornerShape(2.dp)))
-                    Text("New code in ${(remainingMs + 999) / 1000}s", color = Soft, style = MaterialTheme.typography.bodySmall)
-                }
-            } else {
-                Box(Modifier.size(264.dp), contentAlignment = Alignment.Center) {
-                    if (locked) Text("Protected identity is locked", color = Soft) else CircularProgressIndicator(color = Lime)
-                }
-            }
+            PairingCodeView(code, locked)
             Button(onClick = scan, enabled = !locked && offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Scan their code")
             }
@@ -249,7 +260,7 @@ private fun PairingQr(value: String) {
  * [onlyProblems] shows plain text rather than a card, for pages where the status is a footnote.
  */
 @Composable
-private fun StatusNoteText(status: String, locked: Boolean, onlyProblems: Boolean = false) {
+internal fun StatusNoteText(status: String, locked: Boolean, onlyProblems: Boolean = false) {
     if (status.isBlank() || status.startsWith("Identity ready")) return
     if (onlyProblems) Text(status, color = Soft) else InlineNote(status, accent = if (locked) Coral else Lime)
 }
@@ -711,19 +722,12 @@ fun SecureStorageScreenPreview() {
 fun PairingScreenPreview() {
     YapTheme {
         PairingContent(
-            offer = PairOffer(
-                qr = "yap://pair/preview-sample-offer-token",
-                expires = 60_000L,
-                reserved = false
-            ),
-            remainingMs = 42_000L,
+            code = PairingCode(PairOffer(qr = "yap://pair/preview-sample-offer-token", expires = 60_000L, reserved = false), 42_000L, emptyList()),
             locked = false,
             searching = false,
-            added = emptyList(),
             identity = "A1B2C3D4E5F60718293A4B5C6D7E8F90",
             status = "Identity ready",
             scan = {},
-            share = {},
             importPairing = { _, _ -> },
             back = {}
         )

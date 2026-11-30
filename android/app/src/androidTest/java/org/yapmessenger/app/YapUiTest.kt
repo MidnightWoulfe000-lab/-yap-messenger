@@ -42,17 +42,31 @@ class YapUiTest {
         compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun newGroupLeadsToAnInvitationCodeAndJoinGroupExplainsTheScan() {
-        compose.onNodeWithText("New group").performClick()
+    @Test fun newChatChooserOffersFriendAndGroups() {
+        // The chats list has no group buttons of its own. With friends, the + button opens the chooser;
+        // with none, the first-run page offers the same two choices as text links.
+        if (compose.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription("New chat").performClick()
+            compose.onNodeWithText("Add a friend").assertIsDisplayed()
+            compose.onNodeWithText("Join a group").assertIsDisplayed()
+            compose.onNodeWithText("New group").performClick()
+        } else compose.onNodeWithText("Start a group").performScrollTo().performClick()
         compose.onNodeWithText("Group scramble").assertIsDisplayed()
         compose.onNodeWithText("Create group").performScrollTo().performClick()
-        // The engine made the group; the next screen is the code, marked as an invitation.
-        compose.waitUntil(20_000) { compose.onAllNodesWithText("Inviting someone to a group", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // The engine made the group; the next screen is its own invitation screen, not the friend one.
+        compose.waitUntil(20_000) { compose.onAllNodesWithText("Invite to Group").fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("This code invites the person into this group", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Waiting for them to scan").assertExists()
         back()
-        compose.onNodeWithText("Join a group").performClick()
-        compose.onNodeWithText("Joining a group", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Scan their code").performScrollTo().assertIsEnabled()
+        if (compose.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription("New chat").performClick()
+            compose.onNodeWithText("Join a group").performClick()
+        } else compose.onNodeWithText("Join a group").performScrollTo().performClick()
+        compose.onNodeWithText("Steps").assertIsDisplayed()
+        compose.onNodeWithText("Scan the group invite").assertIsDisplayed()
+        compose.waitUntil(15_000) { runCatching { compose.onNodeWithText("Scan the group invite").assertIsEnabled() }.isSuccess }
+        compose.onNodeWithText("Show my code instead").performScrollTo().assertIsDisplayed()
     }
 
     // Walks back through the preview's sample conversation.
