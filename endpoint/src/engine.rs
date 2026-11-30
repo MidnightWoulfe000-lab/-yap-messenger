@@ -1041,6 +1041,10 @@ pub async fn transact(
             let raw = bytes::decode(text("event")?, 16 * 1024)?;
             state.group_send_event(text("group")?, &raw, now).await?
         }
+        "group_label_known" => {
+            let raw = bytes::decode(text("bytes")?, 65_536)?;
+            state.group_label_known(&raw, now)?
+        }
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

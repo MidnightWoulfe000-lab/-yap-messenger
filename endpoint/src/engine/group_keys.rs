@@ -556,19 +556,9 @@ impl State {
         };
         let envelope = Envelope::new(header, sealed)
             .map_err(|_| anyhow::anyhow!("group message exceeds the envelope bound"))?;
-        let key = bytes::hex(&envelope.header().id);
-        self.outbox.insert(
-            key.clone(),
-            Pending {
-                contact: group.to_owned(),
-                bytes: Bytes(envelope.encode()),
-                kind: 1,
-                expires: envelope.header().expires_ms,
-                created: now,
-                last_sent: 0,
-                attempts: 0,
-            },
-        );
+        // The group's id stands in for the contact: it ties the row to the group and the
+        // ordinary outbox rules (limits, resend, acknowledgement) apply unchanged.
+        self.queue(group, envelope, 1, now)?;
         Ok(json!({"message": bytes::hex(&id)}))
     }
 
@@ -663,6 +653,50 @@ impl State {
         }
     }
 
+    /// Every held key whose group label, for some hour in the 27-hour window, equals `label`.
+    fn label_matches(
+        &self,
+        label: &[u8; 16],
+        now: u64,
+    ) -> Result<Vec<(String, MemberKey, PeerKey, u64)>> {
+        let this_hour = outer::hour_of(now);
+        let mut found: Vec<(String, MemberKey, PeerKey, u64)> = Vec::new();
+        for (slot, keys) in &self.groups.keys.peers {
+            let (group, member_hex) = slot.split_once(':').unwrap();
+            let gid: [u8; 16] = bytes::decode(group, 16)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("group id"))?;
+            for k in keys {
+                let lk: [u8; 32] = k.label_key.0.as_slice().try_into()?;
+                for hour in this_hour.saturating_sub(25)..=this_hour + 1 {
+                    if &group_label(&lk, &gid, hour) == label {
+                        found.push((
+                            group.to_owned(),
+                            MemberKey(hex_to_32(member_hex)?),
+                            k.clone(),
+                            hour,
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Does this class-2 envelope carry a label of a group this phone holds a key for? The host
+    /// asks before it tells the carrier the envelope is for this phone.
+    pub fn group_label_known(&self, raw: &[u8], now: u64) -> Result<Value> {
+        let Ok(envelope) = Envelope::decode(raw) else {
+            return Ok(json!({"known": false}));
+        };
+        let header = envelope.header();
+        if header.class != yap_core::envelope::CLASS_MANY {
+            return Ok(json!({"known": false}));
+        }
+        let found = self.label_matches(&header.destination, now)?;
+        Ok(json!({"known": !found.is_empty() && found.len() <= 4}))
+    }
+
     /// A class-2 envelope arrived. Finds the sender by label over every active member's held
     /// generations (27 hours), opens the outer layer, decrypts and applies the checks. Anything
     /// that fails changes nothing and is reported as dropped.
@@ -677,28 +711,7 @@ impl State {
             "envelope expired or future-dated"
         );
         let (_, me) = self.group_me()?;
-        let this_hour = outer::hour_of(now);
-        // Candidates: (group, member, key) whose label for some hour in the window matches.
-        let mut found: Vec<(String, MemberKey, PeerKey, u64)> = Vec::new();
-        for (slot, keys) in &self.groups.keys.peers {
-            let (group, member_hex) = slot.split_once(':').unwrap();
-            let gid: [u8; 16] = bytes::decode(group, 16)?
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("group id"))?;
-            for k in keys {
-                let lk: [u8; 32] = k.label_key.0.as_slice().try_into()?;
-                for hour in this_hour.saturating_sub(25)..=this_hour + 1 {
-                    if group_label(&lk, &gid, hour) == header.destination {
-                        found.push((
-                            group.to_owned(),
-                            MemberKey(hex_to_32(member_hex)?),
-                            k.clone(),
-                            hour,
-                        ));
-                    }
-                }
-            }
-        }
+        let found = self.label_matches(&header.destination, now)?;
         ensure!(
             !found.is_empty() && found.len() <= 4,
             "no matching group label"

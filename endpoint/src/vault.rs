@@ -127,6 +127,23 @@ impl Vault {
         );
         let request: Request = serde_json::from_str(input)?;
         match request.op.as_str() {
+            // A read only check the host makes for every group envelope it carries: no state
+            // is written.
+            "group_label_known" => {
+                let raw = crate::bytes::decode(
+                    request
+                        .args
+                        .get("bytes")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    65_536,
+                )?;
+                let known = match self.state()? {
+                    Some(state) => state.group_label_known(&raw, now)?,
+                    None => json!({"known": false}),
+                };
+                return Ok(json!({"ok":true,"data":known}));
+            }
             "settings_get" => {
                 let text: Option<String> = self
                     .meta_get(SETTINGS_KEY)

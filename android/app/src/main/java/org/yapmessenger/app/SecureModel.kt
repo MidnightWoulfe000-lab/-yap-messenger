@@ -410,7 +410,10 @@ internal class SecureModel(private val application: Application) {
     /** An `ENVELOPE` or `GROUP_ENVELOPE` frame whose stamp and size checks passed. The `ACK` is sent whatever was done with it. */
     private fun envelopeIn(peer: MeshHub.Peer, type: Int, frame: ByteArray, envelope: ByteArray) { submit(silent = true) {
         if (!active || !initialized) return@submit
-        val mine = envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route))
+        // A group envelope is ours when its label belongs to a group this phone holds a key for;
+        // a one-to-one envelope when its destination is this phone's route.
+        val mine = if (type == MeshFrames.GROUP_ENVELOPE) repository.call("group_label_known", JSONObject().put("bytes", encodeToken(envelope))).optJSONObject("data")?.optBoolean("known") == true
+            else envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route))
         val result = mesh("mesh_envelope", JSONObject().put("link", meshLink(peer)).put("type", type).put("bytes", encodeToken(frame)).put("mine", mine))
         result.optString("ack").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
         result.optString("deliver").takeIf { it.isNotEmpty() }?.let { call("receive", JSONObject().put("bytes", it)) }

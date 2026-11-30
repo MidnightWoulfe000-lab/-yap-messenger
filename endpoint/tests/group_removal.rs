@@ -265,3 +265,27 @@ fn a_governance_event_sent_to_the_group_reaches_the_other_members_log() {
         );
     });
 }
+
+#[test]
+fn the_host_can_ask_whether_a_group_envelope_is_ours_without_changing_anything() {
+    run(async {
+        let (mut a, mut b, mut c, _log) = three().await;
+        hand_over(&mut a, &mut b, false).await;
+        a.call("group_send", json!({"group": gid(), "text": "hi"}))
+            .await
+            .unwrap();
+        let sent = a.envelopes().await;
+        let raw = bytes::decode(sent[0]["bytes"].as_str().unwrap(), 70_000).unwrap();
+        // b holds a's key, so the label is known; c holds none, a does not hold its own as a peer.
+        let known = |p: &Phone| p.state.group_label_known(&raw, p.now).unwrap()["known"].clone();
+        assert_eq!(known(&b), true);
+        assert_eq!(known(&c), false);
+        assert_eq!(known(&a), false);
+        // Garbage is simply not ours.
+        assert_eq!(
+            b.state.group_label_known(&[1, 2, 3], b.now).unwrap()["known"],
+            false
+        );
+        let _ = &mut c;
+    });
+}
