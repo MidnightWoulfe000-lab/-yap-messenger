@@ -86,7 +86,7 @@ This comes from the [0.2.0 debug release notes](docs/debug-release-0.2.md). It i
 
 ### What is being built
 
-Group chats are now in the app (see above). The screens for them are being redesigned. The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is still being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them, for example how a new SuperAdmin is voted in after a removal.
+Group chats are now in the app (see above). The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is still being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them, for example how a new SuperAdmin is voted in after a removal.
 
 ### No independent audit
 
