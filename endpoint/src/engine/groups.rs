@@ -79,11 +79,14 @@ pub struct Waiting {
 /// The private half of a bundle this phone published, kept to answer a first message from it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoredBundle {
-    group: String,
-    purpose: u8,
-    signed: Bytes,
-    kyber: Bytes,
-    created: u64,
+    pub(super) group: String,
+    pub(super) purpose: u8,
+    pub(super) signed: Bytes,
+    pub(super) kyber: Bytes,
+    pub(super) created: u64,
+    /// The public `YGK1` bytes, to send again.
+    #[serde(default)]
+    pub(super) public: Bytes,
 }
 
 /// A join request accepted on the pairing link, waiting to be published as a proposal.
@@ -110,13 +113,15 @@ pub struct GroupStore {
     pub(super) jobs: BTreeMap<String, JoinJob>,
     #[serde(skip)]
     pub(super) evidence: BTreeMap<String, JobEvidence>,
-    bundles: BTreeMap<u32, StoredBundle>,
-    next_bundle: u32,
+    pub(super) bundles: BTreeMap<u32, StoredBundle>,
+    pub(super) next_bundle: u32,
     /// Fallback inbox key per group this phone asked to join (32 random bytes).
-    inboxes: BTreeMap<String, Bytes>,
-    groups: BTreeMap<String, GroupRecord>,
+    pub(super) inboxes: BTreeMap<String, Bytes>,
+    pub(super) groups: BTreeMap<String, GroupRecord>,
     parked: Vec<(String, Bytes)>,
     waiting: BTreeMap<String, Waiting>,
+    /// Pairwise group sessions, inbox keys, catch-up records (see `catchup.rs`).
+    pub(super) pieces: super::catchup::Pieces,
 }
 
 fn group_id(text: &str) -> Result<GroupId> {
@@ -465,6 +470,7 @@ impl State {
                 signed: Bytes(signed.serialize()?),
                 kyber: Bytes(kyber.serialize()?),
                 created: now,
+                public: Bytes(bundle.encode()),
             },
         );
         self.groups

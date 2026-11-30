@@ -17,6 +17,7 @@ use std::{
 use yap_core::attachment::{CLASS_SMALL, OuterKind, Piece, Yam1};
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
+mod catchup;
 mod group_keys;
 mod groups;
 mod pair_ops;
@@ -566,6 +567,10 @@ impl State {
         if header.class == yap_core::envelope::CLASS_MANY {
             return self.group_receive(&envelope, now).await;
         }
+        if header.destination != self.route {
+            // Not for my contact route: maybe a group piece addressed by label.
+            return self.group_piece_receive(&envelope, now).await;
+        }
         ensure!(
             header.destination == self.route,
             "envelope is for another device"
@@ -1045,6 +1050,12 @@ pub async fn transact(
             let raw = bytes::decode(text("bytes")?, 65_536)?;
             state.group_label_known(&raw, now)?
         }
+        "group_catchup_open" => {
+            state
+                .group_catchup_open(text("group")?, text("member")?, now)
+                .await?
+        }
+        "group_catchup_tick" => state.group_catchup_tick(now)?,
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

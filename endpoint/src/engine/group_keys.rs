@@ -26,10 +26,10 @@ const KIND_HANDOVER_WEEKLY: u8 = 2;
 const KIND_TEXT: u8 = 1;
 const KIND_EVENT: u8 = 3;
 const MAX_SKDM: usize = 256;
-const MAX_HEADS: usize = 16;
+pub(super) const MAX_HEADS: usize = 16;
 /// A piece older than 32 days, or more than 2 days ahead, is refused (group 3.4).
 const MAX_AGE_MS: u64 = 32 * 86_400_000;
-const MAX_FUTURE_MS: u64 = 2 * 86_400_000;
+pub(super) const MAX_FUTURE_MS: u64 = 2 * 86_400_000;
 const CHAT_MAX: usize = 200;
 /// An older generation is kept this long after a newer one replaces it, and at most this many
 /// generations are kept (group 3.6, "Keeping old keys"). A period ends at exactly start + period.
@@ -306,13 +306,13 @@ fn read_text(payload: &[u8]) -> Result<String> {
 // ------------------------------------------------------------------ engine operations
 
 impl State {
-    fn group_me(&self) -> Result<(Identity, MemberKey)> {
+    pub(super) fn group_me(&self) -> Result<(Identity, MemberKey)> {
         let id = Identity::from_key_pair(self.crypto.identity.pair()?);
         let key = id.key();
         Ok((id, key))
     }
 
-    fn active_member_of(&self, group: &str, who: &MemberKey) -> Result<bool> {
+    pub(super) fn active_member_of(&self, group: &str, who: &MemberKey) -> Result<bool> {
         let gid = GroupId(
             bytes::decode(group, 16)?
                 .try_into()
@@ -805,7 +805,7 @@ impl State {
     }
 }
 
-fn hex_to_32(text: &str) -> Result<[u8; 32]> {
+pub(super) fn hex_to_32(text: &str) -> Result<[u8; 32]> {
     ensure!(
         text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
         "member key must be 64 hex characters"
