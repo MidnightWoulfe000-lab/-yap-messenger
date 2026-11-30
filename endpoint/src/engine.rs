@@ -16,7 +16,9 @@ use std::{
 };
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
+mod groups;
 mod pair_ops;
+pub use groups::GroupStore;
 pub use pair_ops::Attempt;
 
 pub const SNAPSHOT_MAX: usize = 8 * 1024 * 1024 - 64 * 1024; // reserve host settings/format overhead
@@ -42,6 +44,9 @@ pub struct State {
     bootstraps: BTreeMap<String, Accepted>,
     controls: BTreeMap<String, Seen>,
     retry_windows: BTreeMap<String, RetryWindow>,
+    /// Group governance logs, parked events and "Waiting to be let in" entries (stage 7).
+    #[serde(default)]
+    groups: GroupStore,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Offer {
@@ -134,6 +139,7 @@ impl State {
             bootstraps: BTreeMap::new(),
             controls: BTreeMap::new(),
             retry_windows: BTreeMap::new(),
+            groups: GroupStore::default(),
         };
         result.make_offer(now).await?;
         Ok(result)
@@ -763,7 +769,7 @@ impl State {
                 "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint)}))}).collect::<Result<Vec<_>>>()?;
         Ok(
             json!({"identity":fingerprint,"route":bytes::encode(&self.route),"route_bytes":self.route,"offer":offer,
-            "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"version":1}),
+            "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"groups":self.groups_view()?,"version":1}),
         )
     }
 }
@@ -830,6 +836,12 @@ pub async fn transact(
             state.messages.clear();
             json!({})
         }
+        "group_event" => {
+            let raw = bytes::decode(text("event")?, 16 * 1024)?;
+            state.group_event(&raw, now)?
+        }
+        "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
+        "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {
             let id = text("contact")?;
             ensure!(state.contacts.contains_key(id), "contact missing");

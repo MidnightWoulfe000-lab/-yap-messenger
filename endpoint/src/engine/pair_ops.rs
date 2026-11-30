@@ -802,6 +802,11 @@ impl State {
                     self.mark_stage(key, 4);
                 }
             }
+            // 06/07 need the group engine (decrypted by the pairwise session first); the phase
+            // table already refuses them in `receive`, so they never reach this match.
+            Msg::Invitation(_) | Msg::JoinRequest(_) => {
+                anyhow::bail!("group join messages are handled by the group join steps")
+            }
         }
         Ok(())
     }
