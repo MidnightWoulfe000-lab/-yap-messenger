@@ -156,8 +156,8 @@ class MeshHubTest {
         Thread.sleep(300) // let the losing link close on both sides
         assertEquals(1, a.connections().size); assertEquals(1, b.connections().size)
         // The surviving link must work in both directions.
-        a.connections().single().send(MeshFrames.ACK, ByteArray(48) { 1 })
-        b.connections().single().send(MeshFrames.ACK, ByteArray(48) { 2 })
+        a.connections().single().send(MeshFrames.ACK, ByteArray(9) { 1 })
+        b.connections().single().send(MeshFrames.ACK, ByteArray(9) { 2 })
         waitFor { received.count { it.first == MeshFrames.ACK } == 2 }
     }
 

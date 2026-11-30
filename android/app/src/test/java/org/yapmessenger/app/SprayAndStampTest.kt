@@ -25,21 +25,4 @@ class SprayAndStampTest {
         repeat(2000) { if (EffortStamp.valid(key, ByteArray(8) { _ -> (it * 31 + 7).toByte() })) accepted++ }
         assertTrue(accepted < 3)
     }
-
-    @Test fun halvesCopiesThenWaits() {
-        var copies = Spray.MAX_COPIES
-        val given = mutableListOf<Int>()
-        while (copies > 1) { val g = Spray.give(copies); given += g; copies -= g }
-        assertEquals(listOf(6, 3, 1, 1), given)
-        assertEquals(1, Spray.give(1)) // last copy: recipient only
-    }
-
-    @Test fun frameRoundTripsAndRejectsBadCopies() {
-        val env = ByteArray(80) { 3 }
-        val frame = Spray.decode(Spray.encode(5, ByteArray(8) { 1 }, env))!!
-        assertEquals(5, frame.copies); assertArrayEquals(env, frame.envelope)
-        assertNull(Spray.decode(byteArrayOf(0) + ByteArray(8) + env))
-        assertNull(Spray.decode(byteArrayOf(13) + ByteArray(8) + env))
-        assertNull(Spray.decode(ByteArray(20)))
-    }
 }

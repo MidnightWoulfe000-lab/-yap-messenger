@@ -88,7 +88,6 @@ internal class SecureModel(private val application: Application) {
     private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(128))
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private val repository = EndpointRepository(File(application.noBackupFilesDir, "messaging"), KeystoreDatabaseKeys(application))
-    private val relayFile = File(application.noBackupFilesDir, "messaging/relay-v2.db").absolutePath
     /** The attempt we started by scanning (the contact id it will become), and when. */
     @Volatile private var scanTarget = ""
     @Volatile private var scanStartedAt = 0L
@@ -96,23 +95,10 @@ internal class SecureModel(private val application: Application) {
     private val pairLinks = HashMap<MeshHub.Peer, Int>()
     private val pairPeers = HashMap<Int, MeshHub.Peer>()
     private var nextPairLink = 1
-    /**
-     * Relay keys of envelopes this phone sent itself (worker thread only). Link IDs
-     * rotate, so a relay can no longer tell that we were the source and may hand our
-     * own message back. We then take it off their hands without storing a relay copy:
-     * our outbox already keeps retrying it. Without this, messages could bounce back
-     * to the sender and waste hops.
-     */
-    private val ownKeys = LinkedHashSet<String>()
     /** Per-link and phone-wide flood slow mode for nearby envelopes. See FloodGuard. */
     private val floodGuard = FloodGuard({ SystemClock.elapsedRealtime() })
-    // Spray and wait (worker thread only). Copies left for our own envelopes and
-    // their effort stamps, kept in memory: after a restart own envelopes start
-    // again at 12 copies and are re-stamped. Offers record what we gave each link,
-    // so an ACK subtracts the right number of copies.
-    private val ownCopies = HashMap<String, Int>()
-    private val ownStamps = HashMap<String, ByteArray>()
-    private val offers = HashMap<String, Pair<Int, Long>>() // "link|key" -> (given, when)
+    // Effort stamps of our own envelopes (worker thread only), made once each and handed to native.
+    private val ownStamps = LinkedHashMap<String, ByteArray>()
     private var nextRelayAttempt = 0L
     private var relayFailures = 0
     private val radio = LocalMesh(application,
@@ -121,7 +107,7 @@ internal class SecureModel(private val application: Application) {
         links = { links -> main.post { localLinks = links } })
     private val internet = InternetRelay(
         status = { connected, message -> main.post { internetConnected = connected; status = message } },
-        incoming = { bytes, key, acknowledge -> receive("internet-relay", bytes, key) { acknowledge() } },
+        incoming = { bytes, key, acknowledge -> receiveInternet(bytes, key) { acknowledge() } },
         custody = { key -> acknowledged(key) })
 
     init {
@@ -303,51 +289,40 @@ internal class SecureModel(private val application: Application) {
         val settings = repository.settings(); settings.remove("relay_url"); settings.remove("relay_credential"); settings.remove("relay_ca"); repository.saveSettings(settings)
         main.post { relayUrl = ""; relayConfigured = false; internetConnected = false }; say("Internet relay disabled")
     } }
-    private fun relay(operation: String, args: JSONObject = JSONObject()): JSONObject = repository.relay(operation, args.put("path", relayFile))
-    private fun acknowledged(key: String) { submit(silent = true) {
-        call("ack", JSONObject().put("key", key)); relay("relay_ack", JSONObject().put("key", key))
-    } }
-    /**
-     * [ack] gets true when this phone is the recipient (send DELIVERED) and false
-     * when it took the envelope as a carrier (send ACK). With [copies] == 1 a phone
-     * that is not the recipient declines, which is the "wait" half of spray and wait.
-     */
-    private fun receive(source: String, bytes: ByteArray, expectedKey: String?, copies: Int = 1, stamp: ByteArray? = null, ack: (Boolean) -> Unit) {
-        if (!active || !initialized || bytes.size !in 76..65_536 || !EndpointAdmission.packet(source, bytes.size)) return
-        submit(silent = true) {
-            if (!active || !initialized) return@submit
-            val local = decodeToken(publicState.route)
-            val mine = bytes.copyOfRange(22, 38).contentEquals(local)
-            if (!mine && source != "internet-relay" && encodeToken(envelopeKey(bytes)) in ownKeys) {
-                ack(false); return@submit // our own envelope came back: take it off their hands
-            }
-            if (!mine && source != "internet-relay" && copies <= 1) return@submit
-            val data = if (mine) call("receive", JSONObject().put("bytes", encodeToken(bytes)))
-                else relay("relay_admit", JSONObject().put("bytes", encodeToken(bytes)).put("peer", sourceToken(source))
-                    .put("copies", copies).apply { stamp?.let { put("stamp", encodeToken(it)) } })
-            val key = data.optString("custody")
-            if (key.isNotEmpty() && (expectedKey == null || key == expectedKey)) ack(mine)
+    private fun mesh(operation: String, args: JSONObject = JSONObject()): JSONObject = repository.mesh(operation, args)
+    private fun acknowledged(key: String) { submit(silent = true) { call("ack", JSONObject().put("key", key)) } }
+    /** Carrier link numbers (worker thread only): one per nearby link while it is up. */
+    private val meshLinks = HashMap<String, Int>()
+    private var nextMeshLink = 1
+    private fun meshLink(peer: MeshHub.Peer): Int = meshLinks.getOrPut(peer.token) {
+        val number = nextMeshLink++
+        mesh("mesh_link_open", JSONObject().put("link", number)); number
+    }
+    /** Links that went away release their reservations and leave the waiting line. */
+    private fun syncMeshLinks(local: List<MeshHub.Peer>) {
+        val live = local.map { it.token }.toSet()
+        meshLinks.entries.removeAll { (token, number) ->
+            (token !in live).also { gone -> if (gone) mesh("mesh_link_close", JSONObject().put("link", number)) }
         }
     }
-    /** Offer an envelope on a link with half our copies (or 1 = recipient only). */
-    private fun offer(peer: MeshHub.Peer, raw: ByteArray, key: String, copies: Int, stamp: ByteArray) {
-        val now = SystemClock.elapsedRealtime()
-        val slot = peer.token + "|" + key
-        if (offers[slot]?.let { now - it.second < 60_000 } == true) return // offered recently on this link
-        if (offers.size > 8192) offers.entries.removeAll { now - it.value.second >= 60_000 }
-        val give = Spray.give(copies)
-        offers[slot] = give to now
-        peer.send(MeshFrames.ENVELOPE, Spray.encode(give, stamp, raw), key)
+    /** An envelope from the internet relay: delivered if it is ours. The relay keeps custody of anything else. */
+    private fun receiveInternet(bytes: ByteArray, expectedKey: String?, ack: () -> Unit) {
+        if (!active || !initialized || bytes.size !in 76..65_536 || !EndpointAdmission.packet("internet-relay", bytes.size)) return
+        submit(silent = true) {
+            if (!active || !initialized) return@submit
+            if (!bytes.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route))) return@submit
+            val key = call("receive", JSONObject().put("bytes", encodeToken(bytes))).optString("custody")
+            if (key.isNotEmpty() && (expectedKey == null || key == expectedKey)) ack()
+        }
     }
-    private fun handedOff(peer: MeshHub.Peer, key: String, delivered: Boolean) { submit(silent = true) {
-        val given = offers.remove(peer.token + "|" + key)?.first ?: 1
-        if (key in ownKeys) {
-            call("ack", JSONObject().put("key", key)) // status only; the outbox keeps it until a receipt
-            if (delivered) ownCopies[key] = 1 else ownCopies[key] = ((ownCopies[key] ?: Spray.MAX_COPIES) - given).coerceAtLeast(1)
-        } else if (delivered) relay("relay_ack", JSONObject().put("key", key))
-        else relay("relay_handoff", JSONObject().put("key", key).put("given", given))
+    /** An `ENVELOPE` or `GROUP_ENVELOPE` frame whose stamp and size checks passed. The `ACK` is sent whatever was done with it. */
+    private fun envelopeIn(peer: MeshHub.Peer, type: Int, frame: ByteArray, envelope: ByteArray) { submit(silent = true) {
+        if (!active || !initialized) return@submit
+        val mine = envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route))
+        val result = mesh("mesh_envelope", JSONObject().put("link", meshLink(peer)).put("type", type).put("bytes", encodeToken(frame)).put("mine", mine))
+        result.optString("ack").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
+        result.optString("deliver").takeIf { it.isNotEmpty() }?.let { call("receive", JSONObject().put("bytes", it)) }
     } }
-    private fun sourceToken(source: String): String = if (source == "internet-relay") encodeToken(MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).copyOf(16)) else source
     private fun localRecord(peer: MeshHub.Peer, type: Int, bytes: ByteArray) {
         if (!active || !initialized) return
         when (type) {
@@ -362,20 +337,26 @@ internal class SecureModel(private val application: Application) {
                     if (publicState.contacts.any { it.id == scanTarget }) main.post { searching = false }
                 }
             }
-            MeshFrames.ENVELOPE -> {
-                val frame = Spray.decode(bytes) ?: return
+            MeshFrames.ENVELOPE, MeshFrames.GROUP_ENVELOPE -> {
+                // Frame: offer ID (8), index (1), given (1), effort stamp (8), envelope.
+                if (bytes.size < 18 + 76) return
+                val envelope = bytes.copyOfRange(18, bytes.size)
                 // One hash: junk without a valid effort stamp is dropped before anything else.
-                val key = envelopeKey(frame.envelope)
-                if (!EffortStamp.valid(key, frame.stamp)) return
+                if (!EffortStamp.valid(envelopeKey(envelope), bytes.copyOfRange(10, 18))) return
                 if (!floodGuard.allow(peer.token)) return
-                receive(peer.token, frame.envelope, null, frame.copies, frame.stamp) { delivered ->
-                    // Only after the endpoint snapshot or relay DB commit succeeds.
-                    peer.send(if (delivered) MeshFrames.DELIVERED else MeshFrames.ACK, key)
-                }
+                envelopeIn(peer, type, bytes, envelope)
             }
-            MeshFrames.ACK, MeshFrames.DELIVERED -> {
-                val key = encodeToken(bytes)
-                if (peer.consumeAck(key)) handedOff(peer, key, type == MeshFrames.DELIVERED)
+            MeshFrames.OFFER -> submit(silent = true) {
+                val result = mesh("mesh_offered", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
+                result.optString("frame").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.WANT, decodeToken(it)) }
+            }
+            MeshFrames.WANT -> submit(silent = true) {
+                val result = mesh("mesh_want", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
+                val frames = result.optJSONArray("frames") ?: return@submit
+                for (i in 0 until frames.length()) frames.getJSONObject(i).let { peer.send(it.getInt("type"), decodeToken(it.getString("bytes"))) }
+            }
+            MeshFrames.ACK -> submit(silent = true) {
+                mesh("mesh_ack", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
             }
         }
     }
@@ -396,43 +377,30 @@ internal class SecureModel(private val application: Application) {
         if (internet.connected) { relayFailures = 0; internet.poll() }
         val local = radio.connections()
         pairTick()
+        syncMeshLinks(local)
         if (local.isEmpty() && !internet.connected) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {
             val packets = call("pending", JSONObject().put("force", force)).optJSONArray("packets")
             if (packets != null) for (i in 0 until packets.length()) {
                 val packet = packets.getJSONObject(i); val raw = decodeToken(packet.getString("bytes"))
-                run {
-                    val key = packet.getString("key")
-                    ownKeys.remove(key); ownKeys.add(key)
-                    while (ownKeys.size > 2048) ownKeys.first().let { ownKeys.remove(it); ownCopies.remove(it); ownStamps.remove(it) }
-                    if (local.isNotEmpty()) {
-                        val stamp = ownStamps.getOrPut(key) { EffortStamp.make(decodeToken(key)) } // ~0.3–1 s, once per envelope
-                        val copies = ownCopies.getOrPut(key) { Spray.MAX_COPIES }
-                        local.forEach { offer(it, raw, key, copies, stamp) }
-                    }
-                    if (internet.connected) internet.offer(raw, key)
+                val key = packet.getString("key")
+                if (local.isNotEmpty() && key !in ownStamps) {
+                    // ~0.3-1 s, once per envelope; native then offers it on every link.
+                    val stamp = EffortStamp.make(decodeToken(key))
+                    while (ownStamps.size >= 2048) ownStamps.remove(ownStamps.keys.first())
+                    ownStamps[key] = stamp
+                    mesh("mesh_stamp", JSONObject().put("key", key).put("stamp", encodeToken(stamp)))
                 }
+                if (internet.connected) internet.offer(raw, key)
             }
         }
         local.forEach { peer ->
-            // Ask for more than we send so envelopes waiting for their recipient
-            // (one copy left) cannot block the rest of the queue on this link.
-            val pending = relay("relay_pending", JSONObject().put("peer", peer.token).put("limit", 128)).getJSONArray("packets")
-            var sent = 0
-            for (i in 0 until pending.length()) {
-                if (sent >= 16) break
-                val item = pending.getJSONObject(i)
-                val stamp = item.optString("stamp").takeIf { it.isNotEmpty() && it != "null" }?.let(::decodeToken) ?: continue
-                val key = item.getString("key")
-                if (offers[peer.token + "|" + key]?.let { SystemClock.elapsedRealtime() - it.second < 60_000 } == true) continue
-                offer(peer, decodeToken(item.getString("bytes")), key, item.optInt("copies", 1), stamp); sent++
-            }
+            val link = meshLink(peer)
+            mesh("mesh_tick", JSONObject().put("link", link))
+            mesh("mesh_offer", JSONObject().put("link", link)).optString("frame").takeIf { it.isNotEmpty() }
+                ?.let { peer.send(MeshFrames.OFFER, decodeToken(it)) }
         }
-        if (internet.connected) {
-            val pending = relay("relay_pending", JSONObject().put("peer", sourceToken("internet-relay"))).getJSONArray("packets")
-            for (i in 0 until pending.length()) pending.getJSONObject(i).let { internet.offer(decodeToken(it.getString("bytes")), it.getString("key")) }
-        }
-        val count = relay("relay_count").optInt("queued"); main.post { relayQueued = count }
+        val count = mesh("mesh_count").optInt("carried"); main.post { relayQueued = count }
     }
     /** Only for tests that create their own instance; the process-wide one lives until the process ends. */
     fun close() {

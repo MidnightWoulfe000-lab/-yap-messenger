@@ -124,6 +124,9 @@ internal class EndpointRepository(
         if (!existing) removeOldState()
         val key = keys.key(name, create = !existing)
         close()
+        endpointKey = key
+        // The v2 spray-and-wait carrier file is not read any more.
+        directory.listFiles()?.filter { it.name.startsWith("relay-v2.db") }?.forEach { it.delete() }
         handle = native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
         settings = native("settings_get").getJSONObject("data").getJSONObject("settings")
         val result = native("init")
@@ -149,6 +152,16 @@ internal class EndpointRepository(
         check(!locked)
         try { native("settings_set", JSONObject().put("settings", value)) } catch (error: Exception) { locked = true; throw error }
         settings = JSONObject(value.toString())
+    }
+    private var endpointKey: String? = null
+    /** Nearby carrier operations (mesh v3.1): native owns the carrier and the outbox rules. */
+    fun mesh(operation: String, arguments: JSONObject = JSONObject()): JSONObject {
+        check(!locked)
+        val key = carrierKey ?: keys.key("relay-v2", create = true).also { carrierKey = it }
+        val own = endpointKey ?: keys.key(name, create = false).also { endpointKey = it }
+        val result = native(operation, arguments.put("path", File(directory, "carrier-v3.db").absolutePath).put("db_key", key)
+            .put("endpoint_path", database.absolutePath).put("endpoint_key", own))
+        return result.optJSONObject("data") ?: JSONObject()
     }
     /** Carrier (relay) operations. The carrier database has its own key. */
     fun relay(operation: String, arguments: JSONObject): JSONObject {
