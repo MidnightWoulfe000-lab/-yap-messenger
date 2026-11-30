@@ -218,11 +218,11 @@ fn sent_envelopes_use_the_v3_1_header_and_bind_class_and_starting_copies() {
         for (index, value) in [(4usize, 2u8), (5, 95)] {
             let mut changed = raw.clone();
             changed[index] = value;
-            assert!(
-                b.call("receive", json!({"bytes":bytes::encode(&changed)}))
-                    .await
-                    .is_err()
-            );
+            // Refused: an error, or (for a group-class envelope) a drop; either way no state change.
+            let r = b
+                .call("receive", json!({"bytes":bytes::encode(&changed)}))
+                .await;
+            assert!(r.is_err() || r.as_ref().is_ok_and(|v| v.get("dropped").is_some()));
             assert!(serde_json::to_vec(&b.state).unwrap() == old);
         }
         // Class 0 and 97 copies never get as far as decryption.

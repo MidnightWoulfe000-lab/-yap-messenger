@@ -24,6 +24,13 @@ impl Phone {
             self.outbox.insert(n.key, n.bytes);
         }
         self.state = state;
+        // The engine reports a refused group message as a drop, not an error (so the host never
+        // locks on a routine refusal). These tests read a drop as the refusal it is.
+        if op == "receive"
+            && let Some(why) = result.get("dropped").and_then(Value::as_str)
+        {
+            anyhow::bail!("{why}");
+        }
         if op == "pending" {
             for packet in result["packets"].as_array_mut().into_iter().flatten() {
                 if packet.get("bytes").is_none() {

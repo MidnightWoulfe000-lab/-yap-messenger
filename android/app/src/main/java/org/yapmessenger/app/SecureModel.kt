@@ -24,8 +24,23 @@ internal data class SecureContact(val id: String, val name: String, val ready: B
 internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
 internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?)
+/** The engine's list of groups, with each group's open removal votes and join requests. */
+internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?.let { list -> (0 until list.length()).map { i ->
+    list.getJSONObject(i).let { SecureGroup(it.getString("id"), it.getInt("members"), it.getBoolean("member"),
+        it.optJSONArray("keys")?.let { k -> (0 until k.length()).map { j -> k.getString(j) } }.orEmpty(), it.optString("me"), it.optBoolean("collective"),
+        it.optLong("window_ms"),
+        it.optJSONArray("removals")?.let { r -> (0 until r.length()).map { j -> r.getJSONObject(j).let { x ->
+            GroupRemoval(x.getString("proposal"), x.getString("target"), x.getInt("supporters"), x.getInt("threshold"), x.getBoolean("voted")) } } }.orEmpty(),
+        it.optJSONArray("requests")?.let { r -> (0 until r.length()).map { j -> r.getJSONObject(j).let { x ->
+            GroupRequest(x.getString("proposal"), x.getString("candidate"), x.getString("sponsor"), x.getInt("approvals"), x.getBoolean("approved_by_me"), x.getBoolean("mine")) } } }.orEmpty()) } } }.orEmpty()
+
 /** A group this phone belongs to (or has the log of). */
-internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false)
+internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false,
+    val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList())
+/** A removal vote still open: who it is about, how many have voted and how many are needed. */
+internal data class GroupRemoval(val proposal: String, val target: String, val supporters: Int, val threshold: Int, val voted: Boolean)
+/** Someone's request to join that still waits for an admission. */
+internal data class GroupRequest(val proposal: String, val candidate: String, val sponsor: String, val approvals: Int, val approvedByMe: Boolean, val mine: Boolean)
 internal data class PairOffer(val qr: String, val expires: Long, val reserved: Boolean)
 internal data class SecureHistory(val contact: String, val message: ChatMessage)
 internal data class SecureSnapshot(val identity: String = "", val route: String = "", val offer: PairOffer? = null,
@@ -180,13 +195,12 @@ internal class SecureModel(private val application: Application) {
             items.getJSONObject(i).let { WaitingGroup(it.getString("group"), it.getLong("since")) } } }.orEmpty()
         val joins = view.optJSONObject("groups")?.optJSONArray("joins")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { GroupJoinView(it.getString("attempt"), it.getBoolean("inviter"), it.getString("state"), it.optString("group").ifEmpty { null }) } } }.orEmpty()
-        val groups = view.optJSONObject("groups")?.optJSONArray("list")?.let { items -> (0 until items.length()).map { i ->
-            items.getJSONObject(i).let { SecureGroup(it.getString("id"), it.getInt("members"), it.getBoolean("member"),
-                it.optJSONArray("keys")?.let { k -> (0 until k.length()).map { j -> k.getString(j) } }.orEmpty(), it.optString("me"), it.optBoolean("collective")) } } }.orEmpty()
+        val groups = parseGroups(view.optJSONObject("groups")?.optJSONArray("list"))
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)
             (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created")) } } } }.orEmpty()
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars)
+        for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
         (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
@@ -365,6 +379,34 @@ internal class SecureModel(private val application: Application) {
     fun retry() { submit { if (active) pump(force = true); else say("Open Yap to retry saved messages") } }
     fun retire(contact: String) { submit { call("retire", JSONObject().put("contact", contact)); say("Old session retired. Existing relay copies cannot be recalled.") } }
     fun clearHistory() { submit { call("clear_history"); say("Visible encrypted history cleared. Queued ciphertext and replay protection remain.") } }
+    /** The group being invited to from the code screen (null: an ordinary friend code), and whether the scan joins a group. */
+    var inviteGroup by mutableStateOf<String?>(null)
+    var joinGroupScan by mutableStateOf(false)
+    /** The group this person just made, so the screen can go on to its invitation. */
+    var createdGroup by mutableStateOf<String?>(null)
+    /** When this phone first saw each open join request (the host's reading of its age). */
+    private val firstSeen = HashMap<String, Long>()
+    /** Makes a group (an ordinary one; a collective is a later switch on a group that exists). */
+    fun createGroup(scramble: Boolean) { submit {
+        val made = call("group_create", JSONObject().put("minutes", 5).put("group_scramble", scramble))
+        main.post { createdGroup = made.getString("group") }
+    } }
+    /** The engine's own work for groups: welcome, hand-overs, removals, retries. Cheap when idle. */
+    private fun groupTick() { runCatching { call("group_tick") } }
+    fun proposeRemoval(group: String, target: String) { submit {
+        call("group_propose_revoke", JSONObject().put("group", group).put("target", target)); groupTick() } }
+    fun voteRemoval(group: String, proposal: String) { submit {
+        call("group_vote_revoke", JSONObject().put("group", group).put("proposal", proposal)); groupTick() } }
+    /** Approves a join request. The age is this phone's own reading: time since it first saw the request. */
+    fun approveJoin(group: String, proposal: String) { submit {
+        call("group_approve", JSONObject().put("group", group).put("proposal", proposal).put("age_ms", ageOf(proposal))); groupTick() } }
+    fun admitJoin(group: String, proposal: String) { submit {
+        call("group_admit", JSONObject().put("group", group).put("proposal", proposal).put("age_ms", ageOf(proposal))); groupTick() } }
+    private fun ageOf(proposal: String): Long = SystemClock.elapsedRealtime() - (firstSeen[proposal] ?: SystemClock.elapsedRealtime())
+    /** Leaves a group: one signed event, no vote. The others change the group keys. */
+    fun leaveGroup(group: String) { submit { call("group_leave", JSONObject().put("group", group)); groupTick() } }
+    /** Takes a group off this phone only. The other members still list this person: the rules have no leave event. */
+    fun leaveGroupHere(group: String) { submit { call("group_leave_local", JSONObject().put("group", group)) } }
     /** Removes a "Waiting to be let in" entry. A real group chat is never removed this way. */
     fun removeWaiting(group: String) { submit { call("group_waiting_remove", JSONObject().put("group", group)) } }
     fun markRead(contact: String) { submit(silent = true) { call("mark_read", JSONObject().put("contact", contact)) } }
@@ -412,11 +454,13 @@ internal class SecureModel(private val application: Application) {
         if (!active || !initialized) return@submit
         // A group envelope is ours when its label belongs to a group this phone holds a key for;
         // a one-to-one envelope when its destination is this phone's route.
-        val mine = if (type == MeshFrames.GROUP_ENVELOPE) repository.call("group_label_known", JSONObject().put("bytes", encodeToken(envelope))).optJSONObject("data")?.optBoolean("known") == true
-            else envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route))
+        // A one-to-one piece addressed by label to one of this phone's groups is ours as well.
+        val labelKnown = { repository.call("group_label_known", JSONObject().put("bytes", encodeToken(envelope))).optJSONObject("data")?.optBoolean("known") == true }
+        val mine = if (type == MeshFrames.GROUP_ENVELOPE) labelKnown()
+            else envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route)) || labelKnown()
         val result = mesh("mesh_envelope", JSONObject().put("link", meshLink(peer)).put("type", type).put("bytes", encodeToken(frame)).put("mine", mine))
         result.optString("ack").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
-        result.optString("deliver").takeIf { it.isNotEmpty() }?.let { call("receive", JSONObject().put("bytes", it)) }
+        result.optString("deliver").takeIf { it.isNotEmpty() }?.let { call("receive", JSONObject().put("bytes", it)); groupTick() }
     } }
     private fun localRecord(peer: MeshHub.Peer, type: Int, bytes: ByteArray) {
         if (!active || !initialized) return
@@ -472,6 +516,7 @@ internal class SecureModel(private val application: Application) {
         if (internet.connected) { relayFailures = 0; internet.poll() }
         val local = radio.connections()
         pairTick()
+        if (publicState.groups.isNotEmpty() || publicState.waiting.isNotEmpty()) groupTick()
         syncMeshLinks(local)
         if (local.isEmpty() && !internet.connected) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {

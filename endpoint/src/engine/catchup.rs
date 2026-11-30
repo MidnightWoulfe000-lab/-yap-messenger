@@ -95,6 +95,15 @@ pub struct Pieces {
 }
 
 impl Pieces {
+    /// The rate counters (set-up allowances, answer limits): kept when a refusal rolls back.
+    pub(super) fn charges(&self) -> BTreeMap<String, (u64, u32)> {
+        self.rate.clone()
+    }
+
+    pub(super) fn set_charges(&mut self, rate: BTreeMap<String, (u64, u32)>) {
+        self.rate = rate;
+    }
+
     /// What a rejoin starts again: handed-over generations, my inbox keys, welcome records.
     /// Everything this phone holds for `group` in the pieces store (a local leave).
     pub(super) fn forget_group_all(&mut self, group: &str) {

@@ -63,8 +63,13 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
         if (code.isNotEmpty()) {
             model.scannedQr = ""
             if (!model.meshEnabled) startNearby()
-            model.importPairing(code, "")
+            model.importPairing(code, "", model.joinGroupScan)
         }
+    }
+    // The code changes every minute; the group invitation mark goes with the code, so it is set again.
+    LaunchedEffect(offer?.qr, model.inviteGroup) {
+        val group = model.inviteGroup
+        if (group != null && offer != null) model.inviteToGroup(group)
     }
     // The code changes every minute. A code a friend has already scanned is left alone:
     // reserved once we scanned them, held once their phone found it (it sent a PAIR_FIND for it).
@@ -80,6 +85,9 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
             delay(250)
         }
     }
+    Column(Modifier.fillMaxSize()) {
+    GroupFlowBanner(model)
+    Box(Modifier.weight(1f)) {
     PairingContent(
         offer = offer,
         remainingMs = remaining,
@@ -93,6 +101,8 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
         importPairing = model::importPairing,
         back = back
     )
+    }
+    }
 }
 
 @Composable

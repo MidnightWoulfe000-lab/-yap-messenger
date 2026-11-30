@@ -567,11 +567,30 @@ impl State {
         let envelope = Envelope::decode(raw).map_err(|_| anyhow::anyhow!("malformed envelope"))?;
         let header = envelope.header();
         if header.class == yap_core::envelope::CLASS_MANY {
-            return self.group_receive(&envelope, now).await;
+            // A refused group message is dropped, not an error: everything is put back as it was.
+            let before = self.clone();
+            return Ok(match self.group_receive(&envelope, now).await {
+                Ok(v) => v,
+                Err(e) => {
+                    *self = before;
+                    json!({"dropped": e.to_string()})
+                }
+            });
         }
         if header.destination != self.route {
             // Not for my contact route: maybe a group piece addressed by label.
-            return self.group_piece_receive(&envelope, now).await;
+            // The same for a piece: a refused one is dropped and everything is put back, except
+            // the set-up charge, which is taken before libsignal runs and never refunded.
+            let before = self.clone();
+            return Ok(match self.group_piece_receive(&envelope, now).await {
+                Ok(v) => v,
+                Err(e) => {
+                    let charges = self.groups.pieces.charges();
+                    *self = before;
+                    self.groups.pieces.set_charges(charges);
+                    json!({"dropped": e.to_string()})
+                }
+            });
         }
         ensure!(
             header.destination == self.route,
@@ -1075,13 +1094,36 @@ pub async fn transact(
         }
         "group_connect" => state.group_connect(now).await?,
         "group_tick" => {
-            let removed = state.group_removals_handle(now).await?;
-            let announced = state.group_announce(now).await?;
-            let welcomed = state.group_welcome(now).await?;
-            let distributed = state.group_distribute(now).await?;
-            let connected = state.group_connect(now).await?;
-            let retried = state.group_catchup_tick(now)?;
-            json!({"removals": removed, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
+            // Each step runs on a copy and is kept only if it succeeds: a step that cannot finish
+            // (no session yet, a full outbox) is reported, and never makes the whole call fail.
+            macro_rules! step {
+                ($method:ident) => {{
+                    let mut trial = state.clone();
+                    match trial.$method(now).await {
+                        Ok(v) => {
+                            state = trial;
+                            v
+                        }
+                        Err(e) => json!({"error": e.to_string()}),
+                    }
+                }};
+            }
+            let removals = step!(group_removals_handle);
+            let announced = step!(group_announce);
+            let welcomed = step!(group_welcome);
+            let distributed = step!(group_distribute);
+            let connected = step!(group_connect);
+            let retried = {
+                let mut trial = state.clone();
+                match trial.group_catchup_tick(now) {
+                    Ok(v) => {
+                        state = trial;
+                        v
+                    }
+                    Err(e) => json!({"error": e.to_string()}),
+                }
+            };
+            json!({"removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
         }
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,

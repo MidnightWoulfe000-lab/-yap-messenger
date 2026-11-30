@@ -35,6 +35,7 @@ internal data class ChatSummary(val id: String, val name: String, val snippet: S
 
 @Composable
 internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (String) -> Unit, newChat: () -> Unit, pairFirst: Boolean = false,
+    newGroup: (() -> Unit)? = null, joinGroup: (() -> Unit)? = null,
     myName: String = "", myColour: Color = Lime, myPhoto: androidx.compose.ui.graphics.ImageBitmap? = null, myAvatarShape: Int = 0, meshLine: String = "", meshActive: Boolean = false, openProfile: () -> Unit = {}, openNetwork: () -> Unit = {}) {
     var filter by rememberSaveable(preview) { mutableStateOf("All") }
     var search by rememberSaveable(preview) { mutableStateOf(false) }
@@ -78,6 +79,10 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                             YapAvatar(myName, size = 38, tint = myColour, shape = CircleShape, photo = myPhoto, avatarShape = myAvatarShape)
                         }
                     }
+                }
+                if (!preview && (newGroup != null || joinGroup != null)) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    newGroup?.let { OutlinedButton(it, Modifier.heightIn(min = 48.dp).weight(1f)) { Text("New group") } }
+                    joinGroup?.let { OutlinedButton(it, Modifier.heightIn(min = 48.dp).weight(1f)) { Text("Join a group") } }
                 }
                 if (search) {
                     Spacer(Modifier.height(10.dp))

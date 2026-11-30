@@ -110,10 +110,12 @@ impl State {
         let hash = log
             .append(&identity, body)
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        ensure!(
-            log.is_valid(&hash) == Some(true),
-            "the group's rules do not allow that"
-        );
+        if log.is_valid(&hash) != Some(true) {
+            // Nothing is stored; the person is told, and the app keeps running.
+            return Ok(
+                json!({"valid": false, "refused": "the group's rules do not allow that yet"}),
+            );
+        }
         let event = log
             .get(&hash)
             .ok_or_else(|| anyhow::anyhow!("event missing"))?

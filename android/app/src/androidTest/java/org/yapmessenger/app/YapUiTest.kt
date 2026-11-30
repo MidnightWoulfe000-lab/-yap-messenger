@@ -42,6 +42,19 @@ class YapUiTest {
         compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun newGroupLeadsToAnInvitationCodeAndJoinGroupExplainsTheScan() {
+        compose.onNodeWithText("New group").performClick()
+        compose.onNodeWithText("Group scramble").assertIsDisplayed()
+        compose.onNodeWithText("Create group").performScrollTo().performClick()
+        // The engine made the group; the next screen is the code, marked as an invitation.
+        compose.waitUntil(20_000) { compose.onAllNodesWithText("Inviting someone to a group", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        back()
+        compose.onNodeWithText("Join a group").performClick()
+        compose.onNodeWithText("Joining a group", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Scan their code").performScrollTo().assertIsEnabled()
+    }
+
     // Walks back through the preview's sample conversation.
     @Test fun systemBackReturnsThroughControlsAndConversationToChats() {
         preview()

@@ -47,7 +47,8 @@ internal fun YapApp(
     fun back() {
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
-            "pairing" -> pairingBack
+            "pairing" -> { secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack }
+            "group_create" -> "chats"
             "network" -> "chats"
             "profile" -> profileBack
             "licences" -> "preference"
@@ -66,7 +67,9 @@ internal fun YapApp(
         }
     }
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
-    fun pair() { secure.scannedQr = ""; pairingBack = screen; screen = "pairing" }
+    fun pair() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
+    fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; pairingBack = "chats"; screen = "pairing" }
+    fun joinGroupFlow() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = true; pairingBack = "chats"; screen = "pairing" }
     fun profileScreen() { profileBack = screen; screen = "profile" }
     LaunchedEffect(screen, preview) {
         focus.clearFocus()
@@ -99,6 +102,7 @@ internal fun YapApp(
                     open = { if (!it.startsWith("waiting:")) { selectedChat = it; screen = "conversation" } },
                     newChat = { if (preview) { selectedChat = "ravi"; screen = "conversation" } else pair() },
                     pairFirst = !preview && secure.snapshot.contacts.isEmpty(),
+                    newGroup = { screen = "group_create" }, joinGroup = { joinGroupFlow() },
                     myName = profile.name, myColour = avatarColour(profile.colour), myPhoto = profile.photo, myAvatarShape = profile.avatarShape, meshLine = meshLine,
                     meshActive = secure.internetConnected || secure.localPeers > 0,
                     openProfile = { profileScreen() }, openNetwork = { screen = "network" })
@@ -136,7 +140,8 @@ internal fun YapApp(
                 "licences" -> MessagingLicencesScreen(back = { back() })
                 "details" -> messages.firstOrNull { it.id == selectedMessage }?.let { MessageDetailsScreen(it, preview) { back() } }
                     ?: MissingMessageScreen { back() }
-                "group" -> if (inGroup) RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, back = { back() }, message = { screen = "conversation" })
+                "group_create" -> GroupCreateScreen(secure, back = { back() }, invite = { inviteTo(it) })
+                "group" -> if (inGroup) RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() }, message = { screen = "conversation" }, invite = { inviteTo(it) })
                     else GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
             }
         }
