@@ -43,7 +43,7 @@ impl Phone {
         self.state.view().unwrap()
     }
     pub fn restart(&mut self) {
-        self.state = serde_json::from_slice(&serde_json::to_vec(&self.state).unwrap()).unwrap();
+        self.state = self.state.reloaded().unwrap();
     }
     pub async fn envelopes(&mut self) -> Vec<Value> {
         self.call("pending", json!({"force":true})).await.unwrap()["packets"]

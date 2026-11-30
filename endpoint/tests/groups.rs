@@ -55,7 +55,7 @@ fn local(state: &engine::State) -> Identity {
 }
 
 fn restart(state: &engine::State) -> engine::State {
-    serde_json::from_slice(&serde_json::to_vec(state).unwrap()).unwrap()
+    state.reloaded().unwrap()
 }
 
 #[test]

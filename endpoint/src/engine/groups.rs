@@ -10,6 +10,7 @@
 //! refuse decision is the `groups/` crate's own.
 use super::*;
 use crate::ygk1::Ygk1;
+use anyhow::Context;
 use libsignal_protocol::GenericSignedPreKey;
 use rand::{Rng, TryRngCore, rngs::OsRng};
 use yap_groups::{Event, GroupId, Identity, JoinRequest, Log, MemberKey};
@@ -25,8 +26,22 @@ const WAITING_MAX: usize = 16;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct GroupRecord {
-    /// Accepted events in the order they were inserted; replaying them rebuilds the log.
-    events: Vec<Bytes>,
+    /// Accepted events, parents first; replaying them rebuilds the log. Kept in the typed
+    /// `group_log` table, not in the snapshot: the vault fills this in after loading the state and
+    /// writes new events in the same transaction as the snapshot.
+    #[serde(skip)]
+    pub(super) events: Vec<Bytes>,
+}
+
+/// One row of the typed `group_log` table.
+pub struct LogRow {
+    pub group: [u8; 16],
+    pub hash: [u8; 32],
+    pub event: Vec<u8>,
+    pub valid: bool,
+    pub depth: u32,
+    pub active_before: u32,
+    pub by_super: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -118,6 +133,44 @@ impl GroupStore {
         Ok(log)
     }
 
+    /// The rows of the typed `group_log` table for every group: group, event hash, event bytes,
+    /// valid, depth, members active before, by the SuperAdmin.
+    pub fn log_rows(&self) -> Result<Vec<LogRow>> {
+        let mut rows = Vec::new();
+        for (id, record) in &self.groups {
+            let log = self.log(id)?;
+            for raw in &record.events {
+                let event = Event::decode(&raw.0).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                let hash = event.hash();
+                let (depth, active_before, by_super) = log
+                    .stored_facts(&hash)
+                    .context("stored event is missing from its log")?;
+                rows.push(LogRow {
+                    group: group_id(id)?.0,
+                    hash,
+                    event: raw.0.clone(),
+                    valid: log.is_valid(&hash) == Some(true),
+                    depth,
+                    active_before,
+                    by_super,
+                });
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Puts the events read from the `group_log` table back, in the order given (parents first).
+    pub fn hydrate(&mut self, events: Vec<([u8; 16], Vec<u8>)>) {
+        for record in self.groups.values_mut() {
+            record.events.clear();
+        }
+        for (group, event) in events {
+            if let Some(record) = self.groups.get_mut(&bytes::encode(&group)) {
+                record.events.push(Bytes(event));
+            }
+        }
+    }
+
     /// Group IDs this phone is an active member of, with their derived state.
     fn summary(&self, me: &MemberKey) -> Vec<Value> {
         self.groups
@@ -141,6 +194,30 @@ impl GroupStore {
 }
 
 impl State {
+    /// Rows for the typed `group_log` table (see the vault).
+    pub fn group_log_rows(&self) -> Result<Vec<LogRow>> {
+        self.groups.log_rows()
+    }
+
+    /// Fills the groups' events in from the typed table after loading the snapshot.
+    pub fn hydrate_group_log(&mut self, events: Vec<([u8; 16], Vec<u8>)>) {
+        self.groups.hydrate(events);
+    }
+
+    /// What a restart does, without a database: the snapshot comes back from its bytes and the
+    /// group events from the `group_log` rows (the vault reads them from the table).
+    pub fn reloaded(&self) -> Result<State> {
+        let rows = self.group_log_rows()?;
+        let mut state: State = serde_json::from_slice(&serde_json::to_vec(self)?)?;
+        let mut events: Vec<_> = rows
+            .iter()
+            .map(|r| (r.depth, r.group, r.hash, r.event.clone()))
+            .collect();
+        events.sort_by_key(|(depth, group, hash, _)| (*group, *depth, *hash));
+        state.hydrate_group_log(events.into_iter().map(|(_, g, _, e)| (g, e)).collect());
+        Ok(state)
+    }
+
     pub(super) fn me(&self) -> Result<MemberKey> {
         Ok(Identity::from_key_pair(self.crypto.identity.pair()?).key())
     }

@@ -413,6 +413,15 @@ impl Log {
         self.events.get(hash).map(|s| s.valid)
     }
 
+    /// What the log recorded about a stored event when it arrived: its depth, how many members
+    /// were active just before it, and whether its author was the SuperAdmin. For the typed
+    /// `group_log` table (storage schema 2.8).
+    pub fn stored_facts(&self, hash: &Hash) -> Option<(u32, u32, bool)> {
+        self.events
+            .get(hash)
+            .map(|s| (s.depth as u32, s.active_before as u32, s.by_super))
+    }
+
     /// Events no other event names as a parent: what a new event should cite.
     pub fn heads(&self) -> Vec<Hash> {
         let cited: HashSet<&Hash> = self

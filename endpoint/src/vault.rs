@@ -92,9 +92,23 @@ impl Vault {
     }
 
     fn state(&self) -> Result<Option<State>> {
-        self.meta_get(STATE_KEY)
-            .map(|b| serde_json::from_slice(&b).map_err(Into::into))
-            .transpose()
+        let Some(bytes) = self.meta_get(STATE_KEY) else {
+            return Ok(None);
+        };
+        let mut state: State = serde_json::from_slice(&bytes)?;
+        // Group events live in the typed `group_log` table, parents first (by depth).
+        let mut stmt = self.store.conn.prepare(
+            "SELECT group_id, event FROM group_log ORDER BY group_id, depth, event_hash",
+        )?;
+        let events = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+            })?
+            .filter_map(|row| row.ok())
+            .filter_map(|(g, e)| Some((g.try_into().ok()?, e)))
+            .collect();
+        state.hydrate_group_log(events);
+        Ok(Some(state))
     }
 
     fn meta_has(&self, key: &str) -> bool {
@@ -254,6 +268,7 @@ impl Vault {
         };
         let tx = self.store.conn.transaction()?;
         sync_outbox(&tx, &queued, &kept, now)?;
+        sync_group_log(&tx, &state, now)?;
         tx.execute(
             "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
             params![STATE_KEY, snapshot],
@@ -631,6 +646,42 @@ fn sync_outbox(
         )?;
         tx.execute("DELETE FROM outbox_state WHERE relay_key = ?1", [key])?;
         tx.execute("DELETE FROM outbox WHERE relay_key = ?1", [key])?;
+    }
+    Ok(())
+}
+
+/// Makes the typed `group_log` table match the groups in `state`: new events are added with what
+/// the log recorded about them, and rows of groups the phone no longer holds are deleted. Runs in
+/// the same transaction as the snapshot, so a restart sees both or neither.
+fn sync_group_log(
+    tx: &yap_sqlcipher::rusqlite::Transaction<'_>,
+    state: &State,
+    now: u64,
+) -> Result<()> {
+    let rows = state.group_log_rows()?;
+    for r in &rows {
+        tx.execute(
+            "INSERT OR IGNORE INTO group_log(group_id, event_hash, event, valid, depth,              active_count_before, by_super_admin, applied, received_ms, waiting_since_ms)              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, NULL)",
+            params![
+                r.group.as_slice(),
+                r.hash.as_slice(),
+                r.event,
+                r.valid,
+                r.depth,
+                r.active_before,
+                r.by_super,
+                now as i64
+            ],
+        )?;
+    }
+    let mut stmt = tx.prepare("SELECT DISTINCT group_id FROM group_log")?;
+    let held: Vec<Vec<u8>> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, yap_sqlcipher::rusqlite::Error>>()?;
+    for group in held {
+        if !rows.iter().any(|r| r.group.as_slice() == group.as_slice()) {
+            tx.execute("DELETE FROM group_log WHERE group_id = ?1", [group])?;
+        }
     }
     Ok(())
 }
