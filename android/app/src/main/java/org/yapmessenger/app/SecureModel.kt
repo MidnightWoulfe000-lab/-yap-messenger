@@ -194,6 +194,8 @@ internal class SecureModel(private val application: Application) {
                 fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }))
         } } }
         val offer = view.optJSONObject("offer")?.let { PairOffer(it.getString("qr"), it.getLong("expires"), it.getBoolean("reserved")) }
+        val shown = offer?.let { "${codeId(it.qr)} reserved=${it.reserved}" } ?: "none"
+        if (shown != shownCode) { shownCode = shown; MeshLog.pair("code on screen: $shown") }
         val waiting = view.optJSONObject("groups")?.optJSONArray("waiting")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { WaitingGroup(it.getString("group"), it.getLong("since")) } } }.orEmpty()
         val joins = view.optJSONObject("groups")?.optJSONArray("joins")?.let { items -> (0 until items.length()).map { i ->
@@ -304,13 +306,13 @@ internal class SecureModel(private val application: Application) {
     }
     // Offers are no longer broadcast to every nearby phone: a bundle contains the
     // permanent identity key. It is only sent to a phone that proves it scanned our QR.
-    fun makeOffer() { submit { call("offer"); say("Fresh pairing code created. Both people must scan and confirm.") } }
+    fun makeOffer() { submit { pairCall("offer", JSONObject()); say("Fresh pairing code created. Both people must scan and confirm.") } }
     /** Swap the on-screen code for a fresh one. Never replaces a code a friend has already scanned. */
     fun rotateOffer() { submit(silent = true) {
         val offer = publicState.offer
-        if (initialized && offer?.reserved != true) call("offer")
+        if (initialized && offer?.reserved != true) pairCall("offer", JSONObject())
     } }
-    fun ensureOffer() { submit { if (initialized && publicState.offer == null) call("offer") } }
+    fun ensureOffer() { submit { if (initialized && publicState.offer == null) pairCall("offer", JSONObject()) } }
     /** Marks the code on screen as an invitation to `group` (hex-free: the engine's own id text). Both people still scan each other's codes. */
     fun inviteToGroup(group: String) { submit { call("group_invite", JSONObject().put("group", group)) } }
     /** The joiner has seen the invitation and chooses to ask. Sends the request over the open link. */
@@ -318,9 +320,9 @@ internal class SecureModel(private val application: Application) {
     fun importPairing(text: String, name: String, joinGroup: Boolean = false) {
         if (text.length > 256) { say("Not a Yap pairing code"); return }
         submit {
-            val data = call("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup))
+            val data = pairCall("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup))
             scanTarget = data.getString("attempt"); scanStartedAt = SystemClock.elapsedRealtime()
-            MeshLog.i("pair: scanned a code, looking for that phone")
+            MeshLog.pair("scanned a code ${codeId(text.trim())}, looking for that phone")
             // A friend's find that came in before this scan is answered at once.
             sendPairFrames(data)
             main.post { searching = true }
@@ -331,17 +333,43 @@ internal class SecureModel(private val application: Application) {
     private fun myProfileName(): String =
         application.getSharedPreferences("yap_profile", android.content.Context.MODE_PRIVATE).getString("name", "").orEmpty().trim()
     private fun pairLinkId(peer: MeshHub.Peer): Int = synchronized(pairLinks) {
-        pairLinks.getOrPut(peer) { val id = nextPairLink++; pairPeers[id] = peer; id }
+        pairLinks.getOrPut(peer) {
+            val id = nextPairLink++; pairPeers[id] = peer
+            MeshLog.pair("link $id bound for pairing")
+            id
+        }
     }
+    /** The engine's own pairing trace lines, written to the log as they come back from a call. */
+    private fun logTrace(data: JSONObject) {
+        val lines = data.optJSONArray("trace") ?: return
+        for (i in 0 until lines.length()) MeshLog.pair("engine: " + lines.getString(i))
+    }
+    /** A pairing call: its trace lines, and its refusal text if it throws. */
+    private fun pairCall(operation: String, args: JSONObject): JSONObject {
+        val data = try { call(operation, args) } catch (e: Exception) {
+            MeshLog.pair("call $operation refused or failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}")
+            throw e
+        }
+        logTrace(data)
+        return data
+    }
+    /** Four bytes of the code's commitment, as hex: which code a QR text is, without the code. */
+    private fun codeId(qr: String): String = runCatching {
+        val raw = android.util.Base64.decode(qr.removePrefix("yap:v2:"), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+        raw.copyOfRange(53, 57).joinToString("") { "%02x".format(it) }
+    }.getOrDefault("?")
+    private var shownCode = ""
     /** Sends the frames the engine produced; each names its link by number. */
     private fun sendPairFrames(data: JSONObject) {
         val frames = data.optJSONArray("frames") ?: return
         for (i in 0 until frames.length()) {
             val f = frames.getJSONObject(i)
-            val peer = synchronized(pairLinks) { pairPeers[f.getInt("link")] } ?: continue
+            val peer = synchronized(pairLinks) { pairPeers[f.getInt("link")] }
+            if (peer == null) { MeshLog.pair("frame for link ${f.getInt("link")} not sent: link unknown"); continue }
+            if (peer.isClosed) MeshLog.pair("frame for link ${f.getInt("link")} not sent: link closed")
             if (!peer.isClosed) {
                 peer.send(f.getInt("kind"), decodeToken(f.getString("bytes")))
-                MeshLog.i("pair: sent " + when (f.getInt("kind")) { MeshFrames.PAIR_FIND -> "find"; MeshFrames.PAIR_HANDSHAKE -> "handshake"; else -> "data" })
+                MeshLog.pair("sent " + when (f.getInt("kind")) { MeshFrames.PAIR_FIND -> "find"; MeshFrames.PAIR_HANDSHAKE -> "handshake"; else -> "data" } + " on link ${f.getInt("link")}")
             }
         }
     }
@@ -352,7 +380,7 @@ internal class SecureModel(private val application: Application) {
             dead.forEach { pairLinks.remove(it.key); pairPeers.remove(it.value) }
             dead.values.toList()
         }
-        gone.forEach { call("link_lost", JSONObject().put("link", it)) }
+        gone.forEach { MeshLog.pair("link $it closed, unbound"); pairCall("link_lost", JSONObject().put("link", it)) }
         val pairing = publicState.offer?.reserved == true || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }
         if (!pairing) return
         val links = radio.connections().map { pairLinkId(it) }
@@ -361,12 +389,13 @@ internal class SecureModel(private val application: Application) {
             if (publicState.contacts.any { it.id == scanTarget } || publicState.joins.any { it.attempt == scanTarget }) { scanStartedAt = 0L; main.post { searching = false } }
             else {
                 scanStartedAt = 0L; main.post { searching = false }
+                MeshLog.pair("30 s passed with no contact: ${if (links.isEmpty()) "no nearby link" else "${links.size} link(s) but no finished pairing"}")
                 say(if (links.isEmpty()) "Other phone not found. Turn on nearby messaging on both phones and keep them close."
                     else "Couldn't connect. Check you both scanned the right code.")
             }
         }
         if (links.isEmpty()) return
-        sendPairFrames(call("pair_tick", JSONObject().put("links", org.json.JSONArray(links)).put("my_name", myProfileName())))
+        sendPairFrames(pairCall("pair_tick", JSONObject().put("links", org.json.JSONArray(links)).put("my_name", myProfileName())))
     }
     /** Sends a text to a group this phone belongs to. Same limits as a one-to-one text. */
     fun sendGroup(group: String) {
@@ -478,11 +507,10 @@ internal class SecureModel(private val application: Application) {
                 // `PAIR_FIND` costs a length check and three compares in the engine, so it has no cap
                 // of its own; handshake and data frames do real work and are admission-gated.
                 if (type != MeshFrames.PAIR_FIND && !EndpointAdmission.pairing.allow(bytes.size)) return
-                MeshLog.i("pair: received " + when (type) { MeshFrames.PAIR_FIND -> "find"; MeshFrames.PAIR_HANDSHAKE -> "handshake"; else -> "data" } + " (${bytes.size} bytes)")
+                MeshLog.pair("received " + when (type) { MeshFrames.PAIR_FIND -> "find"; MeshFrames.PAIR_HANDSHAKE -> "handshake"; else -> "data" } + " ${bytes.size} bytes on link ${pairLinkId(peer)}")
                 submit(silent = true) {
-                    val data = call("link_frame", JSONObject().put("link", pairLinkId(peer)).put("kind", type)
+                    val data = pairCall("link_frame", JSONObject().put("link", pairLinkId(peer)).put("kind", type)
                         .put("bytes", encodeToken(bytes)).put("my_name", myProfileName()))
-                    data.optJSONArray("notes")?.let { n -> for (i in 0 until n.length()) MeshLog.i("pair: " + n.getString(i)) }
                     sendPairFrames(data)
                     if (publicState.contacts.any { it.id == scanTarget } || publicState.joins.any { it.attempt == scanTarget }) main.post { searching = false }
                 }

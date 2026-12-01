@@ -73,6 +73,9 @@ struct Live {
     seen_finds: BTreeMap<u32, (Vec<u8>, u64)>,
     /// Why frames were dropped, for the host's log (reasons only: no keys, ids or content).
     notes: Vec<&'static str>,
+    /// A step by step trace of pairing for the host's log: short hashes only, never keys, names or
+    /// full nonces. Drained into every pairing result.
+    trace: Vec<String>,
 }
 
 fn note(me: &str, why: &'static str) {
@@ -80,6 +83,38 @@ fn note(me: &str, why: &'static str) {
     let live = map.entry(me.to_owned()).or_default();
     if live.notes.len() < 16 {
         live.notes.push(why);
+    }
+    if live.trace.len() < 96 {
+        live.trace.push(format!("note: {why}"));
+    }
+}
+
+/// Adds a line to this phone's pairing trace.
+pub(super) fn trace(me: &str, line: String) {
+    let mut map = live_map();
+    let live = map.entry(me.to_owned()).or_default();
+    if live.trace.len() < 96 {
+        live.trace.push(line);
+    }
+}
+
+/// The first four bytes as hex.
+pub(super) fn h4(b: &[u8]) -> String {
+    b.iter().take(4).map(|x| format!("{x:02x}")).collect()
+}
+
+/// The first eight characters of an id.
+fn s8(id: &str) -> &str {
+    &id[..id.len().min(8)]
+}
+
+impl State {
+    /// Takes the trace lines gathered since the last call.
+    pub(super) fn take_trace(&self) -> Vec<String> {
+        match self.local_id() {
+            Ok(me) => std::mem::take(&mut live_map().entry(me).or_default().trace),
+            Err(_) => vec![],
+        }
     }
 }
 
@@ -221,6 +256,18 @@ impl State {
         self.ensure_live();
         // A find that arrived before this scan is treated as if it arrived now, so the link it came
         // on is bound to this attempt (and an initiator starts its handshake at once).
+        trace(
+            &self.local_id()?,
+            format!(
+                "scan: attempt {} role {} local-code {} remote-code {} deadline-in {}s group-join {}",
+                s8(&id),
+                if initiator { "initiator" } else { "responder" },
+                h4(&local_qr.bundle_hash),
+                h4(&remote.bundle_hash),
+                local.expires.saturating_sub(now) / 1000,
+                join_group
+            ),
+        );
         let recent: Vec<(u32, Vec<u8>)> = {
             let mut map = live_map();
             let live = map.entry(self.local_id()?).or_default();
@@ -231,6 +278,10 @@ impl State {
                 .collect()
         };
         let mut frames = Vec::new();
+        trace(
+            &self.local_id()?,
+            format!("scan: replaying {} earlier find(s)", recent.len()),
+        );
         for (link, body) in recent {
             // Our own find goes first on that link, so the friend binds it before our handshake arrives.
             frames.push(out(link, PAIR_FIND, &find_body(&remote.bundle_hash)));
@@ -241,8 +292,14 @@ impl State {
                 .insert(link, now);
             self.on_find(link, &body, now, &mut frames)?;
         }
+        for f in &frames {
+            trace(
+                &self.local_id()?,
+                format!("frame out: link {} kind {}", f["link"], f["kind"]),
+            );
+        }
         Ok(
-            json!({"attempt":id,"find":bytes::encode(&find_body(&remote.bundle_hash)),"frames":frames}),
+            json!({"attempt":id,"find":bytes::encode(&find_body(&remote.bundle_hash)),"frames":frames,"trace":self.take_trace()}),
         )
     }
 
@@ -313,6 +370,16 @@ impl State {
         let Some(a) = self.attempts.remove(id) else {
             return Ok(());
         };
+        if let Ok(me) = self.local_id() {
+            trace(
+                &me,
+                format!(
+                    "attempt {} cancelled at stage {} (keep code on screen: {keep_offer})",
+                    s8(id),
+                    a.stage
+                ),
+            );
+        }
         let finishing = self.contacts.get(id).is_some_and(|c| !c.ready || c.hidden);
         self.cancel_jobs_of(id, &a);
         if finishing {
@@ -401,6 +468,9 @@ impl State {
             {
                 continue;
             }
+            if live.trace.len() < 96 {
+                live.trace.push(format!("tick: link {link} is due a find"));
+            }
             let mut sent = false;
             for a in self.attempts.values() {
                 if (matches!(a.stage, 0 | 3)
@@ -413,9 +483,18 @@ impl State {
             }
             if sent {
                 live.last_find.insert(link, now);
+            } else if live.trace.len() < 96 {
+                live.trace.push(format!(
+                    "tick: link {link} nothing to find for (no attempt waiting)"
+                ));
             }
         }
-        Ok(json!({"frames":frames}))
+        for f in &frames {
+            live.trace
+                .push(format!("frame out: link {} kind {}", f["link"], f["kind"]));
+        }
+        let trace = std::mem::take(&mut live.trace);
+        Ok(json!({"frames":frames,"trace":trace}))
     }
 
     /// A link went away: a link that never reached Confirmed cancels its attempt.
@@ -429,13 +508,20 @@ impl State {
             live.seen_finds.remove(&link);
             live.links.remove(&link).map(|l| l.attempt)
         };
+        trace(
+            &self.local_id()?,
+            format!(
+                "link {link} lost; attempt on it: {}",
+                attempt.as_deref().map(s8).unwrap_or("none")
+            ),
+        );
         if let Some(id) = attempt
             && self.attempts.get(&id).is_some_and(|a| a.stage < 3)
         {
             self.cancel_attempt(&id)?;
-            return Ok(json!({"cancelled":id}));
+            return Ok(json!({"cancelled":id,"trace":self.take_trace()}));
         }
-        Ok(json!({}))
+        Ok(json!({"trace":self.take_trace()}))
     }
 
     /// One frame received on `link`. Returns the frames to send.
@@ -450,6 +536,10 @@ impl State {
             65_536,
         )?;
         self.ensure_live();
+        trace(
+            &self.local_id()?,
+            format!("frame in: link {link} kind {kind} len {}", raw.len()),
+        );
         let mut frames = Vec::new();
         match kind {
             PAIR_FIND => self.on_find(link, &raw, now, &mut frames)?,
@@ -463,7 +553,13 @@ impl State {
             let me = self.local_id()?;
             std::mem::take(&mut map.entry(me).or_default().notes)
         };
-        Ok(json!({"frames":frames,"notes":notes}))
+        for f in &frames {
+            trace(
+                &self.local_id()?,
+                format!("frame out: link {} kind {}", f["link"], f["kind"]),
+            );
+        }
+        Ok(json!({"frames":frames,"notes":notes,"trace":self.take_trace()}))
     }
 
     fn attempt_for(&self, live: &Live, aid: AttemptId) -> Option<String> {
@@ -497,6 +593,19 @@ impl State {
             let mut map = live_map();
             let live = map.entry(me.clone()).or_default();
             let found = live.disp.on_find(link, body);
+            if live.trace.len() < 96 {
+                live.trace.push(format!(
+                    "find: link {link} code {} -> {}",
+                    h4(body.get(1..).unwrap_or(&[])),
+                    match found {
+                        Find::Bound(_) => "bound to an attempt of ours",
+                        Find::AlreadyBound(_) => "link already bound to it",
+                        Find::NoMatch => "no code or scan of ours matches",
+                        Find::Refused => "refused",
+                        _ => "ignored",
+                    }
+                ));
+            }
             let (Find::Bound(aid) | Find::AlreadyBound(aid)) = found else {
                 if live.notes.len() < 16 {
                     live.notes.push(match found {
@@ -575,6 +684,11 @@ impl State {
         if !resume && let Some(a) = self.attempts.get_mut(&key) {
             a.stage = 1;
         }
+        live.trace.push(format!(
+            "handshake: link {link} we start it as initiator for {} ({})",
+            s8(&key),
+            if resume { "resume" } else { "original" }
+        ));
         frames.push(out(link, PAIR_HANDSHAKE, &buf[..n]));
         Ok(())
     }
@@ -609,15 +723,17 @@ impl State {
                 Start::Original(aid) => (self.attempt_for(live, aid), false),
                 Start::Resume(aid) => (self.attempt_for(live, aid), true),
                 other => {
+                    let why = match other {
+                        Start::DropUnbound => {
+                            "handshake: dropped, no find has bound this link to an attempt"
+                        }
+                        Start::DropRate => "handshake: dropped, one start per link per 10 s",
+                        _ => "handshake: dropped, attempt not in a state to start",
+                    };
                     if live.notes.len() < 16 {
-                        live.notes.push(match other {
-                            Start::DropUnbound => {
-                                "handshake: dropped, no find has bound this link to an attempt"
-                            }
-                            Start::DropRate => "handshake: dropped, one start per link per 10 s",
-                            _ => "handshake: dropped, attempt not in a state to start",
-                        });
+                        live.notes.push(why);
                     }
+                    live.trace.push(format!("link {link}: {why}"));
                     return Ok(());
                 }
             }
@@ -750,6 +866,19 @@ impl State {
                 live.disp.resume_finished(aid, link);
             }
         }
+        trace(
+            &self.local_id()?,
+            format!(
+                "link up: link {link} attempt {} role {} {}",
+                s8(key),
+                if a.initiator {
+                    "initiator"
+                } else {
+                    "responder"
+                },
+                if resume { "resume" } else { "original" }
+            ),
+        );
         if !resume {
             let a = self.attempts.get_mut(key).unwrap();
             a.stage = 2;
@@ -825,21 +954,40 @@ impl State {
             let mut map = live_map();
             let live = map.entry(me).or_default();
             let Some(l) = live.links.get_mut(&link) else {
+                live.trace
+                    .push(format!("data: link {link} has no handshake, dropped"));
                 return Ok(());
             };
             let Some(tr) = l.tr.as_mut() else {
+                live.trace
+                    .push(format!("data: link {link} handshake not finished, dropped"));
                 return Ok(());
             };
             let mut buf = vec![0u8; raw.len()];
             let Ok(n) = tr.read_message(raw, &mut buf) else {
+                live.trace.push(format!(
+                    "data: link {link} message did not decrypt, dropped"
+                ));
                 return Ok(()); // a refused read does not advance the counter
             };
             buf.truncate(n);
             (l.attempt.clone(), l.hash, buf)
         };
         let Ok(msg) = Msg::decode(&plain) else {
+            trace(
+                &self.local_id()?,
+                format!("data: link {link} message could not be read; aborting"),
+            );
             return self.abort_link(link, &key);
         };
+        trace(
+            &self.local_id()?,
+            format!(
+                "data: link {link} message type {:#04x} ({} bytes)",
+                plain.first().copied().unwrap_or(0),
+                plain.len()
+            ),
+        );
         if matches!(msg, Msg::Invitation(_) | Msg::JoinRequest(_)) {
             return match self.on_group_msg(link, &key, msg, now).await {
                 Ok(()) => Ok(()),
@@ -854,7 +1002,13 @@ impl State {
         };
         let outcome = match verdict {
             Ok(o) => o,
-            Err(_) => return self.abort_link(link, &key),
+            Err(e) => {
+                trace(
+                    &self.local_id()?,
+                    format!("data: phase table refused the message ({e:?}); aborting"),
+                );
+                return self.abort_link(link, &key);
+            }
         };
         let repeat = outcome == crate::pair_link::Outcome::Repeat;
         match self
@@ -862,12 +1016,25 @@ impl State {
             .await
         {
             Ok(()) => Ok(()),
-            Err(_) => self.abort_link(link, &key),
+            Err(e) => {
+                trace(
+                    &self.local_id()?,
+                    format!("data: handling the message failed ({e}); aborting"),
+                );
+                self.abort_link(link, &key)
+            }
         }
     }
 
     /// Any abort cancels an attempt that is not yet Confirmed, and drops the link otherwise.
     fn abort_link(&mut self, link: u32, key: &str) -> Result<()> {
+        trace(
+            &self.local_id()?,
+            format!(
+                "abort: link {link} attempt {} (cancelled unless confirmed)",
+                s8(key)
+            ),
+        );
         live_map()
             .entry(self.local_id()?)
             .or_default()
@@ -995,7 +1162,14 @@ impl State {
     }
 
     fn mark_stage(&mut self, key: &str, stage: u8) {
+        let me = self.local_id().ok();
         if let Some(a) = self.attempts.get_mut(key) {
+            if let Some(me) = &me {
+                trace(
+                    me,
+                    format!("attempt {} stage {} -> {stage}", s8(key), a.stage),
+                );
+            }
             a.stage = stage;
         }
         if let Ok(me) = self.local_id()

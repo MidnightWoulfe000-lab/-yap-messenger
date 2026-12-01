@@ -16,14 +16,26 @@ import java.util.Locale
  */
 internal object MeshLog {
     private const val TAG = "YapMesh"
-    private const val LIMIT = 300
+    private const val LIMIT = 1500
     private val lines = ArrayDeque<String>()
-    private val time = SimpleDateFormat("HH:mm:ss", Locale.UK)
+    private val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.UK)
 
     fun i(message: String) {
         runCatching { Log.i(TAG, message) }
         synchronized(lines) {
             lines.addLast("${time.format(Date())} $message")
+            while (lines.size > LIMIT) lines.removeFirst()
+        }
+    }
+
+    /**
+     * One line of the pairing trace: also under the logcat tag `YapPair`. Short hashes and counts only,
+     * never keys, names, full nonces or addresses.
+     */
+    fun pair(message: String) {
+        runCatching { Log.i("YapPair", message) }
+        synchronized(lines) {
+            lines.addLast("${time.format(Date())} pair: $message")
             while (lines.size > LIMIT) lines.removeFirst()
         }
     }

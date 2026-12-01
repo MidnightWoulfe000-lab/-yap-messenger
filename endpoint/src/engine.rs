@@ -300,6 +300,9 @@ impl State {
             && o.bound.is_none()
             && PublicBundle::decode(&o.public.0).is_ok_and(|b| b.expires > now)
         {
+            if let Ok(me) = self.local_id() {
+                pair_ops::trace(&me, "offer: kept the code a friend has found".into());
+            }
             return Ok(());
         }
         if let Some(nonce) = self.current_offer.clone()
@@ -330,6 +333,21 @@ impl State {
                 bound: None,
             },
         );
+        if let Ok(me) = self.local_id()
+            && let Some(o) = self.offers.get(&nonce)
+            && let Ok(b) = PublicBundle::decode(&o.public.0)
+            && let Ok(k) = o.key.0.as_slice().try_into()
+            && let Ok(q) = b.qr_v2(k)
+        {
+            pair_ops::trace(
+                &me,
+                format!(
+                    "offer: new code {} on screen (nonce {})",
+                    pair_ops::h4(&q.bundle_hash),
+                    &nonce[..8]
+                ),
+            );
+        }
         self.current_offer = Some(nonce);
         Ok(())
     }
@@ -1000,7 +1018,7 @@ pub async fn transact(
         "init" | "view" => json!({}),
         "offer" => {
             state.make_offer(now).await?;
-            json!({})
+            json!({"trace":state.take_trace()})
         }
         "scan" => {
             state
