@@ -252,6 +252,10 @@ fn the_first_info_is_in_the_log_a_joiner_gets_it_and_changes_show_as_lines() {
             assert_eq!(lines[0]["author"], ha);
             assert_eq!(lines[0]["name"], "Walkers Club");
             assert!(lines[0]["description"].is_null());
+            assert!(
+                lines[0]["at"].as_u64().unwrap() > 0,
+                "when this phone first saw it"
+            );
         }
         assert_eq!(info(&a)["changes"][0]["mine"], true);
         assert_eq!(info(&b)["changes"][0]["mine"], false);

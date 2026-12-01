@@ -97,7 +97,7 @@ internal fun YapAvatar(
         Modifier.size(size.dp).clip(shape).background(Brush.linearGradient(listOf(lerp(accent, Color.White, .3f), accent, lerp(accent, Color.Black, .25f))), shape),
         contentAlignment = Alignment.Center
     ) {
-        if (photo != null && !group) {
+        if (photo != null) {
             androidx.compose.foundation.Image(
                 bitmap = photo,
                 contentDescription = null,

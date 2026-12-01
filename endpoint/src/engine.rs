@@ -238,6 +238,7 @@ impl State {
         self.prune_attempts(now)?;
         self.prune_group_keys(now);
         self.first_group_infos();
+        self.stamp_info_changes(now);
         self.prune_group_photos(now);
         let expired: Vec<String> = self
             .offers

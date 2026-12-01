@@ -173,6 +173,21 @@ impl State {
         }
     }
 
+    /// Notes the working time at which this phone first saw each change to a group's info.
+    pub(in crate::engine) fn stamp_info_changes(&mut self, now: u64) {
+        let mut seen: Vec<String> = Vec::new();
+        for id in self.groups.groups.keys() {
+            if let Ok(log) = self.groups.log(id)
+                && let Ok(state) = log.state()
+            {
+                seen.extend(state.info_changes.iter().map(|c| bytes::hex(&c.event)));
+            }
+        }
+        for event in seen {
+            self.groups.info_seen.entry(event).or_insert(now);
+        }
+    }
+
     async fn author(&mut self, group: &str, body: Body, now: u64) -> Result<Value> {
         let identity = Identity::from_key_pair(self.crypto.identity.pair()?);
         let mut log = self.groups.log(group)?;

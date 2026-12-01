@@ -16,9 +16,77 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** A member is shown by a short form of its key: a group's records hold no names. */
 internal fun memberLabel(key: String, me: String) = if (key == me) "You" else "Member ${key.take(8)}"
+
+/** The group's name as its log says; until the first info arrives it is "New group". */
+internal fun groupName(group: SecureGroup) = group.info.name ?: "New group"
+
+/** Limits shown to the person; the engine enforces the same ones. */
+private const val NameMax = 64
+private const val DescriptionMax = 500
+
+/** A text box in the app's own style. */
+@Composable
+private fun InfoField(label: String, value: String, onValue: (String) -> Unit, max: Int, singleLine: Boolean) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValue(it.take(max)) },
+        singleLine = singleLine,
+        minLines = if (singleLine) 1 else 3,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        label = { Text(label, color = Soft) },
+        supportingText = { Text("${value.toByteArray().size} of $max", color = Soft) },
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = White, unfocusedTextColor = White,
+            focusedContainerColor = Color(0xFF111520), unfocusedContainerColor = Color(0xFF111520),
+            focusedBorderColor = Lime, unfocusedBorderColor = Surface2, cursorColor = Lime
+        )
+    )
+}
+
+/** Picking a group picture: a launcher that hands back a JPEG within the small-attachment limit. */
+@Composable
+private fun rememberGroupPhotoPicker(onPicked: (ByteArray) -> Unit): () -> Unit {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, uri) }
+            if (jpeg != null) onPicked(jpeg)
+        }
+    }
+    return { launcher.launch("image/*") }
+}
+
+private fun previewOf(jpeg: ByteArray?): androidx.compose.ui.graphics.ImageBitmap? =
+    jpeg?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+
+/** The name, description and picture fields, shared by making a group and editing one. */
+@Composable
+private fun InfoFields(
+    name: String, onName: (String) -> Unit, description: String, onDescription: (String) -> Unit,
+    picture: androidx.compose.ui.graphics.ImageBitmap?, pick: () -> Unit, clear: (() -> Unit)?
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        YapAvatar(group = true, size = 112, photo = picture)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(pick, Modifier.heightIn(min = 48.dp)) { Text(if (picture == null) "Add a picture" else "Change picture") }
+            if (picture != null && clear != null) TextButton(clear, Modifier.heightIn(min = 48.dp)) { Text("Remove picture") }
+        }
+    }
+    InfoField("Group name", name, onName, NameMax, singleLine = true)
+    InfoField("Description (optional)", description, onDescription, DescriptionMax, singleLine = false)
+}
 
 /**
  * Making a group. Only choices the engine really has: group scramble is a setting made once, here, and
@@ -27,11 +95,16 @@ internal fun memberLabel(key: String, me: String) = if (key == me) "You" else "M
 @Composable
 internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (String) -> Unit) {
     var scramble by remember { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var photo by remember { mutableStateOf<ByteArray?>(null) }
+    val pick = rememberGroupPhotoPicker { photo = it }
     // The group exists as soon as the engine says so; the next step is to invite the second founder.
     LaunchedEffect(model.createdGroup) { model.createdGroup?.let { model.createdGroup = null; invite(it) } }
     Column(Modifier.fillMaxSize()) {
         PageHeader("New group", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            InfoFields(name, { name = it }, description, { description = it }, previewOf(photo), pick, { photo = null })
             InfoNote("A group needs two people to start. After you create it, the next step shows a code: the second person scans yours and you scan theirs.")
             FormCard("Group scramble") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -42,7 +115,7 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
                     Switch(checked = scramble, onCheckedChange = { scramble = it })
                 }
             }
-            ArrowButton("Create group", { model.createGroup(scramble) }, enabled = !model.locked)
+            ArrowButton("Create group", { model.createGroup(scramble, name.trim(), description.trim(), photo) }, enabled = !model.locked && name.isNotBlank())
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -75,14 +148,13 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     val code = rememberPairingCode(model, startNearby, inviteGroup = id)
     val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
     Column(Modifier.fillMaxSize().background(Ink)) {
-        // A group has no name in its records, so it is called "Group" everywhere, as in the chats list.
-        PageHeader("Invite to Group", back)
+        PageHeader("Invite to group", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                YapAvatar(group = true, size = 52)
+                YapAvatar(group = true, size = 52, photo = group?.info?.photoHash?.let { model.groupImages[it] })
                 Column(Modifier.padding(start = 14.dp)) {
-                    Text("Group", color = White, style = MaterialTheme.typography.titleLarge)
+                    Text(group?.let(::groupName) ?: "Group", color = White, style = MaterialTheme.typography.titleLarge)
                     if (group != null) Text("${group.members} member" + if (group.members == 1) "" else "s", color = Soft, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -157,7 +229,7 @@ internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: 
  */
 @Composable
 internal fun RealGroupDetailsScreen(
-    group: SecureGroup?, model: SecureModel, back: () -> Unit, message: () -> Unit, invite: (String) -> Unit
+    group: SecureGroup?, model: SecureModel, back: () -> Unit, message: () -> Unit, invite: (String) -> Unit, edit: () -> Unit = {}
 ) {
     var all by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
@@ -170,13 +242,15 @@ internal fun RealGroupDetailsScreen(
         val keys = group.keys.sortedBy { if (it == group.me) "" else it }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            YapAvatar(group = true, size = 112)
-            Text("Group", style = MaterialTheme.typography.headlineLarge, color = White)
+            YapAvatar(group = true, size = 112, photo = group.info.photoHash?.let { model.groupImages[it] })
+            Text(groupName(group), style = MaterialTheme.typography.headlineLarge, color = White)
+            if (group.info.description.isNotBlank()) Text(group.info.description, color = Soft, style = MaterialTheme.typography.bodyLarge)
             Text(
                 "${group.members} members" + if (group.collective) " · Collective" else "",
                 color = Soft, style = MaterialTheme.typography.bodyLarge
             )
             ArrowButton("Message", message, icon = Icons.Default.ChatBubbleOutline)
+            if (group.member && group.canEditInfo) ArrowButton("Edit", edit, icon = Icons.Default.Edit)
             if (group.member) ArrowButton("Invite someone", { invite(group.id) }, icon = Icons.Default.PersonAdd)
             else InfoNote("You are not a member of this group now. You cannot read or send new messages.")
             if (group.member && group.requests.isNotEmpty()) FormCard("Asking to join") {
@@ -248,5 +322,35 @@ internal fun RealGroupDetailsScreen(
             confirmButton = { TextButton({ confirmLeave = false; model.leaveGroup(group.id) }) { Text("Leave") } },
             dismissButton = { TextButton({ confirmLeave = false }) { Text("Stay") } }
         )
+    }
+}
+
+/** Editing the name, description and picture. Only shown to those who may (the engine checks too). */
+@Composable
+internal fun EditGroupScreen(group: SecureGroup?, model: SecureModel, back: () -> Unit) {
+    var name by rememberSaveable(group?.id) { mutableStateOf(group?.info?.name.orEmpty()) }
+    var description by rememberSaveable(group?.id) { mutableStateOf(group?.info?.description.orEmpty()) }
+    var newPhoto by remember { mutableStateOf<ByteArray?>(null) }
+    var removed by remember { mutableStateOf(false) }
+    val pick = rememberGroupPhotoPicker { newPhoto = it; removed = false }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Edit group", back)
+        if (group == null || !group.canEditInfo) {
+            InfoNote("You cannot edit this group.")
+            return@Column
+        }
+        val shown = previewOf(newPhoto) ?: if (removed) null else group.info.photoHash?.let { model.groupImages[it] }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            InfoFields(name, { name = it }, description, { description = it }, shown, pick, { newPhoto = null; removed = true })
+            if (group.info.photoHash != null && !group.info.photoHave && newPhoto == null && !removed) {
+                InfoNote("This group's picture has not reached this phone yet.")
+            }
+            InfoNote(if (group.collective) "Everyone in a collective can edit this. Members see the change in the chat." else "Admins can edit this. Members see the change in the chat.")
+            ArrowButton("Save", {
+                model.setGroupInfo(group.id, name.trim(), description.trim(), newPhoto, removed)
+                back()
+            }, enabled = !model.locked && name.isNotBlank())
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }

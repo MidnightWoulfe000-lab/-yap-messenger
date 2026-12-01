@@ -35,11 +35,26 @@ internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?
         it.optJSONArray("removals")?.let { r -> (0 until r.length()).map { j -> r.getJSONObject(j).let { x ->
             GroupRemoval(x.getString("proposal"), x.getString("target"), x.getInt("supporters"), x.getInt("threshold"), x.getBoolean("voted")) } } }.orEmpty(),
         it.optJSONArray("requests")?.let { r -> (0 until r.length()).map { j -> r.getJSONObject(j).let { x ->
-            GroupRequest(x.getString("proposal"), x.getString("candidate"), x.getString("sponsor"), x.getInt("approvals"), x.getBoolean("approved_by_me"), x.getBoolean("mine")) } } }.orEmpty()) } } }.orEmpty()
+            GroupRequest(x.getString("proposal"), x.getString("candidate"), x.getString("sponsor"), x.getInt("approvals"), x.getBoolean("approved_by_me"), x.getBoolean("mine")) } } }.orEmpty(),
+        parseGroupInfo(it.optJSONObject("info")), it.optBoolean("can_edit_info")) } } }.orEmpty()
+
+internal fun parseGroupInfo(o: JSONObject?): GroupInfoView = if (o == null) GroupInfoView() else GroupInfoView(
+    o.text("name"), o.optString("description"),
+    o.optJSONObject("photo")?.getString("hash"), o.optJSONObject("photo")?.optLong("size") ?: 0, o.optJSONObject("photo")?.optBoolean("have") ?: false,
+    o.optJSONArray("changes")?.let { c -> (0 until c.length()).map { j -> c.getJSONObject(j).let { x ->
+        GroupInfoChange(x.getString("event"), x.optLong("at"), x.getString("author"), x.getBoolean("mine"), x.text("name"), x.text("description"), x.optBoolean("photo_changed")) } } }.orEmpty())
+
 
 /** A group this phone belongs to (or has the log of). */
 internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false,
-    val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList())
+    val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList(),
+    val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false)
+/** A group's name, description and picture as its log says. [name] is null until the first info arrives. */
+internal data class GroupInfoView(val name: String? = null, val description: String = "", val photoHash: String? = null, val photoSize: Long = 0,
+    val photoHave: Boolean = false, val changes: List<GroupInfoChange> = emptyList())
+/** One change to the info, for a line in the chat. A field is non-null only when the change altered it. */
+internal data class GroupInfoChange(val event: String, val at: Long, val author: String, val mine: Boolean, val name: String?, val description: String?, val photoChanged: Boolean)
+
 /** A removal vote still open: who it is about, how many have voted and how many are needed. */
 internal data class GroupRemoval(val proposal: String, val target: String, val supporters: Int, val threshold: Int, val voted: Boolean)
 /** Someone's request to join that still waits for an admission. */
@@ -214,6 +229,7 @@ internal class SecureModel(private val application: Application) {
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
+        groups.forEach { g -> if (g.info.photoHave) g.info.photoHash?.let(::loadGroupPhoto) }
         (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
@@ -444,10 +460,36 @@ internal class SecureModel(private val application: Application) {
     /** When this phone first saw each open join request (the host's reading of its age). */
     private val firstSeen = HashMap<String, Long>()
     /** Makes a group (an ordinary one; a collective is a later switch on a group that exists). */
-    fun createGroup(scramble: Boolean) { MeshLog.group("ui: create group requested (scramble $scramble)"); submit {
-        val made = call("group_create", JSONObject().put("minutes", 5).put("group_scramble", scramble))
+    /** Pictures of groups, decoded once, by the picture's hash. */
+    val groupImages = mutableStateMapOf<String, ImageBitmap>()
+    private val groupPhotoRequested = HashSet<String>()
+    private fun b64(bytes: ByteArray) = android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+    /** A name is required; the description and picture are optional (owner decision, 1 December 2026). */
+    fun createGroup(scramble: Boolean, name: String, description: String, photo: ByteArray?) { MeshLog.group("ui: create group requested (scramble $scramble)"); submit {
+        val args = JSONObject().put("minutes", 5).put("group_scramble", scramble).put("name", name).put("description", description)
+        if (photo != null) { val put = call("group_photo_put", JSONObject().put("bytes", b64(photo))); args.put("photo_hash", put.getString("hash")).put("photo_size", put.getLong("size")) }
+        val made = call("group_create", args)
         main.post { createdGroup = made.getString("group") }
     } }
+    /** Saves a new name, description and picture. [photo] null keeps the picture the group has; [removePhoto] clears it. */
+    fun setGroupInfo(group: String, name: String, description: String, photo: ByteArray?, removePhoto: Boolean) { submit {
+        val args = JSONObject().put("group", group).put("name", name).put("description", description)
+        if (photo != null) { val put = call("group_photo_put", JSONObject().put("bytes", b64(photo))); args.put("photo_hash", put.getString("hash")).put("photo_size", put.getLong("size")) }
+        else if (!removePhoto) publicState.groups.firstOrNull { it.id == group }?.info?.photoHash?.let { args.put("photo_hash", it).put("photo_size", publicState.groups.first { g -> g.id == group }.info.photoSize) }
+        val done = call("group_info_set", args)
+        if (!done.optBoolean("valid", true)) say("Only an admin can change this group's name, description or picture") else say("Group info saved")
+        groupTick()
+    } }
+    /** Decodes a group picture this phone holds, once, for the screens. */
+    private fun loadGroupPhoto(hash: String) {
+        if (!groupPhotoRequested.add(hash)) return
+        submit(silent = true) {
+            val text = repository.call("group_photo_get", JSONObject().put("hash", hash)).getJSONObject("data").text("bytes")
+            val raw = text?.let { android.util.Base64.decode(it, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING) }
+            val bitmap = raw?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+            if (bitmap != null) main.post { if (!closed.get()) groupImages[hash] = bitmap.asImageBitmap() } else groupPhotoRequested.remove(hash)
+        }
+    }
     /** The engine's own work for groups: welcome, hand-overs, removals, retries. Cheap when idle. */
     private fun groupTick() { runCatching { call("group_tick") } }
     fun proposeRemoval(group: String, target: String) { MeshLog.group("ui: propose a removal"); submit {

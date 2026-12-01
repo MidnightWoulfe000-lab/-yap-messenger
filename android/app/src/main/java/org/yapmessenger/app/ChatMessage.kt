@@ -17,6 +17,8 @@ internal data class ChatMessage(
     val attachment: AttachmentRef? = null,
     /** A message in a group: its own real state only. Groups have no delivery receipts. */
     val group: Boolean = false,
+    /** A line the app writes into the chat (such as "Sam changed the group name"), not a message anyone sent. */
+    val notice: Boolean = false,
     /** Hops left in the envelope when it arrived (received messages only; reported by the envelope, not proven). */
     val hopsLeft: Int? = null
 )

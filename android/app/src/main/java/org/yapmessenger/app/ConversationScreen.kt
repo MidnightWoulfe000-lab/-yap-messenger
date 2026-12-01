@@ -158,9 +158,15 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                    val sameAsPrev = index > 0 && messages[index - 1].mine == message.mine
-                    val sameAsNext = index < messages.lastIndex && messages[index + 1].mine == message.mine
+                    val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine
+                    val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine
                     if (index > 0) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 14.dp))
+                    if (message.notice) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                            Text(message.body, color = Soft, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                        }
+                        return@itemsIndexed
+                    }
                     MessageBubble(
                         message = message,
                         sameAsPrev = sameAsPrev,

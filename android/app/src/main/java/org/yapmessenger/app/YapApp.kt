@@ -32,16 +32,18 @@ internal fun YapApp(
     val secureContact = secure.snapshot.contacts.firstOrNull { it.id == secureId }
     val groupId = selectedChat.removePrefix("group:").takeIf { selectedChat.startsWith("group:") && !preview }
     val inGroup = groupId != null
-    val messages = if (preview) previewConversation(selectedChat) else if (secureId != null) secure.snapshot.history.filter { it.contact == secureId }.map { it.message } else if (groupId != null) secure.snapshot.groupChats[groupId].orEmpty() else emptyList()
+    val messages = if (preview) previewConversation(selectedChat) else if (secureId != null) secure.snapshot.history.filter { it.contact == secureId }.map { it.message } else if (groupId != null) groupLines(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure.snapshot.groupChats[groupId].orEmpty()) else emptyList()
     fun avatarOf(contact: String) = secure.snapshot.avatars[contact]?.let { secure.images[it] }
     val chat = if (preview) previewChats.firstOrNull { it.id == selectedChat } ?: previewChats.first()
-        else if (secureId != null) ChatSummary(selectedChat, secureContact?.name ?: "Retired contact", secureContact?.phase ?: "Session retired", photo = avatarOf(secureId)) else if (groupId != null) ChatSummary(selectedChat, "Group", "", group = true) else ChatSummary("", "No conversation", "")
+        else if (secureId != null) ChatSummary(selectedChat, secureContact?.name ?: "Retired contact", secureContact?.phase ?: "Session retired", photo = avatarOf(secureId)) else if (groupId != null) ChatSummary(selectedChat, secure.snapshot.groups.firstOrNull { it.id == groupId }?.let(::groupName) ?: "Group", "", group = true,
+            photo = secure.snapshot.groups.firstOrNull { it.id == groupId }?.info?.photoHash?.let { secure.groupImages[it] }) else ChatSummary("", "No conversation", "")
     val realChats = secure.snapshot.contacts.map { contact ->
         val latest = secure.snapshot.history.lastOrNull { it.contact == contact.id }?.message
         ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id))
     } + secure.snapshot.groups.filter { it.member }.map { g ->
         val last = secure.snapshot.groupChats[g.id]?.lastOrNull()
-        ChatSummary("group:${g.id}", "Group · ${g.members} members", last?.body ?: "No messages yet", last?.let { chatListTime(it.createdAt) }.orEmpty(), group = true)
+        ChatSummary("group:${g.id}", groupName(g), last?.body ?: "No messages yet", last?.let { chatListTime(it.createdAt) }.orEmpty(), group = true,
+            photo = g.info.photoHash?.let { secure.groupImages[it] })
     } + secure.snapshot.waiting.map { w ->
         ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true)
     }
@@ -50,6 +52,7 @@ internal fun YapApp(
             "details", "group", "contact_identity" -> "conversation"
             "pairing", "group_invite", "group_join" -> { secure.endGroupInvite(); secure.joinGroupScan = false; pairingBack }
             "group_create" -> "chats"
+            "group_edit" -> "group"
             "network" -> "chats"
             "profile" -> profileBack
             "licences" -> "preference"
@@ -146,10 +149,31 @@ internal fun YapApp(
                 "licences" -> MessagingLicencesScreen(back = { back() })
                 "details" -> messages.firstOrNull { it.id == selectedMessage }?.let { MessageDetailsScreen(it, preview) { back() } }
                     ?: MissingMessageScreen { back() }
+                "group_edit" -> EditGroupScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() })
                 "group_create" -> GroupCreateScreen(secure, back = { back() }, invite = { inviteTo(it) })
-                "group" -> if (inGroup) RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() }, message = { screen = "conversation" }, invite = { inviteTo(it) })
+                "group" -> if (inGroup) RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() }, message = { screen = "conversation" }, invite = { inviteTo(it) }, edit = { screen = "group_edit" })
                     else GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
             }
         }
     }
+}
+
+/**
+ * The messages of a group with a line wherever its name, description or picture was changed
+ * ("Sam changed the group name to ..."), placed by when this phone first saw the change. The
+ * first info of a group makes no line. Members are named as the group's records allow: "You"
+ * or a short form of the key.
+ */
+internal fun groupLines(group: SecureGroup?, messages: List<ChatMessage>): List<ChatMessage> {
+    if (group == null || group.info.changes.isEmpty()) return messages
+    val lines = group.info.changes.flatMap { c ->
+        val who = memberLabel(c.author, group.me)
+        val texts = buildList {
+            c.name?.let { add("$who changed the group name to \u201C$it\u201D") }
+            if (c.description != null) add(if (c.description.isBlank()) "$who removed the group description" else "$who changed the group description")
+            if (c.photoChanged) add("$who changed the group picture")
+        }
+        texts.mapIndexed { i, text -> ChatMessage(false, text, id = -(1L + (c.event.hashCode().toLong() and 0x7fffffffL) * 4 + i), createdAt = c.at, notice = true, group = true) }
+    }
+    return (messages + lines).sortedBy { it.createdAt }
 }

@@ -183,6 +183,10 @@ pub struct GroupStore {
     /// Group pictures this phone holds, by hash (group mechanics 2a).
     #[serde(default)]
     pub(super) photos: BTreeMap<String, super::group_info::StoredPhoto>,
+    /// When this phone first saw each info change (a group event carries no time of its own), so
+    /// the chat can put the line where it happened for this phone.
+    #[serde(default)]
+    pub(super) info_seen: BTreeMap<String, u64>,
 }
 
 fn group_id(text: &str) -> Result<GroupId> {
@@ -342,6 +346,9 @@ impl GroupStore {
                     "member": state.is_active(me),
                     "collective": state.uses_rejection_review(),
                     "info": info_view(self, &state, me),
+                    "can_edit_info": state.is_active(me)
+                        && (state.group_type() == yap_groups::GroupType::Collective
+                            || state.is_admin(me)),
                     "events": log.len(),
                     "keys": state.active_members().iter().map(|m| bytes::hex(&m.0)).collect::<Vec<_>>(),
                     "me": bytes::hex(&me.0),
@@ -635,6 +642,7 @@ fn info_view(store: &GroupStore, state: &yap_groups::state::GroupState, me: &Mem
         .map(|c| {
             json!({
                 "event": bytes::hex(&c.event),
+                "at": store.info_seen.get(&bytes::hex(&c.event)).copied().unwrap_or(0),
                 "author": bytes::hex(&c.author.0),
                 "mine": c.author == *me,
                 "name": c.name,
