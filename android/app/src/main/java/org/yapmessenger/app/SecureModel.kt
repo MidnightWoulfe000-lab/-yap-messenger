@@ -535,7 +535,7 @@ internal class SecureModel(private val application: Application) {
     private fun syncMeshLinks(local: List<MeshHub.Peer>) {
         val live = local.map { it.token }.toSet()
         meshLinks.entries.removeAll { (token, number) ->
-            (token !in live).also { gone -> if (gone) mesh("mesh_link_close", JSONObject().put("link", number)) }
+            (token !in live).also { gone -> if (gone) { sentOffers.remove(token); mesh("mesh_link_close", JSONObject().put("link", number)) } }
         }
     }
     /** An envelope from the internet relay: delivered if it is ours. The relay keeps custody of anything else. */
@@ -608,6 +608,13 @@ internal class SecureModel(private val application: Application) {
             }
             MeshFrames.ACK -> submit(silent = true) {
                 mesh("mesh_ack", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
+                // A nearby phone took the envelope: it has left this phone, so the message counts as sent.
+                val key = ackedKey(peer.token, bytes)
+                if (key == null) MeshLog.group("host: ACK received from a nearby phone matches no offer of ours")
+                else {
+                    MeshLog.group("host: ACK received for entry ${bytes[8].toInt() and 0xff}: a nearby phone took the envelope")
+                    call("ack", JSONObject().put("key", encodeToken(key)))
+                }
             }
         }
     }
@@ -617,6 +624,11 @@ internal class SecureModel(private val application: Application) {
         val declared = if (raw.size >= 75) java.nio.ByteBuffer.wrap(raw, 71, 4).int.toLong() and 0xffffffffL else -1
         return "len ${raw.size} magic ${at(0)}${at(1)}${at(2)}${at(3)} class ${at(4)} copies ${at(5)} hops ${at(70)} declared body $declared actual ${maxOf(0, raw.size - 75)}"
     }
+    /** The last offer sent on each nearby link: its ID and the 48-byte key of each entry (worker thread only). */
+    private val sentOffers = HashMap<String, Pair<ByteArray, List<ByteArray>>>()
+    private fun rememberOffer(token: String, frame: ByteArray) { offerKeys(frame)?.let { sentOffers[token] = it } }
+    /** The key an ACK (offer ID 8, entry index 1) settles, or null when it matches no offer sent on this link. */
+    private fun ackedKey(token: String, ack: ByteArray): ByteArray? = acknowledgedKey(sentOffers[token], ack)
     private fun envelopeKey(raw: ByteArray): ByteArray {
         require(raw.size >= 76)
         val normalized = raw.clone(); normalized[70] = 0
@@ -660,6 +672,7 @@ internal class SecureModel(private val application: Application) {
                     val frame = decodeToken(it)
                     // Offer ID (8), then the entry count (1): how many envelopes this offer holds.
                     if (frame.size > 8) MeshLog.group("host: offer of ${frame[8].toInt() and 0xff} envelope(s) sent to a nearby phone")
+                    rememberOffer(peer.token, frame)
                     peer.send(MeshFrames.OFFER, frame)
                 }
         }
@@ -669,4 +682,18 @@ internal class SecureModel(private val application: Application) {
     fun close() {
         closed.set(true); foreground = false; background = false; radio.close(); internet.close(); timer.shutdownNow(); worker.shutdown()
     }
+}
+
+/** An OFFER frame's ID and entry keys: ID (8), count (1), then per entry key (48), class (1), given (1). Null if malformed. */
+internal fun offerKeys(frame: ByteArray): Pair<ByteArray, List<ByteArray>>? {
+    if (frame.size < 9) return null
+    val count = frame[8].toInt() and 0xff
+    if (count == 0 || frame.size != 9 + count * 50) return null
+    return frame.copyOfRange(0, 8) to List(count) { i -> frame.copyOfRange(9 + i * 50, 9 + i * 50 + 48) }
+}
+
+/** The key an ACK settles in the offer that was sent, or null for another offer or a bad index. */
+internal fun acknowledgedKey(offer: Pair<ByteArray, List<ByteArray>>?, ack: ByteArray): ByteArray? {
+    if (offer == null || ack.size != 9 || !ack.copyOfRange(0, 8).contentEquals(offer.first)) return null
+    return offer.second.getOrNull(ack[8].toInt() and 0xff)
 }

@@ -139,7 +139,8 @@ class YapUiTest {
         preview()
         compose.onNodeWithText("Ravi").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
-        compose.onNodeWithText("meeting_notes.pdf").performScrollTo().performClick()
+        compose.onNodeWithText("meeting_notes.pdf").performScrollTo().performTouchInput { longClick() }
+        compose.onNodeWithText("Message details").performClick()
         compose.onNodeWithText("Queued").assertIsDisplayed()
         compose.onNodeWithText("Recipient's phone confirmed receipt").performScrollTo().assertIsDisplayed()
         back()
