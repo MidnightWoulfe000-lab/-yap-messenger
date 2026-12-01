@@ -38,7 +38,16 @@ internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?
             GroupRequest(x.getString("proposal"), x.getString("candidate"), x.getString("sponsor"), x.getInt("approvals"), x.getBoolean("approved_by_me"), x.getBoolean("mine")) } } }.orEmpty(),
         parseGroupInfo(it.optJSONObject("info")), it.optBoolean("can_edit_info"),
         it.optJSONArray("people")?.let { p -> (0 until p.length()).map { j -> p.getJSONObject(j).let { x ->
-            GroupPerson(x.getString("key"), x.optString("name", "Member"), x.optString("role", "member"), x.optBoolean("me")) } } }.orEmpty()) } } }.orEmpty()
+            GroupPerson(x.getString("key"), x.optString("name", "Member"), x.optString("role", "member"), x.optBoolean("me"),
+                x.optBoolean("can_make_admin"), x.optBoolean("can_remove_admin")) } } }.orEmpty(),
+        parseSettings(it.optJSONObject("settings")), it.optString("my_role", "member"), it.optBoolean("can_change_settings"),
+        it.optBoolean("can_turn_on_collective"), it.optBoolean("can_vote_settings"),
+        it.optJSONArray("settings_votes")?.let { v -> (0 until v.length()).map { j -> v.getJSONObject(j).let { x ->
+            GroupSettingsVote(x.getString("proposal"), parseSettings(x.optJSONObject("settings")), x.optInt("supporters"), x.optInt("threshold"),
+                x.optBoolean("voted"), x.optBoolean("can_vote")) } } }.orEmpty()) } } }.orEmpty()
+
+internal fun parseSettings(o: JSONObject?): GroupSettings = if (o == null) GroupSettings() else GroupSettings(
+    o.optBoolean("independent_approval"), o.optBoolean("group_revoking"), o.optBoolean("group_scramble"), o.optBoolean("rejection_review"), o.optInt("minutes", 5))
 
 internal fun parseGroupInfo(o: JSONObject?): GroupInfoView = if (o == null) GroupInfoView() else GroupInfoView(
     o.text("name"), o.optString("description"),
@@ -50,12 +59,20 @@ internal fun parseGroupInfo(o: JSONObject?): GroupInfoView = if (o == null) Grou
 /** A group this phone belongs to (or has the log of). */
 internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false,
     val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList(),
-    val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false, val people: List<GroupPerson> = emptyList()) {
+    val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false, val people: List<GroupPerson> = emptyList(),
+    val settings: GroupSettings = GroupSettings(), val myRole: String = "member", val canChangeSettings: Boolean = false,
+    val canTurnOnCollective: Boolean = false, val canVoteSettings: Boolean = false, val settingsVotes: List<GroupSettingsVote> = emptyList()) {
     /** The name to show for a member key; a key that is not a current member is never shown as a key. */
     fun nameOf(key: String): String = people.firstOrNull { it.key == key }?.name ?: "Former member"
 }
 /** A current member as the group shows them: the name, the role ("superadmin", "admin", "member") and whether it is this phone. */
-internal data class GroupPerson(val key: String, val name: String, val role: String, val me: Boolean)
+internal data class GroupPerson(val key: String, val name: String, val role: String, val me: Boolean,
+    val canMakeAdmin: Boolean = false, val canRemoveAdmin: Boolean = false)
+/** The toolkit settings a group has now (group mechanics §3). [rejectionReview] is what makes a group a collective. */
+internal data class GroupSettings(val independentApproval: Boolean = false, val groupRevoking: Boolean = false, val groupScramble: Boolean = false,
+    val rejectionReview: Boolean = false, val minutes: Int = 5)
+/** A collective's open vote on new settings. */
+internal data class GroupSettingsVote(val proposal: String, val settings: GroupSettings, val supporters: Int, val threshold: Int, val voted: Boolean, val canVote: Boolean)
 
 /** A group's name, description and picture as its log says. [name] is null until the first info arrives. */
 internal data class GroupInfoView(val name: String? = null, val description: String = "", val photoHash: String? = null, val photoSize: Long = 0,
@@ -505,6 +522,20 @@ internal class SecureModel(private val application: Application) {
         call("group_propose_revoke", JSONObject().put("group", group).put("target", target)); groupTick() } }
     fun voteRemoval(group: String, proposal: String) { MeshLog.group("ui: vote to remove"); submit {
         call("group_vote_revoke", JSONObject().put("group", group).put("proposal", proposal)); groupTick() } }
+    /** Changes toolkit settings; only what is passed changes. The engine and the group's rules decide who may. */
+    fun changeSettings(group: String, change: JSONObject) { MeshLog.group("ui: change group settings"); submit {
+        val done = call("group_change_settings", change.put("group", group))
+        say(if (done.optBoolean("valid", false)) "Group settings saved" else "Only the SuperAdmin can change these settings")
+        groupTick() } }
+    /** A collective's members propose new settings; the others vote. */
+    fun proposeSettings(group: String, change: JSONObject) { MeshLog.group("ui: propose group settings"); submit {
+        call("group_propose_settings", change.put("group", group)); say("Vote started"); groupTick() } }
+    fun voteSettings(group: String, proposal: String) { MeshLog.group("ui: vote on group settings"); submit {
+        call("group_vote_settings", JSONObject().put("group", group).put("proposal", proposal)); groupTick() } }
+    fun setAdmin(group: String, target: String, admin: Boolean) { MeshLog.group("ui: set admin $admin"); submit {
+        val done = call("group_set_admin", JSONObject().put("group", group).put("target", target).put("admin", admin))
+        say(if (done.optBoolean("valid", false)) (if (admin) "Made an admin" else "Admin removed") else "The group's rules do not allow that")
+        groupTick() } }
     /** Approves a join request. The age is this phone's own reading: time since it first saw the request. */
     fun approveJoin(group: String, proposal: String) { MeshLog.group("ui: approve a join request"); submit {
         call("group_approve", JSONObject().put("group", group).put("proposal", proposal).put("age_ms", ageOf(proposal))); groupTick() } }
