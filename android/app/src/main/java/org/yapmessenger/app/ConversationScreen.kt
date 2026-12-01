@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
@@ -59,7 +60,8 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
     draft: String, onDraft: (String) -> Unit, pending: Boolean, status: String, send: () -> Unit,
     back: () -> Unit, controls: () -> Unit, group: () -> Unit, details: (Long) -> Unit,
     maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false,
-    images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null, groupMembers: Int? = null) {
+    images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null, groupMembers: Int? = null,
+    onDelete: ((ChatMessage) -> Unit)? = null) {
     val listState = rememberLazyListState()
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
     viewing?.let { PhotoViewer(it) { viewing = null } }
@@ -177,6 +179,7 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                         showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
                         image = message.attachment?.let { images[it.id] },
                         details = { details(message.id) },
+                        delete = onDelete?.takeIf { !preview && !message.notice }?.let { d -> { d(message) } },
                         openPhoto = { viewing = it }
                     )
                 }
@@ -211,9 +214,11 @@ private fun MessageBubble(
     showMeta: Boolean,
     image: ImageBitmap? = null,
     details: () -> Unit,
+    delete: (() -> Unit)? = null,
     openPhoto: (ImageBitmap) -> Unit = {}
 ) {
     var menu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
@@ -312,6 +317,16 @@ private fun MessageBubble(
                     )
                 }
             }
+            if (confirmDelete && delete != null) AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                containerColor = Surface,
+                titleContentColor = White,
+                textContentColor = Soft,
+                title = { Text("Delete this message?") },
+                text = { Text("It is removed from this phone only. Nobody else is told, and other phones keep their copies.") },
+                confirmButton = { TextButton(onClick = { confirmDelete = false; delete() }) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+            )
             DropdownMenu(
                 expanded = menu,
                 onDismissRequest = { menu = false },
@@ -326,6 +341,7 @@ private fun MessageBubble(
                     android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
                 }
                 MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
+                if (delete != null) MessageMenuItem(Icons.Outlined.Delete, "Delete for me") { menu = false; confirmDelete = true }
             }
             }
         }

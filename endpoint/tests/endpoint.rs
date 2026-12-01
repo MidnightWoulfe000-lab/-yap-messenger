@@ -240,3 +240,38 @@ fn sent_envelopes_use_the_v3_1_header_and_bind_class_and_starting_copies() {
             .unwrap();
     });
 }
+
+#[test]
+fn one_message_or_a_whole_chat_can_be_deleted_on_this_phone_only() {
+    futures::executor::block_on(async {
+        let (mut a, b) = common::paired().await;
+        let id = a.view()["contacts"][0]["id"].as_str().unwrap().to_owned();
+        for t in ["first", "second", "third"] {
+            a.call("send", json!({"contact": id, "text": t}))
+                .await
+                .unwrap();
+        }
+        let ids: Vec<u64> = a.view()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["ui_id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 3);
+        a.call("delete_message", json!({"contact": id, "ui_id": ids[1]}))
+            .await
+            .unwrap();
+        let bodies: Vec<_> = a.view()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["body"].clone())
+            .collect();
+        assert_eq!(bodies, vec![json!("first"), json!("third")]);
+        a.call("clear_chat", json!({"contact": id})).await.unwrap();
+        assert!(a.view()["messages"].as_array().unwrap().is_empty());
+        // The friendship is untouched.
+        assert_eq!(a.view()["contacts"][0]["ready"], true);
+        drop(b);
+    });
+}

@@ -1119,6 +1119,35 @@ pub async fn transact(
             state.messages.clear();
             json!({})
         }
+        "delete_message" => {
+            let (contact, ui_id) = (
+                text("contact")?,
+                args.get("ui_id")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| anyhow::anyhow!("ui_id is required"))?,
+            );
+            state
+                .messages
+                .retain(|m| !(m.contact == contact && m.ui_id == ui_id));
+            json!({})
+        }
+        "clear_chat" => {
+            let contact = text("contact")?;
+            state.messages.retain(|m| m.contact != contact);
+            json!({})
+        }
+        "delete_group_message" => {
+            let deleted = state.group_delete_message(text("group")?, text("id")?);
+            json!({"deleted": deleted})
+        }
+        "clear_group_chat" => {
+            state.group_clear_chat(text("group")?);
+            json!({})
+        }
+        "mark_group_read" => {
+            state.group_mark_read(text("group")?);
+            json!({})
+        }
         "group_event" => {
             let raw = bytes::decode(text("event")?, 16 * 1024)?;
             state.group_event(&raw, now)?

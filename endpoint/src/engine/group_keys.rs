@@ -108,6 +108,9 @@ pub struct GroupMessage {
     /// Hops left in the envelope when it arrived (received messages): as reported, not proven.
     #[serde(default)]
     pub hops_left: Option<u8>,
+    /// A received message the person has not opened the group to read yet.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -520,6 +523,7 @@ impl State {
                 envelope: sent["envelope"].as_str().unwrap_or_default().to_owned(),
                 acknowledged_at: None,
                 hops_left: None,
+                unread: false,
             },
         );
         Ok(sent)
@@ -905,6 +909,7 @@ impl State {
                     envelope: String::new(),
                     acknowledged_at: None,
                     hops_left: Some(header.hops),
+                    unread: true,
                 },
             );
             return Ok(json!({"group": group, "duplicate": false}));
@@ -922,6 +927,39 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Deletes one message from this phone's copy of a group chat. Nothing is sent.
+    pub(in crate::engine) fn group_delete_message(&mut self, group: &str, id: &str) -> bool {
+        let Some(chat) = self.groups.keys.chats.get_mut(group) else {
+            return false;
+        };
+        let before = chat.len();
+        chat.retain(|m| m.id != id);
+        chat.len() != before
+    }
+
+    /// Empties this phone's copy of a group chat. Nothing is sent and the group is untouched.
+    pub(in crate::engine) fn group_clear_chat(&mut self, group: &str) {
+        self.groups.keys.chats.remove(group);
+    }
+
+    /// Marks every message of a group as read.
+    pub(in crate::engine) fn group_mark_read(&mut self, group: &str) {
+        if let Some(chat) = self.groups.keys.chats.get_mut(group) {
+            chat.iter_mut().for_each(|m| m.unread = false);
+        }
+    }
+
+    pub(in crate::engine) fn group_unread_view(&self) -> Value {
+        json!(
+            self.groups
+                .keys
+                .chats
+                .iter()
+                .map(|(g, c)| (g.clone(), json!(c.iter().filter(|m| m.unread).count())))
+                .collect::<serde_json::Map<_, _>>()
+        )
     }
 
     pub(in crate::engine) fn group_chats_view(&self) -> Value {

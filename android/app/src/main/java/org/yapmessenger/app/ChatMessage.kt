@@ -22,7 +22,9 @@ internal data class ChatMessage(
     /** In a group, the name of the member who sent a received message (from the group's own records). */
     val sender: String? = null,
     /** Hops left in the envelope when it arrived (received messages only; reported by the envelope, not proven). */
-    val hopsLeft: Int? = null
+    val hopsLeft: Int? = null,
+    /** In a group, the message's id in the endpoint (needed to delete it on this phone). */
+    val gid: String? = null
 )
 
 /** An attachment as the endpoint reports it. [state] is 0 when it is not in the store, 1 receiving, 3 ready. */

@@ -544,6 +544,7 @@ internal fun SecureContactScreen(contact: SecureContact?, model: SecureModel, sh
         contact = contact,
         share = share,
         retireContact = model::retire,
+        clearChat = model::clearChat,
         back = back
     )
 }
@@ -553,9 +554,11 @@ private fun SecureContactContent(
     contact: SecureContact?,
     share: (String) -> Unit,
     retireContact: (String) -> Unit,
+    clearChat: (String) -> Unit = {},
     back: () -> Unit
 ) {
     var retire by remember { mutableStateOf(false) }
+    var clear by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Ink)) {
         Box(
             Modifier.fillMaxWidth().height(200.dp)
@@ -587,6 +590,8 @@ private fun SecureContactContent(
                     Text("Compare this with ${contact.name} if you ever want to double-check their key.", color = Soft, style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                OutlinedButton(onClick = { clear = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear this chat") }
+                InlineNote("Removes this chat's messages from this phone only. Nothing is sent, and ${contact.name} keeps their copy.")
                 OpenRow(
                     title = "Retire this session…",
                     subtitle = "Cancel pending messages and remove this contact session",
@@ -601,6 +606,16 @@ private fun SecureContactContent(
         }
         }
     }
+    if (clear && contact != null) AlertDialog(
+        onDismissRequest = { clear = false },
+        containerColor = Surface,
+        titleContentColor = White,
+        textContentColor = Soft,
+        title = { Text("Clear this chat?") },
+        text = { Text("This removes every message with ${contact.name} from this phone only. Nobody else is told, and the friendship stays.") },
+        confirmButton = { TextButton(onClick = { clearChat(contact.id); clear = false }) { Text("Clear chat") } },
+        dismissButton = { TextButton(onClick = { clear = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+    )
     if (retire && contact != null) AlertDialog(
         onDismissRequest = { retire = false },
         containerColor = Surface,

@@ -79,7 +79,9 @@ internal data class SecureSnapshot(val identity: String = "", val route: String 
     /** For each contact, the attachment that holds their profile photo (sent after pairing). */
     val avatars: Map<String, String> = emptyMap(),
     /** "Hide my real name in groups" is on (Enhanced security). */
-    val hideNames: Boolean = false)
+    val hideNames: Boolean = false,
+    /** Unread received messages per group (from the engine). */
+    val groupUnread: Map<String, Int> = emptyMap())
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -143,6 +145,7 @@ internal class SecureModel(private val application: Application) {
     @Volatile private var background = false
     private val active get() = foreground || background
     private var lastUnread = -1
+    private var lastRequests = -1
     private val lifecycleLock = Any()
     @Volatile private var initialized = false
     private val closed = AtomicBoolean(false)
@@ -238,9 +241,10 @@ internal class SecureModel(private val application: Application) {
             (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created"),
                 sender = if (it.getBoolean("mine")) null else it.optString("sender_name", "Former member"),
                 acknowledgedAt = if (it.isNull("acknowledged_at")) null else it.optLong("acknowledged_at"), group = true,
-                hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left")) } } } }.orEmpty()
+                hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left"), gid = it.optString("id").ifEmpty { null }) } } } }.orEmpty()
+        val groupUnread = view.optJSONObject("groups")?.optJSONObject("unread")?.let { u -> u.keys().asSequence().associateWith { u.optInt(it) } }.orEmpty()
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars,
-            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true)
+            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true, groupUnread = groupUnread)
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
@@ -248,9 +252,13 @@ internal class SecureModel(private val application: Application) {
         (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
-        val unread = contacts.sumOf { it.unread }
-        if (lastUnread >= 0 && unread > lastUnread && !foreground) MeshService.notifyNewMessage(application)
+        val unread = contacts.sumOf { it.unread } + groupUnread.values.sum()
+        if (alertDue(lastUnread, unread, foreground, NotificationSettings.messages(application))) MeshService.notifyNewMessage(application)
         lastUnread = unread
+        // A join request this phone can act on gets its own generic alert.
+        val requests = actionableJoinRequests(groups)
+        if (alertDue(lastRequests, requests, foreground, NotificationSettings.joinRequests(application))) JoinRequestAlert.show(application)
+        lastRequests = requests
         main.post { if (!closed.get()) { snapshot = next; locked = false } }
     }
     private fun call(operation: String, args: JSONObject = JSONObject()): JSONObject {
@@ -312,7 +320,7 @@ internal class SecureModel(private val application: Application) {
     fun setForeground(value: Boolean) {
         synchronized(lifecycleLock) {
             foreground = value
-            if (value) MeshService.clearNewMessage(application)
+            if (value) { MeshService.clearNewMessage(application); JoinRequestAlert.clear(application) }
             // With nearby messaging on, MeshService keeps everything running.
             if (!value && !background) { stopTransports(); return }
         }
@@ -533,6 +541,13 @@ internal class SecureModel(private val application: Application) {
     fun leaveGroupHere(group: String) { submit { call("group_leave_local", JSONObject().put("group", group)) } }
     /** Removes a "Waiting to be let in" entry. A real group chat is never removed this way. */
     fun removeWaiting(group: String) { submit { call("group_waiting_remove", JSONObject().put("group", group)) } }
+    /** Deletes one message on this phone only. Nothing is sent. */
+    fun deleteMessage(contact: String, uiId: Long) { submit { call("delete_message", JSONObject().put("contact", contact).put("ui_id", uiId)) } }
+    /** Clears one chat on this phone only. Nothing is sent and the friendship stays. */
+    fun clearChat(contact: String) { submit { call("clear_chat", JSONObject().put("contact", contact)) } }
+    fun deleteGroupMessage(group: String, id: String) { submit { call("delete_group_message", JSONObject().put("group", group).put("id", id)) } }
+    fun clearGroupChat(group: String) { submit { call("clear_group_chat", JSONObject().put("group", group)) } }
+    fun markGroupRead(group: String) { submit(silent = true) { call("mark_group_read", JSONObject().put("group", group)) } }
     fun markRead(contact: String) { submit(silent = true) { call("mark_read", JSONObject().put("contact", contact)) } }
     fun saveRelay(url: String, credential: String, ca: String = "") { submit {
         val settings = repository.settings()

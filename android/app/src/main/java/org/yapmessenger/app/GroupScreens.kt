@@ -242,6 +242,7 @@ internal fun RealGroupDetailsScreen(
 ) {
     var all by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Group details", back)
         if (group == null) {
@@ -322,12 +323,21 @@ internal fun RealGroupDetailsScreen(
                 }
             }
             if (group.member) {
+                OutlinedButton({ confirmClear = true }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear this chat") }
+                InlineNote("Removes this group's messages from this phone only. Nothing is sent and the other members keep theirs.")
                 TextButton({ confirmLeave = true }, Modifier.heightIn(min = 48.dp)) { Text("Leave group", color = Coral) }
             } else {
                 TextButton({ model.leaveGroupHere(group.id); back() }, Modifier.heightIn(min = 48.dp)) { Text("Remove from this phone") }
             }
             Spacer(Modifier.height(24.dp))
         }
+        if (confirmClear) AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear this chat?") },
+            text = { Text("This removes the group's messages from this phone only. You stay in the group and nobody is told.") },
+            confirmButton = { TextButton({ confirmClear = false; model.clearGroupChat(group.id) }) { Text("Clear chat") } },
+            dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel") } }
+        )
         if (confirmLeave) AlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { Text("Leave this group?") },
