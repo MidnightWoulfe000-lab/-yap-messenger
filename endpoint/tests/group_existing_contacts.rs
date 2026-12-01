@@ -192,3 +192,32 @@ fn a_chat_of_a_retired_contact_is_nothing_to_mark_and_a_bad_envelope_says_why() 
         assert!(traced, "{:?}", a.traces);
     });
 }
+
+#[test]
+fn a_code_stops_being_a_group_invitation_when_the_invitation_ends() {
+    run(async {
+        let now = now_ms();
+        let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
+        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        a.call("offer", json!({})).await.unwrap();
+        a.call("group_invite", json!({"group": made["group"]}))
+            .await
+            .unwrap();
+        // The invitation ends (the screen is left): the code is an ordinary friend code again.
+        let out = a.call("group_uninvite", json!({})).await.unwrap();
+        assert_eq!(out["cleared"], true);
+        assert_eq!(
+            a.call("group_uninvite", json!({})).await.unwrap()["cleared"],
+            false
+        );
+        b.call("offer", json!({})).await.unwrap();
+        let qb = b.view()["offer"]["qr"].clone();
+        a.call("scan", json!({"qr": qb, "name": "Friend"}))
+            .await
+            .unwrap();
+        assert!(
+            a.view()["groups"]["joins"].as_array().unwrap().is_empty(),
+            "a plain scan after the invitation is a plain scan"
+        );
+    });
+}

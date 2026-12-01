@@ -323,6 +323,8 @@ internal class SecureModel(private val application: Application) {
     } }
     fun ensureOffer() { submit { if (initialized && publicState.offer == null) pairCall("offer", JSONObject()) } }
     /** Marks the code on screen as an invitation to `group` (hex-free: the engine's own id text). Both people still scan each other's codes. */
+    /** The invitation is over: the code on screen goes back to being an ordinary friend code. */
+    fun endGroupInvite() { inviteGroup = null; submit(silent = true) { call("group_uninvite") } }
     fun inviteToGroup(group: String) { submit { MeshLog.group("host: marking the code on screen as a group invitation"); call("group_invite", JSONObject().put("group", group)) } }
     /** The joiner has seen the invitation and chooses to ask. Sends the request over the open link. */
     fun sendJoinRequest(attempt: String) { submit { MeshLog.group("ui: ask to join pressed"); sendPairFrames(call("group_join_send", JSONObject().put("attempt", attempt))) } }

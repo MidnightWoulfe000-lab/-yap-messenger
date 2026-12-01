@@ -69,7 +69,7 @@ class GroupIntegrationTest {
             b.call("scan", args("qr" to qrA, "name" to "Inviter", "join_group" to true))
             pump(a, b)
             assertEquals("invitation_received", groups(b).getJSONArray("joins").getJSONObject(0).getString("state"))
-            val attempt = view(a).getString("identity")
+            val attempt = groups(b).getJSONArray("joins").getJSONObject(0).getString("attempt")
             val sent = b.call("group_join_send", args("attempt" to attempt)).getJSONObject("data").getJSONArray("frames")
             for (i in 0 until sent.length()) sent.getJSONObject(i).let { f ->
                 a.call("link_frame", args("link" to 1, "kind" to f.getInt("kind"), "bytes" to f.getString("bytes")))

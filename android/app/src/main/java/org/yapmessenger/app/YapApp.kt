@@ -48,7 +48,7 @@ internal fun YapApp(
     fun back() {
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
-            "pairing", "group_invite", "group_join" -> { secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack }
+            "pairing", "group_invite", "group_join" -> { secure.endGroupInvite(); secure.joinGroupScan = false; pairingBack }
             "group_create" -> "chats"
             "network" -> "chats"
             "profile" -> profileBack
@@ -68,7 +68,7 @@ internal fun YapApp(
         }
     }
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
-    fun pair() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
+    fun pair() { secure.scannedQr = ""; secure.endGroupInvite(); secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
     fun joinGroupFlow() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = true; pairingBack = "chats"; screen = "group_join" }
     fun profileScreen() { profileBack = screen; screen = "profile" }

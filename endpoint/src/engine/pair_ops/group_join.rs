@@ -75,6 +75,20 @@ fn libsignal_type(cipher: &[u8]) -> Option<u8> {
 }
 
 impl State {
+    /// Takes the group mark off the code on screen: the invitation is over, and a later scan with
+    /// this code is an ordinary friend scan.
+    pub(in crate::engine) fn group_uninvite(&mut self) -> Result<Value> {
+        let cleared = self
+            .current_offer
+            .clone()
+            .and_then(|n| self.offers.get_mut(&n))
+            .is_some_and(|o| o.bound.is_none() && o.group.take().is_some());
+        if cleared {
+            self.gt("invite: the mark on the code on screen is cleared".into());
+        }
+        Ok(json!({"cleared": cleared}))
+    }
+
     /// Marks the code on screen as a group invitation, locally. Only an active member can.
     pub(in crate::engine) fn group_invite(&mut self, group: &str) -> Result<Value> {
         let gid = group_arg(group)?;
