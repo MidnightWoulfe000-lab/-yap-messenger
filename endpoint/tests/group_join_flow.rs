@@ -104,7 +104,7 @@ fn the_invitation_arrives_the_request_is_sent_and_the_proposal_is_published() {
         assert_eq!(join_state(&a), "inviting");
         assert_eq!(join_state(&b), "invitation_received");
         assert_eq!(b.view()["groups"]["joins"][0]["group"], gid());
-        let attempt = a.view()["identity"].clone();
+        let attempt = b.view()["groups"]["joins"][0]["attempt"].clone();
         let out = b
             .call("group_join_send", json!({"attempt": attempt}))
             .await
@@ -128,7 +128,7 @@ fn nothing_is_left_after_the_deadline_and_a_late_copy_changes_nothing() {
         let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
         founded(&mut a).await;
         scanned(&mut a, &mut b).await;
-        let attempt = a.view()["identity"].clone();
+        let attempt = b.view()["groups"]["joins"][0]["attempt"].clone();
         let out = b
             .call("group_join_send", json!({"attempt": attempt}))
             .await
@@ -166,7 +166,7 @@ fn a_restart_after_the_invitation_resumes_and_the_request_still_goes() {
         a.call("pair_tick", json!({"links":[]})).await.unwrap();
         pump(&mut a, &mut b).await;
         assert_eq!(join_state(&b), "invitation_received");
-        let attempt = a.view()["identity"].clone();
+        let attempt = b.view()["groups"]["joins"][0]["attempt"].clone();
         let out = b
             .call("group_join_send", json!({"attempt": attempt}))
             .await

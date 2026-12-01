@@ -57,7 +57,7 @@ internal class PairingCode(val offer: PairOffer?, val remainingMs: Long, val add
  * code every minute (and re-mark it for a group invitation), and track friends added during the visit.
  */
 @Composable
-internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit): PairingCode {
+internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, joinGroup: Boolean = false, inviteGroup: String? = null): PairingCode {
     val offer = model.snapshot.offer
     // Friends added during this visit, so the screen can show them progressing to "added".
     val knownIds = remember { model.snapshot.contacts.map { it.id }.toSet() }
@@ -70,12 +70,14 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit): P
         if (code.isNotEmpty()) {
             model.scannedQr = ""
             if (!model.meshEnabled) startNearby()
-            model.importPairing(code, "", model.joinGroupScan)
+            // The screen decides, not model state: the scanner is another activity, and a phone
+            // that recreates this one would otherwise scan a group invite as a plain friend code.
+            model.importPairing(code, "", joinGroup || model.joinGroupScan)
         }
     }
     // The code changes every minute; the group invitation mark goes with the code, so it is set again.
-    LaunchedEffect(offer?.qr, model.inviteGroup) {
-        val group = model.inviteGroup
+    LaunchedEffect(offer?.qr, model.inviteGroup, inviteGroup) {
+        val group = inviteGroup ?: model.inviteGroup
         if (group != null && offer != null) model.inviteToGroup(group)
     }
     // A code a friend has already scanned is left alone:

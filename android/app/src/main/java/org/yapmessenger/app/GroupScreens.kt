@@ -69,9 +69,10 @@ private fun StepRow(number: Int, title: String, detail: String, done: Boolean = 
 
 /** Inviting someone into a group: our code, marked for the group, and where their request has got to. */
 @Composable
-internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
-    val group = model.snapshot.groups.firstOrNull { it.id == model.inviteGroup }
-    val code = rememberPairingCode(model, startNearby)
+internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit, groupId: String? = null) {
+    val id = groupId ?: model.inviteGroup
+    val group = model.snapshot.groups.firstOrNull { it.id == id }
+    val code = rememberPairingCode(model, startNearby, inviteGroup = id)
     val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
     Column(Modifier.fillMaxSize().background(Ink)) {
         // A group has no name in its records, so it is called "Group" everywhere, as in the chats list.
@@ -105,7 +106,7 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
 /** Joining a group: scan someone who is in it. Showing our own code is the second choice. */
 @Composable
 internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
-    val code = rememberPairingCode(model, startNearby)
+    val code = rememberPairingCode(model, startNearby, joinGroup = true)
     var showCode by remember { mutableStateOf(false) }
     val join = model.snapshot.joins.firstOrNull { !it.inviter }
     val scanned = join != null

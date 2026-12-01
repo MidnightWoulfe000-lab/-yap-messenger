@@ -40,7 +40,7 @@ async fn join(inviter: &mut Phone, joiner: &mut Phone, group: &str, link: u32) {
         .await
         .unwrap();
     pump_link(inviter, joiner, link).await;
-    let attempt = inviter.view()["identity"].clone();
+    let attempt = joiner.view()["groups"]["joins"][0]["attempt"].clone();
     let out = joiner
         .call("group_join_send", json!({"attempt": attempt}))
         .await
@@ -57,47 +57,6 @@ async fn join(inviter: &mut Phone, joiner: &mut Phone, group: &str, link: u32) {
     // The link is done: the host closes it on both phones.
     for p in [&mut *inviter, &mut *joiner] {
         p.call("link_lost", json!({"link": link})).await.unwrap();
-    }
-}
-
-/// The shared `pump`, for a chosen link number (the host gives every connection its own).
-async fn pump_link(a: &mut Phone, b: &mut Phone, link: u32) {
-    let mut to_b = std::collections::VecDeque::new();
-    let mut to_a = std::collections::VecDeque::new();
-    let fa = a
-        .call("pair_tick", json!({"links":[link],"my_name":"PhoneA"}))
-        .await
-        .unwrap();
-    let fb = b
-        .call("pair_tick", json!({"links":[link],"my_name":"PhoneB"}))
-        .await
-        .unwrap();
-    to_b.extend(fa["frames"].as_array().unwrap().iter().cloned());
-    to_a.extend(fb["frames"].as_array().unwrap().iter().cloned());
-    let mut n = 0;
-    while !to_a.is_empty() || !to_b.is_empty() {
-        n += 1;
-        assert!(n < 200, "frames did not settle");
-        if let Some(f) = to_b.pop_front() {
-            let r = b
-                .call(
-                    "link_frame",
-                    json!({"link":link,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneB"}),
-                )
-                .await
-                .unwrap_or_else(|_| json!({"frames":[]}));
-            to_a.extend(r["frames"].as_array().unwrap().iter().cloned());
-        }
-        if let Some(f) = to_a.pop_front() {
-            let r = a
-                .call(
-                    "link_frame",
-                    json!({"link":link,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneA"}),
-                )
-                .await
-                .unwrap_or_else(|_| json!({"frames":[]}));
-            to_b.extend(r["frames"].as_array().unwrap().iter().cloned());
-        }
     }
 }
 
@@ -388,6 +347,112 @@ fn create_join_send_remove_and_rejoin() {
         settle(&mut [&mut a, &mut b, &mut c]).await;
         assert!(texts(&c, &group).contains(&"after B left".to_owned()));
         assert!(!texts(&b, &group).contains(&"after B left".to_owned()));
+
+        // Every envelope any phone made, group text (class 2) and pieces (class 1) alike, decodes
+        // back to the same bytes, survives a hop, and has a class and copy count the carrier accepts.
+        for p in [&mut a, &mut b, &mut c] {
+            for packet in p.envelopes().await {
+                let raw = bytes::decode(packet["bytes"].as_str().unwrap(), 70_000).unwrap();
+                let envelope = yap_core::envelope::Envelope::decode(&raw)
+                    .unwrap_or_else(|e| panic!("an envelope we made does not decode: {e:?}"));
+                assert_eq!(envelope.encode(), raw);
+                let header = envelope.header();
+                assert!(header.check_class().is_ok());
+                let hopped = envelope.forwarded().expect("a hop is left");
+                assert!(yap_core::envelope::Envelope::decode(&hopped.encode()).unwrap() == hopped);
+                assert_eq!(
+                    hopped.relay_key(),
+                    envelope.relay_key(),
+                    "the hop byte is not in the key"
+                );
+            }
+        }
+
+        // The same envelopes, offered and wanted and sent as real carrier frames between two
+        // carriers, arrive byte for byte: a class 2 group message in a GROUP_ENVELOPE frame and a
+        // class 1 piece in an ENVELOPE frame.
+        {
+            use yap_endpoint::carrying::Limits;
+            use yap_endpoint::mesh::{GROUP_ENVELOPE, Mesh};
+            use yap_sqlcipher::rusqlite::params;
+            let dir =
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/mesh-group-work");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let open = |name: &str| {
+                Mesh::open(
+                    &dir.join(format!("{name}-carrier.db")),
+                    &[4u8; 32],
+                    &dir.join(format!("{name}-endpoint.db")),
+                    &[4u8; 32],
+                    Limits::REAL,
+                )
+                .unwrap()
+            };
+            let (mut from, mut to) = (open("from"), open("to"));
+            from.link_open(1);
+            to.link_open(1);
+            let mut classes = std::collections::BTreeSet::new();
+            let carried_now = a.now + 1_000;
+            for packet in a.envelopes().await {
+                let raw = bytes::decode(packet["bytes"].as_str().unwrap(), 70_000).unwrap();
+                let envelope = yap_core::envelope::Envelope::decode(&raw).unwrap();
+                let h = envelope.header();
+                classes.insert(h.class);
+                let conn = from.conn_for_tests();
+                let _ = conn.execute(
+                    "INSERT INTO outbox VALUES (?1,NULL,NULL,?2,?3,?4,?5,?6)",
+                    params![
+                        envelope.relay_key().as_slice(),
+                        h.class,
+                        h.copies,
+                        carried_now as i64,
+                        h.expires_ms as i64,
+                        envelope.encode()
+                    ],
+                );
+                let _ = conn.execute(
+                    "INSERT INTO outbox_state VALUES (?1,?2,0,0,?3)",
+                    params![
+                        envelope.relay_key().as_slice(),
+                        h.copies,
+                        carried_now as i64
+                    ],
+                );
+                from.set_own_stamp(&envelope.relay_key(), [9; 8]);
+            }
+            assert_eq!(
+                classes.len(),
+                2,
+                "both a piece and a group message were made"
+            );
+            let mut arrived = 0;
+            while let Some(offer) = from.next_offer(1, carried_now).unwrap() {
+                let want = to.on_offer(1, &offer, carried_now).unwrap();
+                let frames = from.on_want(1, &want, carried_now).unwrap();
+                if frames.is_empty() {
+                    break;
+                }
+                for (kind, payload) in frames {
+                    let got = to
+                        .on_envelope(1, kind, &payload, true, carried_now)
+                        .unwrap();
+                    let delivered = got
+                        .deliver
+                        .expect("the envelope is delivered to the endpoint");
+                    let envelope = yap_core::envelope::Envelope::decode(&delivered)
+                        .expect("the carrier delivers a whole envelope");
+                    assert_eq!(
+                        kind == GROUP_ENVELOPE,
+                        envelope.header().class == 2,
+                        "a class 2 envelope travels as GROUP_ENVELOPE"
+                    );
+                    from.on_ack(1, &got.ack.unwrap()).unwrap();
+                    arrived += 1;
+                }
+            }
+            assert!(arrived >= 2, "{arrived} envelopes crossed the carrier");
+        }
 
         // The group trace says each step, with short hashes only and the exact reason for refusals.
         let has = |p: &Phone, text: &str| {

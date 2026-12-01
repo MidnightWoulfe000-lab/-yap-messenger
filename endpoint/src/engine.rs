@@ -592,7 +592,13 @@ impl State {
         Ok(())
     }
     async fn receive(&mut self, raw: &[u8], now: u64) -> Result<Value> {
-        let envelope = Envelope::decode(raw).map_err(|_| anyhow::anyhow!("malformed envelope"))?;
+        let envelope = Envelope::decode(raw).map_err(|e| {
+            self.gt(format!(
+                "receive: envelope does not decode ({e:?}): {}",
+                envelope_shape(raw)
+            ));
+            anyhow::anyhow!("malformed envelope")
+        })?;
         let header = envelope.header();
         if header.class == yap_core::envelope::CLASS_MANY {
             // A refused group message is dropped, not an error: everything is put back as it was.
@@ -993,6 +999,29 @@ impl State {
     }
 }
 
+/// What an undecodable envelope looks like, without its content: length, magic, class, copies,
+/// hops and the declared length against the real one.
+pub fn envelope_shape(raw: &[u8]) -> String {
+    let at = |i: usize| raw.get(i).map_or("-".to_owned(), |b| format!("{b:02x}"));
+    let declared = raw
+        .get(71..75)
+        .map(|b| u32::from_be_bytes(b.try_into().unwrap()).to_string())
+        .unwrap_or_else(|| "-".into());
+    format!(
+        "len {} magic {}{}{}{} class {} copies {} hops {} declared body {} actual {}",
+        raw.len(),
+        at(0),
+        at(1),
+        at(2),
+        at(3),
+        at(4),
+        at(5),
+        at(70),
+        declared,
+        raw.len().saturating_sub(75)
+    )
+}
+
 pub async fn transact(
     state: Option<State>,
     op: &str,
@@ -1184,7 +1213,14 @@ pub async fn transact(
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {
             let id = text("contact")?;
-            ensure!(state.contacts.contains_key(id), "contact missing");
+            if !state.contacts.contains_key(id) {
+                // The chat of a contact that was retired is still open for a moment: nothing to mark.
+                state.gt(format!(
+                    "mark_read: contact {} is not here (retired), nothing to do",
+                    pair_ops::h4(id.as_bytes())
+                ));
+                return Ok((state, json!({})));
+            }
             let latest = state
                 .messages
                 .iter()

@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 internal fun YapApp(
     secure: SecureModel, discoverMesh: () -> Unit, scan: () -> Unit, share: (String) -> Unit, profile: ProfileStore) {
     var screen by rememberSaveable { mutableStateOf("chats") }
+    var inviteGroupId by rememberSaveable { mutableStateOf("") }
     var preview by rememberSaveable { mutableStateOf(false) }
     var selectedChat by rememberSaveable { mutableStateOf("ravi") }
     var selectedMessage by rememberSaveable { mutableStateOf(0L) }
@@ -68,7 +69,7 @@ internal fun YapApp(
     }
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
     fun pair() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
-    fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; pairingBack = "chats"; screen = "group_invite" }
+    fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
     fun joinGroupFlow() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = true; pairingBack = "chats"; screen = "group_join" }
     fun profileScreen() { profileBack = screen; screen = "profile" }
     LaunchedEffect(screen, preview) {
@@ -134,7 +135,7 @@ internal fun YapApp(
                         { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
-                "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() })
+                "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() }, groupId = inviteGroupId.ifEmpty { null })
                 "group_join" -> GroupJoinScreen(secure, scan, discoverMesh, back = { back() })
                 "pairing" -> PairingScreen(secure, scan, share, discoverMesh, profile.name, back = { back() })
                 "profile" -> ProfileScreen(profile, secure.snapshot.identity, addFriend = { pair() }, openSettings = { screen = "settings" }, back = { back() })

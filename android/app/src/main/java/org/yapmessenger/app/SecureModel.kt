@@ -508,7 +508,13 @@ internal class SecureModel(private val application: Application) {
         val mine = if (type == MeshFrames.GROUP_ENVELOPE) labelKnown()
             else envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route)) || labelKnown()
         if (type == MeshFrames.GROUP_ENVELOPE || mine) MeshLog.group("host: ${if (type == MeshFrames.GROUP_ENVELOPE) "group envelope" else "envelope"} from a nearby phone, ${envelope.size} bytes, ours=$mine")
-        val result = mesh("mesh_envelope", JSONObject().put("link", meshLink(peer)).put("type", type).put("bytes", encodeToken(frame)).put("mine", mine))
+        val result = try {
+            mesh("mesh_envelope", JSONObject().put("link", meshLink(peer)).put("type", type).put("bytes", encodeToken(frame)).put("mine", mine))
+        } catch (e: Exception) {
+            // Which frame was refused, and what it looked like (never its content).
+            MeshLog.group("host: frame type $type refused: ${e.message.orEmpty().take(120)}; frame ${frame.size} bytes; envelope ${envelopeShape(envelope)}")
+            throw e
+        }
         result.optString("ack").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
         result.optString("deliver").takeIf { it.isNotEmpty() }?.let {
             MeshLog.group("host: delivering an envelope to the endpoint")
@@ -554,6 +560,12 @@ internal class SecureModel(private val application: Application) {
                 mesh("mesh_ack", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
             }
         }
+    }
+    /** Length, magic, class, copies, hops and the declared body length against the real one. */
+    private fun envelopeShape(raw: ByteArray): String {
+        fun at(i: Int) = if (i < raw.size) "%02x".format(raw[i]) else "-"
+        val declared = if (raw.size >= 75) java.nio.ByteBuffer.wrap(raw, 71, 4).int.toLong() and 0xffffffffL else -1
+        return "len ${raw.size} magic ${at(0)}${at(1)}${at(2)}${at(3)} class ${at(4)} copies ${at(5)} hops ${at(70)} declared body $declared actual ${maxOf(0, raw.size - 75)}"
     }
     private fun envelopeKey(raw: ByteArray): ByteArray {
         require(raw.size >= 76)

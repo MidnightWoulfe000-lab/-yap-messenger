@@ -227,3 +227,44 @@ pub async fn scan_and_send(local: &mut Phone, remote: &mut Phone, name: &str) ->
     settle(local, remote, VecDeque::new(), frames).await;
     answer
 }
+
+/// The shared `pump`, for a chosen link number (the host gives every connection its own).
+pub async fn pump_link(a: &mut Phone, b: &mut Phone, link: u32) {
+    let mut to_b = std::collections::VecDeque::new();
+    let mut to_a = std::collections::VecDeque::new();
+    let fa = a
+        .call("pair_tick", json!({"links":[link],"my_name":"PhoneA"}))
+        .await
+        .unwrap();
+    let fb = b
+        .call("pair_tick", json!({"links":[link],"my_name":"PhoneB"}))
+        .await
+        .unwrap();
+    to_b.extend(fa["frames"].as_array().unwrap().iter().cloned());
+    to_a.extend(fb["frames"].as_array().unwrap().iter().cloned());
+    let mut n = 0;
+    while !to_a.is_empty() || !to_b.is_empty() {
+        n += 1;
+        assert!(n < 200, "frames did not settle");
+        if let Some(f) = to_b.pop_front() {
+            let r = b
+                .call(
+                    "link_frame",
+                    json!({"link":link,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneB"}),
+                )
+                .await
+                .unwrap_or_else(|_| json!({"frames":[]}));
+            to_a.extend(r["frames"].as_array().unwrap().iter().cloned());
+        }
+        if let Some(f) = to_a.pop_front() {
+            let r = a
+                .call(
+                    "link_frame",
+                    json!({"link":link,"kind":f["kind"],"bytes":f["bytes"],"my_name":"PhoneA"}),
+                )
+                .await
+                .unwrap_or_else(|_| json!({"frames":[]}));
+            to_b.extend(r["frames"].as_array().unwrap().iter().cloned());
+        }
+    }
+}

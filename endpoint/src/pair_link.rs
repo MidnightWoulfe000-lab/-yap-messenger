@@ -813,6 +813,13 @@ impl Dispatcher {
         start
     }
 
+    /// A link went away: it is free for another attempt (a host reuses a link number for the same
+    /// nearby phone). Retained attempts stay resumable on a link that finds them again.
+    pub fn unbind_link(&mut self, link: LinkId) {
+        self.bound.retain(|(l, _)| *l != link);
+        self.last_start.retain(|(l, _)| *l != link);
+    }
+
     /// Two links completed a resume handshake: the first to finish wins, the other
     /// (and any further bound links) are unbound.
     pub fn resume_finished(&mut self, id: AttemptId, winner: LinkId) {

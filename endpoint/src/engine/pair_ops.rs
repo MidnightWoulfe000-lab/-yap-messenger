@@ -178,7 +178,17 @@ impl State {
         let remote = QrV2::parse(qr)?;
         let id = pairing::contact_id(&remote.identity);
         ensure!(id != self.local_id()?, "cannot pair with yourself");
-        if let Some(existing) = self.contacts.get(&id) {
+        // A scan made to join or invite to a group between two people who are already contacts
+        // runs under its own key and its own hidden record and session, so the contact and its
+        // session are never touched, replaced or retired by it.
+        let group_scan = join_group
+            || self
+                .current_offer
+                .as_ref()
+                .and_then(|n| self.offers.get(n))
+                .is_some_and(|o| o.group.is_some());
+        let id = if group_scan { format!("{id}-g") } else { id };
+        if !group_scan && let Some(existing) = self.contacts.get(&id) {
             ensure!(
                 !existing.ready && !existing.phase.starts_with("Pairing expired"),
                 "retire the existing session explicitly before re-pairing"
@@ -189,6 +199,11 @@ impl State {
         // The code on screen stays: the friend may be scanning it right now.
         if self.attempts.contains_key(&id) {
             self.cancel_attempt_inner(&id, true)?;
+        }
+        // An earlier group join's hidden record and session, kept only until its deadline, go now.
+        if group_scan && self.contacts.get(&id).is_some_and(|c| c.hidden) {
+            self.contacts.remove(&id);
+            self.crypto.sessions.0.remove(&id);
         }
         // No usable code (it expired, or went with a cancelled attempt): make one rather than refuse.
         if self
@@ -265,7 +280,9 @@ impl State {
                 h4(&local_qr.bundle_hash),
                 h4(&remote.bundle_hash),
                 local.expires.saturating_sub(now) / 1000,
-                join_group
+                self.attempts
+                    .get(&id)
+                    .is_some_and(|a| a.group_join.is_some())
             ),
         );
         let recent: Vec<(u32, Vec<u8>)> = {
@@ -506,6 +523,7 @@ impl State {
             let live = map.entry(me).or_default();
             live.last_find.remove(&link);
             live.seen_finds.remove(&link);
+            live.disp.unbind_link(link);
             live.links.remove(&link).map(|l| l.attempt)
         };
         trace(

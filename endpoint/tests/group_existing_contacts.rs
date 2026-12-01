@@ -1,0 +1,194 @@
+//! A group invitation and join between two people who are already contacts: it runs as a group-join
+//! attempt under its own hidden record and session, and never retires, replaces or breaks the
+//! contact. A plain re-scan of an existing contact is still refused.
+mod common;
+use common::*;
+use serde_json::json;
+
+fn run<F: std::future::Future>(f: F) -> F::Output {
+    futures::executor::block_on(f)
+}
+
+fn contact(p: &Phone) -> serde_json::Value {
+    p.view()["contacts"][0].clone()
+}
+
+#[test]
+fn a_group_join_between_existing_contacts_leaves_the_contact_alone() {
+    run(async {
+        let (mut a, mut b) = paired().await;
+        let (id_a, id_b) = (contact(&a)["id"].clone(), contact(&b)["id"].clone());
+        for p in [&mut a, &mut b] {
+            p.call("link_lost", json!({"link": 1})).await.unwrap();
+        }
+        let sessions_before = (
+            a.state
+                .crypto
+                .sessions
+                .0
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            b.state
+                .crypto
+                .sessions
+                .0
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+
+        // A plain scan of someone who is already a contact is still refused.
+        a.call("offer", json!({})).await.unwrap();
+        b.call("offer", json!({})).await.unwrap();
+        let qr_b = b.view()["offer"]["qr"].clone();
+        let plain = a.call("scan", json!({"qr": qr_b, "name": "Again"})).await;
+        assert!(
+            plain
+                .as_ref()
+                .is_err_and(|e| e.to_string().contains("retire the existing session")),
+            "{plain:?}"
+        );
+
+        // A makes a group and invites B, who is a contact; B joins from the group screen.
+        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let group = made["group"].as_str().unwrap().to_owned();
+        a.call("group_invite", json!({"group": group}))
+            .await
+            .unwrap();
+        let (qa, qb) = (
+            a.view()["offer"]["qr"].clone(),
+            b.view()["offer"]["qr"].clone(),
+        );
+        a.call("scan", json!({"qr": qb, "name": "Joiner"}))
+            .await
+            .expect("the inviter's scan of a contact is a group attempt");
+        b.call(
+            "scan",
+            json!({"qr": qa, "name": "Inviter", "join_group": true}),
+        )
+        .await
+        .expect("the joiner's scan of a contact is a group attempt");
+        pump_link(&mut a, &mut b, 1).await;
+        let joins = b.view()["groups"]["joins"].clone();
+        assert_eq!(joins[0]["state"], "invitation_received", "{joins}");
+        let attempt = joins[0]["attempt"].clone();
+        let out = b
+            .call("group_join_send", json!({"attempt": attempt}))
+            .await
+            .unwrap();
+        for f in out["frames"].as_array().unwrap() {
+            a.call(
+                "link_frame",
+                json!({"link":1,"kind":f["kind"],"bytes":f["bytes"]}),
+            )
+            .await
+            .unwrap();
+        }
+        // The sponsor published the Genesis: the group exists, and B waits to be let in.
+        assert_eq!(a.view()["groups"]["list"][0]["events"], 1);
+        assert_eq!(b.view()["groups"]["waiting"].as_array().unwrap().len(), 1);
+
+        // The contact is exactly as it was: one visible, ready contact on each phone, the same
+        // session, and one-to-one messages still cross.
+        for (p, id) in [(&a, &id_a), (&b, &id_b)] {
+            assert_eq!(p.view()["contacts"].as_array().unwrap().len(), 1);
+            assert_eq!(contact(p)["id"], *id);
+            assert_eq!(contact(p)["ready"], true);
+        }
+        assert!(
+            sessions_before
+                .0
+                .iter()
+                .all(|k| a.state.crypto.sessions.0.contains_key(k))
+        );
+        assert!(
+            sessions_before
+                .1
+                .iter()
+                .all(|k| b.state.crypto.sessions.0.contains_key(k))
+        );
+        a.call("send", json!({"contact": id_a, "text": "still friends"}))
+            .await
+            .unwrap();
+        for packet in a.envelopes().await {
+            let _ = b.call("receive", json!({"bytes": packet["bytes"]})).await;
+        }
+        assert!(
+            b.view()["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["body"] == "still friends"),
+            "the contact session still works"
+        );
+    });
+}
+
+#[test]
+fn the_hidden_group_record_goes_at_its_deadline_and_the_contact_stays() {
+    run(async {
+        let (mut a, mut b) = paired().await;
+        for p in [&mut a, &mut b] {
+            p.call("link_lost", json!({"link": 1})).await.unwrap();
+        }
+        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let group = made["group"].as_str().unwrap().to_owned();
+        a.call("offer", json!({})).await.unwrap();
+        b.call("offer", json!({})).await.unwrap();
+        a.call("group_invite", json!({"group": group}))
+            .await
+            .unwrap();
+        let (qa, qb) = (
+            a.view()["offer"]["qr"].clone(),
+            b.view()["offer"]["qr"].clone(),
+        );
+        a.call("scan", json!({"qr": qb, "name": "Joiner"}))
+            .await
+            .unwrap();
+        b.call(
+            "scan",
+            json!({"qr": qa, "name": "Inviter", "join_group": true}),
+        )
+        .await
+        .unwrap();
+        pump_link(&mut a, &mut b, 2).await;
+        for p in [&mut a, &mut b] {
+            p.now += 3_600_000;
+            p.call("view", json!({})).await.unwrap();
+            assert_eq!(p.view()["contacts"].as_array().unwrap().len(), 1);
+            assert_eq!(contact(p)["ready"], true);
+            assert!(p.view()["groups"]["joins"].as_array().unwrap().is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_chat_of_a_retired_contact_is_nothing_to_mark_and_a_bad_envelope_says_why() {
+    run(async {
+        let (mut a, _b) = paired().await;
+        // The chat of a contact that was just retired is still open: marking it read is a no-op.
+        a.call("mark_read", json!({"contact": "no-such-contact"}))
+            .await
+            .expect("nothing to mark is not an error");
+        // An envelope that does not decode (an older build's magic, a wrong length) is refused,
+        // and the trace says its length, magic, class, copies, hops and declared length.
+        let mut old = vec![0u8; 120];
+        old[..4].copy_from_slice(b"YAP\x01");
+        old[4] = 1;
+        old[5] = 96;
+        let refused = a
+            .call(
+                "receive",
+                json!({"bytes": yap_endpoint::bytes::encode(&old)}),
+            )
+            .await;
+        assert!(refused.is_err_and(|e| e.to_string().contains("malformed envelope")));
+        // The trace of a refused call comes back with the next call.
+        a.call("view", json!({})).await.unwrap();
+        let traced = a.traces.iter().any(|l| {
+            l.contains("does not decode") && l.contains("len 120 magic 59415001 class 01 copies 60")
+        });
+        assert!(traced, "{:?}", a.traces);
+    });
+}

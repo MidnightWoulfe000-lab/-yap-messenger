@@ -69,6 +69,43 @@ class YapUiTest {
         compose.onNodeWithText("Show my code instead").performScrollTo().assertIsDisplayed()
     }
 
+    /** A second phone's code, made by a separate endpoint on this device. */
+    private fun otherPhonesCode(): Pair<EndpointRepository, String> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val other = EndpointRepository(java.io.File(context.noBackupFilesDir, "messaging"), KeystoreDatabaseKeys(context), "ui-other-${java.util.UUID.randomUUID()}")
+        other.open(); other.call("offer")
+        return other to other.call("view").getJSONObject("view").getJSONObject("offer").getString("qr")
+    }
+
+    // The scan from "Join a group" is a group-join scan: the engine lists a join attempt, which a plain scan does not.
+    @Test fun scanningFromJoinAGroupMakesAGroupJoinAttemptButAPlainScanDoesNot() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application
+        val model = SecureModel.get(app)
+        val (other, qr) = otherPhonesCode()
+        try {
+            compose.onNodeWithText("Join a group").performClick()
+            compose.onNodeWithText("Scan the group invite").assertIsDisplayed()
+            compose.runOnUiThread { model.scannedQr = qr }
+            // The first step turns to "Invitation received." only when a group-join attempt exists.
+            compose.waitUntil(20_000) { compose.onAllNodesWithText("Invitation received.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, model.snapshot.joins.count { !it.inviter })
+        } finally { other.close() }
+    }
+
+    @Test fun aPlainScanFromAddAFriendMakesNoGroupJoinAttempt() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application
+        val model = SecureModel.get(app)
+        val (other, qr) = otherPhonesCode()
+        try {
+            compose.onNodeWithText("Add a friend").performScrollTo().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            val before = model.snapshot.joins.size
+            compose.runOnUiThread { model.scannedQr = qr }
+            compose.waitUntil(20_000) { model.searching || model.snapshot.contacts.isNotEmpty() }
+            assertEquals(before, model.snapshot.joins.size)
+        } finally { other.close() }
+    }
+
     // Walks back through the preview's sample conversation.
     @Test fun systemBackReturnsThroughControlsAndConversationToChats() {
         preview()
