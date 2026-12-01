@@ -69,10 +69,10 @@ impl State {
             creating.minutes
         ));
         self.groups.creating.insert(group.clone(), creating);
-        if let Some(mine) = args.get("my_name").and_then(Value::as_str) {
-            if !mine.trim().is_empty() {
-                self.set_my_group_name(&group, mine)?;
-            }
+        if let Some(mine) = args.get("my_name").and_then(Value::as_str)
+            && !mine.trim().is_empty()
+        {
+            self.set_my_group_name(&group, mine)?;
         }
         self.groups.pending_info.insert(
             group.clone(),

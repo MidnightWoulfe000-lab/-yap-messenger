@@ -473,15 +473,14 @@ impl State {
             js.own_request = Some(Bytes(request));
         }
         // The name chosen for this group before scanning becomes the name announced in it.
-        if self.groups.hide_names {
-            if let Some(name) = self
+        if self.groups.hide_names
+            && let Some(name) = self
                 .attempts
                 .get(&key)
                 .and_then(|a| a.group_join.as_ref())
                 .and_then(|j| j.display.clone())
-            {
-                self.set_my_group_name(&group, &name)?;
-            }
+        {
+            self.set_my_group_name(&group, &name)?;
         }
         self.group_waiting_add(&group, now)?;
         self.gt(format!(
