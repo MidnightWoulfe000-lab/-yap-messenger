@@ -317,7 +317,23 @@ fn the_peers_display_name_is_used_when_none_was_typed_and_a_found_code_is_kept()
         .await
         .unwrap();
         assert_eq!(b.view()["offer"]["reserved"], true);
-        scan(&mut b, &a, "").await;
+        // b's scan answers a's earlier find at once; the host sends these frames.
+        let answer = scan(&mut b, &a, "").await;
+        let frames = answer["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect();
+        settle_named(
+            &mut b,
+            &mut a,
+            Default::default(),
+            frames,
+            "PhoneB",
+            "PhoneA",
+        )
+        .await;
         a.now += 11_000;
         b.now += 11_000;
         pump(&mut a, &mut b).await;

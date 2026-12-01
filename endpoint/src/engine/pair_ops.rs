@@ -58,6 +58,8 @@ struct LinkRt {
     phase: Option<Phase>,
     /// The group join message for this link was sent (06, or 07 again after a resume).
     group_sent: bool,
+    /// When this link's handshake was started (an unanswered one may be started again).
+    started: u64,
 }
 
 #[derive(Default)]
@@ -67,7 +69,22 @@ struct Live {
     next: AttemptId,
     links: BTreeMap<u32, LinkRt>,
     last_find: BTreeMap<u32, u64>,
+    /// The latest `PAIR_FIND` seen on each link and when: a friend may find us before we scan them.
+    seen_finds: BTreeMap<u32, (Vec<u8>, u64)>,
+    /// Why frames were dropped, for the host's log (reasons only: no keys, ids or content).
+    notes: Vec<&'static str>,
 }
+
+fn note(me: &str, why: &'static str) {
+    let mut map = live_map();
+    let live = map.entry(me.to_owned()).or_default();
+    if live.notes.len() < 16 {
+        live.notes.push(why);
+    }
+}
+
+/// How long a find seen before our own scan still counts (the friend's code window is ten minutes).
+const SEEN_FIND_MS: u64 = 60_000;
 
 static LIVE: OnceLock<Mutex<BTreeMap<String, Live>>> = OnceLock::new();
 
@@ -202,7 +219,31 @@ impl State {
         self.offers.get_mut(&nonce).unwrap().bound = Some(id.clone());
         self.attempts.insert(id.clone(), attempt);
         self.ensure_live();
-        Ok(json!({"attempt":id,"find":bytes::encode(&find_body(&remote.bundle_hash))}))
+        // A find that arrived before this scan is treated as if it arrived now, so the link it came
+        // on is bound to this attempt (and an initiator starts its handshake at once).
+        let recent: Vec<(u32, Vec<u8>)> = {
+            let mut map = live_map();
+            let live = map.entry(self.local_id()?).or_default();
+            live.seen_finds
+                .iter()
+                .filter(|(_, (_, t))| now.saturating_sub(*t) < SEEN_FIND_MS)
+                .map(|(l, (b, _))| (*l, b.clone()))
+                .collect()
+        };
+        let mut frames = Vec::new();
+        for (link, body) in recent {
+            // Our own find goes first on that link, so the friend binds it before our handshake arrives.
+            frames.push(out(link, PAIR_FIND, &find_body(&remote.bundle_hash)));
+            live_map()
+                .entry(self.local_id()?)
+                .or_default()
+                .last_find
+                .insert(link, now);
+            self.on_find(link, &body, now, &mut frames)?;
+        }
+        Ok(
+            json!({"attempt":id,"find":bytes::encode(&find_body(&remote.bundle_hash)),"frames":frames}),
+        )
     }
 
     /// Registers saved attempts with the live lookup lists; one that was not yet Confirmed when
@@ -385,6 +426,7 @@ impl State {
             let mut map = live_map();
             let live = map.entry(me).or_default();
             live.last_find.remove(&link);
+            live.seen_finds.remove(&link);
             live.links.remove(&link).map(|l| l.attempt)
         };
         if let Some(id) = attempt
@@ -416,7 +458,12 @@ impl State {
             _ => {}
         }
         self.group_pump(link, now, &mut frames).await?;
-        Ok(json!({"frames":frames}))
+        let notes: Vec<&'static str> = {
+            let mut map = live_map();
+            let me = self.local_id()?;
+            std::mem::take(&mut map.entry(me).or_default().notes)
+        };
+        Ok(json!({"frames":frames,"notes":notes}))
     }
 
     fn attempt_for(&self, live: &Live, aid: AttemptId) -> Option<String> {
@@ -428,6 +475,13 @@ impl State {
 
     fn on_find(&mut self, link: u32, body: &[u8], now: u64, frames: &mut Vec<Value>) -> Result<()> {
         let me = self.local_id()?;
+        if body.len() == 33 {
+            live_map()
+                .entry(me.clone())
+                .or_default()
+                .seen_finds
+                .insert(link, (body.to_vec(), now));
+        }
         // A `PAIR_FIND` for the code on screen means someone scanned it: keep that code.
         if body.len() == 33
             && body[0] == FIND_VERSION
@@ -441,24 +495,46 @@ impl State {
         }
         let key = {
             let mut map = live_map();
-            let live = map.entry(me).or_default();
-            let Find::Bound(aid) = live.disp.on_find(link, body) else {
+            let live = map.entry(me.clone()).or_default();
+            let found = live.disp.on_find(link, body);
+            let (Find::Bound(aid) | Find::AlreadyBound(aid)) = found else {
+                if live.notes.len() < 16 {
+                    live.notes.push(match found {
+                        Find::NoMatch => "find: no match for a code or scan of ours",
+                        Find::Refused => {
+                            "find: refused (link already bound elsewhere, or too many links)"
+                        }
+                        _ => "find: ignored (wrong length or version)",
+                    });
+                }
                 return Ok(());
             };
             let Some(key) = self.attempt_for(live, aid) else {
                 return Ok(());
             };
+            if live.notes.len() < 16 {
+                live.notes.push("find: matched an attempt of ours");
+            }
             key
         };
         let a = self.attempts.get(&key).cloned().unwrap();
         // The initiator starts the handshake on a bound link; the responder waits for it.
         if !a.initiator || a.deadline <= now {
+            note(
+                &me,
+                if a.deadline <= now {
+                    "find matched but the attempt is past its deadline"
+                } else {
+                    "find matched; we are the responder and wait for their handshake"
+                },
+            );
             return Ok(());
         }
         let (lq, rq) = (qr_of(&a.local_qr.0)?, qr_of(&a.remote_qr.0)?);
         let psk: [u8; 32] = a.psk.0.as_slice().try_into()?;
         let (prologue, resume) = match a.stage {
-            0 => (noise::original_prologue(&lq, &rq), false),
+            // Stage 1 is a handshake that was started and has not finished: a new find starts it again.
+            0 | 1 => (noise::original_prologue(&lq, &rq), false),
             3 | 4 if a.stage == 3 || a.group_join.as_ref().is_some_and(JoinState::pending) => {
                 let h = a
                     .original_hash
@@ -473,8 +549,15 @@ impl State {
         let n = hs.write_message(&[], &mut buf)?;
         let mut map = live_map();
         let live = map.entry(self.local_id()?).or_default();
-        if live.links.contains_key(&link) {
-            return Ok(());
+        if let Some(old) = live.links.get(&link) {
+            // A handshake with no answer for a full start gap may be started again on a new find.
+            let unanswered = old.hs.is_some()
+                && old.tr.is_none()
+                && now >= old.started.saturating_add(FIND_GAP_MS);
+            if !unanswered {
+                return Ok(());
+            }
+            live.links.remove(&link);
         }
         live.links.insert(
             link,
@@ -485,6 +568,7 @@ impl State {
                 hash: [0; 32],
                 phase: None,
                 group_sent: false,
+                started: now,
             },
         );
         let _ = resume;
@@ -502,10 +586,11 @@ impl State {
         now: u64,
         frames: &mut Vec<Value>,
     ) -> Result<()> {
+        let me = self.local_id()?;
         if msg.len() != noise::HANDSHAKE_MESSAGE_LEN {
+            note(&me, "handshake: wrong length, dropped");
             return Ok(()); // dropped before any cryptographic work
         }
-        let me = self.local_id()?;
         // Initiator waiting for message 2 on this link.
         let waiting = {
             let mut map = live_map();
@@ -519,16 +604,31 @@ impl State {
         }
         let (key, resume) = {
             let mut map = live_map();
-            let live = map.entry(me).or_default();
+            let live = map.entry(me.clone()).or_default();
             match live.disp.on_handshake(link, msg, now) {
                 Start::Original(aid) => (self.attempt_for(live, aid), false),
                 Start::Resume(aid) => (self.attempt_for(live, aid), true),
-                _ => return Ok(()),
+                other => {
+                    if live.notes.len() < 16 {
+                        live.notes.push(match other {
+                            Start::DropUnbound => {
+                                "handshake: dropped, no find has bound this link to an attempt"
+                            }
+                            Start::DropRate => "handshake: dropped, one start per link per 10 s",
+                            _ => "handshake: dropped, attempt not in a state to start",
+                        });
+                    }
+                    return Ok(());
+                }
             }
         };
         let Some(key) = key else { return Ok(()) };
         let a = self.attempts.get(&key).cloned().unwrap();
         if a.initiator || a.deadline <= now {
+            note(
+                &me,
+                "handshake: dropped, we are the initiator (or past the deadline)",
+            );
             return Ok(()); // only the responder reads message 1
         }
         let (lq, rq) = (qr_of(&a.local_qr.0)?, qr_of(&a.remote_qr.0)?);
@@ -544,6 +644,10 @@ impl State {
         let mut hs = noise::build(false, &psk, &prologue);
         let mut scratch = [0u8; noise::MAX_NOISE_MESSAGE];
         if hs.read_message(msg, &mut scratch).is_err() {
+            note(
+                &me,
+                "handshake: message did not open (wrong code pair or prologue)",
+            );
             return Ok(()); // a wrong psk or prologue fails silently
         }
         let mut buf = [0u8; noise::MAX_NOISE_MESSAGE];
@@ -626,6 +730,7 @@ impl State {
             None => phase,
         };
         let me = self.local_id()?;
+        note(&me, "handshake: finished, link is up");
         {
             let mut map = live_map();
             let live = map.entry(me).or_default();
@@ -638,6 +743,7 @@ impl State {
                     hash,
                     phase: Some(phase),
                     group_sent: false,
+                    started: 0,
                 },
             );
             if resume && let Some(&aid) = live.ids.get(key) {

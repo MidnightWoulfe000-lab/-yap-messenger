@@ -321,6 +321,8 @@ internal class SecureModel(private val application: Application) {
             val data = call("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup))
             scanTarget = data.getString("attempt"); scanStartedAt = SystemClock.elapsedRealtime()
             MeshLog.i("pair: scanned a code, looking for that phone")
+            // A friend's find that came in before this scan is answered at once.
+            sendPairFrames(data)
             main.post { searching = true }
             say("Looking for that phone nearby. Keep both phones close with nearby messaging on.")
             pairTick()
@@ -480,6 +482,7 @@ internal class SecureModel(private val application: Application) {
                 submit(silent = true) {
                     val data = call("link_frame", JSONObject().put("link", pairLinkId(peer)).put("kind", type)
                         .put("bytes", encodeToken(bytes)).put("my_name", myProfileName()))
+                    data.optJSONArray("notes")?.let { n -> for (i in 0 until n.length()) MeshLog.i("pair: " + n.getString(i)) }
                     sendPairFrames(data)
                     if (publicState.contacts.any { it.id == scanTarget } || publicState.joins.any { it.attempt == scanTarget }) main.post { searching = false }
                 }

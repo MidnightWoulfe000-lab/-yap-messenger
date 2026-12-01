@@ -159,3 +159,64 @@ pub async fn paired() -> (Phone, Phone) {
     assert_eq!(b.view()["contacts"][0]["ready"], true);
     (a, b)
 }
+
+/// Delivers frames both ways over link 1 until nothing is left, with no further ticks. `to_local`
+/// are frames for `local`, `to_remote` for `remote`.
+pub async fn settle(
+    local: &mut Phone,
+    remote: &mut Phone,
+    to_local: VecDeque<Value>,
+    to_remote: VecDeque<Value>,
+) {
+    settle_named(local, remote, to_local, to_remote, "", "").await
+}
+
+/// As `settle`, with the display names the two hosts hand to their engines.
+pub async fn settle_named(
+    local: &mut Phone,
+    remote: &mut Phone,
+    mut to_local: VecDeque<Value>,
+    mut to_remote: VecDeque<Value>,
+    local_name: &str,
+    remote_name: &str,
+) {
+    for _ in 0..80 {
+        if to_local.is_empty() && to_remote.is_empty() {
+            return;
+        }
+        if let Some(f) = to_remote.pop_front() {
+            let r = remote
+                .call(
+                    "link_frame",
+                    json!({"link":1,"kind":f["kind"],"bytes":f["bytes"],"my_name":remote_name}),
+                )
+                .await
+                .unwrap_or_else(|_| json!({"frames":[]}));
+            to_local.extend(r["frames"].as_array().unwrap().iter().cloned());
+        }
+        if let Some(f) = to_local.pop_front() {
+            let r = local
+                .call(
+                    "link_frame",
+                    json!({"link":1,"kind":f["kind"],"bytes":f["bytes"],"my_name":local_name}),
+                )
+                .await
+                .unwrap_or_else(|_| json!({"frames":[]}));
+            to_remote.extend(r["frames"].as_array().unwrap().iter().cloned());
+        }
+    }
+    panic!("frames did not settle");
+}
+
+/// `local` scans `remote`'s code; the frames the scan produces (the answer to an earlier find) and
+/// everything they cause are delivered, as the host would.
+pub async fn scan_and_send(local: &mut Phone, remote: &mut Phone, name: &str) -> Value {
+    let answer = scan(local, remote, name).await;
+    let frames: VecDeque<Value> = answer["frames"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into();
+    settle(local, remote, VecDeque::new(), frames).await;
+    answer
+}

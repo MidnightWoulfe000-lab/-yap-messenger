@@ -14,7 +14,7 @@ fn a_second_scan_of_the_same_friend_keeps_our_code_and_pairing_completes() {
     futures::executor::block_on(async {
         let mut a = Phone::new(now_ms()).await;
         let mut b = Phone::new(a.now).await;
-        scan(&mut b, &a, "Alice").await;
+        scan_and_send(&mut b, &mut a, "Alice").await;
         let fb = b
             .call("pair_tick", json!({"links":[1],"my_name":"B"}))
             .await
@@ -31,9 +31,9 @@ fn a_second_scan_of_the_same_friend_keeps_our_code_and_pairing_completes() {
         b.call("link_lost", json!({"link":1})).await.unwrap();
         let (qa, qb) = (qr_of(&a), qr_of(&b));
         // B scans A again: this replaces B's earlier attempt and must not retire B's own code.
-        scan(&mut b, &a, "Alice").await;
+        scan_and_send(&mut b, &mut a, "Alice").await;
         assert_eq!(qr_of(&b), qb, "our code stays while an attempt is replaced");
-        scan(&mut a, &b, "Bob").await;
+        scan_and_send(&mut a, &mut b, "Bob").await;
         assert_eq!(qr_of(&a), qa);
         pump(&mut a, &mut b).await;
         assert_eq!(a.view()["contacts"][0]["ready"], true);
@@ -69,7 +69,7 @@ fn a_code_the_friend_has_found_is_not_replaced() {
     futures::executor::block_on(async {
         let mut a = Phone::new(now_ms()).await;
         let mut b = Phone::new(a.now).await;
-        scan(&mut b, &a, "Alice").await;
+        scan_and_send(&mut b, &mut a, "Alice").await;
         let fb = b
             .call("pair_tick", json!({"links":[1],"my_name":"B"}))
             .await
@@ -86,7 +86,7 @@ fn a_code_the_friend_has_found_is_not_replaced() {
         assert_eq!(a.view()["offer"]["reserved"], true);
         a.call("offer", json!({})).await.unwrap(); // the timer or a resume asks for a new code
         assert_eq!(qr_of(&a), before);
-        scan(&mut a, &b, "Bob").await;
+        scan_and_send(&mut a, &mut b, "Bob").await;
         a.now += 11_000;
         b.now += 11_000;
         pump(&mut a, &mut b).await;
