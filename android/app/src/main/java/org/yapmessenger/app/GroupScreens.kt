@@ -152,7 +152,7 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     val code = rememberPairingCode(model, startNearby, inviteGroup = id)
     val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
     Column(Modifier.fillMaxSize().background(Ink)) {
-        PageHeader("Invite to group", back)
+        PageHeader("Invite to Group", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
