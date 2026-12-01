@@ -173,6 +173,41 @@ impl State {
         }
     }
 
+    /// Each group this phone is in: when the name the log holds for this member is missing or
+    /// differs from the profile name, author a `MemberName` for it (group mechanics 2b). It goes
+    /// to the others with the rest of this phone's own events (`group_announce`). Nothing is
+    /// authored while there is no profile name or the group does not accept it.
+    pub(in crate::engine) fn author_member_names(&mut self) {
+        let name = self.profile.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        let Ok(pair) = self.crypto.identity.pair() else {
+            return;
+        };
+        let identity = Identity::from_key_pair(pair);
+        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        for group in groups {
+            let Ok(mut log) = self.groups.log(&group) else {
+                continue;
+            };
+            let Ok(state) = log.state() else { continue };
+            if !state.is_active(&identity.key())
+                || state.names.get(&identity.key()).map(String::as_str) == Some(name.as_str())
+            {
+                continue;
+            }
+            let Ok(hash) = log.append(&identity, Body::MemberName { name: name.clone() }) else {
+                continue;
+            };
+            if log.is_valid(&hash) == Some(true)
+                && let Some(event) = log.get(&hash)
+            {
+                self.groups.push_event(&group, event.encode());
+            }
+        }
+    }
+
     /// Notes the working time at which this phone first saw each change to a group's info.
     pub(in crate::engine) fn stamp_info_changes(&mut self, now: u64) {
         let mut seen: Vec<String> = Vec::new();

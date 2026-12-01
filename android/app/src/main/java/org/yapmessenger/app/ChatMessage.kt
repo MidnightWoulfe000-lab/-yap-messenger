@@ -19,6 +19,8 @@ internal data class ChatMessage(
     val group: Boolean = false,
     /** A line the app writes into the chat (such as "Sam changed the group name"), not a message anyone sent. */
     val notice: Boolean = false,
+    /** In a group, the name of the member who sent a received message (from the group's own records). */
+    val sender: String? = null,
     /** Hops left in the envelope when it arrived (received messages only; reported by the envelope, not proven). */
     val hopsLeft: Int? = null
 )

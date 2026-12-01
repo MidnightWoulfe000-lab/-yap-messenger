@@ -36,24 +36,32 @@ internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?
             GroupRemoval(x.getString("proposal"), x.getString("target"), x.getInt("supporters"), x.getInt("threshold"), x.getBoolean("voted")) } } }.orEmpty(),
         it.optJSONArray("requests")?.let { r -> (0 until r.length()).map { j -> r.getJSONObject(j).let { x ->
             GroupRequest(x.getString("proposal"), x.getString("candidate"), x.getString("sponsor"), x.getInt("approvals"), x.getBoolean("approved_by_me"), x.getBoolean("mine")) } } }.orEmpty(),
-        parseGroupInfo(it.optJSONObject("info")), it.optBoolean("can_edit_info")) } } }.orEmpty()
+        parseGroupInfo(it.optJSONObject("info")), it.optBoolean("can_edit_info"),
+        it.optJSONArray("people")?.let { p -> (0 until p.length()).map { j -> p.getJSONObject(j).let { x ->
+            GroupPerson(x.getString("key"), x.optString("name", "Member"), x.optString("role", "member"), x.optBoolean("me")) } } }.orEmpty()) } } }.orEmpty()
 
 internal fun parseGroupInfo(o: JSONObject?): GroupInfoView = if (o == null) GroupInfoView() else GroupInfoView(
     o.text("name"), o.optString("description"),
     o.optJSONObject("photo")?.getString("hash"), o.optJSONObject("photo")?.optLong("size") ?: 0, o.optJSONObject("photo")?.optBoolean("have") ?: false,
     o.optJSONArray("changes")?.let { c -> (0 until c.length()).map { j -> c.getJSONObject(j).let { x ->
-        GroupInfoChange(x.getString("event"), x.optLong("at"), x.getString("author"), x.getBoolean("mine"), x.text("name"), x.text("description"), x.optBoolean("photo_changed")) } } }.orEmpty())
+        GroupInfoChange(x.getString("event"), x.optLong("at"), x.getString("author"), x.optString("author_name", "Former member"), x.getBoolean("mine"), x.text("name"), if (x.isNull("description")) null else x.optString("description"), x.optBoolean("photo_changed")) } } }.orEmpty())
 
 
 /** A group this phone belongs to (or has the log of). */
 internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false,
     val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList(),
-    val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false)
+    val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false, val people: List<GroupPerson> = emptyList()) {
+    /** The name to show for a member key; a key that is not a current member is never shown as a key. */
+    fun nameOf(key: String): String = people.firstOrNull { it.key == key }?.name ?: "Former member"
+}
+/** A current member as the group shows them: the name, the role ("superadmin", "admin", "member") and whether it is this phone. */
+internal data class GroupPerson(val key: String, val name: String, val role: String, val me: Boolean)
+
 /** A group's name, description and picture as its log says. [name] is null until the first info arrives. */
 internal data class GroupInfoView(val name: String? = null, val description: String = "", val photoHash: String? = null, val photoSize: Long = 0,
     val photoHave: Boolean = false, val changes: List<GroupInfoChange> = emptyList())
 /** One change to the info, for a line in the chat. A field is non-null only when the change altered it. */
-internal data class GroupInfoChange(val event: String, val at: Long, val author: String, val mine: Boolean, val name: String?, val description: String?, val photoChanged: Boolean)
+internal data class GroupInfoChange(val event: String, val at: Long, val author: String, val authorName: String, val mine: Boolean, val name: String?, val description: String?, val photoChanged: Boolean)
 
 /** A removal vote still open: who it is about, how many have voted and how many are needed. */
 internal data class GroupRemoval(val proposal: String, val target: String, val supporters: Int, val threshold: Int, val voted: Boolean)
@@ -223,6 +231,7 @@ internal class SecureModel(private val application: Application) {
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)
             (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created"),
+                sender = if (it.getBoolean("mine")) null else it.optString("sender_name", "Former member"),
                 acknowledgedAt = if (it.isNull("acknowledged_at")) null else it.optLong("acknowledged_at"), group = true,
                 hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left")) } } } }.orEmpty()
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars)

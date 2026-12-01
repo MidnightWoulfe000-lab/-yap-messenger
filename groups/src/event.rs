@@ -402,6 +402,11 @@ pub enum Body {
         description: String,
         photo: Option<Photo>,
     },
+    /// A member's own display name, as that member announces it to this group (23). Only about
+    /// the author; the newest in the log's order is the name shown (group mechanics 2b).
+    MemberName {
+        name: String,
+    },
     /// A member offers the group to a late arrival (20).
     InviteNearby {
         temporary_group: GroupId,
@@ -559,6 +564,10 @@ impl Body {
                 w.fixed(offer_id);
                 w.var(catch_up_bundle);
                 w.fixed(fallback_inbox_key);
+            }
+            Body::MemberName { name } => {
+                w.u8(23);
+                w.var(name.as_bytes());
             }
             Body::GroupInfo {
                 name,
@@ -728,6 +737,10 @@ impl Body {
                 invited: MemberKey(r.array()?),
                 offer_id: r.array()?,
             },
+            23 => Body::MemberName {
+                name: String::from_utf8(r.var(MAX_NAME_BYTES)?.to_vec())
+                    .map_err(|_| Error::Malformed("name is not text"))?,
+            },
             22 => Body::GroupInfo {
                 name: String::from_utf8(r.var(MAX_NAME_BYTES)?.to_vec())
                     .map_err(|_| Error::Malformed("name is not text"))?,
@@ -797,6 +810,14 @@ impl Body {
                 if !bundle_ok(&request.catch_up_bundle) =>
             {
                 return Err(Error::Malformed("bundle has the wrong length"));
+            }
+            Body::MemberName { name } => {
+                if name.trim().is_empty()
+                    || name.len() > MAX_NAME_BYTES
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(Error::Malformed("bad member name"));
+                }
             }
             Body::GroupInfo {
                 name,

@@ -238,7 +238,6 @@ internal fun RealGroupDetailsScreen(
             InfoNote("This group is not on this phone any more.")
             return@Column
         }
-        val keys = group.keys.sortedBy { if (it == group.me) "" else it }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             YapAvatar(group = true, size = 112, photo = group.info.photoHash?.let { model.groupImages[it] })
@@ -256,7 +255,7 @@ internal fun RealGroupDetailsScreen(
                 group.requests.forEachIndexed { index, request ->
                     if (index > 0) HorizontalDivider(color = Surface2)
                     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text(memberLabel(request.candidate, group.me), color = White, style = MaterialTheme.typography.titleMedium)
+                        Text(if (request.mine) "Someone you brought" else "Someone asking to join", color = White, style = MaterialTheme.typography.titleMedium)
                         Text(
                             "${request.approvals} approval" + (if (request.approvals == 1) "" else "s") +
                                 if (request.mine) " · you brought them" else "",
@@ -277,7 +276,7 @@ internal fun RealGroupDetailsScreen(
                 group.removals.forEachIndexed { index, removal ->
                     if (index > 0) HorizontalDivider(color = Surface2)
                     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text("Remove ${memberLabel(removal.target, group.me)}?", color = White, style = MaterialTheme.typography.titleMedium)
+                        Text("Remove ${group.nameOf(removal.target)}?", color = White, style = MaterialTheme.typography.titleMedium)
                         Text("${removal.supporters} of ${removal.threshold} votes needed", color = Soft, style = MaterialTheme.typography.bodyMedium)
                         if (!removal.voted && removal.target != group.me) {
                             TextButton({ model.voteRemoval(group.id, removal.proposal) }, Modifier.heightIn(min = 48.dp)) { Text("Vote to remove") }
@@ -285,25 +284,29 @@ internal fun RealGroupDetailsScreen(
                     }
                 }
             }
-            FormCard(if (all) "All ${keys.size} members" else "Members") {
-                (if (all) keys else keys.take(4)).forEachIndexed { index, key ->
+            val people = group.people
+            FormCard(if (all) "All ${people.size} members" else "Members") {
+                (if (all) people else people.take(4)).forEachIndexed { index, person ->
+                    val key = person.key
                     if (index > 0) HorizontalDivider(color = Surface2)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        YapAvatar(if (key == group.me) "You" else key.take(2), size = 40)
-                        Text(
-                            memberLabel(key, group.me),
-                            color = White, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f).padding(start = 14.dp)
-                        )
+                        YapAvatar(person.name, size = 40)
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(person.name, color = White, style = MaterialTheme.typography.titleMedium)
+                            when (person.role) {
+                                "superadmin" -> Text("SuperAdmin", color = Lime, style = MaterialTheme.typography.labelMedium)
+                                "admin" -> Text("Admin", color = Lime, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                         val open = group.removals.any { it.target == key }
                         if (group.member && key != group.me && !open) {
                             TextButton({ model.proposeRemoval(group.id, key) }, Modifier.heightIn(min = 48.dp)) { Text("Propose removal") }
                         }
                     }
                 }
-                if (keys.size > 4) {
+                if (people.size > 4) {
                     TextButton(onClick = { all = !all }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (all) "Show fewer" else "View all ${keys.size}")
+                        Text(if (all) "Show fewer" else "View all ${people.size}")
                     }
                 }
             }

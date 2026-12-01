@@ -161,8 +161,8 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                    val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine
-                    val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine
+                    val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine && messages[index - 1].sender == message.sender
+                    val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine && messages[index + 1].sender == message.sender
                     if (index > 0) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 14.dp))
                     if (message.notice) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
@@ -217,6 +217,9 @@ private fun MessageBubble(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
+        if (message.sender != null && !sameAsPrev) {
+            Text(message.sender, color = Lime, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
+        }
         val file = message.fileName != null
         val photo = message.attachment?.takeIf { it.kind == 1 }
         val bubble = RoundedCornerShape(

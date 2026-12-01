@@ -167,7 +167,7 @@ internal fun YapApp(
 internal fun groupLines(group: SecureGroup?, messages: List<ChatMessage>): List<ChatMessage> {
     if (group == null || group.info.changes.isEmpty()) return messages
     val lines = group.info.changes.flatMap { c ->
-        val who = memberLabel(c.author, group.me)
+        val who = c.authorName
         val texts = buildList {
             c.name?.let { add("$who changed the group name to \u201C$it\u201D") }
             if (c.description != null) add(if (c.description.isBlank()) "$who removed the group description" else "$who changed the group description")

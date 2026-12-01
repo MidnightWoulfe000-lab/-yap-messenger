@@ -37,7 +37,7 @@ class GroupInfoViewTest {
         JSONObject().put("name", "Walkers Club").put("description", "").put("photo", JSONObject.NULL).put("changes", JSONArray(changes.toList()))))).single()
 
     private fun change(event: String, at: Long, author: String, mine: Boolean = false, name: String? = null, description: String? = null, photo: Boolean = false) =
-        JSONObject().put("event", event).put("at", at).put("author", author).put("mine", mine)
+        JSONObject().put("event", event).put("at", at).put("author", author).put("author_name", if (mine) "You" else "Bo").put("mine", mine)
             .put("name", name ?: JSONObject.NULL).put("description", description ?: JSONObject.NULL).put("photo_changed", photo)
 
     @Test fun eachChangeIsALineNamingWhoMadeItAndPlacedByWhenItWasSeen() {
@@ -47,7 +47,7 @@ class GroupInfoViewTest {
         )
         val chat = listOf(ChatMessage(true, "before", id = 1, createdAt = 1_000), ChatMessage(false, "between", id = 2, createdAt = 3_000), ChatMessage(true, "after", id = 3, createdAt = 5_000))
         val out = groupLines(g, chat)
-        assertEquals(listOf("before", "Member bb changed the group name to “Walkers Club”", "between",
+        assertEquals(listOf("before", "Bo changed the group name to “Walkers Club”", "between",
             "You changed the group description", "You changed the group picture", "after"), out.map { it.body })
         assertTrue(out.filter { it.notice }.all { !it.mine && it.group })
         assertEquals(out.size, out.map { it.id }.toSet().size)
@@ -55,10 +55,28 @@ class GroupInfoViewTest {
 
     @Test fun removingTheDescriptionHasItsOwnWordsAndNoChangesLeavesTheChatAlone() {
         val g = withChanges(change("e1", 1_000, "bb", description = ""))
-        assertEquals("Member bb removed the group description", groupLines(g, emptyList()).single().body)
+        assertEquals("Bo removed the group description", groupLines(g, emptyList()).single().body)
         val none = withChanges()
         val chat = listOf(ChatMessage(true, "hi", id = 1, createdAt = 1))
         assertSame(chat, groupLines(none, chat))
         assertSame(chat, groupLines(null, chat))
+    }
+}
+
+class GroupPeopleViewTest {
+    @Test fun membersAreReadWithNamesRolesAndNeverAKey() {
+        val g = parseGroups(JSONArray().put(JSONObject()
+            .put("id", "g1").put("members", 2).put("member", true).put("keys", JSONArray(listOf("aa", "bb"))).put("me", "aa")
+            .put("people", JSONArray()
+                .put(JSONObject().put("key", "aa").put("name", "You").put("role", "superadmin").put("me", true))
+                .put(JSONObject().put("key", "bb").put("name", "Bo").put("role", "member").put("me", false))))).single()
+        assertEquals(listOf("You", "Bo"), g.people.map { it.name })
+        assertEquals(listOf("superadmin", "member"), g.people.map { it.role })
+        assertEquals("Bo", g.nameOf("bb"))
+        assertEquals("Former member", g.nameOf("zz"))
+    }
+
+    @Test fun aReceivedGroupMessageCarriesItsSendersName() {
+        assertEquals("Alex", ChatMessage(false, "hi", sender = "Alex").sender)
     }
 }

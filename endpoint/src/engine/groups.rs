@@ -334,7 +334,7 @@ impl GroupStore {
     }
 
     /// Group IDs this phone is an active member of, with their derived state.
-    fn summary(&self, me: &MemberKey) -> Vec<Value> {
+    fn summary(&self, me: &MemberKey, friends: &BTreeMap<MemberKey, String>) -> Vec<Value> {
         self.groups
             .keys()
             .filter_map(|id| {
@@ -345,7 +345,8 @@ impl GroupStore {
                     "members": state.active_count(),
                     "member": state.is_active(me),
                     "collective": state.uses_rejection_review(),
-                    "info": info_view(self, &state, me),
+                    "info": info_view(self, &state, me, &Names::of(&log, &state, me, friends)),
+                    "people": people(&log, &state, me, friends),
                     "can_edit_info": state.is_active(me)
                         && (state.group_type() == yap_groups::GroupType::Collective
                             || state.is_admin(me)),
@@ -404,6 +405,7 @@ impl State {
     /// The group part of the host view: groups, parked count and the waiting entries.
     pub(super) fn groups_view(&self) -> Result<Value> {
         let me = self.me()?;
+        let friends = self.friend_names();
         let waiting = self
             .groups
             .waiting
@@ -411,10 +413,10 @@ impl State {
             .map(|(id, w)| json!({"group": id, "since": w.since}))
             .collect::<Vec<_>>();
         Ok(json!({
-            "list": self.groups.summary(&me),
+            "list": self.groups.summary(&me, &friends),
             "parked": self.groups.parked.len(),
             "joins": self.group_joins_view(),
-            "chats": self.group_chats_view(),
+            "chats": self.named_chats(&friends),
             "waiting": waiting,
         }))
     }
@@ -622,7 +624,12 @@ impl State {
 
 /// The name, description, photo and change lines of a group, for the host. Only what the log says:
 /// no invented name; `name` is null until the first info arrives.
-fn info_view(store: &GroupStore, state: &yap_groups::state::GroupState, me: &MemberKey) -> Value {
+fn info_view(
+    store: &GroupStore,
+    state: &yap_groups::state::GroupState,
+    me: &MemberKey,
+    names: &Names,
+) -> Value {
     let Some(info) = &state.info else {
         return json!({"name": null, "description": "", "photo": null, "changes": []});
     };
@@ -644,6 +651,7 @@ fn info_view(store: &GroupStore, state: &yap_groups::state::GroupState, me: &Mem
                 "event": bytes::hex(&c.event),
                 "at": store.info_seen.get(&bytes::hex(&c.event)).copied().unwrap_or(0),
                 "author": bytes::hex(&c.author.0),
+                "author_name": names.of_member(&c.author),
                 "mine": c.author == *me,
                 "name": c.name,
                 "description": c.description,
@@ -658,4 +666,137 @@ fn info_view(store: &GroupStore, state: &yap_groups::state::GroupState, me: &Mem
         "by": bytes::hex(&info.author.0),
         "changes": changes,
     })
+}
+
+/// The name to show for each member of one group, worked out the same way on every phone:
+/// "You" for this phone; the name of a paired friend; the name the member announced; otherwise
+/// "Member N", N being the order of admission. Never a key.
+pub(super) struct Names {
+    shown: BTreeMap<MemberKey, String>,
+}
+
+impl Names {
+    pub(super) fn of(
+        log: &Log,
+        state: &yap_groups::state::GroupState,
+        me: &MemberKey,
+        friends: &BTreeMap<MemberKey, String>,
+    ) -> Names {
+        // Order of admission: how deep the member's joining event is, then the key, among
+        // everyone who has ever been a member, so a number never moves when people join or go.
+        let mut order: Vec<(u64, MemberKey)> = state
+            .members
+            .iter()
+            .map(|(m, v)| (log.depth_of(&v.joined_at).unwrap_or(u64::MAX), *m))
+            .collect();
+        order.sort();
+        let shown = order
+            .iter()
+            .enumerate()
+            .map(|(i, (_, m))| {
+                let text = if m == me {
+                    "You".to_owned()
+                } else if let Some(n) = friends.get(m) {
+                    n.clone()
+                } else if let Some(n) = state.names.get(m) {
+                    n.clone()
+                } else {
+                    format!("Member {}", i + 1)
+                };
+                (*m, text)
+            })
+            .collect();
+        Names { shown }
+    }
+
+    /// Anyone who is not (or never was) a member of the group gets a neutral label, never a key.
+    pub(super) fn of_member(&self, m: &MemberKey) -> String {
+        self.shown
+            .get(m)
+            .cloned()
+            .unwrap_or_else(|| "Former member".to_owned())
+    }
+}
+
+/// Every current member with the name to show, the role and whether it is this phone: this
+/// phone first, then by order of admission.
+fn people(
+    log: &Log,
+    state: &yap_groups::state::GroupState,
+    me: &MemberKey,
+    friends: &BTreeMap<MemberKey, String>,
+) -> Vec<Value> {
+    let names = Names::of(log, state, me, friends);
+    let mut list: Vec<(bool, u64, MemberKey)> = state
+        .active_members()
+        .into_iter()
+        .map(|m| {
+            let depth = state
+                .members
+                .get(&m)
+                .and_then(|v| log.depth_of(&v.joined_at))
+                .unwrap_or(u64::MAX);
+            (m != *me, depth, m)
+        })
+        .collect();
+    list.sort();
+    list.into_iter()
+        .map(|(_, _, m)| {
+            let role = if state.is_super_admin(&m) {
+                "superadmin"
+            } else if state.is_admin(&m) {
+                "admin"
+            } else {
+                "member"
+            };
+            json!({"key": bytes::hex(&m.0), "name": names.of_member(&m), "role": role, "me": m == *me})
+        })
+        .collect()
+}
+
+impl State {
+    /// The names of paired friends, by member key (the contact's identity key without its first
+    /// byte). A friend's own name for them beats the name they announce in a group.
+    pub fn friend_names(&self) -> BTreeMap<MemberKey, String> {
+        self.contacts
+            .values()
+            .filter(|c| !c.hidden && c.ready)
+            .filter_map(|c| {
+                let identity = PublicBundle::decode(&c.remote.0).ok()?.identity;
+                let key: [u8; 32] = identity.get(1..33)?.try_into().ok()?;
+                Some((MemberKey(key), c.name.clone()))
+            })
+            .collect()
+    }
+
+    /// The group chats with each message's sender named the way the group's members are.
+    fn named_chats(&self, friends: &BTreeMap<MemberKey, String>) -> Value {
+        let me = match self.me() {
+            Ok(m) => m,
+            Err(_) => return self.group_chats_view(),
+        };
+        let mut chats = self.group_chats_view();
+        let Some(map) = chats.as_object_mut() else {
+            return chats;
+        };
+        for (group, messages) in map.iter_mut() {
+            let Ok(log) = self.groups.log(group) else {
+                continue;
+            };
+            let Ok(state) = log.state() else { continue };
+            let names = Names::of(&log, &state, &me, friends);
+            if let Some(list) = messages.as_array_mut() {
+                for m in list {
+                    let key = m["sender"]
+                        .as_str()
+                        .and_then(|h| super::group_keys::hex_to_32(h).ok());
+                    m["sender_name"] = match key {
+                        Some(k) => json!(names.of_member(&MemberKey(k))),
+                        None => json!("Former member"),
+                    };
+                }
+            }
+        }
+        chats
+    }
 }

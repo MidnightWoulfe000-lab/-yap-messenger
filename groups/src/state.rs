@@ -259,6 +259,8 @@ pub struct GroupState {
     /// Every SuperAdmin election, by the event that left the seat empty.
     pub elections: BTreeMap<Hash, Election>,
     pub settings_votes: BTreeMap<Hash, SettingsVote>,
+    /// The display name each member announced for themselves, newest in the log's order.
+    pub names: BTreeMap<MemberKey, String>,
     /// `None` until the first `GroupInfo`.
     pub info: Option<Info>,
     /// Every change to the info, in the log's order.
@@ -568,6 +570,12 @@ impl Log {
     }
 
     /// Every event `hash` descends from, not including itself.
+    /// How deep an event is in the log (0 for the founding event): a stable order for "who
+    /// came first", the same on every phone.
+    pub fn depth_of(&self, hash: &Hash) -> Option<u64> {
+        self.events.get(hash).map(|s| s.depth as u64)
+    }
+
     pub fn ancestors(&self, hash: &Hash) -> HashSet<Hash> {
         let mut seen = HashSet::new();
         let mut stack: Vec<Hash> = self
@@ -747,6 +755,7 @@ impl Log {
             super_admin: None,
             elections: BTreeMap::new(),
             settings_votes: BTreeMap::new(),
+            names: BTreeMap::new(),
             info: None,
             info_changes: Vec::new(),
             warnings: Vec::new(),
@@ -870,6 +879,9 @@ fn check(state: &GroupState, event: &Event) -> bool {
         Body::GroupInfo { .. } => {
             state.group_type() == GroupType::Collective || state.is_admin(&author)
         }
+        // A member names themselves: the author is already known to be active, and the
+        // event is only ever about its author.
+        Body::MemberName { .. } => true,
         // An acceptance travels in YGX1 and inside the founding event; it is
         // not a log event (open question in stage7.md).
         Body::AcceptOffer { .. } => false,
@@ -999,6 +1011,9 @@ fn apply(state: &mut GroupState, hash: Hash, stored: &Stored) {
         | Body::ReplaceBundle { .. }
         | Body::AcceptOffer { .. }
         | Body::InviteNearby { .. } => {}
+        Body::MemberName { name } => {
+            state.names.insert(author, name.clone());
+        }
         Body::GroupInfo {
             name,
             description,

@@ -50,6 +50,18 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 9. **A joiner.** The catch-up already replays the log, so the joiner's phone derives the current name and description from it. The photo is fetched as an attachment from members, like any group attachment, and shows a plain placeholder until it arrives.
 10. **A temporary group** (section 9) starts with no name of its own; it shows the original group's name with "Temporary" until someone sets one.
 
+## 2b. Member names in a group
+
+**Owner decision, 1 December 2026:** a group cannot be run, or a member removed, without seeing who is in it. The group details screen lists every current member by name, with their role (SuperAdmin, Admin), and the same names appear in the chat ("Sam: hi") and in the change lines ("Sam changed the group name to ..."). A key is never shown.
+
+**Owner decision, 1 December 2026 (approved as proposed):**
+
+1. **How a name reaches the others.** The display name sent in the pairing link (`PAIR_DATA` `01`) reaches only the other phone on that link, so a member admitted by someone else would stay nameless. Each member therefore announces their own name inside the group as a signed `MemberName` event in the same log (event 23, 1 to 64 bytes of text, no control characters). It is sent like any group event under the sender key, so only members see it. A member makes one automatically when the log holds no name for them or their profile name has changed.
+2. **Whose names count.** Only a member can name themselves, and only while they are a member. The newest `MemberName` in the log's order is the name shown.
+3. **What a phone shows.** In this order: "You" for this phone; the name of a paired friend (what this person called them); the name the member announced; otherwise "Member N". N is the order of admission (how deep the joining event is in the log, then the key), so it never changes when people join or leave. A key, or part of one, is never shown. Someone who is no longer a member is "Former member".
+4. **Roles** come from the group's state: the SuperAdmin and the admins of a normal group. A collective has none.
+5. **Who sees a name.** Every member of that group, and no one else: not the relay, not nearby strangers.
+
 ## 3. Inviting a third or later member
 
 **Agreed direction**
