@@ -31,13 +31,17 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 
 internal data class ChatSummary(val id: String, val name: String, val snippet: String, val time: String = "", val unread: Int = 0, val group: Boolean = false,
-    val photo: androidx.compose.ui.graphics.ImageBitmap? = null)
+    val photo: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** A group join attempt that has not been answered yet; it can be dismissed from the list. */
+    val waiting: Boolean = false,
+    /** A group this phone was removed from; it stays listed so it can be removed from this phone. */
+    val removed: Boolean = false)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (String) -> Unit, newChat: () -> Unit, pairFirst: Boolean = false,
     newGroup: (() -> Unit)? = null, joinGroup: (() -> Unit)? = null,
-    myName: String = "", myColour: Color = Lime, myPhoto: androidx.compose.ui.graphics.ImageBitmap? = null, myAvatarShape: Int = 0, meshLine: String = "", meshActive: Boolean = false, openProfile: () -> Unit = {}, openNetwork: () -> Unit = {}) {
+    myName: String = "", myColour: Color = Lime, myPhoto: androidx.compose.ui.graphics.ImageBitmap? = null, myAvatarShape: Int = 0, meshLine: String = "", meshActive: Boolean = false, openProfile: () -> Unit = {}, openNetwork: () -> Unit = {}, dismissWaiting: (String) -> Unit = {}) {
     var filter by rememberSaveable(preview) { mutableStateOf("All") }
     var search by rememberSaveable(preview) { mutableStateOf(false) }
     var query by rememberSaveable(preview) { mutableStateOf("") }
@@ -236,6 +240,15 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (chat.removed) {
+                                Spacer(Modifier.width(10.dp))
+                                Text("Removed", style = MaterialTheme.typography.labelMedium, color = Coral,
+                                    modifier = Modifier.background(Coral.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                            if (chat.waiting) {
+                                Spacer(Modifier.width(6.dp))
+                                TextButton({ dismissWaiting(chat.id.removePrefix("waiting:")) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Dismiss this request" }) { Text("Dismiss", color = Coral) }
+                            }
                             if (unread) {
                                 Spacer(Modifier.width(10.dp))
                                 Box(

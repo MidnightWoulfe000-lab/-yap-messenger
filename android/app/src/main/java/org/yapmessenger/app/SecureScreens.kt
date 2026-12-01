@@ -618,14 +618,16 @@ internal fun AboutContent(licences: (() -> Unit)?) {
     Wordmark(56.dp)
     Text("Nobody gets to silence you.", color = Lime, style = MaterialTheme.typography.headlineMedium)
     Text("Communication is a right, not a privilege.", color = White, style = MaterialTheme.typography.bodyLarge)
-    Text("Version 0.2.0-debug", color = Soft)
+    Text("Version ${BuildConfig.VERSION_NAME}", color = Soft)
     if (licences != null) {
         InlineNote("Experimental paired messaging, foreground local relaying and optional internet relay. Not independently security-audited.", accent = Coral)
         Text("The native adapter includes libsignal under AGPLv3. Original Yap core sources remain GPLv3; dependency notices and source build instructions accompany the debug release.", color = Soft)
         HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
         OpenRow("Source & licences", "Dependency notices and source build instructions", Icons.Outlined.Description, licences)
         HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-        if (!LocalInspectionMode.current) {
+        if (!BuildConfig.DEBUG) {
+            // Release builds carry no updater.
+        } else if (!LocalInspectionMode.current) {
             DebugUpdateSection()
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
