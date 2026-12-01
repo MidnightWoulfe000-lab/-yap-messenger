@@ -58,7 +58,8 @@ class MessageDetailsUiTest {
     @Test fun aQueuedGroupMessageJourneyNeverClaimsDelivery() {
         compose.setContent { YapTheme { MessageDetailsScreen(ChatMessage(true, "hi", "", 1, 1_760_000_000_000L, group = true), false, back = {}) } }
         compose.onNodeWithText("Waiting for a connection").assertExists()
-        compose.onNodeWithText("No delivery receipts in groups").assertExists()
+        compose.onNodeWithText("No delivery receipts in groups.").assertExists()
+        assertTrue(compose.onAllNodesWithText("Sent").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
         compose.onNodeWithText("confirmed receipt", substring = true).assertDoesNotExist()
         compose.onNodeWithText("paired key", substring = true).assertDoesNotExist()
@@ -68,8 +69,9 @@ class MessageDetailsUiTest {
         compose.setContent {
             YapTheme { MessageDetailsScreen(ChatMessage(true, "hi", "", 1, 1_760_000_000_000L, acknowledgedAt = 1_760_000_005_000L, group = true), false, back = {}) }
         }
-        compose.onNodeWithText("Handed to mesh or relay").assertExists()
-        compose.onNodeWithText("No delivery receipts in groups").assertExists()
+        assertTrue("a taken group message is Sent", compose.onAllNodesWithText("Sent").fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("Waiting for a connection").assertDoesNotExist()
+        compose.onNodeWithText("No delivery receipts in groups.").assertExists()
         compose.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
     }
 
@@ -91,5 +93,65 @@ class MessageDetailsUiTest {
     @Test fun aDirectReceivedMessageSaysDirect() {
         compose.setContent { YapTheme { MessageDetailsScreen(ChatMessage(false, "hi", "", 3, 1_760_000_000_000L, group = true, hopsLeft = 8), false, back = {}) } }
         compose.onNodeWithText("Direct · as the envelope reports, not proven").assertExists()
+    }
+
+    private fun conversation(messages: List<ChatMessage>, images: Map<String, androidx.compose.ui.graphics.ImageBitmap> = emptyMap(), details: (Long) -> Unit = {}) {
+        compose.setContent {
+            YapTheme {
+                ConversationScreen(ChatSummary("group:g1", "Group", "", group = true), messages, false, "", {}, false, "", {},
+                    {}, {}, {}, details, secure = true, images = images, groupMembers = 3)
+            }
+        }
+    }
+
+    // A group message a carrier took shows one "Sent" tick; one still on this phone shows the waiting clock.
+    @Test fun aGroupMessageIsSentOnceACarrierTookIt() {
+        conversation(listOf(
+            ChatMessage(true, "queued one", "", 1, 1_760_000_000_000L, group = true),
+            ChatMessage(true, "taken one", "", 2, 1_760_000_001_000L, acknowledgedAt = 1_760_000_005_000L, group = true)))
+        compose.onNodeWithContentDescription("Waiting to send").assertExists()
+        compose.onNodeWithContentDescription("Sent").assertExists()
+        compose.onNodeWithContentDescription("Delivered").assertDoesNotExist()
+    }
+
+    @Test fun longPressOffersCopyAndMessageDetails() {
+        var opened = -1L
+        conversation(listOf(ChatMessage(false, "hello there", "", 7, 1_760_000_000_000L, group = true)), details = { opened = it })
+        compose.onNodeWithText("hello there").performTouchInput { longClick() }
+        compose.onNodeWithText("Copy").assertIsDisplayed()
+        compose.onNodeWithText("Message details").assertIsDisplayed()
+        compose.onNodeWithText("Message details").performClick()
+        compose.runOnIdle { assertEquals(7L, opened) }
+    }
+
+    @Test fun copyPutsTheTextOnTheClipboard() {
+        conversation(listOf(ChatMessage(true, "copy me", "", 1, 1_760_000_000_000L, group = true)))
+        compose.onNodeWithText("copy me").performTouchInput { longClick() }
+        compose.onNodeWithText("Copy").performClick()
+        compose.runOnIdle {
+            val clip = (androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+                .getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip
+            assertEquals("copy me", clip?.getItemAt(0)?.text?.toString())
+        }
+    }
+
+    @Test fun aPhotoWithoutACaptionOffersNoCopy() {
+        val photo = AttachmentRef("a1", 1, "photo.jpg", "image/jpeg", 10, state = 3)
+        val bitmap = androidx.compose.ui.graphics.ImageBitmap(40, 30)
+        conversation(listOf(ChatMessage(false, "", "", 1, 1_760_000_000_000L, attachment = photo)), mapOf("a1" to bitmap))
+        compose.onNodeWithContentDescription("Photo").performTouchInput { longClick() }
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+        compose.onNodeWithText("Message details").assertIsDisplayed()
+    }
+
+    @Test fun tappingAPhotoOpensItFullScreenAndCloseReturns() {
+        val photo = AttachmentRef("a1", 1, "photo.jpg", "image/jpeg", 10, state = 3)
+        val bitmap = androidx.compose.ui.graphics.ImageBitmap(40, 30)
+        conversation(listOf(ChatMessage(false, "", "", 1, 1_760_000_000_000L, attachment = photo)), mapOf("a1" to bitmap))
+        compose.onNodeWithTag("photo-viewer").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Photo").performClick()
+        compose.onNodeWithTag("photo-viewer").assertExists()
+        compose.onNodeWithContentDescription("Close photo").performClick()
+        compose.onNodeWithTag("photo-viewer").assertDoesNotExist()
     }
 }

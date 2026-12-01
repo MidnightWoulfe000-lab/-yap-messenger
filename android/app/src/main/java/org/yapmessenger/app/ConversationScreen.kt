@@ -3,7 +3,9 @@ package org.yapmessenger.app
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -56,6 +58,8 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
     maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false,
     images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null, groupMembers: Int? = null) {
     val listState = rememberLazyListState()
+    var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
+    viewing?.let { PhotoViewer(it) { viewing = null } }
     LaunchedEffect(messages.size, pending) { if (messages.isNotEmpty()) listState.scrollToItem(messages.size) }
     val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
     val subtitle = when {
@@ -163,7 +167,8 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                         sameAsNext = sameAsNext,
                         showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
                         image = message.attachment?.let { images[it.id] },
-                        details = { details(message.id) }
+                        details = { details(message.id) },
+                        openPhoto = { viewing = it }
                     )
                 }
                 if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
@@ -188,6 +193,7 @@ private fun DaySeparator(label: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -195,8 +201,12 @@ private fun MessageBubble(
     sameAsNext: Boolean,
     showMeta: Boolean,
     image: ImageBitmap? = null,
-    details: () -> Unit
+    details: () -> Unit,
+    openPhoto: (ImageBitmap) -> Unit = {}
 ) {
+    var menu by remember { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
         val file = message.fileName != null
         val photo = message.attachment?.takeIf { it.kind == 1 }
@@ -231,10 +241,19 @@ private fun MessageBubble(
                     )
                 }
             }
+            // Copy only offers text: a photo with no caption has none.
+            val copyable = messageCopyText(message)
+            Box {
             Column(
                 Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
                     .then(modifier)
-                    .clickable(onClickLabel = "Message details", role = Role.Button, onClick = details)
+                    .combinedClickable(
+                        onClickLabel = if (photo != null && image != null) "Open photo" else "Message details",
+                        role = Role.Button,
+                        onLongClickLabel = "Message options",
+                        onLongClick = { menu = true },
+                        onClick = { if (photo != null && image != null) openPhoto(image) else details() }
+                    )
                     .padding(horizontal = 15.dp, vertical = 10.dp)
             ) {
                 if (photo != null) {
@@ -280,6 +299,15 @@ private fun MessageBubble(
                         )
                     )
                 }
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (copyable != null) DropdownMenuItem(text = { Text("Copy") }, onClick = {
+                    menu = false
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(copyable))
+                    android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
+                })
+                DropdownMenuItem(text = { Text("Message details") }, onClick = { menu = false; details() })
+            }
             }
         }
         val showStateText = message.failureReason != null || (
@@ -475,4 +503,13 @@ fun ConversationScreenPreview() {
             secure = true
         )
     }
+}
+
+/** The text "Copy" puts on the clipboard: the message text, or nothing for a photo or file without a caption. */
+internal fun messageCopyText(message: ChatMessage): String? {
+    if (message.fileName != null) return null
+    val photo = message.attachment?.takeIf { it.kind == 1 }
+    val text = message.body.trim()
+    if (text.isEmpty() || (photo != null && (text == photo.name || text.equals("Photo", ignoreCase = true)))) return null
+    return message.body
 }

@@ -197,9 +197,6 @@ private fun PairingContent(
             if (more) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Friends are added by scanning their code, with both phones close together. A code can't be typed in: it works only with the phone that shows it.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                    Text("Your fingerprint", color = White, style = MaterialTheme.typography.titleMedium)
-                    SelectionContainer { Text(identity.chunked(8).joinToString(" "), color = Soft, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
             Spacer(Modifier.height(24.dp))

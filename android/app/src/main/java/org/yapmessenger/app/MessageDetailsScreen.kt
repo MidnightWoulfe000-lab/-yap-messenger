@@ -55,12 +55,14 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
             )
             message.acknowledgedAt != null -> JourneyStep(
                 title = when {
+                    message.group -> "Sent"
                     preview && route is MessageRoute.Relayed -> "Relayed along mesh"
                     preview -> "Sent to peer"
                     message.secure -> "Handed to mesh or relay"
                     else -> "Handed to mesh or relay"
                 },
                 detail = when {
+                    message.group -> "Taken by a nearby phone or relay"
                     preview -> route.describe(true)
                     message.secure -> "Accepted by a nearby phone or relay"
                     else -> "Accepted by a nearby phone or relay"
@@ -75,12 +77,7 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
             )
         }
         val deliveryStep = if (message.group) {
-            // Groups have no delivery receipts, so nothing here can say "delivered".
-            JourneyStep(
-                title = "No delivery receipts in groups",
-                detail = "Yap does not confirm who has received a group message",
-                state = JourneyStepState.PENDING
-            )
+            null // Groups have no delivery receipts: a small note says so instead of a step.
         } else if (message.recipientReceiptAt != null) {
             JourneyStep(
                 title = "Delivered",
@@ -95,7 +92,7 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                 state = JourneyStepState.PENDING
             )
         }
-        listOf(
+        listOfNotNull(
             JourneyStep(sentTitle, sentDetail, messageTime(message.createdAt), JourneyStepState.DONE),
             hopStep,
             deliveryStep
@@ -146,6 +143,7 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                             JourneyTimelineRow(step = step, isLast = index == steps.lastIndex)
                         }
                     }
+                    if (message.group && message.mine) InlineNote("No delivery receipts in groups.")
                 }
 
                 HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
@@ -175,6 +173,7 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                     InlineNote(
                         when {
                             message.mine && delivered -> "Delivery confirms the recipient's phone received it. Yap does not send read receipts."
+                            message.mine && message.group -> "Sent means a nearby phone or relay took it. It does not confirm that anyone has it, or has read it."
                             message.mine && message.secure -> "Being handed to a peer or relay does not confirm the recipient has it, or has read it."
                             message.secure -> "A delivery receipt was queued once this phone saved the message. Whether you read it is never shared."
                             else -> "This records that your phone received it. No read receipt was sent."
