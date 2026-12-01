@@ -58,6 +58,7 @@ class YapUiTest {
             compose.onNodeWithText("New group").performClick()
         } else compose.onNodeWithText("Start a group").performScrollTo().performClick()
         compose.onNodeWithText("Group scramble").assertIsDisplayed()
+        compose.onNodeWithText("Group name").performTextInput("Test group")
         compose.onNodeWithText("Create group").performScrollTo().performClick()
         // The engine made the group; the next screen is its own invitation screen, not the friend one.
         compose.waitUntil(20_000) { compose.onAllNodesWithText("Invite to Group").fetchSemanticsNodes().isNotEmpty() }
