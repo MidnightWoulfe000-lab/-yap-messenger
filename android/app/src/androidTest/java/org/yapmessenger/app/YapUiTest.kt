@@ -43,9 +43,9 @@ class YapUiTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Your Yap pairing code", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Scan their code").performScrollTo().assertIsEnabled()
-        // The fingerprint now sits under "Other ways to add a friend", which starts collapsed.
+        // The add-friend screen no longer shows a fingerprint, even under "Other ways to add a friend".
         compose.onNodeWithText("Other ways to add a friend").performScrollTo().performClick()
-        compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Your fingerprint").assertDoesNotExist()
     }
 
     @Test fun newChatChooserOffersFriendAndGroups() {
