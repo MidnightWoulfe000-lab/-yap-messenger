@@ -25,6 +25,31 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 - The phrase “room key” was used in discussion. A QR code that contains a shared decryption secret may give anyone who photographs it access to the room. The final QR format, invitation expiry, one-use semantics, authenticated key exchange and whether it contains a secret or only a capability are **not yet decided**.
 - The founder's exact powers, room recovery rules and whether a room can ever have a sole member after creation remain **open**.
 
+## 2a. Group name, description and photo
+
+**Owner decisions, 1 December 2026** (like WhatsApp):
+
+- **Creating a group:** a name is required. A description and a group photo are optional.
+- **The group details screen:** tapping the group header in the chat opens a screen with the photo, name, description and the real member list, plus an **Edit** button.
+- **Who can edit:** in a normal group, any admin, including the SuperAdmin. In a collective (no admins), any member.
+- **Edits that clash across a split mesh:** the latest change wins. In a normal group, the SuperAdmin's change beats any other admin's.
+- **How a change travels:** as an encrypted group event (a signed "group info" change sent like a group message with the sender key), visible only to members, never to the relay or nearby strangers. The photo uses the existing small-attachment path and its limit (262,144 bytes).
+- **Changes show in the chat:** a line such as "Sam changed the group name to ...".
+- **New members:** a joiner gets the current name, description and photo in the join or catch-up bundle.
+
+**Proposed, needs owner confirmation.** The details below were not decided. They are the simplest choices that fit the existing log design, and they are written here so they can be accepted or changed.
+
+1. **What a "group info" change is.** A new signed governance event, `GroupInfo`, in the same log as admissions and votes. It sets any of: the name, the description, the photo. The event carries the whole current info (not only what changed), so the newest one on its own tells a phone what to show. It travels as a `YGM1` kind 3 group message like every other governance event, so it is encrypted with the sender key and only members see it.
+2. **Limits.** Name: 1 to 64 bytes of UTF-8, no control characters. Description: 0 to 500 bytes. Photo: either none, or a reference (the attachment's 32-byte content hash and its size, at most 262,144 bytes); the picture itself is an ordinary small attachment fetched by the members. These limits are not in the owner decisions.
+3. **The first info.** The creating flow refuses an empty name. The founding event does not grow: the creator's first event after the founding is a `GroupInfo` (so the founding event stays inside its size limit). A phone that sees a group before that event shows "New group" and no photo.
+4. **Who may author one.** Checked against the group's state at the event's place in the log, like every other governance event: in a normal group an active admin (the SuperAdmin counts as an admin); in a collective any active member. Anyone else's event is stored but ignored, like any other invalid event. A removed member's later event is invalid; one made before the removal stands (section 8).
+5. **What "latest" means.** **Not device time** (section 8 forbids last-writer-wins on wall clocks). The latest change is the one that is last in the log's existing deterministic order (depth, then hash), after the clash rule below. An edit made by a phone that had seen the earlier change is always later than it, whatever the clocks say.
+6. **The clash rule.** Two changes clash when neither was made by a phone that had seen the other. In a normal group the SuperAdmin's change beats the other admin's, whatever the order. Between admins who are not the SuperAdmin, and between members of a collective, the later one in the log order wins. This is the same shape as the existing clash rule for admin decisions (section 3).
+7. **Whole record, not field by field.** The winning event decides name, description and photo together. If one admin changes the name while another, unaware, changes the photo, one of the two changes is lost in a clash; the loser can edit again. (Merging field by field is possible but adds rules; not proposed.)
+8. **Change lines in the chat.** Built from the log: one line per valid `GroupInfo` that actually changes the shown value, in log order. The author is shown by the name of the contact if there is one, otherwise by a short form of the member key (group records hold no display names). A clash that was lost shows no line.
+9. **A joiner.** The catch-up already replays the log, so the joiner's phone derives the current name and description from it. The photo is fetched as an attachment from members, like any group attachment, and shows a plain placeholder until it arrives.
+10. **A temporary group** (section 9) starts with no name of its own; it shows the original group's name with "Temporary" until someone sets one.
+
 ## 3. Inviting a third or later member
 
 **Agreed direction**
