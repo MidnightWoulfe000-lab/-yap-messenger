@@ -62,6 +62,29 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 4. **Roles** come from the group's state: the SuperAdmin and the admins of a normal group. A collective has none.
 5. **Who sees a name.** Every member of that group, and no one else: not the relay, not nearby strangers.
 
+## 2c. Your name in a group, and hiding your real name
+
+**Owner decisions, 1 December 2026.**
+
+- **By default** a member's name in a group is their normal screen name (the profile display name). It is sent to the group in a small signed `MemberName` event (section 2b) when they join. There is no separate "shared name". Phones show names in this order: "You", then the paired contact's name, then the announced name, then "Member N" until a name arrives. A key is never shown.
+- **"Hide my real name in groups"** is a switch under Enhanced security, **off by default**.
+  - While it is on, joining or creating a group asks "Your name in this group", filled in with a random friendly name (such as "Blue Fox"). The person can type any name they want instead.
+  - **Each group gets its own name**, so groups cannot link the person to one another.
+  - The `MemberName` event carries that per-group name instead of the screen name.
+  - The profile photo is not sent to groups while the switch is on.
+  - **Paired friends still see the real name** from pairing. The setting's text says so plainly.
+  - While it is off, the screen name and photo are used.
+- **Your own group name** is shown on the group details screen and can be edited there. Editing it sends a new `MemberName` event.
+
+**Proposed, needs owner confirmation** (the owner's text does not say; these are the smallest choices that follow from it):
+
+1. **The pairing link.** Joining or inviting over the in-person pairing link sends a display name in `PAIR_DATA` `01`. With the switch on, that name is the per-group name for that group, not the real name, so the person who lets you in does not learn your real name through the link (unless you are already paired friends, who keep the real name). With the switch off, the screen name is sent as now.
+2. **Turning the switch on later.** Groups the person is already in keep the name they announced until they edit it; a person who wants a different name in an existing group edits it there. The next group they join or create asks for a name.
+3. **Turning the switch off later.** The next time the phone looks at a group it announces the screen name again in that group (the "name is missing or differs" rule of section 2b), so the per-group names are replaced by the real name everywhere.
+4. **A group joined while the switch is on but no name chosen.** No name is announced until one is chosen; others see "Member N".
+5. **The random friendly name** is made on the phone from two short word lists (colour or quality, then animal). Nothing is sent to anyone to make it.
+6. **The photo.** Groups carry no profile photos today, so "not sent to groups" is already true of the app as built. Nothing is sent over the pairing link to the sponsor either way for a group join (the photo goes only to paired contacts).
+
 ## 3. Inviting a third or later member
 
 **Agreed direction**
