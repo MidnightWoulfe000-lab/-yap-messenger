@@ -172,6 +172,7 @@ impl State {
         qr: &str,
         name: &str,
         join_group: bool,
+        group_name: Option<&str>,
         now: u64,
     ) -> Result<Value> {
         ensure!(name.chars().count() <= 80, "contact name is too long");
@@ -240,12 +241,12 @@ impl State {
         // The role comes from who showed the group code, recorded at scan time.
         let group_join = if join_group {
             ensure!(offer.group.is_none(), "this code invites people to a group");
-            Some(JoinState::new(false, remote.identity, None)?)
+            Some(JoinState::new(false, remote.identity, None, group_name)?)
         } else {
             offer
                 .group
                 .as_deref()
-                .map(|g| JoinState::new(true, remote.identity, Some(g)))
+                .map(|g| JoinState::new(true, remote.identity, Some(g), None))
                 .transpose()?
         };
         let attempt = Attempt {
@@ -898,17 +899,21 @@ impl State {
             ),
         );
         if !resume {
-            let a = self.attempts.get_mut(key).unwrap();
-            a.stage = 2;
-            a.original_hash = Some(Bytes(hash.to_vec()));
+            let attempt = {
+                let a = self.attempts.get_mut(key).unwrap();
+                a.stage = 2;
+                a.original_hash = Some(Bytes(hash.to_vec()));
+                a.clone()
+            };
             // 01: our bundle and display name, first thing on the channel.
+            let name = truncate_name(&self.pairing_name(&attempt));
             let offer = self
                 .offers
-                .get(&a.offer_nonce.clone())
+                .get(&attempt.offer_nonce)
                 .ok_or_else(|| anyhow::anyhow!("pairing offer missing"))?;
             let m = Msg::Bundle {
                 bundle: offer.public.0.clone(),
-                name: truncate_name(&self.profile_name()),
+                name,
             };
             self.send_msg(link, &m, frames)?;
         } else {
@@ -926,6 +931,18 @@ impl State {
 
     fn profile_name(&self) -> String {
         self.profile.clone()
+    }
+
+    /// The name sent in `PAIR_DATA` `01`. For a group join while real names are hidden it is the
+    /// name chosen for that group (or nothing), never the real name: whoever lets this phone in
+    /// then does not learn it through the link (group mechanics 2c).
+    fn pairing_name(&self, attempt: &Attempt) -> String {
+        match &attempt.group_join {
+            Some(js) if self.groups.hide_names => {
+                js.chosen_name(&self.groups.my_names).unwrap_or_default()
+            }
+            _ => self.profile_name(),
+        }
     }
 
     fn take_profile(&mut self, args: &Value) {

@@ -1077,6 +1077,7 @@ pub async fn transact(
                     args.get("join_group")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    args.get("group_name").and_then(Value::as_str),
                     now,
                 )
                 .await?
@@ -1161,6 +1162,14 @@ pub async fn transact(
         "group_retry_held" => state.group_retry_held(now).await?,
         "group_uninvite" => state.group_uninvite()?,
         "group_create" => state.group_create(args, now)?,
+        "group_names_mode" => {
+            let hide = args.get("hide").and_then(Value::as_bool).unwrap_or(false);
+            state.group_names_mode(hide)
+        }
+        "group_name_set" => {
+            state.set_my_group_name(text("group")?, text("name")?)?;
+            json!({})
+        }
         "group_info_set" => {
             state
                 .group_author(text("group")?, "info", args, now)

@@ -573,7 +573,7 @@ impl Log {
     /// How deep an event is in the log (0 for the founding event): a stable order for "who
     /// came first", the same on every phone.
     pub fn depth_of(&self, hash: &Hash) -> Option<u64> {
-        self.events.get(hash).map(|s| s.depth as u64)
+        self.events.get(hash).map(|s| s.depth)
     }
 
     pub fn ancestors(&self, hash: &Hash) -> HashSet<Hash> {

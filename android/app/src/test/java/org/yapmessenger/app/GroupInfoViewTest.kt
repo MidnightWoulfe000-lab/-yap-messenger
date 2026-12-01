@@ -80,3 +80,22 @@ class GroupPeopleViewTest {
         assertEquals("Alex", ChatMessage(false, "hi", sender = "Alex").sender)
     }
 }
+
+class GroupMyNameViewTest {
+    @Test fun theNameThisPhoneUsesInAGroupIsReadOrAbsent() {
+        val withName = parseGroups(JSONArray().put(JSONObject().put("id", "g1").put("members", 2).put("member", true)
+            .put("keys", JSONArray(listOf("aa", "bb"))).put("me", "aa").put("my_name", "Blue Fox"))).single()
+        assertEquals("Blue Fox", withName.myName)
+        val without = parseGroups(JSONArray().put(JSONObject().put("id", "g1").put("members", 2).put("member", true)
+            .put("keys", JSONArray(listOf("aa", "bb"))).put("me", "aa").put("my_name", JSONObject.NULL))).single()
+        assertNull(without.myName)
+    }
+
+    @Test fun aFriendlyNameIsTwoWordsFromTheLists() {
+        repeat(50) {
+            val name = FriendlyName.make()
+            assertEquals(2, name.split(" ").size)
+            assertTrue(name.all { it.isLetter() || it == ' ' })
+        }
+    }
+}

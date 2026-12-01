@@ -69,6 +69,11 @@ impl State {
             creating.minutes
         ));
         self.groups.creating.insert(group.clone(), creating);
+        if let Some(mine) = args.get("my_name").and_then(Value::as_str)
+            && !mine.trim().is_empty()
+        {
+            self.set_my_group_name(&group, mine)?;
+        }
         self.groups.pending_info.insert(
             group.clone(),
             json!({
@@ -173,21 +178,57 @@ impl State {
         }
     }
 
+    /// Checks a name against the group name rules and keeps it as this phone's name in `group`.
+    /// The next `author_member_names` pass announces it.
+    pub(in crate::engine) fn set_my_group_name(&mut self, group: &str, name: &str) -> Result<()> {
+        let name = name.trim();
+        let probe = yap_groups::Identity::generate();
+        yap_groups::Event::create(
+            &probe,
+            yap_groups::GroupId([0; 16]),
+            vec![[0; 32]],
+            Body::MemberName {
+                name: name.to_owned(),
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        self.groups
+            .my_names
+            .insert(group.to_owned(), name.to_owned());
+        Ok(())
+    }
+
+    /// "Hide my real name in groups". Turning it off puts the screen name back in every group.
+    pub(in crate::engine) fn group_names_mode(&mut self, hide: bool) -> Value {
+        self.groups.hide_names = hide;
+        if !hide {
+            self.groups.my_names.clear();
+        }
+        json!({})
+    }
+
     /// Each group this phone is in: when the name the log holds for this member is missing or
     /// differs from the profile name, author a `MemberName` for it (group mechanics 2b). It goes
     /// to the others with the rest of this phone's own events (`group_announce`). Nothing is
     /// authored while there is no profile name or the group does not accept it.
     pub(in crate::engine) fn author_member_names(&mut self) {
-        let name = self.profile.trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
+        let profile = self.profile.trim().to_owned();
         let Ok(pair) = self.crypto.identity.pair() else {
             return;
         };
         let identity = Identity::from_key_pair(pair);
         let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
         for group in groups {
+            // A name chosen for this group wins; otherwise the profile name, unless real names
+            // are hidden, in which case nothing is announced until a name is chosen.
+            let name = match self.groups.my_names.get(&group) {
+                Some(n) => n.clone(),
+                None if !self.groups.hide_names => profile.clone(),
+                None => continue,
+            };
+            if name.is_empty() {
+                continue;
+            }
             let Ok(mut log) = self.groups.log(&group) else {
                 continue;
             };

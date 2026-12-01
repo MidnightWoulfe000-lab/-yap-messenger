@@ -113,7 +113,7 @@ fn the_invitation_arrives_the_request_is_sent_and_the_proposal_is_published() {
         assert_eq!(join_state(&a), "request_received");
         assert_eq!(join_state(&b), "request_sent");
         // The sponsor's follow-on published the proposal into the group's log.
-        assert_eq!(a.view()["groups"]["list"][0]["events"], 2);
+        assert_eq!(a.view()["groups"]["list"][0]["events"], 3);
         // The joiner shows "Waiting to be let in" and neither phone has a visible contact.
         assert_eq!(b.view()["groups"]["waiting"].as_array().unwrap().len(), 1);
         assert_eq!(visible_contacts(&a), 0);
@@ -136,7 +136,7 @@ fn nothing_is_left_after_the_deadline_and_a_late_copy_changes_nothing() {
         deliver_frames(&mut a, &out).await;
         // The same bytes again (a libsignal duplicate): no second proposal.
         deliver_frames(&mut a, &out).await;
-        assert_eq!(a.view()["groups"]["list"][0]["events"], 2);
+        assert_eq!(a.view()["groups"]["list"][0]["events"], 3);
         // Past the deadline the attempt and its hidden record are gone.
         for p in [&mut a, &mut b] {
             p.now += 3_600_000;
@@ -173,7 +173,7 @@ fn a_restart_after_the_invitation_resumes_and_the_request_still_goes() {
             .unwrap();
         deliver_frames(&mut a, &out).await;
         assert_eq!(join_state(&a), "request_received");
-        assert_eq!(a.view()["groups"]["list"][0]["events"], 2);
+        assert_eq!(a.view()["groups"]["list"][0]["events"], 3);
     });
 }
 

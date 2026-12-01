@@ -28,10 +28,18 @@ pub struct JoinState {
     request: Option<Bytes>,
     /// Joiner: the request this phone sent, kept so a resumed link can send it again.
     own_request: Option<Bytes>,
+    /// Joiner: the name chosen for this group before scanning (used while real names are hidden).
+    #[serde(default)]
+    display: Option<String>,
 }
 
 impl JoinState {
-    pub(super) fn new(inviter: bool, peer: [u8; 33], group: Option<&str>) -> Result<Self> {
+    pub(super) fn new(
+        inviter: bool,
+        peer: [u8; 33],
+        group: Option<&str>,
+        display: Option<&str>,
+    ) -> Result<Self> {
         let bound = group.map(|g| bytes::decode(g, 16)).transpose()?.map(Bytes);
         Ok(Self {
             inviter,
@@ -40,8 +48,21 @@ impl JoinState {
             invited_sent: false,
             request: None,
             own_request: None,
+            display: display
+                .map(|d| d.trim().to_owned())
+                .filter(|d| !d.is_empty()),
         })
     }
+
+    /// The name this phone uses for this group's join: the one chosen for the group, or the one
+    /// chosen before scanning.
+    pub(super) fn chosen_name(&self, mine: &BTreeMap<String, String>) -> Option<String> {
+        self.bound
+            .as_ref()
+            .and_then(|b| mine.get(&bytes::encode(&b.0)).cloned())
+            .or_else(|| self.display.clone())
+    }
+
     pub(super) fn to_phase(&self) -> Result<GroupJoin> {
         Ok(GroupJoin {
             inviter: self.inviter,
@@ -450,6 +471,16 @@ impl State {
             .and_then(|a| a.group_join.as_mut())
         {
             js.own_request = Some(Bytes(request));
+        }
+        // The name chosen for this group before scanning becomes the name announced in it.
+        if self.groups.hide_names
+            && let Some(name) = self
+                .attempts
+                .get(&key)
+                .and_then(|a| a.group_join.as_ref())
+                .and_then(|j| j.display.clone())
+        {
+            self.set_my_group_name(&group, &name)?;
         }
         self.group_waiting_add(&group, now)?;
         self.gt(format!(

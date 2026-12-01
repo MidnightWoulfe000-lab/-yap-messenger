@@ -44,7 +44,8 @@ internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?
         it.optBoolean("can_turn_on_collective"), it.optBoolean("can_vote_settings"),
         it.optJSONArray("settings_votes")?.let { v -> (0 until v.length()).map { j -> v.getJSONObject(j).let { x ->
             GroupSettingsVote(x.getString("proposal"), parseSettings(x.optJSONObject("settings")), x.optInt("supporters"), x.optInt("threshold"),
-                x.optBoolean("voted"), x.optBoolean("can_vote")) } } }.orEmpty()) } } }.orEmpty()
+                x.optBoolean("voted"), x.optBoolean("can_vote")) } } }.orEmpty(),
+        it.text("my_name")) } } }.orEmpty()
 
 internal fun parseSettings(o: JSONObject?): GroupSettings = if (o == null) GroupSettings() else GroupSettings(
     o.optBoolean("independent_approval"), o.optBoolean("group_revoking"), o.optBoolean("group_scramble"), o.optBoolean("rejection_review"), o.optInt("minutes", 5))
@@ -61,7 +62,9 @@ internal data class SecureGroup(val id: String, val members: Int, val member: Bo
     val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList(),
     val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false, val people: List<GroupPerson> = emptyList(),
     val settings: GroupSettings = GroupSettings(), val myRole: String = "member", val canChangeSettings: Boolean = false,
-    val canTurnOnCollective: Boolean = false, val canVoteSettings: Boolean = false, val settingsVotes: List<GroupSettingsVote> = emptyList()) {
+    val canTurnOnCollective: Boolean = false, val canVoteSettings: Boolean = false, val settingsVotes: List<GroupSettingsVote> = emptyList(),
+    /** The name this phone uses in the group when it is not the screen name (only set while real names are hidden or after an edit). */
+    val myName: String? = null) {
     /** The name to show for a member key; a key that is not a current member is never shown as a key. */
     fun nameOf(key: String): String = people.firstOrNull { it.key == key }?.name ?: "Former member"
 }
@@ -91,7 +94,9 @@ internal data class SecureSnapshot(val identity: String = "", val route: String 
     val waiting: List<WaitingGroup> = emptyList(), val joins: List<GroupJoinView> = emptyList(),
     val groups: List<SecureGroup> = emptyList(), val groupChats: Map<String, List<ChatMessage>> = emptyMap(),
     /** For each contact, the attachment that holds their profile photo (sent after pairing). */
-    val avatars: Map<String, String> = emptyMap())
+    val avatars: Map<String, String> = emptyMap(),
+    /** "Hide my real name in groups" is on (Enhanced security). */
+    val hideNames: Boolean = false)
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -251,7 +256,8 @@ internal class SecureModel(private val application: Application) {
                 sender = if (it.getBoolean("mine")) null else it.optString("sender_name", "Former member"),
                 acknowledgedAt = if (it.isNull("acknowledged_at")) null else it.optLong("acknowledged_at"), group = true,
                 hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left")) } } } }.orEmpty()
-        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars)
+        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars,
+            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true)
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
@@ -379,7 +385,8 @@ internal class SecureModel(private val application: Application) {
     fun importPairing(text: String, name: String, joinGroup: Boolean = false) {
         if (text.length > 256) { say("Not a Yap pairing code"); return }
         submit {
-            val data = pairCall("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup))
+            val data = pairCall("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup)
+                .apply { if (joinGroup && publicState.hideNames && joinGroupName.isNotBlank()) put("group_name", joinGroupName.trim()) })
             scanTarget = data.getString("attempt"); scanStartedAt = SystemClock.elapsedRealtime()
             MeshLog.pair("scanned a code ${codeId(text.trim())}, looking for that phone")
             // A friend's find that came in before this scan is answered at once.
@@ -491,8 +498,17 @@ internal class SecureModel(private val application: Application) {
     private val groupPhotoRequested = HashSet<String>()
     private fun b64(bytes: ByteArray) = android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
     /** A name is required; the description and picture are optional (owner decision, 1 December 2026). */
-    fun createGroup(scramble: Boolean, name: String, description: String, photo: ByteArray?) { MeshLog.group("ui: create group requested (scramble $scramble)"); submit {
+    /** The name chosen for the next group this phone joins by scanning (used only while real names are hidden). */
+    var joinGroupName by mutableStateOf("")
+    /** "Hide my real name in groups": each group then gets its own name for this person. */
+    fun setHideNames(on: Boolean) { submit { call("group_names_mode", JSONObject().put("hide", on)); groupTick() } }
+    /** Changes the name this person uses in one group; the group is told with a new name event. */
+    fun setGroupName(group: String, name: String) { submit {
+        call("group_name_set", JSONObject().put("group", group).put("name", name)); groupTick(); say("Your name in this group is saved")
+    } }
+    fun createGroup(scramble: Boolean, name: String, description: String, photo: ByteArray?, myName: String = "") { MeshLog.group("ui: create group requested (scramble $scramble)"); submit {
         val args = JSONObject().put("minutes", 5).put("group_scramble", scramble).put("name", name).put("description", description)
+        if (publicState.hideNames && myName.isNotBlank()) args.put("my_name", myName.trim())
         if (photo != null) { val put = call("group_photo_put", JSONObject().put("bytes", b64(photo))); args.put("photo_hash", put.getString("hash")).put("photo_size", put.getLong("size")) }
         val made = call("group_create", args)
         main.post { createdGroup = made.getString("group") }
