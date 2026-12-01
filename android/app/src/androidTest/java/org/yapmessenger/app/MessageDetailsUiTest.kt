@@ -124,6 +124,15 @@ class MessageDetailsUiTest {
         compose.runOnIdle { assertEquals(7L, opened) }
     }
 
+    // A plain tap on a text message does nothing: details are only in the long-press menu (owner, 1 December 2026).
+    @Test fun tappingATextMessageOpensNothing() {
+        var opened = -1L
+        conversation(listOf(ChatMessage(false, "just a tap", "", 8, 1_760_000_000_000L, group = true)), details = { opened = it })
+        compose.onNodeWithText("just a tap").performClick()
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(-1L, opened) }
+    }
+
     @Test fun copyPutsTheTextOnTheClipboard() {
         conversation(listOf(ChatMessage(true, "copy me", "", 1, 1_760_000_000_000L, group = true)))
         compose.onNodeWithText("copy me").performTouchInput { longClick() }

@@ -23,6 +23,9 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -248,11 +251,11 @@ private fun MessageBubble(
                 Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
                     .then(modifier)
                     .combinedClickable(
-                        onClickLabel = if (photo != null && image != null) "Open photo" else "Message details",
-                        role = Role.Button,
+                        // A tap opens a photo full screen; a tap on text does nothing. Long press shows Copy and Message details.
+                        onClickLabel = if (photo != null && image != null) "Open photo" else null,
                         onLongClickLabel = "Message options",
                         onLongClick = { menu = true },
-                        onClick = { if (photo != null && image != null) openPhoto(image) else details() }
+                        onClick = { if (photo != null && image != null) openPhoto(image) }
                     )
                     .padding(horizontal = 15.dp, vertical = 10.dp)
             ) {
@@ -300,13 +303,20 @@ private fun MessageBubble(
                     )
                 }
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (copyable != null) DropdownMenuItem(text = { Text("Copy") }, onClick = {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                shape = RoundedCornerShape(18.dp),
+                containerColor = Surface2,
+                tonalElevation = 0.dp,
+                shadowElevation = 12.dp
+            ) {
+                if (copyable != null) MessageMenuItem(Icons.Outlined.ContentCopy, "Copy") {
                     menu = false
                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(copyable))
                     android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
-                })
-                DropdownMenuItem(text = { Text("Message details") }, onClick = { menu = false; details() })
+                }
+                MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
             }
             }
         }
@@ -512,4 +522,21 @@ internal fun messageCopyText(message: ChatMessage): String? {
     val text = message.body.trim()
     if (text.isEmpty() || (photo != null && (text == photo.name || text.equals("Photo", ignoreCase = true)))) return null
     return message.body
+}
+
+/** One row of the long-press menu: a lime icon in a soft circle, then the label. */
+@Composable
+private fun MessageMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, color = White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) },
+        leadingIcon = {
+            Box(
+                Modifier.size(34.dp).background(Lime.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) { Icon(icon, contentDescription = null, tint = Lime, modifier = Modifier.size(18.dp)) }
+        },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.heightIn(min = 52.dp).widthIn(min = 210.dp)
+    )
 }
