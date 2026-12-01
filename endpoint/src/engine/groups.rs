@@ -187,6 +187,12 @@ pub struct GroupStore {
     /// the chat can put the line where it happened for this phone.
     #[serde(default)]
     pub(super) info_seen: BTreeMap<String, u64>,
+    /// "Hide my real name in groups" (Enhanced security; owner decision, 1 December 2026).
+    #[serde(default)]
+    pub(super) hide_names: bool,
+    /// The name this phone uses in each group when it is not the profile name.
+    #[serde(default)]
+    pub(super) my_names: BTreeMap<String, String>,
 }
 
 fn group_id(text: &str) -> Result<GroupId> {
@@ -346,6 +352,7 @@ impl GroupStore {
                     "member": state.is_active(me),
                     "collective": state.uses_rejection_review(),
                     "info": info_view(self, &state, me, &Names::of(&log, &state, me, friends)),
+                    "my_name": self.my_names.get(id),
                     "people": people(&log, &state, me, friends),
                     "can_edit_info": state.is_active(me)
                         && (state.group_type() == yap_groups::GroupType::Collective
@@ -414,6 +421,7 @@ impl State {
             .collect::<Vec<_>>();
         Ok(json!({
             "list": self.groups.summary(&me, &friends),
+            "hide_names": self.groups.hide_names,
             "parked": self.groups.parked.len(),
             "joins": self.group_joins_view(),
             "chats": self.named_chats(&friends),

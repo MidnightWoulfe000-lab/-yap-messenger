@@ -98,12 +98,17 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
     var description by rememberSaveable { mutableStateOf("") }
     var photo by remember { mutableStateOf<ByteArray?>(null) }
     val pick = rememberGroupPhotoPicker { photo = it }
+    var myName by rememberSaveable { mutableStateOf(FriendlyName.make()) }
     // The group exists as soon as the engine says so; the next step is to invite the second founder.
     LaunchedEffect(model.createdGroup) { model.createdGroup?.let { model.createdGroup = null; invite(it) } }
     Column(Modifier.fillMaxSize()) {
         PageHeader("New group", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             InfoFields(name, { name = it }, description, { description = it }, previewOf(photo), pick, { photo = null })
+            if (model.snapshot.hideNames) {
+                InfoField("Your name in this group", myName, { myName = it }, NameMax, singleLine = true)
+                InfoNote("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
+            }
             InfoNote("A group needs two people to start. After you create it, the next step shows a code: the second person scans yours and you scan theirs.")
             FormCard("Group scramble") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +119,7 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
                     Switch(checked = scramble, onCheckedChange = { scramble = it })
                 }
             }
-            ArrowButton("Create group", { model.createGroup(scramble, name.trim(), description.trim(), photo) }, enabled = !model.locked && name.isNotBlank())
+            ArrowButton("Create group", { model.createGroup(scramble, name.trim(), description.trim(), photo, myName) }, enabled = !model.locked && name.isNotBlank() && (!model.snapshot.hideNames || myName.isNotBlank()))
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -200,9 +205,14 @@ internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: 
                     ArrowButton("Ask to join", { model.sendJoinRequest(join!!.attempt) })
                 }
                 else -> {
+                    if (model.snapshot.hideNames) {
+                        LaunchedEffect(Unit) { if (model.joinGroupName.isBlank()) model.joinGroupName = FriendlyName.make() }
+                        InfoField("Your name in this group", model.joinGroupName, { model.joinGroupName = it }, NameMax, singleLine = true)
+                        InfoNote("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
+                    }
                     Text("Someone who is already in the group has to scan you, or you scan them. Meet in person first.", color = Soft,
                         style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = scan, enabled = !model.locked && code.offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    Button(onClick = scan, enabled = !model.locked && code.offer != null && (!model.snapshot.hideNames || model.joinGroupName.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                         Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
                         Text("Scan the group invite", style = MaterialTheme.typography.titleMedium)
                     }
@@ -248,6 +258,7 @@ internal fun RealGroupDetailsScreen(
                 color = Soft, style = MaterialTheme.typography.bodyLarge
             )
             ArrowButton("Message", message, icon = Icons.Default.ChatBubbleOutline)
+            if (group.member) YourNameInGroup(group, model)
             if (group.member && group.canEditInfo) ArrowButton("Edit", edit, icon = Icons.Default.Edit)
             if (group.member) ArrowButton("Invite someone", { invite(group.id) }, icon = Icons.Default.PersonAdd)
             else InfoNote("You are not a member of this group now. You cannot read or send new messages.")
@@ -353,6 +364,34 @@ internal fun EditGroupScreen(group: SecureGroup?, model: SecureModel, back: () -
                 back()
             }, enabled = !model.locked && name.isNotBlank())
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** This person's own name in the group, as the group shows it, with a way to change it. */
+@Composable
+private fun YourNameInGroup(group: SecureGroup, model: SecureModel) {
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember(group.myName) { mutableStateOf(group.myName.orEmpty()) }
+    val shown = group.people.firstOrNull { it.me }
+    FormCard("Your name in this group") {
+        if (!editing) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    group.myName ?: if (model.snapshot.hideNames) "No name chosen yet" else "Your screen name",
+                    color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)
+                )
+                TextButton({ draft = group.myName ?: ""; editing = true }, Modifier.heightIn(min = 48.dp)) { Text("Edit") }
+            }
+            if (shown != null && group.myName == null && !model.snapshot.hideNames) {
+                Text("Members who are not your friends see your screen name.", color = Soft, style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            InfoField("Your name in this group", draft, { draft = it }, NameMax, singleLine = true)
+            Row {
+                TextButton({ editing = false }, Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                TextButton({ model.setGroupName(group.id, draft.trim()); editing = false }, Modifier.heightIn(min = 48.dp), enabled = draft.isNotBlank()) { Text("Save") }
+            }
         }
     }
 }

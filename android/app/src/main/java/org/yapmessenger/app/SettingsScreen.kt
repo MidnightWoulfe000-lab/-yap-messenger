@@ -24,6 +24,7 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
         Triple("Notifications", "Messages and groups", Icons.Outlined.NotificationsNone),
         Triple("Appearance", "Theme, text and motion", Icons.Outlined.Contrast),
         Triple("App lock", "Fingerprint, face or phone PIN to open Yap", Icons.Outlined.Lock),
+        Triple("Enhanced security", "Hide your real name in groups", Icons.Outlined.VisibilityOff),
         Triple("Data & storage", "History and storage", Icons.Outlined.DataUsage),
         Triple("About Yap", "Version 0.2.0-debug", Icons.Outlined.Info)
     )
@@ -51,7 +52,8 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
 @Composable
 internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Boolean, onReduceMotion: (Boolean) -> Unit,
     back: () -> Unit, network: () -> Unit,
-    appLockEnabled: Boolean = false, appLockUnavailable: String? = null, onAppLock: (Boolean) -> Unit = {}) {
+    appLockEnabled: Boolean = false, appLockUnavailable: String? = null, onAppLock: (Boolean) -> Unit = {},
+    hideNames: Boolean = false, onHideNames: (Boolean) -> Unit = {}) {
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader(page, back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -77,6 +79,13 @@ internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Bool
                     InlineNote(AppLockExplanation)
                     if (appLockUnavailable != null) InlineNote(appLockUnavailable, accent = Coral)
                 }
+                "Enhanced security" -> {
+                    OpenRow("Hide my real name in groups", if (hideNames) "On" else "Off by default", Icons.Outlined.VisibilityOff, trailing = {
+                        Switch(checked = hideNames, onCheckedChange = onHideNames, modifier = Modifier.semantics { contentDescription = "Hide my real name in groups" })
+                    })
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                    InlineNote(HideNamesExplanation)
+                }
                 "Data & storage" -> InlineNote("Sample page in the design preview. Real history cannot be changed from here.")
                 else -> AboutContent(licences = null)
             }
@@ -95,3 +104,9 @@ fun SettingsScreenPreview() {
         )
     }
 }
+
+internal const val HideNamesExplanation =
+    "While this is on, joining or creating a group asks for \u201CYour name in this group\u201D, filled in with a random friendly name you can change. " +
+    "Each group gets its own name, so groups cannot tell you are the same person. Your profile photo is not sent to groups. " +
+    "Friends you have paired with still see your real name, because they got it when you paired. " +
+    "While this is off, your screen name and photo are used."

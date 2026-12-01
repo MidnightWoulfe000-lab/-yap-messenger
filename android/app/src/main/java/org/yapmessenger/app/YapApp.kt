@@ -138,7 +138,8 @@ internal fun YapApp(
                     else -> PreferenceScreen(settingsPage, preview, reduceMotion,
                         { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") },
                         appLockEnabled = appLock?.enabled == true, appLockUnavailable = appLock?.unavailableReason() ?: if (appLock == null) "Not available in this preview." else null,
-                        onAppLock = { appLock?.turn(it) })
+                        onAppLock = { appLock?.turn(it) },
+                        hideNames = secure.snapshot.hideNames, onHideNames = { secure.setHideNames(it) })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                 "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() }, groupId = inviteGroupId.ifEmpty { null })
