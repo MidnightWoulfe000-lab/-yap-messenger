@@ -60,16 +60,18 @@ class GroupToolkitUiTest {
         assertEquals(15, changed.last().getInt("minutes"))
     }
 
-    @Test fun anAdminAndAMemberOnlyReadTheSettings() {
-        listOf("admin", "member").forEach { role ->
-            show(group(role))
-            compose.onNodeWithText("Removing people by vote: on").assertExists()
-            compose.onNodeWithText("Only the SuperAdmin can change these.").assertExists()
-            compose.onAllNodesWithContentDescription("Group scramble").assertCountEquals(0)
-            compose.onNodeWithText("5 min").assertDoesNotExist()
-            compose.onNodeWithText("Make collective").assertDoesNotExist()
-        }
+    private fun onlyReads(role: String) {
+        show(group(role))
+        compose.onNodeWithText("Removing people by vote: on").assertExists()
+        compose.onNodeWithText("Only the SuperAdmin can change these.").assertExists()
+        compose.onAllNodesWithContentDescription("Group scramble").assertCountEquals(0)
+        compose.onNodeWithText("5 min").assertDoesNotExist()
+        compose.onNodeWithText("Make collective").assertDoesNotExist()
     }
+
+    @Test fun anAdminOnlyReadsTheSettings() = onlyReads("admin")
+
+    @Test fun aMemberOnlyReadsTheSettings() = onlyReads("member")
 
     @Test fun aCollectiveMemberCanStartTheVoteBackAndBackAnOpenOne() {
         val proposed = mutableListOf<JSONObject>()
