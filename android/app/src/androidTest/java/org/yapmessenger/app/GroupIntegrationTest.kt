@@ -59,7 +59,7 @@ class GroupIntegrationTest {
         val a = repo(names[0]); val b = repo(names[1])
         try {
             a.open(); b.open()
-            val group = a.call("group_create", args("minutes" to 1)).getJSONObject("data").getString("group")
+            val group = a.call("group_create", args("minutes" to 1, "name" to "Test group")).getJSONObject("data").getString("group")
             // The group is in nobody's list until the second founder joins.
             assertEquals(0, groups(a).getJSONArray("list").length())
             a.call("offer"); b.call("offer")

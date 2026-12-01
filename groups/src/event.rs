@@ -12,6 +12,11 @@ pub const MAX_PARENTS: usize = 16;
 /// Most rejections one admission can answer.
 pub const MAX_REJECTIONS: usize = 16;
 pub const MAX_REASON_BYTES: usize = 1000;
+/// Group info limits (group mechanics 2a, proposed): name 1 to 64 bytes, description 0 to 500,
+/// photo at most the small-attachment limit.
+pub const MAX_NAME_BYTES: usize = 64;
+pub const MAX_DESCRIPTION_BYTES: usize = 500;
+pub const MAX_PHOTO_BYTES: u64 = 262_144;
 pub const MAX_EVENT_BYTES: usize = 8192;
 /// Most members a group can have (user, 26 November 2026).
 pub const MAX_MEMBERS: usize = 128;
@@ -30,6 +35,13 @@ const JOIN_CONTEXT: &str = "yap-groups/v1/join-request";
 /// the record as opaque bytes and checks only this length; the record's own
 /// signature and purpose byte are the endpoint's to check.
 pub const BUNDLE_LEN: usize = 1784;
+
+/// The picture of a group: the content hash and size of an ordinary small attachment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Photo {
+    pub hash: [u8; 32],
+    pub size: u64,
+}
 
 /// Random group identifier, chosen by the founder. Every signature covers it,
 /// so events cannot be replayed into another group.
@@ -383,6 +395,13 @@ pub enum Body {
         catch_up_bundle: Vec<u8>,
         fallback_inbox_key: [u8; 32],
     },
+    /// The group's name, description and photo, whole (22; group mechanics 2a). The newest
+    /// valid one in the log's order decides what everyone sees.
+    GroupInfo {
+        name: String,
+        description: String,
+        photo: Option<Photo>,
+    },
     /// A member offers the group to a late arrival (20).
     InviteNearby {
         temporary_group: GroupId,
@@ -541,6 +560,23 @@ impl Body {
                 w.var(catch_up_bundle);
                 w.fixed(fallback_inbox_key);
             }
+            Body::GroupInfo {
+                name,
+                description,
+                photo,
+            } => {
+                w.u8(22);
+                w.var(name.as_bytes());
+                w.var(description.as_bytes());
+                match photo {
+                    None => w.u8(0),
+                    Some(p) => {
+                        w.u8(1);
+                        w.fixed(&p.hash);
+                        w.u64(p.size);
+                    }
+                }
+            }
             Body::InviteNearby {
                 temporary_group,
                 original_group,
@@ -692,6 +728,20 @@ impl Body {
                 invited: MemberKey(r.array()?),
                 offer_id: r.array()?,
             },
+            22 => Body::GroupInfo {
+                name: String::from_utf8(r.var(MAX_NAME_BYTES)?.to_vec())
+                    .map_err(|_| Error::Malformed("name is not text"))?,
+                description: String::from_utf8(r.var(MAX_DESCRIPTION_BYTES)?.to_vec())
+                    .map_err(|_| Error::Malformed("description is not text"))?,
+                photo: match r.u8()? {
+                    0 => None,
+                    1 => Some(Photo {
+                        hash: r.array()?,
+                        size: r.u64()?,
+                    }),
+                    _ => return Err(Error::Malformed("bad photo flag")),
+                },
+            },
             _ => return Err(Error::Malformed("unknown event type")),
         })
     }
@@ -747,6 +797,27 @@ impl Body {
                 if !bundle_ok(&request.catch_up_bundle) =>
             {
                 return Err(Error::Malformed("bundle has the wrong length"));
+            }
+            Body::GroupInfo {
+                name,
+                description,
+                photo,
+            } => {
+                if name.is_empty()
+                    || name.len() > MAX_NAME_BYTES
+                    || name.chars().any(char::is_control)
+                    || name.trim().is_empty()
+                {
+                    return Err(Error::Malformed("bad group name"));
+                }
+                if description.len() > MAX_DESCRIPTION_BYTES
+                    || description.chars().any(|c| c.is_control() && c != '\n')
+                {
+                    return Err(Error::Malformed("bad group description"));
+                }
+                if photo.is_some_and(|p| p.size == 0 || p.size > MAX_PHOTO_BYTES) {
+                    return Err(Error::Malformed("bad group photo size"));
+                }
             }
             Body::ReplaceBundle { bundle, .. } if !bundle_ok(bundle) => {
                 return Err(Error::Malformed("bundle has the wrong length"));

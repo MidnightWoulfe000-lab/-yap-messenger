@@ -186,7 +186,10 @@ fn create_join_send_remove_and_rejoin() {
         let (ha, hb, hc) = (member_hex(&a), member_hex(&b), member_hex(&c));
 
         // A makes a group; B scans A's code and is the second founder.
-        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let made = a
+            .call("group_create", json!({"minutes": 1, "name": "Test group"}))
+            .await
+            .unwrap();
         let group = made["group"].as_str().unwrap().to_owned();
         join(&mut a, &mut b, &group, 1).await;
         assert_eq!(
@@ -577,7 +580,10 @@ fn a_handover_before_the_log_is_held_then_applied() {
         let now = now_ms();
         let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
         let ha = member_hex(&a);
-        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let made = a
+            .call("group_create", json!({"minutes": 1, "name": "Test group"}))
+            .await
+            .unwrap();
         let group = made["group"].as_str().unwrap().to_owned();
         join(&mut a, &mut b, &group, 1).await;
         // A welcomes B: the log and its hand-over are queued as pieces.

@@ -51,7 +51,10 @@ fn a_group_join_between_existing_contacts_leaves_the_contact_alone() {
         );
 
         // A makes a group and invites B, who is a contact; B joins from the group screen.
-        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let made = a
+            .call("group_create", json!({"minutes": 1, "name": "Test group"}))
+            .await
+            .unwrap();
         let group = made["group"].as_str().unwrap().to_owned();
         a.call("group_invite", json!({"group": group}))
             .await
@@ -132,7 +135,10 @@ fn the_hidden_group_record_goes_at_its_deadline_and_the_contact_stays() {
         for p in [&mut a, &mut b] {
             p.call("link_lost", json!({"link": 1})).await.unwrap();
         }
-        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let made = a
+            .call("group_create", json!({"minutes": 1, "name": "Test group"}))
+            .await
+            .unwrap();
         let group = made["group"].as_str().unwrap().to_owned();
         a.call("offer", json!({})).await.unwrap();
         b.call("offer", json!({})).await.unwrap();
@@ -198,7 +204,10 @@ fn a_code_stops_being_a_group_invitation_when_the_invitation_ends() {
     run(async {
         let now = now_ms();
         let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
-        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let made = a
+            .call("group_create", json!({"minutes": 1, "name": "Test group"}))
+            .await
+            .unwrap();
         a.call("offer", json!({})).await.unwrap();
         a.call("group_invite", json!({"group": made["group"]}))
             .await

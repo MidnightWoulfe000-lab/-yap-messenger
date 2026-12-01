@@ -19,6 +19,7 @@ use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token
 
 mod authoring;
 mod catchup;
+mod group_info;
 mod group_keys;
 mod groups;
 mod pair_ops;
@@ -236,6 +237,8 @@ impl State {
     fn prune(&mut self, now: u64) -> Result<()> {
         self.prune_attempts(now)?;
         self.prune_group_keys(now);
+        self.first_group_infos();
+        self.prune_group_photos(now);
         let expired: Vec<String> = self
             .offers
             .iter()
@@ -1156,6 +1159,16 @@ pub async fn transact(
         "group_retry_held" => state.group_retry_held(now).await?,
         "group_uninvite" => state.group_uninvite()?,
         "group_create" => state.group_create(args, now)?,
+        "group_info_set" => {
+            state
+                .group_author(text("group")?, "info", args, now)
+                .await?
+        }
+        "group_photo_put" => {
+            let raw = bytes::decode(text("bytes")?, 262_144)?;
+            state.group_photo_put(&raw, now)?
+        }
+        "group_photo_get" => state.group_photo_get(text("hash")?)?,
         "group_approve"
         | "group_admit"
         | "group_propose_revoke"

@@ -176,6 +176,13 @@ pub struct GroupStore {
     /// Groups this phone is making: settings chosen, second founder not yet joined.
     #[serde(default)]
     pub(super) creating: BTreeMap<String, super::authoring::Creating>,
+    /// The first name, description and photo of a group being made: authored as its first
+    /// event once the founding event is in the log.
+    #[serde(default)]
+    pub(super) pending_info: BTreeMap<String, Value>,
+    /// Group pictures this phone holds, by hash (group mechanics 2a).
+    #[serde(default)]
+    pub(super) photos: BTreeMap<String, super::group_info::StoredPhoto>,
 }
 
 fn group_id(text: &str) -> Result<GroupId> {
@@ -334,6 +341,7 @@ impl GroupStore {
                     "members": state.active_count(),
                     "member": state.is_active(me),
                     "collective": state.uses_rejection_review(),
+                    "info": info_view(self, &state, me),
                     "events": log.len(),
                     "keys": state.active_members().iter().map(|m| bytes::hex(&m.0)).collect::<Vec<_>>(),
                     "me": bytes::hex(&me.0),
@@ -603,4 +611,43 @@ impl State {
             .insert(group.to_owned(), Bytes(fallback.to_vec()));
         Ok(json!({"request": bytes::encode(&request.to_bytes()), "bundle_id": bundle_id}))
     }
+}
+
+/// The name, description, photo and change lines of a group, for the host. Only what the log says:
+/// no invented name; `name` is null until the first info arrives.
+fn info_view(store: &GroupStore, state: &yap_groups::state::GroupState, me: &MemberKey) -> Value {
+    let Some(info) = &state.info else {
+        return json!({"name": null, "description": "", "photo": null, "changes": []});
+    };
+    let photo = info.photo.map(|p| {
+        json!({
+            "hash": bytes::encode(&p.hash),
+            "size": p.size,
+            "have": store.photos.contains_key(&bytes::hex(&p.hash)),
+        })
+    });
+    let changes: Vec<Value> = state
+        .info_changes
+        .iter()
+        .rev()
+        .take(50)
+        .rev()
+        .map(|c| {
+            json!({
+                "event": bytes::hex(&c.event),
+                "author": bytes::hex(&c.author.0),
+                "mine": c.author == *me,
+                "name": c.name,
+                "description": c.description,
+                "photo_changed": c.photo_changed,
+            })
+        })
+        .collect();
+    json!({
+        "name": info.name,
+        "description": info.description,
+        "photo": photo,
+        "by": bytes::hex(&info.author.0),
+        "changes": changes,
+    })
 }

@@ -49,6 +49,14 @@ impl State {
             rejection_review: false,
         };
         creating.settings()?;
+        // A name is required; description and photo are optional (owner decision, 1 December 2026).
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        ensure!(!name.is_empty(), "a group needs a name");
+        self.info_body(args)?;
         ensure!(self.groups.creating.len() < 4, "too many groups being made");
         let mut id = [0u8; 16];
         rand::Rng::fill(&mut OsRng.unwrap_err(), &mut id);
@@ -61,6 +69,15 @@ impl State {
             creating.minutes
         ));
         self.groups.creating.insert(group.clone(), creating);
+        self.groups.pending_info.insert(
+            group.clone(),
+            json!({
+                "name": args.get("name"),
+                "description": args.get("description"),
+                "photo_hash": args.get("photo_hash"),
+                "photo_size": args.get("photo_size"),
+            }),
+        );
         Ok(json!({"group": group}))
     }
 
@@ -119,6 +136,41 @@ impl State {
             },
         )
         .map_err(|e| anyhow::anyhow!("{e:?}"))
+    }
+
+    /// A group this phone made now has its founding event: author the first name, description and
+    /// photo as its first event. It is in the log at once; the second founder gets it with the
+    /// log, and members who hold this phone's sending key get later changes as group messages.
+    pub(in crate::engine) fn first_group_infos(&mut self) {
+        let ready: Vec<String> = self
+            .groups
+            .pending_info
+            .keys()
+            .filter(|g| {
+                self.groups.groups.contains_key(*g) && !self.groups.creating.contains_key(*g)
+            })
+            .cloned()
+            .collect();
+        for group in ready {
+            let Some(args) = self.groups.pending_info.remove(&group) else {
+                continue;
+            };
+            let (Ok(body), Ok(pair)) = (self.info_body(&args), self.crypto.identity.pair()) else {
+                continue;
+            };
+            let Ok(mut log) = self.groups.log(&group) else {
+                continue;
+            };
+            let identity = Identity::from_key_pair(pair);
+            let Ok(hash) = log.append(&identity, body) else {
+                continue;
+            };
+            if log.is_valid(&hash) == Some(true)
+                && let Some(event) = log.get(&hash)
+            {
+                self.groups.push_event(&group, event.encode());
+            }
+        }
     }
 
     async fn author(&mut self, group: &str, body: Body, now: u64) -> Result<Value> {
@@ -189,6 +241,7 @@ impl State {
             "vote_revoke" => Body::VoteRevoke {
                 proposal: hash_arg("proposal")?,
             },
+            "info" => self.info_body(args)?,
             _ => bail!("unknown governance action"),
         };
         self.author(group, body, now).await

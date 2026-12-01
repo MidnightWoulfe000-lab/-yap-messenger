@@ -11,7 +11,9 @@
 //! as soon as the revocation reaches a device; what they did before that
 //! stands.
 
-use crate::event::{Body, Event, GroupId, GroupType, Hash, Settings, MAX_MEMBERS, MAX_PARENTS};
+use crate::event::{
+    Body, Event, GroupId, GroupType, Hash, Photo, Settings, MAX_MEMBERS, MAX_PARENTS,
+};
 use crate::keys::{Identity, MemberKey};
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -218,6 +220,29 @@ pub enum Warning {
     OverruledBySuperAdmin { event: Hash, by: Hash },
 }
 
+/// The group's name, description and photo as the newest winning `GroupInfo` set them
+/// (group mechanics 2a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Info {
+    pub name: String,
+    pub description: String,
+    pub photo: Option<Photo>,
+    /// The event that set it, and who made that event.
+    pub event: Hash,
+    pub author: MemberKey,
+}
+
+/// One change to the shown info, for the line in the chat. A field is `Some` only when that
+/// change altered it. The first info of a group makes no line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InfoChange {
+    pub event: Hash,
+    pub author: MemberKey,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub photo_changed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupState {
     pub group: GroupId,
@@ -234,6 +259,10 @@ pub struct GroupState {
     /// Every SuperAdmin election, by the event that left the seat empty.
     pub elections: BTreeMap<Hash, Election>,
     pub settings_votes: BTreeMap<Hash, SettingsVote>,
+    /// `None` until the first `GroupInfo`.
+    pub info: Option<Info>,
+    /// Every change to the info, in the log's order.
+    pub info_changes: Vec<InfoChange>,
     pub warnings: Vec<Warning>,
 }
 
@@ -718,6 +747,8 @@ impl Log {
             super_admin: None,
             elections: BTreeMap::new(),
             settings_votes: BTreeMap::new(),
+            info: None,
+            info_changes: Vec::new(),
             warnings: Vec::new(),
         };
         if settings.group_type() == GroupType::Normal {
@@ -746,7 +777,7 @@ impl Log {
     /// Admin decisions set aside because a SuperAdmin decision about the same
     /// member was made without either having seen the other (§3).
     fn overruled(&self, order: &[Hash]) -> HashMap<Hash, Hash> {
-        let decisions: Vec<(Hash, MemberKey, bool)> = order
+        let decisions: Vec<(Hash, About, bool)> = order
             .iter()
             .filter_map(|h| {
                 let stored = &self.events[h];
@@ -784,11 +815,20 @@ impl Log {
     }
 }
 
-/// The member an admin decision is about, for the clash rule.
-fn admin_decision_about(body: &Body) -> Option<MemberKey> {
+/// What an admin decision is about, for the clash rule: one member, or the group's info.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum About {
+    Member(MemberKey),
+    Info,
+}
+
+fn admin_decision_about(body: &Body) -> Option<About> {
     match body {
-        Body::AdminAdd { request } => Some(request.candidate),
-        Body::AdminRemove { target } | Body::SetAdmin { target, .. } => Some(*target),
+        Body::AdminAdd { request } => Some(About::Member(request.candidate)),
+        Body::AdminRemove { target } | Body::SetAdmin { target, .. } => {
+            Some(About::Member(*target))
+        }
+        Body::GroupInfo { .. } => Some(About::Info),
         _ => None,
     }
 }
@@ -825,6 +865,11 @@ fn check(state: &GroupState, event: &Event) -> bool {
         Body::Genesis { .. } => false,
         // Bundle replacement and a nearby invitation change no group state.
         Body::ReplaceBundle { .. } | Body::InviteNearby { .. } => true,
+        // Group info: an admin (the SuperAdmin counts) of a normal group, any member of a
+        // collective (owner decision, 1 December 2026).
+        Body::GroupInfo { .. } => {
+            state.group_type() == GroupType::Collective || state.is_admin(&author)
+        }
         // An acceptance travels in YGX1 and inside the founding event; it is
         // not a log event (open question in stage7.md).
         Body::AcceptOffer { .. } => false,
@@ -954,6 +999,32 @@ fn apply(state: &mut GroupState, hash: Hash, stored: &Stored) {
         | Body::ReplaceBundle { .. }
         | Body::AcceptOffer { .. }
         | Body::InviteNearby { .. } => {}
+        Body::GroupInfo {
+            name,
+            description,
+            photo,
+        } => {
+            if let Some(previous) = &state.info {
+                let change = InfoChange {
+                    event: hash,
+                    author,
+                    name: (previous.name != *name).then(|| name.clone()),
+                    description: (previous.description != *description)
+                        .then(|| description.clone()),
+                    photo_changed: previous.photo != *photo,
+                };
+                if change.name.is_some() || change.description.is_some() || change.photo_changed {
+                    state.info_changes.push(change);
+                }
+            }
+            state.info = Some(Info {
+                name: name.clone(),
+                description: description.clone(),
+                photo: *photo,
+                event: hash,
+                author,
+            });
+        }
         Body::Propose { request } => {
             state.join_proposals.insert(
                 hash,

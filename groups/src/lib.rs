@@ -26,7 +26,8 @@ pub use activity::{ActivityLog, ElectorateCheck, ACTIVE_WINDOW_MS};
 pub use age::{AgedItem, Hop};
 pub use error::{Error, Result};
 pub use event::{
-    Body, Event, GroupId, GroupType, Hash, JoinRequest, Origin, Settings, BUNDLE_LEN, MAX_MEMBERS,
+    Body, Event, GroupId, GroupType, Hash, JoinRequest, Origin, Photo, Settings, BUNDLE_LEN,
+    MAX_DESCRIPTION_BYTES, MAX_MEMBERS, MAX_NAME_BYTES, MAX_PHOTO_BYTES,
 };
 pub use keys::{Identity, MemberKey};
 pub use password::{Check, PasswordGuard};
