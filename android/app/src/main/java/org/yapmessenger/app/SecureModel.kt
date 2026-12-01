@@ -320,6 +320,7 @@ internal class SecureModel(private val application: Application) {
         submit {
             val data = call("scan", JSONObject().put("qr", text.trim()).put("name", name).put("join_group", joinGroup))
             scanTarget = data.getString("attempt"); scanStartedAt = SystemClock.elapsedRealtime()
+            MeshLog.i("pair: scanned a code, looking for that phone")
             main.post { searching = true }
             say("Looking for that phone nearby. Keep both phones close with nearby messaging on.")
             pairTick()
@@ -336,7 +337,10 @@ internal class SecureModel(private val application: Application) {
         for (i in 0 until frames.length()) {
             val f = frames.getJSONObject(i)
             val peer = synchronized(pairLinks) { pairPeers[f.getInt("link")] } ?: continue
-            if (!peer.isClosed) peer.send(f.getInt("kind"), decodeToken(f.getString("bytes")))
+            if (!peer.isClosed) {
+                peer.send(f.getInt("kind"), decodeToken(f.getString("bytes")))
+                MeshLog.i("pair: sent " + when (f.getInt("kind")) { MeshFrames.PAIR_FIND -> "find"; MeshFrames.PAIR_HANDSHAKE -> "handshake"; else -> "data" })
+            }
         }
     }
     /** Tells the engine about links that went away and sends the `PAIR_FIND`s that are due. */
@@ -472,6 +476,7 @@ internal class SecureModel(private val application: Application) {
                 // `PAIR_FIND` costs a length check and three compares in the engine, so it has no cap
                 // of its own; handshake and data frames do real work and are admission-gated.
                 if (type != MeshFrames.PAIR_FIND && !EndpointAdmission.pairing.allow(bytes.size)) return
+                MeshLog.i("pair: received " + when (type) { MeshFrames.PAIR_FIND -> "find"; MeshFrames.PAIR_HANDSHAKE -> "handshake"; else -> "data" } + " (${bytes.size} bytes)")
                 submit(silent = true) {
                     val data = call("link_frame", JSONObject().put("link", pairLinkId(peer)).put("kind", type)
                         .put("bytes", encodeToken(bytes)).put("my_name", myProfileName()))

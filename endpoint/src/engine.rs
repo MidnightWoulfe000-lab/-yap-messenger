@@ -292,6 +292,16 @@ impl State {
         Ok(())
     }
     async fn make_offer(&mut self, now: u64) -> Result<()> {
+        // A code a friend has already found (their `PAIR_FIND` matched it) stays until it expires:
+        // replacing it would leave their scan pointing at a code that no longer exists.
+        if let Some(nonce) = self.current_offer.as_ref()
+            && let Some(o) = self.offers.get(nonce)
+            && o.handed
+            && o.bound.is_none()
+            && PublicBundle::decode(&o.public.0).is_ok_and(|b| b.expires > now)
+        {
+            return Ok(());
+        }
         if let Some(nonce) = self.current_offer.clone()
             && self.offers.get(&nonce).is_some_and(|o| o.bound.is_none())
         {

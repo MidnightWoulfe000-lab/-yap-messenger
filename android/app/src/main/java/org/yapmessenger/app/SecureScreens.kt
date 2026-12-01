@@ -145,8 +145,6 @@ private fun PairingContent(
     val offer = code.offer
     val added = code.added
     var more by remember { mutableStateOf(false) }
-    var packageText by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader("Add a friend", back)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -196,11 +194,7 @@ private fun PairingContent(
             }
             if (more) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SecureField(name, { name = it.take(80) }, label = "Name (optional)")
-                    SecureField(packageText, { packageText = it.take(256) }, label = "Their code (the text under the picture)", singleLine = false, maxLines = 5)
-                    Button(onClick = { importPairing(packageText, name); packageText = "" }, enabled = packageText.isNotBlank() && !locked,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Add friend") }
-                    Text("Only add a code from someone whose fingerprint you have checked in person. Both phones must scan each other, and keep both close while pairing.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                    Text("Friends are added by scanning their code, with both phones close together. A code can't be typed in: it works only with the phone that shows it.", color = Soft, style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
                     Text("Your fingerprint", color = White, style = MaterialTheme.typography.titleMedium)
                     SelectionContainer { Text(identity.chunked(8).joinToString(" "), color = Soft, style = MaterialTheme.typography.bodyMedium) }

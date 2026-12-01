@@ -134,13 +134,22 @@ impl State {
         }
         ensure!(self.contacts.len() < 64, "contact storage is full");
         // A new attempt with the same peer replaces an unfinished earlier one.
+        // The code on screen stays: the friend may be scanning it right now.
         if self.attempts.contains_key(&id) {
-            self.cancel_attempt(&id)?;
+            self.cancel_attempt_inner(&id, true)?;
+        }
+        // No usable code (it expired, or went with a cancelled attempt): make one rather than refuse.
+        if self
+            .current_offer
+            .as_ref()
+            .is_none_or(|n| !self.offers.contains_key(n))
+        {
+            self.make_offer(now).await?;
         }
         let nonce = self
             .current_offer
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("create a fresh pairing code first"))?;
+            .ok_or_else(|| anyhow::anyhow!("pairing offer missing"))?;
         let offer = self
             .offers
             .get(&nonce)
@@ -254,6 +263,12 @@ impl State {
 
     /// Deletes an attempt, its reserved pre-keys and any "finishing" contact (cancel).
     fn cancel_attempt(&mut self, id: &str) -> Result<()> {
+        self.cancel_attempt_inner(id, false)
+    }
+
+    /// `keep_offer`: the attempt is being replaced by a new one, so the code on screen stays and
+    /// is only freed (when the attempt had no contact that needs retiring).
+    fn cancel_attempt_inner(&mut self, id: &str, keep_offer: bool) -> Result<()> {
         let Some(a) = self.attempts.remove(id) else {
             return Ok(());
         };
@@ -261,6 +276,10 @@ impl State {
         self.cancel_jobs_of(id, &a);
         if finishing {
             self.retire(id)?;
+        } else if keep_offer {
+            if let Some(offer) = self.offers.get_mut(&a.offer_nonce) {
+                offer.bound = None;
+            }
         } else if let Some(offer) = self.offers.remove(&a.offer_nonce) {
             pairing::retire_offer_keys(&mut self.crypto, &offer.public.0)?;
             if self.current_offer.as_ref() == Some(&a.offer_nonce) {
