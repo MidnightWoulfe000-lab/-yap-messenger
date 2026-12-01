@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun YapApp(
-    secure: SecureModel, discoverMesh: () -> Unit, scan: () -> Unit, share: (String) -> Unit, profile: ProfileStore) {
+    secure: SecureModel, discoverMesh: () -> Unit, scan: () -> Unit, share: (String) -> Unit, profile: ProfileStore, appLock: AppLock? = null) {
     var screen by rememberSaveable { mutableStateOf("chats") }
     var inviteGroupId by rememberSaveable { mutableStateOf("") }
     var preview by rememberSaveable { mutableStateOf(false) }
@@ -133,7 +133,9 @@ internal fun YapApp(
                     !preview && settingsPage == "Network & connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                     !preview && settingsPage == "About Yap" -> AboutMessagingScreen(licences = { screen = "licences" }, back = { back() })
                     else -> PreferenceScreen(settingsPage, preview, reduceMotion,
-                        { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") })
+                        { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") },
+                        appLockEnabled = appLock?.enabled == true, appLockUnavailable = appLock?.unavailableReason() ?: if (appLock == null) "Not available in this preview." else null,
+                        onAppLock = { appLock?.turn(it) })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                 "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() }, groupId = inviteGroupId.ifEmpty { null })
