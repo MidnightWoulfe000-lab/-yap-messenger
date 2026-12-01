@@ -38,11 +38,12 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
     val steps = if (message.mine) {
         val sentTitle = when {
             preview -> "Queued"
-            message.secure -> "Encrypted & queued"
+            message.secure || message.group -> "Encrypted & queued"
             else -> "Queued"
         }
         val sentDetail = when {
             preview -> "Prepared on your phone"
+            message.group -> "Sealed with the group's sending key"
             message.secure -> "Sealed with your paired key"
             else -> "Prepared on your phone"
         }
@@ -73,7 +74,14 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                 state = JourneyStepState.PENDING
             )
         }
-        val deliveryStep = if (message.recipientReceiptAt != null) {
+        val deliveryStep = if (message.group) {
+            // Groups have no delivery receipts, so nothing here can say "delivered".
+            JourneyStep(
+                title = "No delivery receipts in groups",
+                detail = "Yap does not confirm who has received a group message",
+                state = JourneyStepState.PENDING
+            )
+        } else if (message.recipientReceiptAt != null) {
             JourneyStep(
                 title = "Delivered",
                 detail = "Recipient's phone confirmed receipt",
@@ -96,20 +104,22 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
         listOf(
             JourneyStep(
                 title = when {
+                    message.group -> "Group member"
                     message.secure -> "Authenticated sender"
                     preview -> "From sample contact"
                     else -> "Sender not shown"
                 },
                 detail = when {
+                    message.group -> "Opened with their group sending key"
                     message.secure -> "Verified against your paired key"
                     preview -> route.describe(true)
                     else -> "Verified against your paired key"
                 },
-                state = if (message.secure || preview) JourneyStepState.DONE else JourneyStepState.PENDING
+                state = if (message.secure || message.group || preview) JourneyStepState.DONE else JourneyStepState.PENDING
             ),
             JourneyStep(
                 title = "Received on this phone",
-                detail = if (message.secure) "Saved locally · receipt queued" else "Illustrative sample",
+                detail = if (message.group) "Saved locally" else if (message.secure) "Saved locally · receipt queued" else "Illustrative sample",
                 time = messageTime(message.createdAt),
                 state = JourneyStepState.DONE
             )
@@ -146,7 +156,7 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                         title = "Route",
                         subtitle = route.describe(preview),
                         icon = Icons.Outlined.Hub,
-                        iconTint = if (route == MessageRoute.Unknown) Soft else Lime
+                        iconTint = if (route == MessageRoute.Unknown || route == MessageRoute.NotKnownWhenSent) Soft else Lime
                     )
                     HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
                     OpenRow(

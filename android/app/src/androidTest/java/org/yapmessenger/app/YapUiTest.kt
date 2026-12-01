@@ -69,7 +69,9 @@ class YapUiTest {
             compose.onNodeWithContentDescription("New chat").performClick()
             compose.onNodeWithText("Join a group").performClick()
         } else compose.onNodeWithText("Join a group").performScrollTo().performClick()
-        compose.onNodeWithText("Steps").assertIsDisplayed()
+        // One step at a time: only the scan is offered until an invitation arrives.
+        compose.onNodeWithText("Steps").assertDoesNotExist()
+        compose.onNodeWithText("Ask to join").assertDoesNotExist()
         compose.onNodeWithText("Scan the group invite").assertIsDisplayed()
         compose.waitUntil(15_000) { runCatching { compose.onNodeWithText("Scan the group invite").assertIsEnabled() }.isSuccess }
         compose.onNodeWithText("Show my code instead").performScrollTo().assertIsDisplayed()

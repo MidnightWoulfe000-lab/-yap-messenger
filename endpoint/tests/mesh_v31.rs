@@ -319,3 +319,28 @@ fn a_group_envelope_uses_frame_9_and_an_expired_one_is_removed() {
     a.m.tick(1, e.header().expires_ms).unwrap();
     assert_eq!(a.m.outbox_rows(), 0, "expired at exactly its expiry time");
 }
+
+#[test]
+fn a_group_envelope_is_delivered_whole_only_to_its_recipient() {
+    // The host says whether an envelope is its own; the carrier delivers the exact envelope bytes
+    // when it is, and carries it without delivering when it is not.
+    let (mut a, mut b) = pair("group-ours");
+    let e = envelope(20, 2, 255, 8);
+    put_own(&a, &e);
+    a.m.set_own_stamp(&e.relay_key(), [9; 8]);
+    assert!(
+        round(&mut a, &mut b, NOW, false).is_empty(),
+        "not ours: nothing is delivered"
+    );
+
+    let (mut a, mut b) = pair("group-ours-yes");
+    put_own(&a, &e);
+    a.m.set_own_stamp(&e.relay_key(), [9; 8]);
+    let delivered = round(&mut a, &mut b, NOW, true);
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(
+        delivered[0],
+        e.encode(),
+        "the exact envelope bytes, no frame header"
+    );
+}

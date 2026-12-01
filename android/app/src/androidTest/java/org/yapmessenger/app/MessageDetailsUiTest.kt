@@ -40,4 +40,56 @@ class MessageDetailsUiTest {
         }
         checkCentre()
     }
+
+    // A real group shows its real member count under its name, and never the design preview's sample text.
+    @Test fun aRealGroupHeaderShowsItsRealMemberCountNotSampleText() {
+        compose.setContent {
+            YapTheme {
+                ConversationScreen(ChatSummary("group:g1", "Group", "", group = true), emptyList(), false, "", {}, false, "", {},
+                    {}, {}, {}, {}, secure = true, groupMembers = 3)
+            }
+        }
+        compose.onNodeWithText("3 members · End-to-end encrypted").assertIsDisplayed()
+        compose.onNodeWithText("Sample", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("6 members", substring = true).assertDoesNotExist()
+    }
+
+    // A group message shows only its own real state: queued until a carrier takes it, never "Delivered".
+    @Test fun aQueuedGroupMessageJourneyNeverClaimsDelivery() {
+        compose.setContent { YapTheme { MessageDetailsScreen(ChatMessage(true, "hi", "", 1, 1_760_000_000_000L, group = true), false, back = {}) } }
+        compose.onNodeWithText("Waiting for a connection").assertExists()
+        compose.onNodeWithText("No delivery receipts in groups").assertExists()
+        compose.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("confirmed receipt", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("paired key", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun aHandedOnGroupMessageStillNeverClaimsDelivery() {
+        compose.setContent {
+            YapTheme { MessageDetailsScreen(ChatMessage(true, "hi", "", 1, 1_760_000_000_000L, acknowledgedAt = 1_760_000_005_000L, group = true), false, back = {}) }
+        }
+        compose.onNodeWithText("Handed to mesh or relay").assertExists()
+        compose.onNodeWithText("No delivery receipts in groups").assertExists()
+        compose.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
+    }
+
+    // A message you sent shows no route, and the old "does not record" note is gone.
+    @Test fun aSentMessageJourneyClaimsNoRoute() {
+        compose.setContent { YapTheme { MessageDetailsScreen(ChatMessage(true, "hi", "", 1, 1_760_000_000_000L, acknowledgedAt = 1_760_000_005_000L, secure = true), false, back = {}) } }
+        compose.onNodeWithText("Route not known for messages you send").assertExists()
+        compose.onNodeWithText("Direct", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Passed on by", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("doesn't yet record", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun aReceivedMessageJourneyShowsOnlyTheHopCountAsReported() {
+        compose.setContent { YapTheme { MessageDetailsScreen(ChatMessage(false, "hi", "", 2, 1_760_000_000_000L, secure = true, hopsLeft = 6), false, back = {}) } }
+        compose.onNodeWithText("Passed on by 2 phones · as the envelope reports, not proven").assertExists()
+        compose.onNodeWithText("doesn't yet record", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun aDirectReceivedMessageSaysDirect() {
+        compose.setContent { YapTheme { MessageDetailsScreen(ChatMessage(false, "hi", "", 3, 1_760_000_000_000L, group = true, hopsLeft = 8), false, back = {}) } }
+        compose.onNodeWithText("Direct · as the envelope reports, not proven").assertExists()
+    }
 }

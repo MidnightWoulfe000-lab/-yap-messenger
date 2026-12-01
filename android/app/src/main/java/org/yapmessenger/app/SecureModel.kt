@@ -24,6 +24,9 @@ internal data class SecureContact(val id: String, val name: String, val ready: B
 internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
 internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?)
+/** A string field, or null when it is absent, JSON null or empty: `optString` would turn null into the text "null". */
+internal fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() && it != "null" }
+
 /** The engine's list of groups, with each group's open removal votes and join requests. */
 internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?.let { list -> (0 until list.length()).map { i ->
     list.getJSONObject(i).let { SecureGroup(it.getString("id"), it.getInt("members"), it.getBoolean("member"),
@@ -190,6 +193,7 @@ internal class SecureModel(private val application: Application) {
                 it.getLong("ui_id"), it.getLong("created"), ack,
                 failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true,
                 attachment = attachment,
+                hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left"),
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { it.getString("body") } },
                 fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }))
         } } }
@@ -203,7 +207,9 @@ internal class SecureModel(private val application: Application) {
         val groups = parseGroups(view.optJSONObject("groups")?.optJSONArray("list"))
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)
-            (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created")) } } } }.orEmpty()
+            (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created"),
+                acknowledgedAt = if (it.isNull("acknowledged_at")) null else it.optLong("acknowledged_at"), group = true,
+                hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left")) } } } }.orEmpty()
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars)
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
@@ -517,8 +523,8 @@ internal class SecureModel(private val application: Application) {
             MeshLog.group("host: frame type $type refused: ${e.message.orEmpty().take(120)}; frame ${frame.size} bytes; envelope ${envelopeShape(envelope)}")
             throw e
         }
-        result.optString("ack").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
-        result.optString("deliver").takeIf { it.isNotEmpty() }?.let {
+        result.text("ack")?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
+        result.text("deliver")?.let {
             MeshLog.group("host: delivering an envelope to the endpoint")
             val got = call("receive", JSONObject().put("bytes", it))
             if (got.has("dropped")) MeshLog.group("host: the endpoint dropped it: ${got.optString("dropped").take(120)}")
@@ -551,7 +557,7 @@ internal class SecureModel(private val application: Application) {
             }
             MeshFrames.OFFER -> submit(silent = true) {
                 val result = mesh("mesh_offered", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
-                result.optString("frame").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.WANT, decodeToken(it)) }
+                result.text("frame")?.let { peer.send(MeshFrames.WANT, decodeToken(it)) }
             }
             MeshFrames.WANT -> submit(silent = true) {
                 val result = mesh("mesh_want", JSONObject().put("link", meshLink(peer)).put("bytes", encodeToken(bytes)))
@@ -607,8 +613,13 @@ internal class SecureModel(private val application: Application) {
         local.forEach { peer ->
             val link = meshLink(peer)
             mesh("mesh_tick", JSONObject().put("link", link))
-            mesh("mesh_offer", JSONObject().put("link", link)).optString("frame").takeIf { it.isNotEmpty() }
-                ?.let { peer.send(MeshFrames.OFFER, decodeToken(it)) }
+            mesh("mesh_offer", JSONObject().put("link", link)).text("frame")
+                ?.let {
+                    val frame = decodeToken(it)
+                    // Offer ID (8), then the entry count (1): how many envelopes this offer holds.
+                    if (frame.size > 8) MeshLog.group("host: offer of ${frame[8].toInt() and 0xff} envelope(s) sent to a nearby phone")
+                    peer.send(MeshFrames.OFFER, frame)
+                }
         }
         val count = mesh("mesh_count").optInt("carried"); main.post { relayQueued = count }
     }

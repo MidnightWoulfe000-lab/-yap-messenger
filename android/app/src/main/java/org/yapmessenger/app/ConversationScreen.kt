@@ -43,16 +43,24 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** The line under a real group's name: its member count from the log, and whether this phone can send. */
+internal fun groupSubtitle(members: Int?, canSend: Boolean): String {
+    val count = members?.let { "$it member" + if (it == 1) "" else "s" }
+    return listOfNotNull(count, if (canSend) "End-to-end encrypted" else "You are not a member").joinToString(" · ")
+}
+
 @Composable
 internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, preview: Boolean,
     draft: String, onDraft: (String) -> Unit, pending: Boolean, status: String, send: () -> Unit,
     back: () -> Unit, controls: () -> Unit, group: () -> Unit, details: (Long) -> Unit,
     maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false,
-    images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null) {
+    images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null, groupMembers: Int? = null) {
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size, pending) { if (messages.isNotEmpty()) listState.scrollToItem(messages.size) }
     val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
     val subtitle = when {
+        // A real group shows its real member count; the sample text is the design preview's only.
+        chat.group && !preview -> groupSubtitle(groupMembers, sendEnabled)
         chat.group -> "Sample group · 6 members"
         preview && chat.id == "maya" -> "Internet"
         preview && chat.id == "updates" -> "Sample app updates"

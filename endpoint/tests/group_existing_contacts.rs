@@ -221,3 +221,100 @@ fn a_code_stops_being_a_group_invitation_when_the_invitation_ends() {
         );
     });
 }
+
+#[test]
+fn the_outgoing_list_is_fair_so_a_new_message_is_never_starved_by_old_rows() {
+    run(async {
+        let (mut a, _b) = paired().await;
+        let id = contact(&a)["id"].clone();
+        // 40 old messages that nobody receipted stay in the outbox (as group envelopes do).
+        for n in 0..40 {
+            a.call("send", json!({"contact": id, "text": format!("old {n}")}))
+                .await
+                .unwrap();
+        }
+        let first = a.call("pending", json!({})).await.unwrap();
+        assert_eq!(first["packets"].as_array().unwrap().len(), 32);
+        // A minute on, every old row is due again, and a new message is queued.
+        a.now += 70_000;
+        a.call("send", json!({"contact": id, "text": "the new one"}))
+            .await
+            .unwrap();
+        let out = a.call("pending", json!({})).await.unwrap();
+        let listed: Vec<u64> = out["packets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| {
+                let raw = yap_endpoint::bytes::decode(p["bytes"].as_str()?, 70_000).ok()?;
+                Some(
+                    yap_core::envelope::Envelope::decode(&raw)
+                        .ok()?
+                        .header()
+                        .created_ms,
+                )
+            })
+            .collect();
+        assert_eq!(listed.len(), 32);
+        // The new message has never been listed, so it comes before old rows that were.
+        assert!(
+            listed.contains(&a.now),
+            "the new message is in the first 32"
+        );
+    });
+}
+
+#[test]
+fn a_received_message_keeps_the_hops_left_on_arrival() {
+    run(async {
+        let (mut a, mut b) = paired().await;
+        let id = contact(&a)["id"].clone();
+        a.call("send", json!({"contact": id, "text": "one"}))
+            .await
+            .unwrap();
+        a.call("send", json!({"contact": id, "text": "two"}))
+            .await
+            .unwrap();
+        for (seen, packet) in a.envelopes().await.into_iter().enumerate() {
+            let raw =
+                yap_endpoint::bytes::decode(packet["bytes"].as_str().unwrap(), 70_000).unwrap();
+            let envelope = yap_core::envelope::Envelope::decode(&raw).unwrap();
+            // Every second one reaches B after one carrier took a hop off it.
+            let bytes = if seen % 2 == 1 {
+                envelope.forwarded().unwrap().encode()
+            } else {
+                raw
+            };
+            let _ = b
+                .call(
+                    "receive",
+                    json!({"bytes": yap_endpoint::bytes::encode(&bytes)}),
+                )
+                .await;
+        }
+        let hops: Vec<u64> = b.view()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["mine"] == false)
+            .filter_map(|m| m["hops_left"].as_u64())
+            .collect();
+        assert!(
+            hops.contains(&8),
+            "a direct message arrives with all 8 hops left: {hops:?}"
+        );
+        assert!(
+            hops.contains(&7),
+            "a message passed on once arrives with 7 left: {hops:?}"
+        );
+        // A message this phone sent has no hop count.
+        assert!(
+            a.view()["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["mine"] == true)
+                .all(|m| m["hops_left"].is_null())
+        );
+    });
+}

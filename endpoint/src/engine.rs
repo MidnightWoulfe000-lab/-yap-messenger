@@ -144,6 +144,10 @@ pub struct StoredMessage {
     /// Set for an attachment message (`YEP1` kind 5); the bytes live in the attachment store.
     #[serde(default)]
     pub attachment: Option<AttachmentInfo>,
+    /// Hops left in the envelope when it arrived (received messages). The hop byte is outside the
+    /// envelope's binding, so this is what the envelope reports, not something proven.
+    #[serde(default)]
+    pub hops_left: Option<u8>,
 }
 /// What a manifest says about an attachment, without its key.
 #[derive(Clone, Serialize, Deserialize)]
@@ -462,6 +466,7 @@ impl State {
             generation: Self::generation(&contact)?,
             acknowledged_at: None,
             attachment: None,
+            hops_left: None,
         });
         self.next_ui += 1;
         self.queue(id, envelope, 1, now)?;
@@ -518,6 +523,7 @@ impl State {
             generation: Self::generation(&contact)?,
             acknowledged_at: None,
             attachment: Some(attachment_info(&m)),
+            hops_left: None,
         });
         self.next_ui += 1;
         self.queue(id, envelope, 5, now)?;
@@ -780,6 +786,7 @@ impl State {
                         generation: Self::generation(&contact)?,
                         acknowledged_at: None,
                         attachment: info,
+                        hops_left: Some(header.hops),
                     });
                     self.next_ui += 1;
                 }
@@ -876,10 +883,13 @@ impl State {
         let mut order: Vec<_> = self
             .outbox
             .iter()
-            .map(|(id, p)| (id.clone(), is_data(p.kind), p.created))
+            .map(|(id, p)| (id.clone(), is_data(p.kind), p.last_sent, p.created))
             .collect();
-        order.sort_by_key(|(_, data, time)| (*data, *time));
-        for (id, _, _) in order {
+        // Control rows first; then rows never listed, then the ones listed longest ago. Oldest
+        // first would let 32 old group envelopes (which have no receipts to clear them) keep every
+        // newer message out of the list.
+        order.sort_by_key(|(_, data, sent, time)| (*data, *sent, *time));
+        for (id, _, _, _) in order {
             if packets.len() >= 32 {
                 break;
             }
@@ -919,6 +929,9 @@ impl State {
                 {
                     m.status = "Relayed · awaiting recipient".into();
                     m.acknowledged_at = Some(now);
+                } else {
+                    // A group message: a nearby phone or the relay has it. Groups have no receipts.
+                    self.group_message_accepted(&id, now);
                 }
             } else if kind != 3 {
                 self.outbox.remove(&id);
@@ -1140,6 +1153,7 @@ pub async fn transact(
         "group_removals_handle" => state.group_removals_handle(now).await?,
         "group_leave_local" => state.group_leave_local(text("group")?)?,
         "group_welcome" => state.group_welcome(now).await?,
+        "group_retry_held" => state.group_retry_held(now).await?,
         "group_uninvite" => state.group_uninvite()?,
         "group_create" => state.group_create(args, now)?,
         "group_approve"
@@ -1171,6 +1185,7 @@ pub async fn transact(
                     }
                 }};
             }
+            let held = step!(group_retry_held);
             let removals = step!(group_removals_handle);
             let announced = step!(group_announce);
             let welcomed = step!(group_welcome);
@@ -1208,7 +1223,7 @@ pub async fn transact(
                     announced["announced"]
                 ));
             }
-            json!({"removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
+            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
         }
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,

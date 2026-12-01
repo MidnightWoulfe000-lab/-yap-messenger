@@ -103,39 +103,47 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     }
 }
 
-/** Joining a group: scan someone who is in it. Showing our own code is the second choice. */
+/**
+ * Joining a group, one step at a time (owner decision, 1 December 2026): scan the group invite; when the
+ * invitation arrives, one button, "Ask to join"; once the request is sent, one message. Showing our own
+ * code is a second choice, behind a link.
+ */
 @Composable
 internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
     val code = rememberPairingCode(model, startNearby, joinGroup = true)
     var showCode by remember { mutableStateOf(false) }
     val join = model.snapshot.joins.firstOrNull { !it.inviter }
-    val scanned = join != null
     val sent = join?.state == "request_sent"
+    val invited = join?.state == "invitation_received"
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader("Join a group", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Someone who is already in the group has to scan you, or you scan them. Meet in person first.", color = Soft,
-                style = MaterialTheme.typography.bodyLarge)
-            Button(onClick = scan, enabled = !model.locked && code.offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-                Text("Scan the group invite", style = MaterialTheme.typography.titleMedium)
-            }
-            FormCard("Steps") {
-                StepRow(1, "Scan a member", if (scanned) "Invitation received." else "Scan the code on a member's phone, under Invite someone.", done = scanned, active = !scanned)
-                StepRow(2, if (sent) "Request sent" else "Ask to join", if (sent) "The group shows in your chats as \"Waiting to be let in\"." else "Send your request to the group.", done = sent, active = scanned && !sent)
-                if (join?.state == "invitation_received") ArrowButton("Ask to join", { model.sendJoinRequest(join.attempt) })
-                StepRow(3, "Get let in", "The group's rules decide when. It then opens in your chats.", active = sent)
-            }
-            StatusNoteText(model.status, model.locked)
-            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
-                .clickable(role = Role.Button, onClick = { showCode = !showCode }).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (showCode) "Hide my code" else "Show my code instead", color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Icon(if (showCode) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Soft)
-            }
-            if (showCode) {
-                Text("A member scans this code, then you scan theirs.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                PairingCodeView(code, model.locked)
+            when {
+                sent -> {
+                    // Nothing else: the search for the other phone is over.
+                    Text("Request sent. The group will appear in your chats once you're let in.", color = White, style = MaterialTheme.typography.titleMedium)
+                    ArrowButton("Done", back, icon = Icons.Default.Check)
+                }
+                invited -> {
+                    Text("You've been invited to a group.", color = White, style = MaterialTheme.typography.titleMedium)
+                    ArrowButton("Ask to join", { model.sendJoinRequest(join!!.attempt) })
+                }
+                else -> {
+                    Text("Someone who is already in the group has to scan you, or you scan them. Meet in person first.", color = Soft,
+                        style = MaterialTheme.typography.bodyLarge)
+                    Button(onClick = scan, enabled = !model.locked && code.offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                        Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                        Text("Scan the group invite", style = MaterialTheme.typography.titleMedium)
+                    }
+                    StatusNoteText(model.status, model.locked)
+                    TextButton(onClick = { showCode = !showCode }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (showCode) "Hide my code" else "Show my code instead")
+                    }
+                    if (showCode) {
+                        Text("A member scans this code, then you scan theirs.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                        PairingCodeView(code, model.locked)
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
         }

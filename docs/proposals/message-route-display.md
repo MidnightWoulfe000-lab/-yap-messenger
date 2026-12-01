@@ -35,3 +35,18 @@ that receives a message can see how much budget is left.
   which is a protocol change. It is a separate proposal and needs a security review.
 - A hop count says how many phones passed a message on. It does not say who they were, and the screen
   must not suggest it does.
+
+## Owner decision, 1 December 2026
+
+The journey does not show who carried a message. It shows only **how many phones passed it on, or
+"Direct"**, worded as follows.
+
+- **Received messages**, one-to-one and group: the starting hops (`MAX_HOPS`, 8, in
+  `core/src/envelope.rs`) minus the hops left when the envelope arrived. "Direct" for 0, otherwise
+  "Passed on by N phones". The label says the number is **as the envelope reports it, not proven**,
+  because the hop byte is outside the binding and a carrier could change it.
+- **Sent messages**: "Route not known for messages you send". Nothing is invented.
+- The note "Yap doesn't yet record which phones carried a message" is removed.
+- Built as: `hops_left` on each received message (`StoredMessage`, and the group chat entries), read
+  from the envelope header on arrival; `messageRoute()` and `describe()` in `MessageRoute.kt`.
+  Messages from before this was kept say "Not recorded for this message".

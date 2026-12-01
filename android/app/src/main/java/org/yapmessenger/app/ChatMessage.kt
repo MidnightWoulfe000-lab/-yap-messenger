@@ -14,7 +14,11 @@ internal data class ChatMessage(
     val fileSize: String? = null,
     val recipientReceiptAt: Long? = null,
     val secure: Boolean = false,
-    val attachment: AttachmentRef? = null
+    val attachment: AttachmentRef? = null,
+    /** A message in a group: its own real state only. Groups have no delivery receipts. */
+    val group: Boolean = false,
+    /** Hops left in the envelope when it arrived (received messages only; reported by the envelope, not proven). */
+    val hopsLeft: Int? = null
 )
 
 /** An attachment as the endpoint reports it. [state] is 0 when it is not in the store, 1 receiving, 3 ready. */

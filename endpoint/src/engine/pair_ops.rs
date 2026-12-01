@@ -611,7 +611,7 @@ impl State {
             let mut map = live_map();
             let live = map.entry(me.clone()).or_default();
             let found = live.disp.on_find(link, body);
-            if live.trace.len() < 96 {
+            if live.trace.len() < 96 && !matches!(found, Find::NoMatch) {
                 live.trace.push(format!(
                     "find: link {link} code {} -> {}",
                     h4(body.get(1..).unwrap_or(&[])),
@@ -625,7 +625,7 @@ impl State {
                 ));
             }
             let (Find::Bound(aid) | Find::AlreadyBound(aid)) = found else {
-                if live.notes.len() < 16 {
+                if live.notes.len() < 16 && !matches!(found, Find::NoMatch) {
                     live.notes.push(match found {
                         Find::NoMatch => "find: no match for a code or scan of ours",
                         Find::Refused => {

@@ -99,6 +99,15 @@ pub struct GroupMessage {
     pub sender: String,
     pub text: String,
     pub created: u64,
+    /// The outbox ID of the envelope a sent message went out in (empty for a received one).
+    #[serde(default)]
+    pub envelope: String,
+    /// When a nearby phone or the relay accepted it. Groups have no delivery receipts.
+    #[serde(default)]
+    pub acknowledged_at: Option<u64>,
+    /// Hops left in the envelope when it arrived (received messages): as reported, not proven.
+    #[serde(default)]
+    pub hops_left: Option<u8>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -508,6 +517,9 @@ impl State {
                 sender: member_name(&me),
                 text: text.to_owned(),
                 created: now,
+                envelope: sent["envelope"].as_str().unwrap_or_default().to_owned(),
+                acknowledged_at: None,
+                hops_left: None,
             },
         );
         Ok(sent)
@@ -586,10 +598,11 @@ impl State {
         rand::Rng::fill(&mut rng, &mut nonce);
         let key = outer_key(&label_key, &gid, &me.0, now);
         let sealed = outer::seal(&key, &nonce, &[], outer::CT_MESSAGE, skm.serialized());
+        let envelope_id = pairing::random_token();
         let header = Header {
             class: yap_core::envelope::CLASS_MANY,
             copies: yap_core::envelope::MAX_COPIES_MANY,
-            id: pairing::random_token(),
+            id: envelope_id,
             destination: group_label(&label_key, &gid, outer::hour_of(now)),
             sender_hint: pairing::random_token(),
             created_ms: now,
@@ -610,7 +623,7 @@ impl State {
             envelope.ciphertext().len()
         ));
         self.queue(group, envelope, 1, now)?;
-        Ok(json!({"message": bytes::hex(&id)}))
+        Ok(json!({"message": bytes::hex(&id), "envelope": bytes::hex(&envelope_id)}))
     }
 
     /// The generations of `member`'s key held for `group`, oldest first (for tests and the view).
@@ -889,12 +902,26 @@ impl State {
                     sender: member_name(&sender),
                     text,
                     created: m.creation,
+                    envelope: String::new(),
+                    acknowledged_at: None,
+                    hops_left: Some(header.hops),
                 },
             );
             return Ok(json!({"group": group, "duplicate": false}));
         }
         self.gt("group message: no held key opened it".into());
         bail!("no key opened the message")
+    }
+
+    /// A carrier accepted the envelope this group message went out in.
+    pub(in crate::engine) fn group_message_accepted(&mut self, envelope: &str, now: u64) {
+        for chat in self.groups.keys.chats.values_mut() {
+            for m in chat.iter_mut() {
+                if m.mine && m.envelope == envelope && m.acknowledged_at.is_none() {
+                    m.acknowledged_at = Some(now);
+                }
+            }
+        }
     }
 
     pub(in crate::engine) fn group_chats_view(&self) -> Value {

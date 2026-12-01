@@ -218,6 +218,41 @@ fn create_join_send_remove_and_rejoin() {
         assert!(texts(&b, &group).contains(&"hello B".to_owned()));
         assert!(texts(&a, &group).contains(&"hello A".to_owned()));
 
+        // A group message knows its own state: queued until a nearby phone accepts it, then
+        // handed on. There are no delivery receipts, so nothing else is ever reported.
+        let mine = |p: &Phone| -> Vec<Value> {
+            p.view()["groups"]["chats"][group.as_str()]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|m| m["mine"] == true)
+                .collect()
+        };
+        assert!(
+            mine(&a).iter().all(|m| m["acknowledged_at"].is_null()),
+            "queued until a carrier accepts the envelope"
+        );
+        for packet in a.envelopes().await {
+            let raw = bytes::decode(packet["bytes"].as_str().unwrap(), 70_000).unwrap();
+            if yap_core::envelope::Envelope::decode(&raw)
+                .unwrap()
+                .header()
+                .class
+                == 2
+            {
+                a.call("ack", json!({"key": packet["key"]})).await.unwrap();
+            }
+        }
+        assert!(
+            mine(&a).iter().any(|m| !m["acknowledged_at"].is_null()),
+            "accepted by a carrier: handed on"
+        );
+        assert!(
+            mine(&b).iter().all(|m| m["acknowledged_at"].is_null()),
+            "another phone's acknowledgement is not mine"
+        );
+
         // C joins through A: proposal, approval by B, admission by A.
         join(&mut a, &mut c, &group, 2).await;
         admit(&mut a, &mut b, &mut [&mut c], &hc, &group).await;
@@ -427,6 +462,7 @@ fn create_join_send_remove_and_rejoin() {
                 "both a piece and a group message were made"
             );
             let mut arrived = 0;
+            let mut group_frames = 0;
             while let Some(offer) = from.next_offer(1, carried_now).unwrap() {
                 let want = to.on_offer(1, &offer, carried_now).unwrap();
                 let frames = from.on_want(1, &want, carried_now).unwrap();
@@ -434,6 +470,9 @@ fn create_join_send_remove_and_rejoin() {
                     break;
                 }
                 for (kind, payload) in frames {
+                    if kind == GROUP_ENVELOPE {
+                        group_frames += 1;
+                    }
                     let got = to
                         .on_envelope(1, kind, &payload, true, carried_now)
                         .unwrap();
@@ -452,6 +491,10 @@ fn create_join_send_remove_and_rejoin() {
                 }
             }
             assert!(arrived >= 2, "{arrived} envelopes crossed the carrier");
+            assert!(
+                group_frames >= 1,
+                "a group message was offered and sent as a GROUP_ENVELOPE frame"
+            );
         }
 
         // The group trace says each step, with short hashes only and the exact reason for refusals.
@@ -523,5 +566,64 @@ fn create_join_send_remove_and_rejoin() {
             2,
             "the others still list C"
         );
+    });
+}
+
+/// A hand-over that arrives before the log which makes its sender a member is held, not dropped,
+/// and is applied once the log is in.
+#[test]
+fn a_handover_before_the_log_is_held_then_applied() {
+    run(async {
+        let now = now_ms();
+        let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
+        let ha = member_hex(&a);
+        let made = a.call("group_create", json!({"minutes": 1})).await.unwrap();
+        let group = made["group"].as_str().unwrap().to_owned();
+        join(&mut a, &mut b, &group, 1).await;
+        // A welcomes B: the log and its hand-over are queued as pieces.
+        a.call("group_tick", json!({})).await.unwrap();
+        let packets = a.envelopes().await;
+        // Which pieces carry the log? Those after which a copy of B knows the group.
+        let mut log_pieces = Vec::new();
+        let mut other_pieces = Vec::new();
+        for packet in &packets {
+            let mut probe = Phone {
+                state: b.state.clone(),
+                now: b.now,
+                outbox: b.outbox.clone(),
+                traces: Vec::new(),
+            };
+            let _ = probe
+                .call("receive", json!({"bytes": packet["bytes"]}))
+                .await;
+            if group_of(&probe).is_some() {
+                log_pieces.push(packet.clone());
+            } else {
+                other_pieces.push(packet.clone());
+            }
+        }
+        assert!(
+            !log_pieces.is_empty() && !other_pieces.is_empty(),
+            "a log and a hand-over"
+        );
+        // The hand-over first, with no log: held, so no key yet.
+        for packet in &other_pieces {
+            let _ = b.call("receive", json!({"bytes": packet["bytes"]})).await;
+        }
+        assert!(b.state.group_key_generations(&group, &ha).is_empty());
+        assert!(
+            b.traces
+                .iter()
+                .any(|l| l.contains("hand-over from") && l.contains("held")),
+            "{:?}",
+            b.traces
+        );
+        // The log arrives; after the next housekeeping the held hand-over is applied.
+        for packet in &log_pieces {
+            let _ = b.call("receive", json!({"bytes": packet["bytes"]})).await;
+        }
+        assert!(group_of(&b).is_some(), "the group arrived");
+        b.call("group_tick", json!({})).await.unwrap();
+        assert_eq!(b.state.group_key_generations(&group, &ha), vec![1]);
     });
 }

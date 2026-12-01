@@ -28,6 +28,9 @@ use yap_core::outer;
 use yap_groups::{Body, GroupId, Log, MemberKey};
 
 const YGH1: &[u8; 4] = b"YGH1";
+/// Most hand-overs held for a log that has not arrived, and how long (the parent-wait bound).
+const HELD_HANDOVERS_MAX: usize = 64;
+const HELD_HANDOVER_MS: u64 = 30 * DAY_MS;
 /// Most catch-up set-ups kept per member (the replay list's cap).
 const CATCHUP_REPLAYS_MAX: usize = 256;
 const SETUP_PER_MEMBER_PER_DAY: u32 = 4;
@@ -73,6 +76,9 @@ pub struct Pieces {
     /// Sessions I accepted: I owe a hand-over after the other side's first reply.
     owed: BTreeSet<String>,
     served: BTreeMap<String, Served>,
+    /// Hand-overs that arrived before the log made their sender a member: (group, member, bytes, when).
+    #[serde(default)]
+    pub(super) held_handovers: Vec<(String, String, Bytes, u64)>,
     /// The log heads each peer sent in its `YGC1`, keyed "group:member".
     pub(super) peer_heads: BTreeMap<String, Vec<Bytes>>,
     /// The generation of my own key last handed to a member, keyed "group:member".
@@ -790,45 +796,112 @@ impl State {
             }
 
             Body3::Handover(raw) => {
-                let installed = self.group_key_install(&member_hex, &raw, now).await?;
-                self.gt(format!(
-                    "hand-over received from {}: {}",
-                    super::pair_ops::h4(&sender.0),
-                    installed
-                ));
-                if let Ok(h) = super::group_keys::Handover::decode(&raw) {
-                    let theirs = self
-                        .groups
-                        .pieces
-                        .theirs
-                        .entry(slot.clone())
-                        .or_insert_with(|| InboxKeys::new([0; 32]));
-                    theirs.install(h.generation, h.inbox_key, now);
+                // The log that makes this sender a member may still be on its way (the joiner gets
+                // the hand-over and the log in either order). The session step is already
+                // committed, so the hand-over is held, not dropped, and applied after the log.
+                if !self.active_member_of(group, sender)? || *sender == self.me()? {
+                    let held = &mut self.groups.pieces.held_handovers;
+                    if held.len() < HELD_HANDOVERS_MAX
+                        && !held
+                            .iter()
+                            .any(|(g, m, r, _)| g == group && *m == member_hex && r.0 == raw)
+                    {
+                        held.push((group.to_owned(), member_hex.clone(), Bytes(raw), now));
+                    }
+                    self.gt(format!(
+                        "hand-over from {} held: the log does not show them as a member yet",
+                        super::pair_ops::h4(&sender.0)
+                    ));
+                    return Ok(json!({"held": true}));
                 }
-                // They handed theirs over: mine goes too, if it has not gone yet.
-                if self.has_group_session(group, &member_hex)
-                    && !self.groups.pieces.handed.contains_key(&slot)
-                    && !self.groups.pieces.owed.contains(&slot)
-                {
-                    self.send_handover(group, sender, now).await?;
-                }
-                // Their first message after my reply: now my hand-over goes.
-                if self.groups.pieces.owed.remove(&slot) {
-                    let heads: Vec<[u8; 32]> = self
-                        .groups
-                        .pieces
-                        .peer_heads
-                        .remove(&slot)
-                        .unwrap_or_default()
-                        .iter()
-                        .filter_map(|b| b.0.as_slice().try_into().ok())
-                        .collect();
-                    self.send_missing_log(group, sender, &heads, now).await?;
-                    self.send_handover(group, sender, now).await?;
-                }
-                Ok(json!({"handover": installed}))
+                self.apply_handover(group, sender, raw, now).await
             }
         }
+    }
+
+    /// Takes a hand-over from a member: installs the key and the inbox, and sends mine back when it
+    /// has not gone yet.
+    async fn apply_handover(
+        &mut self,
+        group: &str,
+        sender: &MemberKey,
+        raw: Vec<u8>,
+        now: u64,
+    ) -> Result<Value> {
+        let member_hex = bytes::hex(&sender.0);
+        let slot = session_name(group, &member_hex);
+        let installed = self.group_key_install(&member_hex, &raw, now).await?;
+        self.gt(format!(
+            "hand-over received from {}: {}",
+            super::pair_ops::h4(&sender.0),
+            installed
+        ));
+        if let Ok(h) = super::group_keys::Handover::decode(&raw) {
+            let theirs = self
+                .groups
+                .pieces
+                .theirs
+                .entry(slot.clone())
+                .or_insert_with(|| InboxKeys::new([0; 32]));
+            theirs.install(h.generation, h.inbox_key, now);
+        }
+        // They handed theirs over: mine goes too, if it has not gone yet.
+        if self.has_group_session(group, &member_hex)
+            && !self.groups.pieces.handed.contains_key(&slot)
+            && !self.groups.pieces.owed.contains(&slot)
+        {
+            self.send_handover(group, sender, now).await?;
+        }
+        // Their first message after my reply: now my hand-over goes.
+        if self.groups.pieces.owed.remove(&slot) {
+            let heads: Vec<[u8; 32]> = self
+                .groups
+                .pieces
+                .peer_heads
+                .remove(&slot)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|b| b.0.as_slice().try_into().ok())
+                .collect();
+            self.send_missing_log(group, sender, &heads, now).await?;
+            self.send_handover(group, sender, now).await?;
+        }
+        Ok(json!({"handover": installed}))
+    }
+
+    /// Applies the hand-overs that waited for the log, once it shows their senders as members, and
+    /// drops the ones that waited the whole parent-wait bound (30 days, local storage 5).
+    pub(in crate::engine) async fn group_retry_held(&mut self, now: u64) -> Result<Value> {
+        self.groups
+            .pieces
+            .held_handovers
+            .retain(|(_, _, _, at)| now < at.saturating_add(HELD_HANDOVER_MS));
+        let waiting = self.groups.pieces.held_handovers.clone();
+        let mut applied = 0;
+        for (group, member, raw, at) in waiting {
+            let Ok(key) = hex_to_32(&member) else {
+                continue;
+            };
+            let sender = MemberKey(key);
+            if !self.active_member_of(&group, &sender)? {
+                continue;
+            }
+            self.groups
+                .pieces
+                .held_handovers
+                .retain(|(g, m, r, a)| !(g == &group && m == &member && r.0 == raw.0 && *a == at));
+            if self
+                .apply_handover(&group, &sender, raw.0, now)
+                .await
+                .is_ok()
+            {
+                applied += 1;
+            }
+        }
+        if applied > 0 {
+            self.gt(format!("{applied} held hand-over(s) applied after the log"));
+        }
+        Ok(json!({"applied": applied}))
     }
 
     async fn handle_ygc1(

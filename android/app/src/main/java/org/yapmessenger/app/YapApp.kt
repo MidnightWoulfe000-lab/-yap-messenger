@@ -117,6 +117,7 @@ internal fun YapApp(
                     maxBytes = if (secureId != null || inGroup) 4096 else 20,
                     sendEnabled = if (inGroup) !secure.locked else secureId == null || secureContact?.ready == true && !secure.locked,
                     secure = secureId != null || inGroup, images = secure.images,
+                    groupMembers = if (inGroup) secure.snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
                     onPhoto = if (secureId != null) ({ pickPhoto.launch("image/*") }) else null)
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
