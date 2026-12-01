@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,7 +15,8 @@ import androidx.compose.runtime.setValue
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private val appLock by lazy { AppLock(this) }
     private val secure by lazy { SecureModel.get(application) }
     private val profile by lazy { ProfileStore(applicationContext, secure) }
     private val scan = registerForActivityResult(ScanContract()) { result -> result.contents?.let { secure.scannedQr = it } }
@@ -28,8 +29,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(13, 16, 24)),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(13, 16, 24))
         )
+        appLock
         setContent {
             YapTheme {
+                if (appLock.locked) LockScreen(appLock.message, unlock = { appLock.unlock() }) else
                 YapLaunch(savedInstanceState == null, profile.reduceMotion) {
                     YapApp(
                         secure = secure,
@@ -40,7 +43,7 @@ class MainActivity : ComponentActivity() {
                             .addExtra(com.google.zxing.client.android.Intents.Scan.SCAN_TYPE, com.google.zxing.client.android.Intents.Scan.MIXED_SCAN)
                             .setCaptureActivity(PortraitCaptureActivity::class.java).setOrientationLocked(true).setPrompt("Scan the other phone's Yap code. Tap the screen to focus.")) },
                         share = { text -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share public pairing package")) },
-                        profile = profile)
+                        profile = profile, appLock = appLock)
                     if (batteryPrompt) BatteryPromptDialog(
                         dismiss = { batteryPrompt = false; BatteryPrompt.markAsked(this) },
                         allow = { batteryPrompt = false; BatteryPrompt.request(this) })
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        appLock.onStart()
         secure.setForeground(true)
     }
 
@@ -87,7 +91,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        permissionAction = null
+        secure.setForeground(false)
+        appLock.onStop()
         secure.setForeground(false)
         super.onStop()
     }

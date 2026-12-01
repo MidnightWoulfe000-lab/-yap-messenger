@@ -23,6 +23,7 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
         Triple("Privacy & identity", "Your fingerprint and contacts", Icons.Outlined.Key),
         Triple("Notifications", "Messages and groups", Icons.Outlined.NotificationsNone),
         Triple("Appearance", "Theme, text and motion", Icons.Outlined.Contrast),
+        Triple("App lock", "Fingerprint, face or phone PIN to open Yap", Icons.Outlined.Lock),
         Triple("Data & storage", "History and storage", Icons.Outlined.DataUsage),
         Triple("About Yap", "Version 0.2.0-debug", Icons.Outlined.Info)
     )
@@ -49,7 +50,8 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
 
 @Composable
 internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Boolean, onReduceMotion: (Boolean) -> Unit,
-    back: () -> Unit, network: () -> Unit) {
+    back: () -> Unit, network: () -> Unit,
+    appLockEnabled: Boolean = false, appLockUnavailable: String? = null, onAppLock: (Boolean) -> Unit = {}) {
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader(page, back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -65,6 +67,15 @@ internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Bool
                     })
                     HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
                     InlineNote("Yap also honours Android's Remove animations setting. Text follows your system font size.")
+                }
+                "App lock" -> {
+                    OpenRow("App lock", if (appLockUnavailable == null) "Off by default" else "Not available on this phone", Icons.Outlined.Lock, trailing = {
+                        Switch(checked = appLockEnabled, onCheckedChange = onAppLock, enabled = appLockUnavailable == null,
+                            modifier = Modifier.semantics { contentDescription = "App lock" })
+                    })
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                    InlineNote(AppLockExplanation)
+                    if (appLockUnavailable != null) InlineNote(appLockUnavailable, accent = Coral)
                 }
                 "Data & storage" -> InlineNote("Sample page in the design preview. Real history cannot be changed from here.")
                 else -> AboutContent(licences = null)
