@@ -249,3 +249,125 @@ fn clearing_history_removes_the_files() {
     call(&mut a, "clear_history", json!({}));
     assert_eq!(std::fs::read_dir(&files).unwrap().count(), 0);
 }
+
+fn space(v: &mut Vault) -> Value {
+    call(v, "attachment_limit_get", json!({}))["data"].clone()
+}
+
+#[test]
+fn the_limit_starts_at_five_gigabytes_and_can_be_changed_and_kept() {
+    let d = dir("limit");
+    let path = d.join("a.db");
+    let mut a = Vault::open(&path, &KEY).unwrap();
+    call(&mut a, "init", json!({}));
+    assert_eq!(space(&mut a)["limit"], 5u64 * 1024 * 1024 * 1024);
+    assert_eq!(space(&mut a)["used"], 0);
+    let view = call(&mut a, "view", json!({}));
+    assert_eq!(
+        view["view"]["attachment_space"]["limit"],
+        5u64 * 1024 * 1024 * 1024
+    );
+    // Outside what makes sense is refused.
+    for bad in [0u64, 1000, 2 * 1024 * 1024 * 1024 * 1024] {
+        assert_eq!(
+            try_call(&mut a, "attachment_limit_set", json!({"bytes":bad}))["ok"],
+            false
+        );
+    }
+    call(
+        &mut a,
+        "attachment_limit_set",
+        json!({"bytes": 2_000_000u64}),
+    );
+    assert_eq!(space(&mut a)["limit"], 2_000_000);
+    drop(a);
+    let mut a = Vault::open(&path, &KEY).unwrap();
+    assert_eq!(space(&mut a)["limit"], 2_000_000, "kept across a restart");
+}
+
+#[test]
+fn a_full_store_refuses_to_send_and_says_so_and_a_larger_limit_lets_it_through() {
+    let d = dir("full");
+    let mut a = Vault::open(&d.join("a.db"), &KEY).unwrap();
+    let mut b = Vault::open(&d.join("b.db"), &KEY).unwrap();
+    call(&mut a, "init", json!({}));
+    call(&mut b, "init", json!({}));
+    pair(&mut a, &mut b);
+    let ca = contact_id(&mut a);
+    call(
+        &mut a,
+        "attachment_limit_set",
+        json!({"bytes": 1_048_576u64}),
+    );
+    let send = |a: &mut Vault| {
+        try_call(
+            a,
+            "send_attachment",
+            json!({"contact":ca,"kind":3,"name":"n.bin","mime":"application/octet-stream","data":bytes::encode(&data(262_080))}),
+        )
+    };
+    for _ in 0..4 {
+        assert_eq!(send(&mut a)["ok"], true);
+    }
+    let used = space(&mut a)["used"].as_u64().unwrap();
+    assert_eq!(used, 4 * 262_144);
+    // The fifth would take it past 1 MiB: refused with a plain message, and nothing is left behind.
+    let out = send(&mut a);
+    assert_eq!(out["ok"], false);
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("attachment storage is full"),
+        "{out}"
+    );
+    assert_eq!(space(&mut a)["used"], used);
+    assert_eq!(
+        attachment_messages(&call(&mut a, "view", json!({}))).len(),
+        4
+    );
+    // A bigger limit lets it through.
+    call(
+        &mut a,
+        "attachment_limit_set",
+        json!({"bytes": 2_000_000u64}),
+    );
+    assert_eq!(send(&mut a)["ok"], true);
+}
+
+#[test]
+fn an_incoming_attachment_that_does_not_fit_is_reported_not_kept() {
+    let d = dir("incoming-full");
+    let mut a = Vault::open(&d.join("a.db"), &KEY).unwrap();
+    let mut b = Vault::open(&d.join("b.db"), &KEY).unwrap();
+    call(&mut a, "init", json!({}));
+    call(&mut b, "init", json!({}));
+    pair(&mut a, &mut b);
+    let ca = contact_id(&mut a);
+    call(
+        &mut b,
+        "attachment_limit_set",
+        json!({"bytes": 1_048_576u64}),
+    );
+    for _ in 0..5 {
+        call(
+            &mut a,
+            "send_attachment",
+            json!({"contact":ca,"kind":3,"name":"n.bin","mime":"application/octet-stream","data":bytes::encode(&data(262_080))}),
+        );
+    }
+    deliver(&mut a, &mut b, false);
+    let view = call(&mut b, "view", json!({}));
+    let got = attachment_messages(&view);
+    assert_eq!(got.len(), 5, "the messages are shown");
+    let states: Vec<Value> = got
+        .iter()
+        .map(|m| view["view"]["attachments"][m["attachment"]["id"].as_str().unwrap()].clone())
+        .collect();
+    let kept = states.iter().filter(|s| s["state"] == 3).count();
+    let refused = states.iter().filter(|s| s["no_space"] == true).count();
+    assert_eq!(kept, 4);
+    assert_eq!(refused, 1, "{states:?}");
+    assert_eq!(view["view"]["attachment_space"]["refused"], 1);
+    assert!(space(&mut b)["used"].as_u64().unwrap() <= 1_048_576);
+}
