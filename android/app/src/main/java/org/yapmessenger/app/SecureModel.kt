@@ -218,7 +218,16 @@ internal class SecureModel(private val application: Application) {
     }
     private fun call(operation: String, args: JSONObject = JSONObject()): JSONObject {
         check(initialized || operation == "init" || operation == "view") { "Wait for protected identity to open" }
-        val result = repository.call(operation, args); publish(result); return result.optJSONObject("data") ?: JSONObject()
+        val result = try { repository.call(operation, args) } catch (e: Exception) {
+            // The exact reason a native call failed, for the group trace.
+            if (operation.startsWith("group_") || operation == "receive" || operation == "pending")
+                MeshLog.group("call $operation failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}")
+            throw e
+        }
+        publish(result)
+        val data = result.optJSONObject("data") ?: JSONObject()
+        logTrace(data)
+        return data
     }
     /** Decodes a ready photo attachment once and keeps it for the screens. */
     private fun loadImage(id: String) {
@@ -314,9 +323,9 @@ internal class SecureModel(private val application: Application) {
     } }
     fun ensureOffer() { submit { if (initialized && publicState.offer == null) pairCall("offer", JSONObject()) } }
     /** Marks the code on screen as an invitation to `group` (hex-free: the engine's own id text). Both people still scan each other's codes. */
-    fun inviteToGroup(group: String) { submit { call("group_invite", JSONObject().put("group", group)) } }
+    fun inviteToGroup(group: String) { submit { MeshLog.group("host: marking the code on screen as a group invitation"); call("group_invite", JSONObject().put("group", group)) } }
     /** The joiner has seen the invitation and chooses to ask. Sends the request over the open link. */
-    fun sendJoinRequest(attempt: String) { submit { sendPairFrames(call("group_join_send", JSONObject().put("attempt", attempt))) } }
+    fun sendJoinRequest(attempt: String) { submit { MeshLog.group("ui: ask to join pressed"); sendPairFrames(call("group_join_send", JSONObject().put("attempt", attempt))) } }
     fun importPairing(text: String, name: String, joinGroup: Boolean = false) {
         if (text.length > 256) { say("Not a Yap pairing code"); return }
         submit {
@@ -342,7 +351,10 @@ internal class SecureModel(private val application: Application) {
     /** The engine's own pairing trace lines, written to the log as they come back from a call. */
     private fun logTrace(data: JSONObject) {
         val lines = data.optJSONArray("trace") ?: return
-        for (i in 0 until lines.length()) MeshLog.pair("engine: " + lines.getString(i))
+        for (i in 0 until lines.length()) {
+            val line = lines.getString(i)
+            if (line.startsWith("group: ")) MeshLog.group("engine: " + line.removePrefix("group: ")) else MeshLog.pair("engine: " + line)
+        }
     }
     /** A pairing call: its trace lines, and its refusal text if it throws. */
     private fun pairCall(operation: String, args: JSONObject): JSONObject {
@@ -350,7 +362,6 @@ internal class SecureModel(private val application: Application) {
             MeshLog.pair("call $operation refused or failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}")
             throw e
         }
-        logTrace(data)
         return data
     }
     /** Four bytes of the code's commitment, as hex: which code a QR text is, without the code. */
@@ -402,7 +413,7 @@ internal class SecureModel(private val application: Application) {
         if (busy) return
         val body = draft; busy = true
         if (!submit {
-            try { call("group_send", JSONObject().put("group", group).put("text", body)); main.post { if (draft == body) draft = "" }; say("Group message saved to the outgoing queue") }
+            try { MeshLog.group("ui: send group text (${body.length} chars)"); call("group_send", JSONObject().put("group", group).put("text", body)); main.post { if (draft == body) draft = "" }; say("Group message saved to the outgoing queue") }
             finally { main.post { busy = false } }
         }) busy = false
     }
@@ -425,24 +436,24 @@ internal class SecureModel(private val application: Application) {
     /** When this phone first saw each open join request (the host's reading of its age). */
     private val firstSeen = HashMap<String, Long>()
     /** Makes a group (an ordinary one; a collective is a later switch on a group that exists). */
-    fun createGroup(scramble: Boolean) { submit {
+    fun createGroup(scramble: Boolean) { MeshLog.group("ui: create group requested (scramble $scramble)"); submit {
         val made = call("group_create", JSONObject().put("minutes", 5).put("group_scramble", scramble))
         main.post { createdGroup = made.getString("group") }
     } }
     /** The engine's own work for groups: welcome, hand-overs, removals, retries. Cheap when idle. */
     private fun groupTick() { runCatching { call("group_tick") } }
-    fun proposeRemoval(group: String, target: String) { submit {
+    fun proposeRemoval(group: String, target: String) { MeshLog.group("ui: propose a removal"); submit {
         call("group_propose_revoke", JSONObject().put("group", group).put("target", target)); groupTick() } }
-    fun voteRemoval(group: String, proposal: String) { submit {
+    fun voteRemoval(group: String, proposal: String) { MeshLog.group("ui: vote to remove"); submit {
         call("group_vote_revoke", JSONObject().put("group", group).put("proposal", proposal)); groupTick() } }
     /** Approves a join request. The age is this phone's own reading: time since it first saw the request. */
-    fun approveJoin(group: String, proposal: String) { submit {
+    fun approveJoin(group: String, proposal: String) { MeshLog.group("ui: approve a join request"); submit {
         call("group_approve", JSONObject().put("group", group).put("proposal", proposal).put("age_ms", ageOf(proposal))); groupTick() } }
-    fun admitJoin(group: String, proposal: String) { submit {
+    fun admitJoin(group: String, proposal: String) { MeshLog.group("ui: let in a join request (age ${ageOf(proposal)} ms)"); submit {
         call("group_admit", JSONObject().put("group", group).put("proposal", proposal).put("age_ms", ageOf(proposal))); groupTick() } }
     private fun ageOf(proposal: String): Long = SystemClock.elapsedRealtime() - (firstSeen[proposal] ?: SystemClock.elapsedRealtime())
     /** Leaves a group: one signed event, no vote. The others change the group keys. */
-    fun leaveGroup(group: String) { submit { call("group_leave", JSONObject().put("group", group)); groupTick() } }
+    fun leaveGroup(group: String) { MeshLog.group("ui: leave group"); submit { call("group_leave", JSONObject().put("group", group)); groupTick() } }
     /** Takes a group off this phone only. The other members still list this person: the rules have no leave event. */
     fun leaveGroupHere(group: String) { submit { call("group_leave_local", JSONObject().put("group", group)) } }
     /** Removes a "Waiting to be let in" entry. A real group chat is never removed this way. */
@@ -496,9 +507,15 @@ internal class SecureModel(private val application: Application) {
         val labelKnown = { repository.call("group_label_known", JSONObject().put("bytes", encodeToken(envelope))).optJSONObject("data")?.optBoolean("known") == true }
         val mine = if (type == MeshFrames.GROUP_ENVELOPE) labelKnown()
             else envelope.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route)) || labelKnown()
+        if (type == MeshFrames.GROUP_ENVELOPE || mine) MeshLog.group("host: ${if (type == MeshFrames.GROUP_ENVELOPE) "group envelope" else "envelope"} from a nearby phone, ${envelope.size} bytes, ours=$mine")
         val result = mesh("mesh_envelope", JSONObject().put("link", meshLink(peer)).put("type", type).put("bytes", encodeToken(frame)).put("mine", mine))
         result.optString("ack").takeIf { it.isNotEmpty() }?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
-        result.optString("deliver").takeIf { it.isNotEmpty() }?.let { call("receive", JSONObject().put("bytes", it)); groupTick() }
+        result.optString("deliver").takeIf { it.isNotEmpty() }?.let {
+            MeshLog.group("host: delivering an envelope to the endpoint")
+            val got = call("receive", JSONObject().put("bytes", it))
+            if (got.has("dropped")) MeshLog.group("host: the endpoint dropped it: ${got.optString("dropped").take(120)}")
+            groupTick()
+        }
     } }
     private fun localRecord(peer: MeshHub.Peer, type: Int, bytes: ByteArray) {
         if (!active || !initialized) return

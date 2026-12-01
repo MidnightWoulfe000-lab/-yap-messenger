@@ -8,6 +8,8 @@ pub struct Phone {
     pub now: u64,
     /// Stands in for the vault's `outbox` table: envelope bytes by relay key.
     pub outbox: std::collections::HashMap<Vec<u8>, Vec<u8>>,
+    /// Every trace line the engine returned, in order.
+    pub traces: Vec<String>,
 }
 impl Phone {
     pub async fn new(now: u64) -> Self {
@@ -15,6 +17,7 @@ impl Phone {
             state: transact(None, "init", &json!({}), now).await.unwrap().0,
             now,
             outbox: Default::default(),
+            traces: Vec::new(),
         }
     }
     pub async fn call(&mut self, op: &str, args: Value) -> anyhow::Result<Value> {
@@ -24,6 +27,10 @@ impl Phone {
             self.outbox.insert(n.key, n.bytes);
         }
         self.state = state;
+        for line in result["trace"].as_array().into_iter().flatten() {
+            self.traces
+                .push(line.as_str().unwrap_or_default().to_owned());
+        }
         // The engine reports a refused group message as a drop, not an error (so the host never
         // locks on a routine refusal). These tests read a drop as the refusal it is.
         if op == "receive"

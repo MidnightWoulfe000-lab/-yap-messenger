@@ -419,7 +419,12 @@ impl State {
         // Work on a copy so a refused event leaves nothing behind.
         let mut log = self.groups.log(&id)?;
         match log.insert(event.clone()) {
-            Ok(_) => {}
+            Ok(h) => self.gt(format!(
+                "event {} accepted into group {} (valid {})",
+                super::pair_ops::h4(&h),
+                super::pair_ops::h4(&event.group.0),
+                log.is_valid(&h) == Some(true)
+            )),
             Err(yap_groups::Error::MissingParents(_)) => {
                 ensure!(
                     self.groups.parked.len() < PARKED_MAX,
@@ -428,9 +433,19 @@ impl State {
                 if !self.groups.parked.iter().any(|(_, b)| b.0 == raw) {
                     self.groups.parked.push((id, Bytes(raw.to_vec())));
                 }
+                self.gt(format!(
+                    "event {} parked: its parents are not here yet",
+                    super::pair_ops::h4(&event.hash())
+                ));
                 return Ok(json!({"parked": true}));
             }
-            Err(e) => bail!("group event refused: {e:?}"),
+            Err(e) => {
+                self.gt(format!(
+                    "event {} refused: {e:?}",
+                    super::pair_ops::h4(&event.hash())
+                ));
+                bail!("group event refused: {e:?}")
+            }
         }
         let mut accepted = vec![Bytes(raw.to_vec())];
         // Parked events may now fit; repeat until nothing more does.
@@ -467,8 +482,11 @@ impl State {
         // The group arrived through the ordinary route: the waiting entry becomes the chat.
         let me = self.me()?;
         let member = log.state().map(|s| s.is_active(&me)).unwrap_or(false);
-        if member {
-            self.groups.waiting.remove(&id);
+        if member && self.groups.waiting.remove(&id).is_some() {
+            self.gt(format!(
+                "group {} arrived: \"Waiting to be let in\" became the group",
+                super::pair_ops::h4(&event.group.0)
+            ));
         }
         self.drop_removed_keys(&id)?;
         let _ = now;

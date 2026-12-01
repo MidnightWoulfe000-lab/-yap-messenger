@@ -40,6 +40,18 @@ internal object MeshLog {
         }
     }
 
+    /**
+     * One line of the group trace: also under the logcat tag `YapGroup`. Short hashes and counts only,
+     * never keys, names, message text or full IDs.
+     */
+    fun group(message: String) {
+        runCatching { Log.i("YapGroup", message) }
+        synchronized(lines) {
+            lines.addLast("${time.format(Date())} group: $message")
+            while (lines.size > LIMIT) lines.removeFirst()
+        }
+    }
+
     /** The phone model and Android version, then the recent events, oldest first. */
     fun text(): String {
         val body = synchronized(lines) { lines.joinToString("\n") }

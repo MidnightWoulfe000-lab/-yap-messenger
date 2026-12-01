@@ -454,6 +454,11 @@ impl State {
         let held = self.groups.keys.peers.get(&slot);
         if held.is_some_and(|v| v.iter().any(|k| k.generation >= h.generation)) {
             // At or below a generation already held: dropped, no state change.
+            self.gt(format!(
+                "key install from {}: generation {} not newer than the one held",
+                super::pair_ops::h4(&sender.0),
+                h.generation
+            ));
             return Ok(json!({"installed": false}));
         }
         let skdm = SenderKeyDistributionMessage::try_from(h.skdm.as_slice())?;
@@ -475,6 +480,12 @@ impl State {
             installed: now,
             answered: h.answered.iter().map(|x| Bytes(x.to_vec())).collect(),
         });
+        self.gt(format!(
+            "key installed from {} in group {}: generation {}",
+            super::pair_ops::h4(&sender.0),
+            super::pair_ops::h4(&h.group),
+            h.generation
+        ));
         Ok(json!({"installed": true, "generation": h.generation}))
     }
 
@@ -591,6 +602,13 @@ impl State {
             .map_err(|_| anyhow::anyhow!("group message exceeds the envelope bound"))?;
         // The group's id stands in for the contact: it ties the row to the group and the
         // ordinary outbox rules (limits, resend, acknowledgement) apply unchanged.
+        self.gt(format!(
+            "group message queued: kind {kind} group {} generation {} id {} ({} bytes)",
+            super::pair_ops::h4(&gid),
+            own.generation,
+            super::pair_ops::h4(&id),
+            envelope.ciphertext().len()
+        ));
         self.queue(group, envelope, 1, now)?;
         Ok(json!({"message": bytes::hex(&id)}))
     }
@@ -754,6 +772,12 @@ impl State {
         );
         let (_, me) = self.group_me()?;
         let found = self.label_matches(&header.destination, now)?;
+        self.gt(format!(
+            "group message received: label {}, {} bytes, {} key match(es)",
+            super::pair_ops::h4(&header.destination),
+            envelope.ciphertext().len(),
+            found.len()
+        ));
         ensure!(
             !found.is_empty() && found.len() <= 4,
             "no matching group label"
@@ -767,14 +791,32 @@ impl State {
             let Ok((_, skm)) =
                 outer::open(&okey, &[], outer::KIND_GROUP, false, envelope.ciphertext())
             else {
+                self.gt(format!(
+                    "group message: key of {} did not open the outer layer",
+                    super::pair_ops::h4(&sender.0)
+                ));
                 continue;
             };
             // Decrypt on a copy of the sender-key store so a refused message advances nothing.
             let mut keys = self.groups.keys.sender_keys.clone();
-            let Ok(plain) = group_decrypt(&skm, &mut keys, &sender_address(&sender)).await else {
-                continue;
+            let plain = match group_decrypt(&skm, &mut keys, &sender_address(&sender)).await {
+                Ok(p) => p,
+                Err(e) => {
+                    self.gt(format!(
+                        "group message: sender-key decrypt from {} generation {} failed: {e}",
+                        super::pair_ops::h4(&sender.0),
+                        key.generation
+                    ));
+                    continue;
+                }
             };
             let m = Ygm::decode(&plain)?;
+            self.gt(format!(
+                "group message decrypted from {}: kind {} generation {}",
+                super::pair_ops::h4(&sender.0),
+                m.kind,
+                key.generation
+            ));
             ensure!(
                 m.group == gid && m.sender == sender.0 && m.dist == key.dist,
                 "header does not match how the message was received"
@@ -851,6 +893,7 @@ impl State {
             );
             return Ok(json!({"group": group, "duplicate": false}));
         }
+        self.gt("group message: no held key opened it".into());
         bail!("no key opened the message")
     }
 

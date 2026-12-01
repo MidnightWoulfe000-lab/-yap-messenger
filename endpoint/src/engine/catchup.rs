@@ -220,6 +220,14 @@ enum Body3 {
 }
 
 impl State {
+    /// One line of the group trace (host tag `YapGroup`): short hashes and counts only, never
+    /// keys, names, text or full IDs.
+    pub(in crate::engine) fn gt(&self, line: String) {
+        if let Ok(me) = self.local_id() {
+            super::pair_ops::trace(&me, format!("group: {line}"));
+        }
+    }
+
     fn gid_of(group: &str) -> Result<[u8; 16]> {
         bytes::decode(group, 16)?
             .try_into()
@@ -353,6 +361,18 @@ impl State {
         };
         let envelope = Envelope::new(header, wrapped)
             .map_err(|_| anyhow::anyhow!("piece exceeds the envelope bound"))?;
+        self.gt(format!(
+            "piece queued to member {} in group {}: label {}, {} bytes, inbox {}",
+            super::pair_ops::h4(&member.0),
+            super::pair_ops::h4(&gid),
+            super::pair_ops::h4(&label),
+            envelope.ciphertext().len(),
+            if fallback_only {
+                "fallback (catch-up)"
+            } else {
+                "newest known"
+            }
+        ));
         self.queue(group, envelope, 1, now)
     }
 
@@ -435,6 +455,12 @@ impl State {
         .await?;
         let mut cipher = vec![message.message_type() as u8];
         cipher.extend_from_slice(message.serialize());
+        self.gt(format!(
+            "catch-up open: YGC1 kind 1 to member {} (their catch-up bundle id {}, my heads {})",
+            super::pair_ops::h4(&member.0),
+            bundle.bundle_id,
+            log.heads().len().min(MAX_HEADS)
+        ));
         self.queue_piece(group, &member, &cipher, true, now)?;
         self.groups.pieces.sessions = sessions;
         self.crypto.identity = identity;
@@ -561,6 +587,12 @@ impl State {
             "piece is too old"
         );
         let found = self.piece_matches(&header.destination, now)?;
+        self.gt(format!(
+            "piece received: label {}, {} bytes, {} label match(es)",
+            super::pair_ops::h4(&header.destination),
+            envelope.ciphertext().len(),
+            found.len()
+        ));
         ensure!(
             !found.is_empty() && found.len() <= 4,
             "no matching piece label"
@@ -578,6 +610,10 @@ impl State {
                 hour,
                 envelope.ciphertext(),
             ) else {
+                self.gt(format!(
+                    "piece: inbox key for member {} did not open the outer layer",
+                    super::pair_ops::h4(&sender.0)
+                ));
                 continue;
             };
             // Step 2: the cheap check, the sender is an active member. A joiner who has no log
@@ -585,10 +621,18 @@ impl State {
             if !self.active_member_of(&group, &sender)?
                 && !self.is_sponsor_of_waiting(&group, &sender)
             {
+                self.gt(format!(
+                    "piece: sender {} is not an active member of group {} (and not the sponsor of a waiting entry)",
+                    super::pair_ops::h4(&sender.0),
+                    super::pair_ops::h4(&gid)
+                ));
                 continue;
             }
             return self.handle_piece(&group, &sender, &inner, now).await;
         }
+        self.gt(
+            "piece: no candidate inbox key opened it, or the sender is not an active member".into(),
+        );
         bail!("no piece opened")
     }
 
@@ -613,6 +657,10 @@ impl State {
                     if let Some(s) = self.groups.pieces.served.get_mut(&slot) {
                         s.last_resent = now;
                     }
+                    self.gt(format!(
+                        "catch-up repeat from {}: saved reply sent again",
+                        super::pair_ops::h4(&sender.0)
+                    ));
                     return Ok(json!({"resent_saved_reply": true}));
                 }
                 return Ok(json!({"duplicate": true}));
@@ -643,6 +691,10 @@ impl State {
         let me = self.me()?;
         if is_setup && provisional && me.0 < sender.0 {
             // My own provisional session wins; commit nothing from the incoming one.
+            self.gt(format!(
+                "catch-up from {}: both opened; the smaller identity (this phone) keeps its own session",
+                super::pair_ops::h4(&sender.0)
+            ));
             return Ok(json!({"kept_own_session": true}));
         }
         let message = if first == 3 {
@@ -690,6 +742,13 @@ impl State {
             &mut OsRng.unwrap_err(),
         )
         .await?;
+        self.gt(format!(
+            "piece decrypted from {} in group {}: {} bytes, session type {}",
+            super::pair_ops::h4(&sender.0),
+            super::pair_ops::h4(&Self::gid_of(group).unwrap_or([0; 16])),
+            plain.len(),
+            first
+        ));
         self.groups.pieces.sessions = sessions;
         self.crypto.identity = identity;
         self.groups.pieces.used = used;
@@ -721,11 +780,22 @@ impl State {
                         taken += 1;
                     }
                 }
+                self.gt(format!(
+                    "log received from {}: {} of {} event(s) taken",
+                    super::pair_ops::h4(&sender.0),
+                    taken,
+                    reply.events.len()
+                ));
                 Ok(json!({"log_events": taken}))
             }
 
             Body3::Handover(raw) => {
                 let installed = self.group_key_install(&member_hex, &raw, now).await?;
+                self.gt(format!(
+                    "hand-over received from {}: {}",
+                    super::pair_ops::h4(&sender.0),
+                    installed
+                ));
                 if let Ok(h) = super::group_keys::Handover::decode(&raw) {
                     let theirs = self
                         .groups
@@ -835,6 +905,11 @@ impl State {
                 );
                 let _ = cipher;
                 self.groups.pieces.owed.insert(slot);
+                self.gt(format!(
+                    "catch-up answered: YGC1 kind 2 to {} (their bundle and {} head(s) read)",
+                    super::pair_ops::h4(&sender.0),
+                    y.heads.len()
+                ));
                 Ok(json!({"answered": true}))
             }
             _ => {
@@ -845,6 +920,10 @@ impl State {
                 );
                 self.send_missing_log(group, sender, &y.heads, now).await?;
                 self.send_handover(group, sender, now).await?;
+                self.gt(format!(
+                    "catch-up settled with {}: log and hand-over sent",
+                    super::pair_ops::h4(&sender.0)
+                ));
                 Ok(json!({"settled": true}))
             }
         }
@@ -911,6 +990,10 @@ impl State {
         self.queue_piece(group, member, &out, false, now)?;
         self.groups.pieces.sessions = sessions;
         self.crypto.identity = identity;
+        self.gt(format!(
+            "hand-over sent to {}: generation {generation}",
+            super::pair_ops::h4(&member.0)
+        ));
         self.groups.pieces.handed.insert(slot, generation);
         Ok(())
     }
@@ -978,6 +1061,10 @@ impl State {
             self.queue_session_message(group, member, &body, now)
                 .await?;
         }
+        self.gt(format!(
+            "log sent to {}: {sent} event(s)",
+            super::pair_ops::h4(&member.0)
+        ));
         Ok(sent)
     }
 

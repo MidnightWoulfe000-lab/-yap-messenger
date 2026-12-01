@@ -389,6 +389,65 @@ fn create_join_send_remove_and_rejoin() {
         assert!(texts(&c, &group).contains(&"after B left".to_owned()));
         assert!(!texts(&b, &group).contains(&"after B left".to_owned()));
 
+        // The group trace says each step, with short hashes only and the exact reason for refusals.
+        let has = |p: &Phone, text: &str| {
+            p.traces
+                .iter()
+                .any(|l| l.starts_with("group: ") && l.contains(text))
+        };
+        for (who, text) in [
+            (&a, "create: group"),
+            (&a, "06 invitation sent"),
+            (&a, "07 join request received"),
+            (&a, "genesis "),
+            (&a, "job published"),
+            (&a, "log sent to"),
+            (&a, "hand-over sent to"),
+            (&a, "key installed from"),
+            (&a, "group message queued"),
+            (&a, "group message decrypted"),
+            (&b, "06 invitation received"),
+            (&b, "07 join request sent"),
+            (&b, "became the group"),
+            (&b, "log received from"),
+        ] {
+            assert!(has(who, text), "trace is missing: {text}");
+        }
+        // A refusal is traced with its exact reason.
+        assert!(
+            [&a, &b, &c]
+                .iter()
+                .any(|p| p.traces.iter().any(|l| l.contains("refused: ")
+                    && (l.starts_with("group: piece refused")
+                        || l.starts_with("group: group message refused")))),
+            "no refusal reason in any trace"
+        );
+        // Nothing in any trace is a full key or ID: no run of 64 hex characters, and no message text.
+        for p in [&a, &b, &c] {
+            for line in &p.traces {
+                assert!(
+                    !line
+                        .as_bytes()
+                        .windows(64)
+                        .any(|w| w.iter().all(u8::is_ascii_hexdigit)),
+                    "a full key in the trace: {line}"
+                );
+                for text in [
+                    "hello B",
+                    "hello A",
+                    "hi from C",
+                    "welcome C",
+                    "after removal",
+                    "after B left",
+                    "welcome back",
+                    "I am back",
+                    "probe",
+                ] {
+                    assert!(!line.contains(text), "text in the trace: {line}");
+                }
+            }
+        }
+
         // Leaving here only (a separate local action) takes the group off this phone alone.
         c.call("group_leave_local", json!({"group": group}))
             .await

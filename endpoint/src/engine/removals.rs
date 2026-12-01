@@ -107,6 +107,14 @@ impl State {
             for p in &pending {
                 self.groups.pieces.handled.insert(bytes::hex(p));
             }
+            self.gt(format!(
+                "removals handled in group {}: {} removal(s), {} evidence event(s) sent, key change handed to {} member(s), {} not reached",
+                super::pair_ops::h4(&bytes::decode(&group, 16).unwrap_or_default()),
+                pending.len(),
+                evidence,
+                sent.len(),
+                unsent.len()
+            ));
             report.push(json!({
                 "group": group,
                 "removals": pending.len(),

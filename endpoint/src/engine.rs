@@ -601,6 +601,7 @@ impl State {
                 Ok(v) => v,
                 Err(e) => {
                     *self = before;
+                    self.gt(format!("group message refused: {e}"));
                     json!({"dropped": e.to_string()})
                 }
             });
@@ -616,6 +617,7 @@ impl State {
                     let charges = self.groups.pieces.charges();
                     *self = before;
                     self.groups.pieces.set_charges(charges);
+                    self.gt(format!("piece refused: {e}"));
                     json!({"dropped": e.to_string()})
                 }
             });
@@ -1014,7 +1016,7 @@ pub async fn transact(
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("missing {key}"))
     };
-    let data = match op {
+    let mut data = match op {
         "init" | "view" => json!({}),
         "offer" => {
             state.make_offer(now).await?;
@@ -1132,7 +1134,10 @@ pub async fn transact(
                             state = trial;
                             v
                         }
-                        Err(e) => json!({"error": e.to_string()}),
+                        Err(e) => {
+                            state.gt(format!("tick step {} failed: {e}", stringify!($method)));
+                            json!({"error": e.to_string()})
+                        }
                     }
                 }};
             }
@@ -1148,9 +1153,31 @@ pub async fn transact(
                         state = trial;
                         v
                     }
-                    Err(e) => json!({"error": e.to_string()}),
+                    Err(e) => {
+                        state.gt(format!("tick step catch-up retry failed: {e}"));
+                        json!({"error": e.to_string()})
+                    }
                 }
             };
+            let did = |v: &Value, key: &str| {
+                v.get(key)
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+            };
+            if did(&welcomed, "welcomed")
+                || did(&distributed, "handed_over")
+                || did(&connected, "opened")
+                || announced["announced"].as_u64().unwrap_or(0) > 0
+                || removals["groups"].as_array().is_some_and(|a| !a.is_empty())
+            {
+                state.gt(format!(
+                    "tick: welcomed {}, handed over {}, opened {}, announced {}",
+                    welcomed["welcomed"].as_array().map_or(0, Vec::len),
+                    distributed["handed_over"].as_array().map_or(0, Vec::len),
+                    connected["opened"].as_array().map_or(0, Vec::len),
+                    announced["announced"]
+                ));
+            }
             json!({"removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
         }
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
@@ -1176,6 +1203,15 @@ pub async fn transact(
         serde_json::to_vec(&state)?.len() <= SNAPSHOT_MAX,
         "encrypted snapshot storage is full"
     );
+    // The trace gathered since the last call goes back with this one (pairing calls add their own).
+    if let Value::Object(map) = &mut data
+        && !map.contains_key("trace")
+    {
+        let lines = state.take_trace();
+        if !lines.is_empty() {
+            map.insert("trace".into(), json!(lines));
+        }
+    }
     Ok((state, data))
 }
 

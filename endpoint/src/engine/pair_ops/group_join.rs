@@ -97,6 +97,10 @@ impl State {
             .ok_or_else(|| anyhow::anyhow!("pairing offer missing"))?;
         ensure!(offer.bound.is_none(), "this code is already in use");
         offer.group = Some(group.to_owned());
+        let shown = super::h4(&bytes::decode(group, 16).unwrap_or_default());
+        self.gt(format!(
+            "invite: code on screen marked as an invitation to group {shown}"
+        ));
         Ok(json!({}))
     }
 
@@ -161,6 +165,16 @@ impl State {
         .encode()
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let cipher = self.pair_encrypt(key, &plain, now).await?;
+        self.gt(format!(
+            "{} sent on link {link} for group {} ({} bytes)",
+            if kind == 2 {
+                "06 invitation"
+            } else {
+                "07 join request"
+            },
+            super::h4(&group),
+            cipher.len()
+        ));
         let m = if kind == 2 {
             Msg::Invitation(cipher)
         } else {
@@ -266,6 +280,15 @@ impl State {
             Msg::JoinRequest(b) => (false, b.clone()),
             _ => return Ok(()),
         };
+        self.gt(format!(
+            "{} received on link {link} ({} bytes)",
+            if is06 {
+                "06 invitation"
+            } else {
+                "07 join request"
+            },
+            body.len()
+        ));
         // The phase checks role and order before any decryption (a 07 before the 06, a wrong
         // role, or no bootstrap yet all abort), so decrypt only when the phase would accept.
         {
@@ -276,17 +299,27 @@ impl State {
                 .and_then(|l| l.links.get(&link))
                 .and_then(|l| l.phase.as_ref())
             else {
+                self.gt(format!("06/07 dropped: no phase on link {link}"));
                 return Ok(());
             };
             if p.is_dead() {
+                self.gt(format!("06/07 dropped: link {link} attempt already ended"));
                 return Ok(());
             }
         }
-        let Ok(plain) = self.pair_decrypt(key, &body).await else {
-            return Ok(());
+        let plain = match self.pair_decrypt(key, &body).await {
+            Ok(p) => p,
+            Err(e) => {
+                self.gt(format!("06/07 dropped: could not decrypt ({e})"));
+                return Ok(());
+            }
         };
-        let Ok(y) = Ygj1::decode(&plain) else {
-            return Ok(());
+        let y = match Ygj1::decode(&plain) {
+            Ok(y) => y,
+            Err(e) => {
+                self.gt(format!("06/07 dropped: bad body ({e:?})"));
+                return Ok(());
+            }
         };
         let at = self.attempts.get(key).cloned().unwrap();
         // For 07 the signed request is checked before the phase sees it.
@@ -294,9 +327,11 @@ impl State {
         let mut request = None;
         if !is06 {
             let Ok(req) = JoinRequest::from_bytes(&y.request) else {
+                self.gt("07 dropped: the signed request does not parse".into());
                 return Ok(());
             };
             if req.group.0 != y.group {
+                self.gt("07 dropped: request names another group than the message".into());
                 return Ok(());
             }
             candidate = Some(req.candidate.0);
@@ -306,6 +341,10 @@ impl State {
             if let Some(ev) = self.groups.evidence_for(&late)
                 && now < ev.keep_until
             {
+                self.gt(format!(
+                    "07 dropped: an earlier outcome exists (published {})",
+                    ev.published
+                ));
                 return Ok(());
             }
         }
@@ -320,10 +359,19 @@ impl State {
                 .receive_group(&msg, &y, candidate.as_ref())
         };
         match verdict {
-            Ok(Outcome::Accepted) => {}
-            Ok(Outcome::Repeat) => return Ok(()),
-            Err(GroupError::Refused(_)) => return Ok(()),
-            Err(GroupError::Abort(a)) => bail!("group join aborted: {a:?}"),
+            Ok(Outcome::Accepted) => self.gt("06/07 accepted by the phase rules".into()),
+            Ok(Outcome::Repeat) => {
+                self.gt("06/07 repeat: nothing new".into());
+                return Ok(());
+            }
+            Err(GroupError::Refused(why)) => {
+                self.gt(format!("06/07 refused: {why:?}"));
+                return Ok(());
+            }
+            Err(GroupError::Abort(a)) => {
+                self.gt(format!("06/07 aborted the attempt: {a:?}"));
+                bail!("group join aborted: {a:?}")
+            }
         }
         self.sync_join(key, link);
         if let Some(req) = request {
@@ -390,6 +438,10 @@ impl State {
             js.own_request = Some(Bytes(request));
         }
         self.group_waiting_add(&group, now)?;
+        self.gt(format!(
+            "join request saved and sent for group {}; \"Waiting to be let in\" added",
+            super::h4(&bytes::decode(&group, 16).unwrap_or_default())
+        ));
         if let Some(bundle) = &at.remote_bundle
             && let Ok(remote) = PublicBundle::decode(&bundle.0)
             && remote.identity.len() == 33
@@ -413,6 +465,15 @@ impl State {
         };
         self.groups.jobs.insert(jk.clone(), job);
         let _ = key;
+        self.gt(format!(
+            "job started: publish {} for candidate {} before the deadline",
+            if self.groups.creating.contains_key(&group) {
+                "Genesis"
+            } else {
+                "Propose"
+            },
+            super::h4(&req.candidate.0)
+        ));
         self.run_job(&jk, now)?;
         // Published: the pairing session now belongs to the group (the sponsor-side completion).
         if self.groups.evidence.get(&jk).is_some_and(|e| e.published) {
@@ -425,7 +486,24 @@ impl State {
         let Some(job) = self.groups.jobs.get(jk).cloned() else {
             return Ok(());
         };
-        let published = now < job.deadline && self.publish_proposal(&job, now).unwrap_or(false);
+        let published = if now >= job.deadline {
+            self.gt("job cancelled: the deadline passed".into());
+            false
+        } else {
+            match self.publish_proposal(&job, now) {
+                Ok(done) => {
+                    self.gt(format!(
+                        "job {}",
+                        if done { "published" } else { "cancelled by the group's rules (not a member, candidate already in, or invalid)" }
+                    ));
+                    done
+                }
+                Err(e) => {
+                    self.gt(format!("job cancelled: publishing failed: {e}"));
+                    false
+                }
+            }
+        };
         self.groups.jobs.remove(jk);
         self.groups.evidence.insert(
             jk.to_owned(),
@@ -452,6 +530,11 @@ impl State {
             if log.genesis() != Some(hash) {
                 return Ok(false);
             }
+            self.gt(format!(
+                "genesis {} committed to the log for group {}",
+                super::h4(&hash),
+                super::h4(&bytes::decode(&job.group, 16).unwrap_or_default())
+            ));
             self.groups.push_event(&job.group, genesis.encode());
             self.groups.creating.remove(&job.group);
             return Ok(true);

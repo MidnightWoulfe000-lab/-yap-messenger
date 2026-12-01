@@ -54,6 +54,12 @@ impl State {
         rand::Rng::fill(&mut OsRng.unwrap_err(), &mut id);
         let group = bytes::encode(&id);
         self.group_join_request(&group, now)?;
+        self.gt(format!(
+            "create: group {} made (scramble {}, window {} min); own catch-up bundle and fallback inbox ready; waiting for the second founder",
+            super::pair_ops::h4(&id),
+            creating.group_scramble,
+            creating.minutes
+        ));
         self.groups.creating.insert(group.clone(), creating);
         Ok(json!({"group": group}))
     }
@@ -83,6 +89,17 @@ impl State {
             .0
             .as_slice()
             .try_into()?;
+        self.gt(format!(
+            "genesis: building for group {} (own bundle id {}, second founder {})",
+            super::pair_ops::h4(&bytes::decode(group, 16).unwrap_or_default()),
+            self.groups
+                .bundles
+                .iter()
+                .find(|(_, b)| b.group == group && b.purpose == 1)
+                .map(|(i, _)| *i)
+                .unwrap_or(0),
+            super::pair_ops::h4(&second.candidate.0)
+        ));
         let identity = Identity::from_key_pair(self.crypto.identity.pair()?);
         let gid = GroupId(
             bytes::decode(group, 16)?
@@ -110,6 +127,12 @@ impl State {
         let hash = log
             .append(&identity, body)
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        self.gt(format!(
+            "author: event {} in group {} valid={}",
+            super::pair_ops::h4(&hash),
+            super::pair_ops::h4(&bytes::decode(group, 16).unwrap_or_default()),
+            log.is_valid(&hash) == Some(true)
+        ));
         if log.is_valid(&hash) != Some(true) {
             // Nothing is stored; the person is told, and the app keeps running.
             return Ok(
