@@ -154,9 +154,12 @@ internal class SecureModel(private val application: Application) {
     private fun submit(silent: Boolean = false, action: () -> Unit): Boolean = try {
         worker.execute {
             if (!closed.get()) try { action() } catch (error: Exception) {
+                // The real reason goes to the nearby log (events only: no keys, addresses or content).
+                MeshLog.i("endpoint: ${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}")
                 if (repository.locked) {
                     initialized = false; radio.stop(); internet.stop()
-                    main.post { locked = true; status = "Protected identity could not be committed/opened. Retry opening it; no send was published." }
+                    val why = error.message.orEmpty().take(100)
+                    main.post { locked = true; status = "Protected identity could not be committed/opened. Retry opening it; no send was published." + if (why.isNotEmpty()) " ($why)" else "" }
                 } else if (!silent) say(error.message ?: "Operation could not be completed")
             } catch (_: LinkageError) {
                 initialized = false; main.post { locked = true; status = "Native messaging could not load on this device" }

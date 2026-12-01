@@ -324,6 +324,7 @@ internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit,
         route = model.snapshot.route,
         status = model.status,
         enableMesh = enableMesh,
+        reopen = model::reopen,
         disableMesh = model::disableMesh,
         saveRelay = model::saveRelay,
         removeRelay = model::removeRelay,
@@ -344,6 +345,7 @@ private fun SecureConnectionsContent(
     route: String,
     status: String,
     enableMesh: () -> Unit,
+    reopen: () -> Unit,
     disableMesh: () -> Unit,
     saveRelay: (String, String, String) -> Unit,
     removeRelay: () -> Unit,
@@ -366,8 +368,9 @@ private fun SecureConnectionsContent(
             val connected = when (localPeers) { 0 -> "No phones connected"; 1 -> "1 phone connected"; else -> "$localPeers phones connected" }
             OpenRow("Mesh", connected + if (byRadio.isNotEmpty() && localLinks.size == localPeers) " · $byRadio" else "", Icons.Outlined.Hub)
             Text("Sends encrypted messages to phones in range over Bluetooth and Wi-Fi, even in the background. No internet, router or hotspot needed. Queued messages survive a restart.", color = Soft, style = MaterialTheme.typography.bodyLarge)
-            ArrowButton(if (meshEnabled) "Restart mesh" else "Turn on mesh", enableMesh,
-                enabled = !locked && identity.isNotEmpty(), icon = if (meshEnabled) Icons.Outlined.Refresh else Icons.Outlined.Hub)
+            if (locked) ArrowButton("Retry opening protected identity", reopen, enabled = true, icon = Icons.Outlined.Refresh)
+            else ArrowButton(if (meshEnabled) "Restart mesh" else "Turn on mesh", enableMesh,
+                enabled = identity.isNotEmpty(), icon = if (meshEnabled) Icons.Outlined.Refresh else Icons.Outlined.Hub)
             if (meshEnabled) OutlinedButton(onClick = disableMesh, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Pause mesh") }
             if (Build.VERSION.SDK_INT < 29) InlineNote("This phone can use Wi-Fi only. Bluetooth mesh needs Android 10 or later.")
             StatusNoteText(status, locked, onlyProblems = true)
@@ -678,6 +681,7 @@ fun SecureConnectionsScreenPreview() {
             route = "preview-mailbox-token",
             status = "Identity ready",
             enableMesh = {},
+            reopen = {},
             disableMesh = {},
             saveRelay = { _, _, _ -> },
             removeRelay = {},

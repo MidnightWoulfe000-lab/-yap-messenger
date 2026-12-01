@@ -23,6 +23,11 @@ internal interface DatabaseKeys {
     fun key(name: String, create: Boolean): String
 }
 
+/** The endpoint refused an operation; nothing was stored and the identity stays open. */
+internal class Refusal(message: String) : IllegalStateException(message)
+/** The store or native layer failed; the identity is closed until it is opened again. */
+internal class StoreFailure(message: String) : IllegalStateException(message)
+
 internal class KeystoreDatabaseKeys(context: Context) : DatabaseKeys {
     private val directory = File(context.noBackupFilesDir, "messaging").apply { check(isDirectory || mkdirs()) }
     private val alias = "org.yapmessenger.database-keys-v2"
@@ -113,7 +118,12 @@ internal class EndpointRepository(
         val request = JSONObject().put("op", operation).put("args", args)
         if (handle != 0L) request.put("endpoint", handle)
         val result = JSONObject(NativeBridge.execute(request.toString(), now()))
-        check(result.optBoolean("ok")) { result.optString("error", "Native operation rejected") }
+        if (!result.optBoolean("ok")) {
+            val reason = result.optString("error", "Native operation rejected")
+            // Only a failure of the store itself (or an unclassified native failure) locks the identity.
+            // A refusal by the endpoint left the stored state as it was.
+            throw if (result.optBoolean("storage", true)) StoreFailure(reason) else Refusal(reason)
+        }
         return result
     }
     fun open(): JSONObject {
@@ -145,12 +155,12 @@ internal class EndpointRepository(
     }
     fun call(operation: String, arguments: JSONObject = JSONObject()): JSONObject {
         check(!locked) { "Identity storage is locked. Retry opening it before sending." }
-        return try { native(operation, arguments) } catch (error: Exception) { locked = true; throw error }
+        return try { native(operation, arguments) } catch (error: Exception) { if (error !is Refusal) locked = true; throw error }
     }
     fun settings(): JSONObject = JSONObject(settings.toString())
     fun saveSettings(value: JSONObject) {
         check(!locked)
-        try { native("settings_set", JSONObject().put("settings", value)) } catch (error: Exception) { locked = true; throw error }
+        try { native("settings_set", JSONObject().put("settings", value)) } catch (error: Exception) { if (error !is Refusal) locked = true; throw error }
         settings = JSONObject(value.toString())
     }
     private var endpointKey: String? = null

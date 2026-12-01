@@ -148,7 +148,14 @@ impl Vault {
     pub fn execute(&mut self, input: &str, now: u64) -> String {
         match self.run(input, now) {
             Ok(value) => value.to_string(),
-            Err(error) => json!({"ok":false,"error":error.to_string()}).to_string(),
+            Err(error) => {
+                // A storage failure (SQLite or the file system) is told apart from a refusal by the
+                // engine, which leaves the stored state as it was and must never lock the identity.
+                let storage = error.chain().any(|cause| {
+                    cause.is::<yap_sqlcipher::rusqlite::Error>() || cause.is::<std::io::Error>()
+                });
+                json!({"ok":false,"error":error.to_string(),"storage":storage}).to_string()
+            }
         }
     }
 
