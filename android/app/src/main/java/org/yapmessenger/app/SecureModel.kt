@@ -79,7 +79,9 @@ internal data class SecureSnapshot(val identity: String = "", val route: String 
     /** For each contact, the attachment that holds their profile photo (sent after pairing). */
     val avatars: Map<String, String> = emptyMap(),
     /** "Hide my real name in groups" is on (Enhanced security). */
-    val hideNames: Boolean = false)
+    val hideNames: Boolean = false,
+    /** The attachment storage limit, what is charged against it, and how many incoming attachments were not kept for lack of room. */
+    val attachmentLimit: Long = 0, val attachmentUsed: Long = 0, val attachmentRefused: Int = 0)
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -129,6 +131,8 @@ internal class SecureModel(private val application: Application) {
     var relayConfigured by mutableStateOf(false); private set
     var relayQueued by mutableIntStateOf(0); private set
     var draft by mutableStateOf("")
+    /** Why the last attachment could not be sent, in plain words; cleared by the next send or by the person. */
+    var attachmentNotice by mutableStateOf<String?>(null)
     /** Decoded pictures of ready attachments, by attachment id. */
     val images = mutableStateMapOf<String, ImageBitmap>()
     /** The user's own profile photo (JPEG), kept in the encrypted endpoint database. */
@@ -174,6 +178,8 @@ internal class SecureModel(private val application: Application) {
         custody = { key -> acknowledged(key) })
 
     init {
+        // Plaintext copies made for opening or sharing a file never outlive the app being closed.
+        clearSharedCache()
         submit { openIdentity() }
         timer.scheduleAtFixedRate({
             if (active && initialized && !closed.get() && pumping.compareAndSet(false, true)) {
@@ -211,7 +217,8 @@ internal class SecureModel(private val application: Application) {
             val attachment = it.optJSONObject("attachment")?.let { a ->
                 val stored = states.optJSONObject(a.getString("id"))
                 AttachmentRef(a.getString("id"), a.getInt("kind"), a.getString("name"), a.getString("mime"), a.getLong("size"),
-                    stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"))
+                    stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"),
+                    voiceMs = a.optLong("voice_ms"), noSpace = stored?.optBoolean("no_space") == true)
             }
             if (attachment != null && attachment.name == AvatarFileName) {
                 // A profile photo is not a chat message: it becomes the contact's picture.
@@ -235,17 +242,31 @@ internal class SecureModel(private val application: Application) {
         val groups = parseGroups(view.optJSONObject("groups")?.optJSONArray("list"))
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)
-            (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created"),
-                sender = if (it.getBoolean("mine")) null else it.optString("sender_name", "Former member"),
-                acknowledgedAt = if (it.isNull("acknowledged_at")) null else it.optLong("acknowledged_at"), group = true,
-                hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left")) } } } }.orEmpty()
+            (0 until items.length()).map { i -> items.getJSONObject(i).let { m ->
+                val attachment = m.optJSONObject("attachment")?.let { a ->
+                    val stored = states.optJSONObject(a.getString("id"))
+                    AttachmentRef(a.getString("id"), a.getInt("kind"), a.getString("name"), a.getString("mime"), a.getLong("size"),
+                        stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"),
+                        voiceMs = a.optLong("voice_ms"), noSpace = stored?.optBoolean("no_space") == true)
+                }
+                ChatMessage(m.getBoolean("mine"), m.getString("text"), "", i.toLong() + 1, m.getLong("created"),
+                sender = if (m.getBoolean("mine")) null else m.optString("sender_name", "Former member"),
+                acknowledgedAt = if (m.isNull("acknowledged_at")) null else m.optLong("acknowledged_at"), group = true,
+                hopsLeft = if (m.isNull("hops_left")) null else m.optInt("hops_left"),
+                attachment = attachment,
+                fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { m.getString("text") } },
+                fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }) } } } }.orEmpty()
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars,
-            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true)
+            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true,
+            attachmentLimit = view.optJSONObject("attachment_space")?.optLong("limit") ?: 0,
+            attachmentUsed = view.optJSONObject("attachment_space")?.optLong("used") ?: 0,
+            attachmentRefused = view.optJSONObject("attachment_space")?.optInt("refused") ?: 0)
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
         groups.forEach { g -> if (g.info.photoHave) g.info.photoHash?.let(::loadGroupPhoto) }
-        (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
+        (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id } +
+            groupChats.values.flatten().mapNotNull { m -> m.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
         val unread = contacts.sumOf { it.unread }
@@ -280,14 +301,55 @@ internal class SecureModel(private val application: Application) {
             if (bitmap != null) main.post { if (!closed.get()) images[id] = bitmap.asImageBitmap() } else requested.remove(id)
         }
     }
-    /** Sends a photo (already a JPEG within the small-attachment limit) to a contact. */
-    fun sendPhoto(contact: String, jpeg: ByteArray) {
+    /** Sends a photo (already a JPEG within the small-attachment limit) to a contact, or to a group when [group] is true. */
+    fun sendPhoto(target: String, jpeg: ByteArray, group: Boolean = false) =
+        sendAttachment(target, group, 1, "photo.jpg", "image/jpeg", jpeg, 0, "Encrypted photo saved to the outgoing queue")
+    /** Sends a file the person chose. The caller has already checked it fits [SmallAttachmentMaxBytes]. */
+    fun sendFile(target: String, name: String, mime: String, bytes: ByteArray, group: Boolean = false) =
+        sendAttachment(target, group, 3, name, mime, bytes, 0, "Encrypted file saved to the outgoing queue")
+    /** Sends a recorded voice note of [lengthMs] milliseconds. */
+    fun sendVoice(target: String, bytes: ByteArray, lengthMs: Long, group: Boolean = false) =
+        sendAttachment(target, group, 2, "voice-note.m4a", "audio/mp4", bytes, lengthMs, "Encrypted voice note saved to the outgoing queue")
+    private fun sendAttachment(target: String, group: Boolean, kind: Int, name: String, mime: String, bytes: ByteArray, voiceMs: Long, done: String) {
+        main.post { attachmentNotice = null }
         submit {
-            call("send_attachment", JSONObject().put("contact", contact).put("kind", 1).put("name", "photo.jpg").put("mime", "image/jpeg")
-                .put("data", android.util.Base64.encodeToString(jpeg, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)))
-            say("Encrypted photo saved to the outgoing queue")
+            val args = JSONObject().put(if (group) "group" else "contact", target).put("kind", kind).put("name", name).put("mime", mime)
+                .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP))
+            if (voiceMs > 0) args.put("voice_ms", voiceMs)
+            try { call(if (group) "group_send_attachment" else "send_attachment", args); say(done) }
+            catch (error: Exception) {
+                if (repository.locked) throw error
+                val why = attachmentFailure(error.message.orEmpty())
+                main.post { attachmentNotice = why }; say(why)
+            }
         }
     }
+    /** Changes the attachment storage limit (bytes). Nothing already stored is deleted if it is lowered below what is used. */
+    fun setAttachmentLimit(bytes: Long) {
+        submit {
+            try { repository.call("attachment_limit_set", JSONObject().put("bytes", bytes)); call("view") }
+            catch (error: Exception) { if (repository.locked) throw error; say(error.message ?: "The limit could not be changed") }
+        }
+    }
+    /**
+     * Writes the decrypted file of a finished attachment into the app's private cache, where the file provider
+     * can share it, and reports it on the main thread (null if it could not be made). The copy is plaintext:
+     * [clearSharedCache] removes it when the chat is left and at every start.
+     */
+    fun exportAttachment(id: String, name: String, done: (File?) -> Unit) {
+        val accepted = submit(silent = true) {
+            val file = try {
+                val data = repository.call("attachment_get", JSONObject().put("id", id)).getJSONObject("data")
+                val raw = android.util.Base64.decode(data.getString("bytes"), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
+                val folder = File(File(application.cacheDir, SharedCacheFolder), id).apply { mkdirs() }
+                File(folder, safeFileName(name)).also { it.writeBytes(raw) }
+            } catch (_: Exception) { null }
+            main.post { if (!closed.get()) done(file) }
+        }
+        if (!accepted) main.post { done(null) }
+    }
+    /** Deletes every plaintext copy made by [exportAttachment]. */
+    fun clearSharedCache() { File(application.cacheDir, SharedCacheFolder).deleteRecursively() }
     /** Keeps (or removes, with null) the user's profile photo in the encrypted database. */
     fun setProfilePhoto(jpeg: ByteArray?) {
         main.post { profileJpeg = jpeg }

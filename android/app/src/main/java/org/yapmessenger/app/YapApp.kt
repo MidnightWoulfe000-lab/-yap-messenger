@@ -65,11 +65,12 @@ internal fun YapApp(
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && secureId != null) scope.launch {
+        if (uri != null && (secureId != null || groupId != null)) scope.launch {
             val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, uri) }
-            if (jpeg != null) secure.sendPhoto(secureId, jpeg)
+            if (jpeg != null) secure.sendPhoto(secureId ?: groupId!!, jpeg, group = secureId == null)
         }
     }
+    val attachmentActions = rememberAttachmentActions(secure, secureId ?: groupId, inGroup = secureId == null && groupId != null)
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
     fun pair() { secure.scannedQr = ""; secure.endGroupInvite(); secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
@@ -110,7 +111,7 @@ internal fun YapApp(
                     myName = profile.name, myColour = avatarColour(profile.colour), myPhoto = profile.photo, myAvatarShape = profile.avatarShape, meshLine = meshLine,
                     meshActive = secure.internetConnected || secure.localPeers > 0,
                     openProfile = { profileScreen() }, openNetwork = { screen = "network" })
-                "conversation" -> ConversationScreen(chat, messages, preview, if (secureId != null || inGroup) secure.draft else previewDraft,
+                "conversation" -> CompositionLocalProvider(LocalAttachmentActions provides attachmentActions) { ConversationScreen(chat, messages, preview, if (secureId != null || inGroup) secure.draft else previewDraft,
                     { if (secureId != null || inGroup) secure.draft = it else previewDraft = it }, (secureId != null || inGroup) && secure.busy,
                     if (secureId != null) secureContact?.phase ?: secure.status else "",
                     // The sample conversations in the design preview never send anything.
@@ -121,7 +122,7 @@ internal fun YapApp(
                     sendEnabled = if (inGroup) !secure.locked else secureId == null || secureContact?.ready == true && !secure.locked,
                     secure = secureId != null || inGroup, images = secure.images,
                     groupMembers = if (inGroup) secure.snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
-                    onPhoto = if (secureId != null) ({ pickPhoto.launch("image/*") }) else null)
+                    onPhoto = if (secureId != null || inGroup) ({ pickPhoto.launch("image/*") }) else null) }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
                     meshPeers = secure.localPeers, internet = secure.internetConnected, meshVisible = secure.meshDiscoverable,

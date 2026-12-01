@@ -1,0 +1,503 @@
+package org.yapmessenger.app
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * The most a prepared file may weigh: attachments are small ones for now (262,144 encrypted bytes, which is
+ * 262,080 plain bytes). Anything bigger is refused with a plain message and nothing is sent.
+ */
+internal const val SmallAttachmentMaxBytes = 262_080
+/** A voice note is at most this long (attachments-v1). */
+internal const val VoiceNoteMaxMs = 60_000L
+/** The folder in the app's cache where decrypted copies are made for opening and sharing. */
+internal const val SharedCacheFolder = "shared"
+internal const val BigFilesMessage = "Big files are coming in a later update. For now a file can be up to about 256 KB."
+
+/** A file name that is safe to show and to write: no path or control characters, at most 100 characters. */
+internal fun safeFileName(name: String): String {
+    val cleaned = name.filter { it >= ' ' && it != '\u007f' && it !in "/\\:*?\"<>|" }.trim().trim('.').take(100)
+    return cleaned.ifEmpty { "file" }
+}
+
+/** A type the sender claimed, or the generic one if it is not a plain `type/subtype`. */
+internal fun safeMime(mime: String): String =
+    if (Regex("^[A-Za-z0-9][A-Za-z0-9.+-]*/[A-Za-z0-9][A-Za-z0-9.+-]*$").matches(mime)) mime else "*/*"
+
+/** What went wrong when the endpoint refused to send an attachment, in words for the person. */
+internal fun attachmentFailure(message: String): String = when {
+    message.contains("storage is full") -> "Not sent: your attachment storage is full. Raise the limit in Settings, under Data & storage, or clear some history."
+    message.contains("too big") -> BigFilesMessage
+    message.contains("limit") || message.contains("full") -> "Not sent: too many messages are waiting. Try again when some have been delivered."
+    else -> "The attachment could not be sent: ${message.take(120)}"
+}
+
+/** "0:07" for 7,000 milliseconds. */
+internal fun formatDuration(ms: Long): String {
+    val total = (ms + 500) / 1000
+    return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+}
+
+/** "12 KB", "3.4 MB", "5 GB". */
+internal fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${(bytes + 1023) / 1024} KB"
+    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(java.util.Locale.ROOT, bytes / 1048576.0)
+    else -> "%.1f GB".format(java.util.Locale.ROOT, bytes / 1073741824.0).replace(".0 GB", " GB")
+}
+
+// ---------------------------------------------------------------- what the chat screens can do
+
+/** What a chat can do with attachments. Null (no provider) means this chat has none, as in the design preview. */
+internal class AttachmentActions(
+    val pickFile: () -> Unit,
+    val sendVoice: (ByteArray, Long) -> Unit,
+    val export: (AttachmentRef, (File?) -> Unit) -> Unit,
+    val notice: String?,
+    val dismissNotice: () -> Unit,
+    val setNotice: (String) -> Unit
+)
+internal val LocalAttachmentActions = staticCompositionLocalOf<AttachmentActions?> { null }
+
+@Composable
+internal fun rememberAttachmentActions(model: SecureModel, target: String?, inGroup: Boolean): AttachmentActions? {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && target != null) scope.launch {
+            val picked = withContext(Dispatchers.IO) { readPickedFile(context, uri) }
+            when {
+                picked == null -> model.attachmentNotice = "That file could not be read."
+                picked.tooBig -> model.attachmentNotice = BigFilesMessage
+                else -> model.sendFile(target, picked.name, picked.mime, picked.bytes, inGroup)
+            }
+        }
+    }
+    // The plaintext copies made for opening a file are removed when the chat is left.
+    DisposableEffect(target) { onDispose { model.clearSharedCache() } }
+    if (target == null) return null
+    return AttachmentActions(
+        pickFile = { picker.launch(arrayOf("*/*")) },
+        sendVoice = { bytes, ms -> model.sendVoice(target, bytes, ms, inGroup) },
+        export = { att, done -> model.exportAttachment(att.id, att.name, done) },
+        notice = model.attachmentNotice,
+        dismissNotice = { model.attachmentNotice = null },
+        setNotice = { model.attachmentNotice = it }
+    )
+}
+
+internal class PickedFile(val name: String, val mime: String, val bytes: ByteArray, val tooBig: Boolean)
+
+/** Reads a file the person chose, refusing (without reading it all) anything over the small-attachment limit. */
+internal fun readPickedFile(context: Context, uri: android.net.Uri): PickedFile? = try {
+    val resolver = context.contentResolver
+    var name = "file"; var size = -1L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) ?: name }
+            c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+        }
+    }
+    val mime = safeMime(resolver.getType(uri).orEmpty())
+    if (size > SmallAttachmentMaxBytes) PickedFile(safeFileName(name), mime, ByteArray(0), true)
+    else {
+        val bytes = resolver.openInputStream(uri)?.use { it.readNBytesCompat(SmallAttachmentMaxBytes + 1) }
+        when {
+            bytes == null -> null
+            bytes.size > SmallAttachmentMaxBytes -> PickedFile(safeFileName(name), mime, ByteArray(0), true)
+            else -> PickedFile(safeFileName(name), mime, bytes, false)
+        }
+    }
+} catch (_: Exception) { null }
+
+private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    while (out.size() < limit) {
+        val n = read(buffer, 0, minOf(buffer.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
+}
+
+// ---------------------------------------------------------------- recording
+
+internal class VoiceClip(val file: File, val lengthMs: Long)
+
+/** Records a voice note as mono AAC at 24 kbit/s (about 180 KB for 60 seconds, inside the small-attachment limit). */
+internal class VoiceRecorder(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var file: File? = null
+    private var startedAt = 0L
+    val recording get() = recorder != null
+    val elapsedMs get() = if (recorder == null) 0L else SystemClock.elapsedRealtime() - startedAt
+
+    fun start(onLimit: () -> Unit): Boolean {
+        if (recorder != null) return true
+        val target = File(context.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        return try {
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioChannels(1)
+            r.setAudioSamplingRate(16_000)
+            r.setAudioEncodingBitRate(24_000)
+            r.setMaxDuration(VoiceNoteMaxMs.toInt())
+            r.setOnInfoListener { _, what, _ -> if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) onLimit() }
+            r.setOutputFile(target.absolutePath)
+            r.prepare(); r.start()
+            recorder = r; file = target; startedAt = SystemClock.elapsedRealtime(); true
+        } catch (_: Exception) {
+            try { r.release() } catch (_: Exception) {}
+            target.delete(); false
+        }
+    }
+
+    /** Stops and returns the note, or null if it was too short to be one. */
+    fun stop(): VoiceClip? {
+        val r = recorder ?: return null
+        val out = file; val length = minOf(elapsedMs, VoiceNoteMaxMs)
+        recorder = null; file = null
+        val ok = try { r.stop(); true } catch (_: RuntimeException) { false }
+        try { r.release() } catch (_: Exception) {}
+        if (!ok || out == null || length < 1_000 || out.length() > SmallAttachmentMaxBytes) { out?.delete(); return null }
+        return VoiceClip(out, length)
+    }
+    fun cancel() { stop()?.file?.delete() }
+}
+
+/** The state of the voice note being made: nothing, recording, or recorded and waiting for the person to send it. */
+internal class VoiceState(val recorder: VoiceRecorder) {
+    var recording by mutableStateOf(false)
+    var elapsed by mutableLongStateOf(0L)
+    var clip by mutableStateOf<VoiceClip?>(null)
+    var hint by mutableStateOf<String?>(null)
+    fun begin(): Boolean {
+        clip?.file?.delete(); clip = null; hint = null
+        val ok = recorder.start { finish() }
+        if (ok) { recording = true; elapsed = 0 } else hint = "The microphone could not be started."
+        return ok
+    }
+    fun finish() {
+        if (!recording) return
+        recording = false
+        val result = recorder.stop()
+        if (result == null) hint = "That was too short. Hold the microphone button while you speak." else clip = result
+    }
+    fun discard() { clip?.file?.delete(); clip = null; hint = null }
+}
+
+@Composable
+internal fun rememberVoiceState(): VoiceState {
+    val context = LocalContext.current
+    val state = remember { VoiceState(VoiceRecorder(context.applicationContext)) }
+    DisposableEffect(state) { onDispose { state.recorder.cancel(); state.discard() } }
+    LaunchedEffect(state.recording) { while (state.recording) { state.elapsed = state.recorder.elapsedMs; delay(200) } }
+    return state
+}
+
+/** The attach-a-file and hold-to-record buttons that sit in the composer next to the photo button. */
+@Composable
+internal fun AttachmentButtons(state: VoiceState, enabled: Boolean) {
+    val actions = LocalAttachmentActions.current ?: return
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        state.hint = if (granted) "Microphone allowed. Hold the microphone button to record." else "Yap needs the microphone permission to record a voice note."
+    }
+    fun allowed() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    IconButton(onClick = actions.pickFile, enabled = enabled && !state.recording, modifier = Modifier.size(48.dp)) {
+        Icon(Icons.Outlined.AttachFile, "Send a file", tint = if (enabled) Lime else Soft)
+    }
+    Box(
+        Modifier.size(48.dp)
+            .semantics {
+                contentDescription = "Hold to record a voice note"
+                // Holding is not possible with every assistive tool: a double tap starts, and the next one stops.
+                onClick("Start or stop recording") {
+                    if (enabled) { if (state.recording) state.finish() else if (allowed()) state.begin() else permission.launch(Manifest.permission.RECORD_AUDIO) }
+                    true
+                }
+            }
+            .pointerInput(enabled) {
+                detectTapGestures(
+                    onPress = {
+                        if (!enabled) return@detectTapGestures
+                        if (!allowed()) { permission.launch(Manifest.permission.RECORD_AUDIO); return@detectTapGestures }
+                        if (state.begin()) { tryAwaitRelease(); state.finish() }
+                    },
+                    onTap = { if (!state.recording && state.clip == null && allowed()) state.hint = "Hold the microphone button while you speak." }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Outlined.Mic, null, tint = if (!enabled) Soft else if (state.recording) Coral else Lime)
+    }
+}
+
+/** Above the composer: the recording in progress, the finished note to review, or a hint. */
+@Composable
+internal fun VoiceStrip(state: VoiceState, enabled: Boolean) {
+    val actions = LocalAttachmentActions.current ?: return
+    val clip = state.clip
+    when {
+        state.recording -> Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(Coral, CircleShape))
+            Spacer(Modifier.width(10.dp))
+            Text("Recording ${formatDuration(state.elapsed)} of 1:00 · let go to stop", color = White, style = MaterialTheme.typography.labelLarge)
+        }
+        clip != null -> {
+            val player = rememberVoicePlayer()
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlayButton(player.playing, "voice note") { player.toggle(clip.file) }
+                Text("Voice note ${formatDuration(clip.lengthMs)}", color = White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = { player.stop(); state.discard() }) { Icon(Icons.Outlined.Delete, "Discard the voice note", tint = Soft) }
+                Button(onClick = {
+                    player.stop()
+                    val bytes = try { clip.file.readBytes() } catch (_: Exception) { null }
+                    if (bytes != null) actions.sendVoice(bytes, clip.lengthMs) else actions.setNotice("The voice note could not be read.")
+                    state.discard()
+                }, enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)) { Text("Send") }
+            }
+        }
+        state.hint != null -> Text(state.hint.orEmpty(), color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
+    }
+}
+
+/** A line above the composer saying why the last attachment was not sent. */
+@Composable
+internal fun AttachmentNotice() {
+    val actions = LocalAttachmentActions.current ?: return
+    val notice = actions.notice ?: return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(notice, color = Coral, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = actions.dismissNotice) { Text("OK") }
+    }
+}
+
+// ---------------------------------------------------------------- playing
+
+internal class VoicePlayer {
+    var playing by mutableStateOf(false)
+    var positionMs by mutableLongStateOf(0L)
+    private var player: MediaPlayer? = null
+    private var source: File? = null
+    fun toggle(file: File) {
+        val current = player
+        if (current != null && source == file) {
+            if (playing) { current.pause(); playing = false } else { VoiceFocus.take(this); current.start(); playing = true }
+            return
+        }
+        stop()
+        try {
+            val p = MediaPlayer()
+            p.setDataSource(file.absolutePath)
+            p.setOnCompletionListener { playing = false; positionMs = 0; p.seekTo(0) }
+            p.prepare()
+            VoiceFocus.take(this)
+            p.start(); player = p; source = file; playing = true
+        } catch (_: Exception) { stop() }
+    }
+    fun poll() { positionMs = try { player?.currentPosition?.toLong() ?: 0L } catch (_: Exception) { 0L } }
+    fun stop() {
+        playing = false; positionMs = 0
+        try { player?.release() } catch (_: Exception) {}
+        player = null; source = null
+    }
+    fun pause() { if (playing) { try { player?.pause() } catch (_: Exception) {}; playing = false } }
+}
+
+/** Only one voice note plays at a time. */
+private object VoiceFocus {
+    private var holder: VoicePlayer? = null
+    fun take(next: VoicePlayer) { if (holder !== next) holder?.pause(); holder = next }
+}
+
+@Composable
+internal fun rememberVoicePlayer(): VoicePlayer {
+    val player = remember { VoicePlayer() }
+    DisposableEffect(player) { onDispose { player.stop() } }
+    LaunchedEffect(player.playing) { while (player.playing) { player.poll(); delay(200) } }
+    return player
+}
+
+@Composable
+private fun PlayButton(playing: Boolean, what: String, onClick: () -> Unit) {
+    FilledIconButton(onClick = onClick, modifier = Modifier.size(44.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Lime, contentColor = Ink)) {
+        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause $what" else "Play $what")
+    }
+}
+
+// ---------------------------------------------------------------- in the chat bubble
+
+/** The inside of a bubble for a voice note or a file. [from] is who sent it, for the warning before a file is opened. */
+@Composable
+internal fun AttachmentBubbleContent(attachment: AttachmentRef, mine: Boolean, from: String?) {
+    if (attachment.kind == 2) VoiceNoteContent(attachment) else FileContent(attachment, mine, from)
+}
+
+@Composable
+private fun statusLine(attachment: AttachmentRef): String? = when {
+    attachment.ready -> null
+    attachment.noSpace -> "Not saved · attachment storage is full"
+    attachment.state == 0 -> "Not available on this phone"
+    else -> "Receiving · ${if (attachment.encryptedSize > 0) attachment.received * 100 / attachment.encryptedSize else 0}%"
+}
+
+@Composable
+private fun VoiceNoteContent(attachment: AttachmentRef) {
+    val actions = LocalAttachmentActions.current
+    val player = rememberVoicePlayer()
+    var file by remember(attachment.id) { mutableStateOf<File?>(null) }
+    var failed by remember(attachment.id) { mutableStateOf(false) }
+    val status = statusLine(attachment)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.widthIn(min = 200.dp)) {
+        if (attachment.ready && actions != null) PlayButton(player.playing, "voice note") {
+            val ready = file
+            if (ready != null) player.toggle(ready)
+            else actions.export(attachment) { made -> if (made != null) { file = made; player.toggle(made) } else failed = true }
+        }
+        Column(Modifier.weight(1f, fill = false)) {
+            Text("Voice note", color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            val total = attachment.voiceMs
+            if (status != null) Text(status, color = Soft, style = MaterialTheme.typography.labelMedium)
+            else {
+                if (total > 0) LinearProgressIndicator(progress = { (player.positionMs.toFloat() / total).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), color = Lime, trackColor = Surface2)
+                Text(if (failed) "Could not be played" else if (player.playing || player.positionMs > 0) "${formatDuration(player.positionMs)} / ${formatDuration(total)}" else formatDuration(total),
+                    color = Soft, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileContent(attachment: AttachmentRef, mine: Boolean, from: String?) {
+    val actions = LocalAttachmentActions.current
+    val context = LocalContext.current
+    var asking by remember(attachment.id) { mutableStateOf(false) }
+    val status = statusLine(attachment)
+    val name = safeFileName(attachment.name.ifEmpty { "file" })
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.then(if (attachment.ready && actions != null) Modifier.clickable(onClickLabel = "Open or share this file") { asking = true } else Modifier)) {
+        Box(Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(name, color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(status ?: formatBytes(attachment.size), color = Soft, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+    if (asking && actions != null) AlertDialog(
+        onDismissRequest = { asking = false },
+        containerColor = Surface, titleContentColor = White, textContentColor = Soft,
+        title = { Text(name) },
+        text = {
+            Text(if (mine) "${formatBytes(attachment.size)}. Choose which app opens it or receives it."
+            else "${formatBytes(attachment.size)}, from ${from ?: "a contact"}. Yap never opens files itself and cannot check what is inside this one. " +
+                "Only open it if you trust the sender, and choose the app yourself.")
+        },
+        confirmButton = {
+            TextButton(onClick = { asking = false; shareExported(context, actions, attachment, view = true) }) { Text("Open with…") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { asking = false; shareExported(context, actions, attachment, view = false) }) { Text("Share…") }
+                TextButton(onClick = { asking = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") }
+            }
+        }
+    )
+}
+
+/** Makes the decrypted copy, then offers it through the file provider to whichever app the person picks. */
+private fun shareExported(context: Context, actions: AttachmentActions, attachment: AttachmentRef, view: Boolean) {
+    actions.export(attachment) { file ->
+        if (file == null) { actions.setNotice("That file could not be opened."); return@export }
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+        val mime = safeMime(attachment.mime)
+        val intent = (if (view) Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime) else Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri(file.name, uri)
+        try { context.startActivity(Intent.createChooser(intent, if (view) "Open with" else "Share with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: ActivityNotFoundException) { actions.setNotice("No app on this phone can open this file.") }
+    }
+}
+
+// ---------------------------------------------------------------- storage setting
+
+/** The choices for the attachment storage limit, in bytes. The starting value is 5 GB. */
+internal val AttachmentLimitChoices = listOf(1L, 2L, 5L, 10L, 20L).map { it * 1024 * 1024 * 1024 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AttachmentStorageSection(limit: Long, used: Long, refused: Int, setLimit: (Long) -> Unit, enabled: Boolean = true) {
+    val full = limit > 0 && used + 262_144 > limit
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Attachment storage", color = White, style = MaterialTheme.typography.titleMedium)
+        Text(if (limit > 0) "${formatBytes(used)} used of ${formatBytes(limit)}" else "Reading…", color = Soft, style = MaterialTheme.typography.bodyMedium)
+        if (limit > 0) LinearProgressIndicator(progress = { (used.toFloat() / limit).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(), color = if (full) Coral else Lime, trackColor = Surface2)
+        FlowRowCompat {
+            AttachmentLimitChoices.forEach { choice ->
+                FilterChip(selected = choice == limit, onClick = { setLimit(choice) }, enabled = enabled,
+                    label = { Text(formatBytes(choice)) }, modifier = Modifier.semantics { contentDescription = "Limit ${formatBytes(choice)}" })
+            }
+        }
+        if (full) Text("The limit is reached. Photos, files and voice notes cannot be sent, and ones you receive are shown as not saved, until you raise the limit or clear history.",
+            color = Coral, style = MaterialTheme.typography.bodyMedium)
+        if (refused > 0) Text("$refused incoming ${if (refused == 1) "attachment was" else "attachments were"} not saved because the limit was reached. The sender is not told.",
+            color = Coral, style = MaterialTheme.typography.bodyMedium)
+        Text("Photos, files and voice notes are kept encrypted on this phone. For now each one can be up to about 256 KB. Clearing history deletes their files.",
+            color = Soft, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRowCompat(content: @Composable () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
+}
