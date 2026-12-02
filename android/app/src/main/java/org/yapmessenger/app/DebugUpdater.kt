@@ -6,14 +6,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -115,30 +115,39 @@ internal fun DebugUpdateSection() {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Debug build updates", style = MaterialTheme.typography.titleMedium, color = White)
-        Text("Build $installed. Fetches the latest debug APK from GitHub when you ask.", color = Soft)
+        Text("Debug build updates", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
+        Text("Build $installed. Fetches the latest debug APK from GitHub when you ask.", color = YapSheetPalette.SheetMuted)
         when (val s = state) {
             UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Failed, is UpdateState.Note, is UpdateState.Checking -> {
-                OutlinedButton(onClick = ::check, enabled = s !is UpdateState.Checking,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = ::check,
+                    enabled = s !is UpdateState.Checking,
+                    shape = YapButtonShape,
+                    border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
                     Text(if (s is UpdateState.Checking) "Checking…" else "Check for update")
                 }
                 when (s) {
-                    is UpdateState.UpToDate -> Text("You have the latest build (${s.code}).", color = Lime)
-                    is UpdateState.Failed -> Text(s.message, color = Coral)
-                    is UpdateState.Note -> Text(s.message, color = Soft)
+                    is UpdateState.UpToDate -> Text("You have the latest build (${s.code}).", color = YapSheetPalette.PillActiveText)
+                    is UpdateState.Failed -> Text(s.message, color = YapSheetPalette.SheetDanger)
+                    is UpdateState.Note -> Text(s.message, color = YapSheetPalette.SheetMuted)
                     else -> Unit
                 }
             }
             is UpdateState.Available -> {
-                Text("Build ${s.offer.versionCode} is available.", color = Lime)
-                Button(onClick = { install(s.offer) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Download and install")
-                }
+                Text("Build ${s.offer.versionCode} is available.", color = YapSheetPalette.PillActiveText)
+                YapSheetPrimaryButton(label = "Download and install", onClick = { install(s.offer) })
             }
             is UpdateState.Downloading -> {
-                Text("Downloading… ${s.percent}%", color = Soft)
-                LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text("Downloading… ${s.percent}%", color = YapSheetPalette.SheetMuted)
+                LinearProgressIndicator(
+                    progress = { s.percent / 100f },
+                    color = Lime,
+                    trackColor = YapSheetPalette.SheetSurface,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

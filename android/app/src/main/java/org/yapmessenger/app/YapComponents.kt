@@ -1,7 +1,8 @@
 package org.yapmessenger.app
 
-import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,8 +10,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -40,7 +44,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -381,5 +387,315 @@ internal fun InlineNote(text: String, modifier: Modifier = Modifier, accent: Col
         Icon(Icons.Outlined.Info, null, tint = accent, modifier = Modifier.padding(top = 2.dp).size(18.dp))
         Spacer(Modifier.width(10.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = if (accent == Coral) White.copy(alpha = 0.9f) else Soft)
+    }
+}
+
+@Composable
+internal fun YapSheetStageHeader(
+    title: String,
+    back: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (back != null) {
+            IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = YapSheetPalette.StageText
+                )
+            }
+        } else {
+            Spacer(Modifier.width(14.dp))
+        }
+        Text(
+            text = title,
+            color = YapSheetPalette.StageText,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        trailing()
+    }
+}
+
+@Composable
+internal fun YapSheetSurface(
+    modifier: Modifier = Modifier,
+    showHandle: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = YapSheetPalette.SheetWhite,
+        border = if (YapSheetPalette.IsDark) BorderStroke(1.dp, YapSheetPalette.SheetBorder) else null
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (showHandle) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(YapSheetPalette.SheetHandle)
+                    )
+                }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun YapSheetSectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text.uppercase(),
+        color = YapSheetPalette.SheetMuted,
+        style = MaterialTheme.typography.labelSmall,
+        letterSpacing = 1.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun YapSheetActionRow(
+    title: String,
+    subtitle: String = "",
+    icon: ImageVector? = null,
+    iconTint: Color = YapSheetPalette.SheetInk,
+    titleColor: Color = YapSheetPalette.SheetInk,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(YapSheetPalette.SheetSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = titleColor,
+                style = MaterialTheme.typography.titleSmall,
+                fontSize = 15.5.sp
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    color = YapSheetPalette.SheetMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        } else if (onClick != null) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = YapSheetPalette.SheetMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun YapSheetSwitchRow(
+    title: String,
+    subtitle: String = "",
+    icon: ImageVector? = null,
+    checked: Boolean,
+    enabled: Boolean = true,
+    switchModifier: Modifier = Modifier,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    YapSheetActionRow(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        onClick = if (enabled) ({ onCheckedChange(!checked) }) else null,
+        trailing = {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+                modifier = switchModifier,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Ink,
+                    checkedTrackColor = Lime,
+                    uncheckedThumbColor = YapSheetPalette.SheetMuted,
+                    uncheckedTrackColor = YapSheetPalette.SheetSurface,
+                    uncheckedBorderColor = YapSheetPalette.SheetHandle,
+                    disabledCheckedThumbColor = Ink.copy(alpha = 0.6f),
+                    disabledCheckedTrackColor = Lime.copy(alpha = 0.5f),
+                    disabledUncheckedThumbColor = YapSheetPalette.SheetMuted.copy(alpha = 0.5f),
+                    disabledUncheckedTrackColor = YapSheetPalette.SheetSurface,
+                    disabledUncheckedBorderColor = YapSheetPalette.SheetHandle.copy(alpha = 0.5f)
+                )
+            )
+        }
+    )
+}
+
+@Composable
+internal fun YapSheetPrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true
+) {
+    androidx.compose.material3.Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Lime,
+            contentColor = Ink,
+            disabledContainerColor = YapSheetPalette.SheetSurface,
+            disabledContentColor = YapSheetPalette.SheetMuted
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+internal fun YapSheetSecondaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    danger: Boolean = false
+) {
+    TextButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = if (danger) YapSheetPalette.SheetDanger else YapSheetPalette.SheetMuted
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+internal fun YapSheetInfoBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Outlined.Lock,
+    danger: Boolean = false
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (danger) Coral.copy(alpha = 0.12f) else YapSheetPalette.SheetSurface)
+            .padding(14.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (danger) YapSheetPalette.SheetDanger else YapSheetPalette.SheetMuted,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(18.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = text,
+            color = if (danger) YapSheetPalette.SheetDanger else YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Start
+        )
+    }
+}
+
+@Composable
+internal fun YapSheetField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "",
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    maxLines: Int = 1
+) {
+    Column(modifier) {
+        if (label.isNotEmpty()) {
+            YapSheetSectionLabel(label)
+            Spacer(Modifier.height(6.dp))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(YapSheetPalette.SheetSurface)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty() && placeholder.isNotEmpty()) {
+                Text(placeholder, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                textStyle = TextStyle(color = YapSheetPalette.SheetInk, fontSize = 15.sp, fontFamily = YapFont),
+                cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }

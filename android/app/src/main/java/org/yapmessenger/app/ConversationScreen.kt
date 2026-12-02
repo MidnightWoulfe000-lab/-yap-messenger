@@ -1,19 +1,18 @@
 package org.yapmessenger.app
 
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.CheckCircleOutline
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,39 +24,48 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 /** The line under a real group's name: its member count from the log, and whether this phone can send. */
 internal fun groupSubtitle(members: Int?, canSend: Boolean): String {
@@ -66,12 +74,30 @@ internal fun groupSubtitle(members: Int?, canSend: Boolean): String {
 }
 
 @Composable
-internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, preview: Boolean,
-    draft: String, onDraft: (String) -> Unit, pending: Boolean, status: String, send: () -> Unit,
-    back: () -> Unit, controls: () -> Unit, group: () -> Unit, details: (Long) -> Unit,
-    maxBytes: Int = 4096, sendEnabled: Boolean = true, secure: Boolean = false,
-    images: Map<String, ImageBitmap> = emptyMap(), onPhoto: (() -> Unit)? = null, groupMembers: Int? = null,
-    onDelete: ((ChatMessage) -> Unit)? = null) {
+internal fun ConversationScreen(
+    chat: ChatSummary,
+    messages: List<ChatMessage>,
+    preview: Boolean,
+    draft: String,
+    onDraft: (String) -> Unit,
+    pending: Boolean,
+    status: String,
+    send: () -> Unit,
+    back: () -> Unit,
+    controls: () -> Unit,
+    group: () -> Unit,
+    details: (Long) -> Unit,
+    maxBytes: Int = 4096,
+    sendEnabled: Boolean = true,
+    secure: Boolean = false,
+    images: Map<String, ImageBitmap> = emptyMap(),
+    onPhoto: (() -> Unit)? = null,
+    groupMembers: Int? = null,
+    onDelete: ((ChatMessage) -> Unit)? = null,
+    muted: Boolean = false,
+    onToggleMute: (() -> Unit)? = null,
+    openNetwork: (() -> Unit)? = null
+) {
     val listState = rememberLazyListState()
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
     viewing?.let { PhotoViewer(it) { viewing = null } }
@@ -81,12 +107,20 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var matchAt by remember { mutableIntStateOf(0) }
+    var stageExpanded by rememberSaveable { mutableStateOf(false) }
     val matches = remember(messages, query) { searchMatches(messages, query) }
     val selecting = chosen.isNotEmpty()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    androidx.activity.compose.BackHandler(enabled = selecting || searching) { if (selecting) chosen = emptySet() else { searching = false; query = "" } }
-    // Stay at the bottom only while the reader is there: a message arriving while they read older ones must not move the list.
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    BackHandler(enabled = selecting || searching || stageExpanded) {
+        when {
+            selecting -> chosen = emptySet()
+            searching -> { searching = false; query = "" }
+            stageExpanded -> stageExpanded = false
+        }
+    }
+
     var followBottom by remember { mutableStateOf(true) }
     LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.drop(1).collect { if (!it) followBottom = !listState.canScrollForward } }
     var seen by remember { mutableIntStateOf(messages.size) }
@@ -102,9 +136,9 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
         matchAt = stepMatch(matchAt, matches.size, up)
         scope.launch { listState.scrollToItem(matches[matchAt] + 1) }
     }
+
     val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
     val subtitle = when {
-        // A real group shows its real member count; the sample text is the design preview's only.
         chat.group && !preview -> groupSubtitle(groupMembers, sendEnabled)
         chat.group -> "Sample group · 6 members"
         preview && chat.id == "maya" -> "Internet"
@@ -112,189 +146,447 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
         secure -> if (sendEnabled) "End-to-end encrypted" else status
         else -> "Sample conversation"
     }
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        // Subtle editorial dot grid across the chat canvas
-        Canvas(Modifier.fillMaxSize()) {
-            val step = 28.dp.toPx()
-            val dotRadius = 0.9.dp.toPx()
-            val dotColor = Color.White.copy(alpha = 0.035f)
-            var y = step / 2
-            while (y < size.height) {
-                var x = step / 2
-                while (x < size.width) {
-                    drawCircle(dotColor, dotRadius, Offset(x, y))
-                    x += step
-                }
-                y += step
-            }
-        }
-        Column(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxWidth().background(Color(0xFF0A0D15))) {
-                if (selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { chosen = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection", tint = White) }
-                    Text("${chosen.size} selected", color = White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+
+    val sheetTopOffset by animateDpAsState(
+        targetValue = if (stageExpanded && !selecting && !searching) 444.dp else 78.dp,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        label = "conversationSheetTopOffset"
+    )
+
+    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        // Dark top stage (compact bar, selection bar, search bar, or expanded quick stage)
+        when {
+            selecting -> {
+                Row(
+                    Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { chosen = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection", tint = YapSheetPalette.StageText) }
+                    Text("${chosen.size} selected", color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     val copyText = selectionCopyText(messages, chosen)
                     IconButton(onClick = {
-                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(copyText))
+                        clipboard.setText(AnnotatedString(copyText))
                         android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
                         chosen = emptySet()
-                    }, enabled = copyText.isNotEmpty()) { Icon(Icons.Outlined.ContentCopy, "Copy", tint = if (copyText.isNotEmpty()) White else Soft) }
-                    if (onDelete != null && !preview) IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete for me", tint = White) }
-                } else if (searching) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search", tint = White) }
-                    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    }, enabled = copyText.isNotEmpty()) {
+                        Icon(Icons.Outlined.ContentCopy, "Copy", tint = if (copyText.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                    if (onDelete != null && !preview) {
+                        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete for me", tint = YapSheetPalette.StageText) }
+                    }
+                }
+            }
+            searching -> {
+                Row(
+                    Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search", tint = YapSheetPalette.StageText) }
+                    val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
                     TextField(
                         query, { query = it }, singleLine = true,
-                        placeholder = { Text("Search this chat", color = Soft.copy(alpha = 0.7f)) },
+                        placeholder = { Text("Search this chat", color = YapSheetPalette.StageMuted.copy(alpha = 0.7f)) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { step(true) }),
-                        colors = TextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Lime, unfocusedIndicatorColor = Surface2, cursorColor = Lime),
+                        colors = TextFieldDefaults.colors(
+                            focusedTextColor = YapSheetPalette.StageText,
+                            unfocusedTextColor = YapSheetPalette.StageText,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Lime,
+                            unfocusedIndicatorColor = YapSheetPalette.StageBorder,
+                            cursorColor = Lime
+                        ),
                         modifier = Modifier.weight(1f).focusRequester(focus)
                     )
-                    Text(if (query.isBlank()) "" else if (matches.isEmpty()) "None" else "${matchAt + 1}/${matches.size}", color = Soft, style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
-                    IconButton(onClick = { step(true) }, enabled = matches.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Previous match", tint = if (matches.isNotEmpty()) White else Soft) }
-                    IconButton(onClick = { step(false) }, enabled = matches.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Next match", tint = if (matches.isNotEmpty()) White else Soft) }
-                } else Row(
-                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+                    Text(
+                        if (query.isBlank()) "" else if (matches.isEmpty()) "None" else "${matchAt + 1}/${matches.size}",
+                        color = YapSheetPalette.StageMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                    IconButton(onClick = { step(true) }, enabled = matches.isNotEmpty()) {
+                        Icon(Icons.Default.KeyboardArrowUp, "Previous match", tint = if (matches.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                    IconButton(onClick = { step(false) }, enabled = matches.isNotEmpty()) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Next match", tint = if (matches.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                }
+            }
+            !stageExpanded -> {
+                Row(
+                    Modifier.fillMaxWidth().height(78.dp).padding(start = 6.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = White) }
-                    YapAvatar(if (preview || secure) chat.name else "", chat.group, 42, photo = chat.photo)
+                    IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = YapSheetPalette.StageText)
+                    }
+                    YapAvatar(if (preview || secure) chat.name else "", chat.group, 40, photo = chat.photo)
                     Spacer(Modifier.width(12.dp))
                     Column(
-                        Modifier.weight(1f).then(if (chat.group) Modifier.clickable(onClickLabel = "Group details", onClick = group) else Modifier),
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClickLabel = if (chat.group) "Group details" else "Expand chat actions") {
+                                if (chat.group) group() else stageExpanded = true
+                            }
+                            .padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             chat.name,
-                            color = White,
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                            color = YapSheetPalette.StageText,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             if (online) {
-                                Box(Modifier.size(7.dp).background(Lime, CircleShape))
+                                Box(Modifier.size(6.dp).background(Lime, CircleShape))
                             }
                             if (secure && sendEnabled) {
                                 Icon(Icons.Outlined.Lock, null, tint = Lime, modifier = Modifier.size(12.dp))
                             }
                             Text(
-                                subtitle,
-                                color = if (online) Lime else Soft,
+                                buildString {
+                                    append(subtitle)
+                                    if (muted) append(" · Muted")
+                                },
+                                color = if (muted) YapSheetPalette.StageMuted else if (online) Lime else YapSheetPalette.StageMuted,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (online) FontWeight.SemiBold else FontWeight.Medium
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search this chat", tint = White) }
-                    IconButton(onClick = controls) { Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = White) }
+                    IconButton(onClick = { searching = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Search, "Search this chat", tint = YapSheetPalette.StageText)
+                    }
+                    IconButton(onClick = controls, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = YapSheetPalette.StageText)
+                    }
                 }
-                HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            else -> {
+                // Solid Ink expanded stage behind the sheet
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(444.dp)
+                        .background(YapSheetPalette.StageInk)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        HorizontalDivider(Modifier.weight(1f), color = Surface2.copy(alpha = 0.35f))
-                        Text(
-                            "TODAY",
-                            color = Soft.copy(alpha = 0.65f),
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
-                        )
-                        HorizontalDivider(Modifier.weight(1f), color = Surface2.copy(alpha = 0.35f))
-                    }
-                }
-                if (messages.isEmpty()) item {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.Forum, null, tint = Lime, modifier = Modifier.size(40.dp))
-                        Spacer(Modifier.height(14.dp))
-                        Text("Say something.", style = MaterialTheme.typography.headlineMedium, color = White)
-                        Text(
-                            "Messages stay queued until a connection is available.",
-                            color = Soft,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                }
-                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                    val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine && messages[index - 1].sender == message.sender
-                    val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine && messages[index + 1].sender == message.sender
-                    if (index > 0) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 14.dp))
-                    if (message.notice) {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                            Text(message.body, color = Soft, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = YapSheetPalette.StageText)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (secure) {
+                                    Icon(Icons.Outlined.Lock, null, tint = Lime, modifier = Modifier.size(13.dp))
+                                }
+                                Text(
+                                    text = if (secure) "End-to-end encrypted" else "Sample preview",
+                                    color = if (secure) Lime else YapSheetPalette.StageMuted,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { stageExpanded = false }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.Close, "Collapse stage", tint = YapSheetPalette.StageText)
+                            }
                         }
-                        return@itemsIndexed
+
+                        Box(
+                            modifier = Modifier
+                                .border(2.dp, if (online) Lime else YapSheetPalette.StageBorder, CircleShape)
+                                .padding(3.dp)
+                        ) {
+                            YapAvatar(if (preview || secure) chat.name else "", chat.group, 54, photo = chat.photo)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(chat.name, color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleMedium, fontSize = 17.sp)
+                        Text(subtitle, color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(12.dp))
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            color = YapSheetPalette.StageCard
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    StageQuickButton(Icons.Rounded.Search, "Search", White) {
+                                        stageExpanded = false
+                                        searching = true
+                                    }
+                                    StageQuickButton(Icons.Outlined.Shield, "Verify", Lime) {
+                                        stageExpanded = false
+                                        controls()
+                                    }
+                                    StageQuickButton(Icons.Outlined.PermMedia, "Media", White) {
+                                        stageExpanded = false
+                                        if (chat.group) group() else controls()
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    StageQuickButton(Icons.Outlined.Hub, "Mesh", Lime) {
+                                        stageExpanded = false
+                                        (openNetwork ?: controls)()
+                                    }
+                                    if (onToggleMute != null) {
+                                        StageQuickButton(
+                                            Icons.Outlined.NotificationsOff,
+                                            if (muted) "Unmute" else "Mute",
+                                            if (muted) Lime else White,
+                                            onToggleMute
+                                        )
+                                    }
+                                    StageQuickButton(
+                                        Icons.Outlined.Person,
+                                        if (chat.group) "Group" else "Contact",
+                                        White
+                                    ) {
+                                        stageExpanded = false
+                                        if (chat.group) group() else controls()
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Coral)
+                                        .clickable { stageExpanded = false },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Close, "Collapse stage", tint = Ink, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
                     }
-                    MessageBubble(
-                        message = message,
-                        sameAsPrev = sameAsPrev,
-                        sameAsNext = sameAsNext,
-                        showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
-                        image = message.attachment?.let { images[it.id] },
-                        details = { details(message.id) },
-                        delete = onDelete?.takeIf { !preview && !message.notice }?.let { d -> { d(message) } },
-                        openPhoto = { viewing = it },
-                        selecting = selecting, chosen = message.id in chosen,
-                        toggle = { chosen = if (message.id in chosen) chosen - message.id else chosen + message.id },
-                        query = query, active = matches.getOrNull(matchAt) == index && query.isNotBlank()
+                }
+            }
+        }
+
+        // Foreground conversation sheet
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = sheetTopOffset),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = YapSheetPalette.SheetWhite,
+            border = if (YapSheetPalette.IsDark) BorderStroke(1.dp, YapSheetPalette.SheetBorder) else null,
+            shadowElevation = 10.dp
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // Sheet pull handle to expand/collapse the dark stage
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(stageExpanded, selecting, searching) {
+                            detectVerticalDragGestures { _, dragAmount ->
+                                if (!selecting && !searching) {
+                                    if (dragAmount > 18f && !stageExpanded) stageExpanded = true
+                                    else if (dragAmount < -18f && stageExpanded) stageExpanded = false
+                                }
+                            }
+                        }
+                        .clickable(enabled = !selecting && !searching) { stageExpanded = !stageExpanded }
+                        .padding(top = 12.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(YapSheetPalette.SheetHandle)
                     )
                 }
-                if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = Soft,
-                        modifier = Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
-                }
-            }
-            if (awayFromBottom && !selecting) {
-                Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
-                    SmallFloatingActionButton(
-                        onClick = { scope.launch { listState.scrollToItem(messages.size); followBottom = true; seen = messages.size } },
-                        containerColor = Surface2, contentColor = White, shape = CircleShape, modifier = Modifier.size(48.dp)
-                    ) { Icon(Icons.Default.KeyboardArrowDown, if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest") }
-                    if (fresh > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).defaultMinSize(minWidth = 22.dp, minHeight = 22.dp).background(Lime, CircleShape).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
-                        Text(if (fresh > 99) "99+" else "$fresh", color = Ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                HorizontalDivider(Modifier.weight(1f), color = YapSheetPalette.SheetDivider)
+                                Text(
+                                    "TODAY",
+                                    color = YapSheetPalette.SheetMuted,
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+                                )
+                                HorizontalDivider(Modifier.weight(1f), color = YapSheetPalette.SheetDivider)
+                            }
+                        }
+                        if (messages.isEmpty()) item {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    Modifier.size(56.dp).clip(CircleShape).background(YapSheetPalette.PillActiveBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.Forum, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(28.dp))
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Text("Say something.", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = YapSheetPalette.SheetInk)
+                                Text(
+                                    "Messages stay queued until a connection is available.",
+                                    color = YapSheetPalette.SheetMuted,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
+                            }
+                        }
+                        itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                            val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine && messages[index - 1].sender == message.sender
+                            val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine && messages[index + 1].sender == message.sender
+                            if (index > 0) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 12.dp))
+                            if (message.notice) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                                    Text(message.body, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                                }
+                                return@itemsIndexed
+                            }
+                            MessageBubble(
+                                message = message,
+                                sameAsPrev = sameAsPrev,
+                                sameAsNext = sameAsNext,
+                                showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
+                                image = message.attachment?.let { images[it.id] },
+                                details = { details(message.id) },
+                                delete = onDelete?.takeIf { !preview && !message.notice }?.let { d -> { d(message) } },
+                                openPhoto = { viewing = it },
+                                selecting = selecting,
+                                chosen = message.id in chosen,
+                                toggle = { chosen = if (message.id in chosen) chosen - message.id else chosen + message.id },
+                                query = query,
+                                active = matches.getOrNull(matchAt) == index && query.isNotBlank()
+                            )
+                        }
+                        if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
+                            Text(
+                                status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YapSheetPalette.SheetMuted,
+                                modifier = Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }
+                            )
+                        }
+                    }
+
+                    if (awayFromBottom && !selecting) {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
+                            SmallFloatingActionButton(
+                                onClick = { scope.launch { listState.scrollToItem(messages.size); followBottom = true; seen = messages.size } },
+                                containerColor = YapSheetPalette.SheetSurface,
+                                contentColor = YapSheetPalette.SheetInk,
+                                shape = CircleShape,
+                                modifier = Modifier.size(48.dp)
+                            ) { Icon(Icons.Default.KeyboardArrowDown, if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest") }
+                            if (fresh > 0) Box(
+                                Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                    .background(Lime, CircleShape).padding(horizontal = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(if (fresh > 99) "99+" else "$fresh", color = Ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
+
+                if (preview) {
+                    Text(
+                        "Preview only · Sending is disabled",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = YapSheetPalette.SheetMuted,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
+                    )
+                }
+                if (secure && !sendEnabled) {
+                    Text(status, color = YapSheetPalette.SheetMuted, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+                }
+                if (!preview) AttachmentNotice()
+                Composer(
+                    draft = if (preview) "" else draft,
+                    onDraft = onDraft,
+                    pending = pending,
+                    enabled = !preview && sendEnabled,
+                    send = send,
+                    maxBytes = maxBytes,
+                    onPhoto = if (preview) null else onPhoto
+                )
             }
-            }
-            if (preview) Text("Preview only · Sending is disabled", style = MaterialTheme.typography.labelMedium, color = Soft.copy(alpha = 0.7f),
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-            if (secure && !sendEnabled) Text(status, color = Soft, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
-            if (!preview) AttachmentNotice()
-            Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes,
-                onPhoto = if (preview) null else onPhoto)
         }
+
         if (confirmDelete && onDelete != null) AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            containerColor = Surface, titleContentColor = White, textContentColor = Soft,
+            containerColor = YapSheetPalette.SheetWhite,
+            titleContentColor = YapSheetPalette.SheetInk,
+            textContentColor = YapSheetPalette.SheetMuted,
             title = { Text(if (chosen.size == 1) "Delete this message?" else "Delete ${chosen.size} messages?") },
             text = { Text("They are removed from this phone only. Nobody else is told, and other phones keep their copies.") },
-            confirmButton = { TextButton(onClick = {
-                confirmDelete = false
-                messages.filter { it.id in chosen && !it.notice }.forEach(onDelete)
-                chosen = emptySet()
-            }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    messages.filter { it.id in chosen && !it.notice }.forEach(onDelete)
+                    chosen = emptySet()
+                }) { Text("Delete", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
+            }
         )
     }
 }
 
-/** Small, centred, muted label where the day changes. A heading, so screen readers can jump between days. */
 @Composable
-private fun DaySeparator(label: String) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.semantics { heading() })
+private fun StageQuickButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(min = 74.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(YapSheetPalette.StageInk)
+                .border(1.dp, YapSheetPalette.StageBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+        }
+        Text(
+            text = label,
+            color = YapSheetPalette.StageMuted,
+            style = MaterialTheme.typography.labelMedium
+        )
     }
 }
 
@@ -317,12 +609,23 @@ private fun MessageBubble(
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.fillMaxWidth().background(if (chosen) Lime.copy(alpha = 0.12f) else Color.Transparent).semantics { selected = chosen },
-        horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    Column(
+        Modifier.fillMaxWidth()
+            .background(if (chosen) YapSheetPalette.PillActiveBg else Color.Transparent)
+            .semantics { selected = chosen },
+        horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start
+    ) {
         if (message.sender != null && !sameAsPrev) {
-            Text(message.sender, color = Lime, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
+            Text(
+                message.sender,
+                color = if (YapSheetPalette.IsDark) Lime else YapSheetPalette.PillActiveText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+            )
         }
         val file = message.fileName != null
         val photo = message.attachment?.takeIf { it.kind == 1 }
@@ -332,17 +635,18 @@ private fun MessageBubble(
             bottomStart = if (!message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp,
             bottomEnd = if (message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp
         )
-        val surfaceColor = Color(0xFF161C2B)
         val modifier = if (file) {
             Modifier.clip(bubble)
-                .background(surfaceColor, bubble)
-                .border(1.dp, Blue.copy(alpha = 0.5f), bubble)
+                .background(YapSheetPalette.CobaltSoft, bubble)
+                .border(1.dp, YapSheetPalette.FileBorder, bubble)
         } else if (message.mine) {
-            Modifier.clip(bubble).background(LimeBrush, bubble)
+            Modifier.clip(bubble)
+                .background(LimeBrush, bubble)
+                .border(1.dp, YapSheetPalette.OutgoingBorder, bubble)
         } else {
             Modifier.clip(bubble)
-                .background(surfaceColor, bubble)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), bubble)
+                .background(YapSheetPalette.SheetSurface, bubble)
+                .border(1.dp, YapSheetPalette.SheetBorder, bubble)
         }
         Row(
             verticalAlignment = Alignment.Bottom,
@@ -357,95 +661,110 @@ private fun MessageBubble(
                     )
                 }
             }
-            // Copy only offers text: a photo with no caption has none.
             val copyable = messageCopyText(message)
             Box {
-            Column(
-                Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
-                    .then(modifier)
-                    .combinedClickable(
-                        // A tap opens a photo full screen; a tap on text does nothing. Long press shows Copy and Message details.
-                        onClickLabel = if (photo != null && image != null) "Open photo" else null,
-                        onLongClickLabel = "Message options",
-                        onLongClick = { if (selecting) toggle() else menu = true },
-                        onClick = { if (selecting) toggle() else if (photo != null && image != null) openPhoto(image) }
-                    )
-                    .padding(horizontal = 15.dp, vertical = 10.dp)
-            ) {
-                if (photo != null) {
-                    val frame = RoundedCornerShape(14.dp)
-                    if (image != null) {
-                        androidx.compose.foundation.Image(
-                            image, "Photo",
-                            Modifier.widthIn(max = 240.dp).heightIn(max = 300.dp).clip(frame),
-                            contentScale = ContentScale.Fit
+                Column(
+                    Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
+                        .then(modifier)
+                        .combinedClickable(
+                            onClickLabel = if (photo != null && image != null) "Open photo" else null,
+                            onLongClickLabel = "Message options",
+                            onLongClick = { if (selecting) toggle() else menu = true },
+                            onClick = { if (selecting) toggle() else if (photo != null && image != null) openPhoto(image) }
                         )
-                    } else {
-                        Box(Modifier.size(width = 200.dp, height = 140.dp).clip(frame).background(Surface2.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                            Text(
-                                when {
-                                    photo.ready -> "Opening photo…"
-                                    photo.noSpace -> "Not saved · attachment storage is full"
-                                    photo.state == 0 -> "Photo not available"
-                                    else -> "Receiving photo · ${if (photo.encryptedSize > 0) photo.received * 100 / photo.encryptedSize else 0}%"
-                                },
-                                color = if (message.mine) White else Soft, style = MaterialTheme.typography.labelMedium
+                        .padding(horizontal = 15.dp, vertical = 10.dp)
+                ) {
+                    if (photo != null) {
+                        val frame = RoundedCornerShape(14.dp)
+                        if (image != null) {
+                            androidx.compose.foundation.Image(
+                                image, "Photo",
+                                Modifier.widthIn(max = 240.dp).heightIn(max = 300.dp).clip(frame),
+                                contentScale = ContentScale.Fit
                             )
+                        } else {
+                            Box(
+                                Modifier.size(width = 200.dp, height = 140.dp).clip(frame).background(YapSheetPalette.SheetSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    when {
+                                        photo.ready -> "Opening photo…"
+                                        photo.noSpace -> "Not saved · attachment storage is full"
+                                        photo.state == 0 -> "Photo not available"
+                                        else -> "Receiving photo · ${if (photo.encryptedSize > 0) photo.received * 100 / photo.encryptedSize else 0}%"
+                                    },
+                                    color = if (message.mine) Ink else YapSheetPalette.SheetMuted,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                         }
-                    }
-                } else if (message.attachment != null) {
-                    AttachmentBubbleContent(message.attachment, message.mine, message.sender)
-                } else if (file) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
+                    } else if (message.attachment != null) {
+                        AttachmentBubbleContent(message.attachment, message.mine, message.sender)
+                    } else if (file) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(message.fileName.orEmpty(), color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(message.fileSize.orEmpty(), color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
+                            }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(message.fileName.orEmpty(), color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(message.fileSize.orEmpty(), color = Soft, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                } else {
-                    Text(
-                        messageText(message.body, if (message.mine) Ink else Lime, query, active, Coral.copy(alpha = 0.35f), Coral),
-                        color = if (message.mine) Ink else White,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (message.mine) FontWeight.Medium else FontWeight.Normal
+                    } else {
+                        Text(
+                            messageText(
+                                message.body,
+                                if (message.mine) Ink else YapSheetPalette.SheetCobalt,
+                                query,
+                                active,
+                                Coral.copy(alpha = 0.35f),
+                                Coral
+                            ),
+                            color = if (message.mine) YapSheetPalette.OutgoingText else YapSheetPalette.SheetInk,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = if (message.mine) FontWeight.Medium else FontWeight.Normal
+                            )
                         )
-                    )
+                    }
                 }
-            }
-            if (confirmDelete && delete != null) AlertDialog(
-                onDismissRequest = { confirmDelete = false },
-                containerColor = Surface,
-                titleContentColor = White,
-                textContentColor = Soft,
-                title = { Text("Delete this message?") },
-                text = { Text("It is removed from this phone only. Nobody else is told, and other phones keep their copies.") },
-                confirmButton = { TextButton(onClick = { confirmDelete = false; delete() }) { Text("Delete") } },
-                dismissButton = { TextButton(onClick = { confirmDelete = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
-            )
-            DropdownMenu(
-                expanded = menu,
-                onDismissRequest = { menu = false },
-                shape = RoundedCornerShape(18.dp),
-                containerColor = Surface2,
-                tonalElevation = 0.dp,
-                shadowElevation = 12.dp
-            ) {
-                if (copyable != null) MessageMenuItem(Icons.Outlined.ContentCopy, "Copy") {
-                    menu = false
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(copyable))
-                    android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
+                if (confirmDelete && delete != null) AlertDialog(
+                    onDismissRequest = { confirmDelete = false },
+                    containerColor = YapSheetPalette.SheetWhite,
+                    titleContentColor = YapSheetPalette.SheetInk,
+                    textContentColor = YapSheetPalette.SheetMuted,
+                    title = { Text("Delete this message?") },
+                    text = { Text("It is removed from this phone only. Nobody else is told, and other phones keep their copies.") },
+                    confirmButton = {
+                        TextButton(onClick = { confirmDelete = false; delete() }) {
+                            Text("Delete", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
+                    }
+                )
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = YapSheetPalette.SheetWhite,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 12.dp
+                ) {
+                    if (copyable != null) MessageMenuItem(Icons.Outlined.ContentCopy, "Copy") {
+                        menu = false
+                        clipboard.setText(AnnotatedString(copyable))
+                        android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    MessageMenuItem(Icons.Outlined.CheckCircleOutline, "Select") { menu = false; toggle() }
+                    MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
+                    if (delete != null) MessageMenuItem(Icons.Outlined.Delete, "Delete for me") { menu = false; confirmDelete = true }
                 }
-                MessageMenuItem(Icons.Outlined.CheckCircleOutline, "Select") { menu = false; toggle() }
-                MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
-                if (delete != null) MessageMenuItem(Icons.Outlined.Delete, "Delete for me") { menu = false; confirmDelete = true }
-            }
             }
         }
         val showStateText = message.failureReason != null || (
@@ -462,14 +781,14 @@ private fun MessageBubble(
                 if (showStateText) {
                     Text(
                         message.state,
-                        color = if (message.failureReason != null) Coral else Soft,
+                        color = if (message.failureReason != null) YapSheetPalette.SheetDanger else YapSheetPalette.SheetMuted,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
                 if (message.createdAt > 0) {
                     Text(
                         messageTime(if (file) message.recipientReceiptAt ?: message.acknowledgedAt ?: message.createdAt else message.createdAt),
-                        color = Soft.copy(alpha = 0.7f),
+                        color = YapSheetPalette.SheetMuted,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
                     )
                 }
@@ -481,7 +800,7 @@ private fun MessageBubble(
 @Composable
 private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
     if (failed) {
-        Icon(Icons.Outlined.ErrorOutline, "Send not confirmed", tint = Coral, modifier = Modifier.size(16.dp))
+        Icon(Icons.Outlined.ErrorOutline, "Send not confirmed", tint = YapSheetPalette.SheetDanger, modifier = Modifier.size(16.dp))
         return
     }
     val label = when {
@@ -489,6 +808,10 @@ private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
         sent -> "Sent"
         else -> "Waiting to send"
     }
+    val sentBg = YapSheetPalette.PillActiveBg
+    val sentStroke = YapSheetPalette.PillActiveText
+    val waitBg = YapSheetPalette.SheetSurface
+    val waitStroke = YapSheetPalette.SheetMuted
     Canvas(
         Modifier.size(18.dp)
             .semantics { contentDescription = label }
@@ -515,20 +838,20 @@ private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
                 drawPath(secondCheck, Ink, style = style)
             }
             sent -> {
-                drawCircle(Lime.copy(alpha = 0.16f), radius = radius, center = center)
-                drawCircle(Lime.copy(alpha = 0.6f), radius = radius - 0.5.dp.toPx(), center = center, style = Stroke(1.dp.toPx()))
+                drawCircle(sentBg, radius = radius, center = center)
+                drawCircle(sentStroke.copy(alpha = 0.6f), radius = radius - 0.5.dp.toPx(), center = center, style = Stroke(1.dp.toPx()))
                 val check = Path().apply {
                     moveTo(0.29f * s, 0.52f * s)
                     lineTo(0.43f * s, 0.66f * s)
                     lineTo(0.72f * s, 0.35f * s)
                 }
-                drawPath(check, Lime, style = style)
+                drawPath(check, sentStroke, style = style)
             }
             else -> {
-                drawCircle(Surface, radius = radius, center = center)
-                drawCircle(Soft.copy(alpha = 0.45f), radius = radius - 0.5.dp.toPx(), center = center, style = Stroke(1.dp.toPx()))
-                drawLine(Soft.copy(alpha = 0.75f), center, Offset(center.x, center.y - radius * 0.45f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(Soft.copy(alpha = 0.75f), center, Offset(center.x + radius * 0.38f, center.y + radius * 0.12f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(waitBg, radius = radius, center = center)
+                drawCircle(waitStroke.copy(alpha = 0.5f), radius = radius - 0.5.dp.toPx(), center = center, style = Stroke(1.dp.toPx()))
+                drawLine(waitStroke, center, Offset(center.x, center.y - radius * 0.45f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(waitStroke, center, Offset(center.x + radius * 0.38f, center.y + radius * 0.12f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
             }
         }
     }
@@ -541,17 +864,17 @@ private fun AttachMenu(actions: AttachmentActions?, onPhoto: (() -> Unit)?, enab
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.AttachFile, "Attach", tint = if (enabled) Lime else Soft)
+            Icon(Icons.Outlined.AttachFile, "Attach", tint = if (enabled) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Surface2) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = YapSheetPalette.SheetWhite) {
             if (onPhoto != null) DropdownMenuItem(
-                text = { Text("Photo", color = White) },
-                leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Lime) },
+                text = { Text("Photo", color = YapSheetPalette.SheetInk) },
+                leadingIcon = { Icon(Icons.Outlined.Image, null, tint = YapSheetPalette.PillActiveText) },
                 onClick = { open = false; onPhoto() }
             )
             if (actions != null) DropdownMenuItem(
-                text = { Text("File", color = White) },
-                leadingIcon = { Icon(Icons.Outlined.Description, null, tint = Lime) },
+                text = { Text("File", color = YapSheetPalette.SheetInk) },
+                leadingIcon = { Icon(Icons.Outlined.Description, null, tint = YapSheetPalette.PillActiveText) },
                 onClick = { open = false; actions.pickFile() }
             )
         }
@@ -559,19 +882,27 @@ private fun AttachMenu(actions: AttachmentActions?, onPhoto: (() -> Unit)?, enab
 }
 
 @Composable
-private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean, enabled: Boolean, send: () -> Unit, maxBytes: Int, onPhoto: (() -> Unit)? = null) {
+private fun Composer(
+    draft: String,
+    onDraft: (String) -> Unit,
+    pending: Boolean,
+    enabled: Boolean,
+    send: () -> Unit,
+    maxBytes: Int,
+    onPhoto: (() -> Unit)? = null
+) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
     val canSend = enabled && bytes in 1..maxBytes && !pending
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     val voice = rememberVoiceState()
     val actions = LocalAttachmentActions.current
     val borderColour = when {
-        bytes > maxBytes -> Coral
-        focused -> Lime.copy(alpha = 0.6f)
-        else -> Color.White.copy(alpha = 0.08f)
+        bytes > maxBytes -> YapSheetPalette.SheetDanger
+        focused -> if (YapSheetPalette.IsDark) Lime.copy(alpha = 0.6f) else YapSheetPalette.PillActiveText.copy(alpha = 0.45f)
+        else -> Color.Transparent
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
         VoiceStrip(voice, enabled && !pending)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -583,7 +914,7 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
                 modifier = Modifier
                     .weight(1f)
                     .clip(shape)
-                    .background(Color(0xFF131823), shape)
+                    .background(YapSheetPalette.SheetSurface, shape)
                     .border(1.dp, borderColour, shape)
                     .padding(horizontal = 4.dp)
             ) {
@@ -591,16 +922,16 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
                     value = draft,
                     onValueChange = onDraft,
                     enabled = enabled,
-                    placeholder = { Text("Message…", color = Soft.copy(alpha = 0.65f)) },
+                    placeholder = { Text("Message…", color = YapSheetPalette.SheetMuted) },
                     singleLine = false,
                     maxLines = 4,
                     isError = bytes > maxBytes,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { if (canSend) send() }),
                     colors = TextFieldDefaults.colors(
-                        focusedTextColor = White,
-                        unfocusedTextColor = White,
-                        disabledTextColor = Soft,
+                        focusedTextColor = YapSheetPalette.SheetInk,
+                        unfocusedTextColor = YapSheetPalette.SheetInk,
+                        disabledTextColor = YapSheetPalette.SheetMuted,
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
                         disabledContainerColor = Color.Transparent,
@@ -609,7 +940,7 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
                         unfocusedIndicatorColor = Color.Transparent,
                         disabledIndicatorColor = Color.Transparent,
                         errorIndicatorColor = Color.Transparent,
-                        cursorColor = Lime
+                        cursorColor = YapSheetPalette.PillActiveText
                     ),
                     modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
                 )
@@ -623,8 +954,8 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = Lime,
                     contentColor = Ink,
-                    disabledContainerColor = Surface2,
-                    disabledContentColor = Soft
+                    disabledContainerColor = YapSheetPalette.SheetSurface,
+                    disabledContentColor = YapSheetPalette.SheetMuted
                 )
             ) {
                 Icon(Icons.Default.ArrowUpward, "Send", modifier = Modifier.size(22.dp))
@@ -637,7 +968,7 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
                     bytes > maxBytes -> "$bytes / $maxBytes UTF-8 bytes · Shorten your message"
                     else -> "$bytes / $maxBytes UTF-8 bytes"
                 },
-                color = if (bytes > maxBytes) Coral else Soft,
+                color = if (bytes > maxBytes) YapSheetPalette.SheetDanger else YapSheetPalette.SheetMuted,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(start = 10.dp, top = 6.dp)
             )
@@ -646,17 +977,90 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun ConversationScreenPreview() {
+    val now = 1_760_000_000_000L
     YapTheme {
         ConversationScreen(
-            chat = previewChats[0],
-            messages = previewConversation("ravi"),
+            chat = ChatSummary("secure:ravi", "Ravi", "Paired · Nearby ready"),
+            messages = listOf(
+                ChatMessage(false, "Are you still around Anfield?", id = 1L, createdAt = now - 480_000L, secure = true),
+                ChatMessage(
+                    true, "Yeah, just left the shop.", id = 2L, createdAt = now - 360_000L,
+                    acknowledgedAt = now - 350_000L, recipientReceiptAt = now - 340_000L, secure = true
+                ),
+                ChatMessage(false, "Nice. Can you send the notes?", id = 3L, createdAt = now - 240_000L, secure = true),
+                ChatMessage(
+                    true, "meeting_notes.pdf", "", id = 4L, createdAt = now - 180_000L,
+                    acknowledgedAt = now - 170_000L, recipientReceiptAt = now - 120_000L, secure = true,
+                    fileName = "meeting_notes.pdf", fileSize = "184 KB"
+                ),
+                ChatMessage(
+                    true, "Meeting at the café?", id = 5L, createdAt = now - 60_000L,
+                    acknowledgedAt = now - 45_000L, secure = true
+                )
+            ),
             preview = false,
             draft = "See you soon!",
             onDraft = {},
             pending = false,
-            status = "Connected",
+            status = "Paired · Nearby ready",
+            send = {},
+            back = {},
+            controls = {},
+            group = {},
+            details = {},
+            maxBytes = 4096,
+            sendEnabled = true,
+            secure = true
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun ConversationGroupScreenPreview() {
+    val now = 1_760_000_000_000L
+    YapTheme {
+        ConversationScreen(
+            chat = ChatSummary("group:anfield", "Anfield Crew", "", group = true),
+            messages = listOf(
+                ChatMessage(false, "Priya changed the group name to \u201CAnfield Crew\u201D", id = -1L, createdAt = now - 600_000L, notice = true, group = true),
+                ChatMessage(false, "Meet outside the main gate at 6?", id = 11L, createdAt = now - 300_000L, sender = "Priya", group = true),
+                ChatMessage(true, "Sounds good, bringing the banner.", id = 12L, createdAt = now - 180_000L, acknowledgedAt = now - 160_000L, group = true),
+                ChatMessage(false, "On my way now.", id = 13L, createdAt = now - 60_000L, sender = "Ravi", group = true)
+            ),
+            preview = false,
+            draft = "",
+            onDraft = {},
+            pending = false,
+            status = "",
+            send = {},
+            back = {},
+            controls = {},
+            group = {},
+            details = {},
+            maxBytes = 4096,
+            sendEnabled = true,
+            secure = true,
+            groupMembers = 5
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun ConversationEmptyScreenPreview() {
+    YapTheme {
+        ConversationScreen(
+            chat = ChatSummary("secure:sam", "Sam", "Paired · Nearby ready"),
+            messages = emptyList(),
+            preview = false,
+            draft = "",
+            onDraft = {},
+            pending = false,
+            status = "Paired · Nearby ready",
             send = {},
             back = {},
             controls = {},
@@ -678,16 +1082,16 @@ internal fun messageCopyText(message: ChatMessage): String? {
     return message.body
 }
 
-/** One row of the long-press menu: a lime icon in a soft circle, then the label. */
+/** One row of the long-press menu: a lime/green icon in a soft circle, then the label. */
 @Composable
 private fun MessageMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(label, color = White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) },
+        text = { Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) },
         leadingIcon = {
             Box(
-                Modifier.size(34.dp).background(Lime.copy(alpha = 0.14f), CircleShape),
+                Modifier.size(34.dp).background(YapSheetPalette.PillActiveBg, CircleShape),
                 contentAlignment = Alignment.Center
-            ) { Icon(icon, contentDescription = null, tint = Lime, modifier = Modifier.size(18.dp)) }
+            ) { Icon(icon, contentDescription = null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp)) }
         },
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),

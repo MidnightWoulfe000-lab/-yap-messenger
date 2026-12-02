@@ -73,8 +73,8 @@ class YapUiTest {
         // One step at a time: only the scan is offered until an invitation arrives.
         compose.onNodeWithText("Steps").assertDoesNotExist()
         compose.onNodeWithText("Ask to join").assertDoesNotExist()
-        compose.onNodeWithText("Scan the group invite").assertIsDisplayed()
-        compose.waitUntil(15_000) { runCatching { compose.onNodeWithText("Scan the group invite").assertIsEnabled() }.isSuccess }
+        compose.onNode(hasText("Scan the group invite") and hasClickAction()).assertIsDisplayed()
+        compose.waitUntil(15_000) { runCatching { compose.onNode(hasText("Scan the group invite") and hasClickAction()).assertIsEnabled() }.isSuccess }
         compose.onNodeWithText("Show my code instead").performScrollTo().assertIsDisplayed()
     }
 
@@ -94,7 +94,7 @@ class YapUiTest {
         val (other, qr) = otherPhonesCode()
         try {
             compose.onNodeWithText("Join a group").performClick()
-            compose.onNodeWithText("Scan the group invite").assertIsDisplayed()
+            compose.onNode(hasText("Scan the group invite") and hasClickAction()).assertIsDisplayed()
             compose.runOnUiThread { model.scannedQr = qr }
             // Scanning may raise the system's nearby-devices permission dialog, which hides the
             // screen, so the engine's own list is read instead of the screen.
@@ -184,12 +184,12 @@ class YapUiTest {
 
     @Test fun searchAndGroupFiltersHaveHonestEmptyStates() {
         compose.onNodeWithText("Groups").performClick()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("No groups yet"))
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("No groups yet"))).performScrollToNode(hasText("No groups yet"))
         compose.onNodeWithText("No groups yet").assertIsDisplayed()
         compose.onNodeWithText("All").performClick()
         compose.onNodeWithContentDescription("Search chats").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("missing name")
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("No chats found"))
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("No chats found"))).performScrollToNode(hasText("No chats found"))
         compose.onNodeWithText("No chats found").assertIsDisplayed()
     }
 

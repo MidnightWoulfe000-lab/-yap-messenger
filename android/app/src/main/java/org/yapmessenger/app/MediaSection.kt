@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 private const val PhotosShown = 9
@@ -34,23 +35,44 @@ internal fun MediaAndFiles(messages: List<ChatMessage>, images: Map<String, Imag
     viewing?.let { PhotoViewer(it) { viewing = null } }
     FormCard("Media and files") {
         if (photos.isEmpty() && files.isEmpty()) {
-            Text("Photos and files you share in this chat appear here.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Photos and files you share in this chat appear here.",
+                color = YapSheetPalette.SheetMuted,
+                style = MaterialTheme.typography.bodyMedium
+            )
             return@FormCard
         }
         (if (allPhotos) photos else photos.take(PhotosShown)).chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { a ->
                     val bitmap = images.getValue(a.id)
-                    Image(bitmap, "Photo, tap to open", Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp))
-                        .clickable(onClickLabel = "Open photo", role = Role.Button) { viewing = bitmap }, contentScale = ContentScale.Crop)
+                    Image(
+                        bitmap,
+                        "Photo, tap to open",
+                        Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp))
+                            .clickable(onClickLabel = "Open photo", role = Role.Button) { viewing = bitmap },
+                        contentScale = ContentScale.Crop
+                    )
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        if (photos.size > PhotosShown) TextButton({ allPhotos = !allPhotos }, Modifier.heightIn(min = 48.dp)) { Text(if (allPhotos) "Show fewer photos" else "Show all ${photos.size} photos") }
+        if (photos.size > PhotosShown) TextButton({ allPhotos = !allPhotos }, Modifier.heightIn(min = 48.dp)) {
+            Text(
+                if (allPhotos) "Show fewer photos" else "Show all ${photos.size} photos",
+                color = YapSheetPalette.PillActiveText,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
         (if (allFiles) files else files.take(FilesShown)).forEach { m ->
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) { AttachmentBubbleContent(m.attachment!!, m.mine, m.sender) }
         }
-        if (files.size > FilesShown) TextButton({ allFiles = !allFiles }, Modifier.heightIn(min = 48.dp)) { Text(if (allFiles) "Show fewer files" else "Show all ${files.size} files") }
+        if (files.size > FilesShown) TextButton({ allFiles = !allFiles }, Modifier.heightIn(min = 48.dp)) {
+            Text(
+                if (allFiles) "Show fewer files" else "Show all ${files.size} files",
+                color = YapSheetPalette.PillActiveText,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }

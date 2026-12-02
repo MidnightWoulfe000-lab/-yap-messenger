@@ -1,27 +1,35 @@
 package org.yapmessenger.app
 
+import android.content.res.Configuration
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.launch
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** A member is shown by a short form of its key: a group's records hold no names. */
 internal fun memberLabel(key: String, me: String) = if (key == me) "You" else "Member ${key.take(8)}"
@@ -33,7 +41,7 @@ internal fun groupName(group: SecureGroup) = group.info.name ?: "New group"
 private const val NameMax = 64
 private const val DescriptionMax = 500
 
-/** A text box in the app's own style. */
+/** A text box styled for Light & Dark sheet surfaces. */
 @Composable
 private fun InfoField(label: String, value: String, onValue: (String) -> Unit, max: Int, singleLine: Boolean) {
     OutlinedTextField(
@@ -42,13 +50,17 @@ private fun InfoField(label: String, value: String, onValue: (String) -> Unit, m
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
-        label = { Text(label, color = Soft) },
-        supportingText = { Text("${value.toByteArray().size} of $max", color = Soft) },
+        label = { Text(label, color = YapSheetPalette.SheetMuted) },
+        supportingText = { Text("${value.toByteArray().size} of $max", color = YapSheetPalette.SheetMuted) },
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = White, unfocusedTextColor = White,
-            focusedContainerColor = Color(0xFF111520), unfocusedContainerColor = Color(0xFF111520),
-            focusedBorderColor = Lime, unfocusedBorderColor = Surface2, cursorColor = Lime
+            focusedTextColor = YapSheetPalette.SheetInk,
+            unfocusedTextColor = YapSheetPalette.SheetInk,
+            focusedContainerColor = YapSheetPalette.SheetSurface,
+            unfocusedContainerColor = YapSheetPalette.SheetSurface,
+            focusedBorderColor = YapSheetPalette.PillActiveText,
+            unfocusedBorderColor = YapSheetPalette.SheetBorder,
+            cursorColor = YapSheetPalette.PillActiveText
         )
     )
 }
@@ -57,7 +69,7 @@ private fun InfoField(label: String, value: String, onValue: (String) -> Unit, m
 @Composable
 private fun rememberGroupPhotoPicker(onPicked: (ByteArray) -> Unit): () -> Unit {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, uri) }
@@ -67,20 +79,34 @@ private fun rememberGroupPhotoPicker(onPicked: (ByteArray) -> Unit): () -> Unit 
     return { launcher.launch("image/*") }
 }
 
-private fun previewOf(jpeg: ByteArray?): androidx.compose.ui.graphics.ImageBitmap? =
+private fun previewOf(jpeg: ByteArray?): ImageBitmap? =
     jpeg?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
 
 /** The name, description and picture fields, shared by making a group and editing one. */
 @Composable
 private fun InfoFields(
     name: String, onName: (String) -> Unit, description: String, onDescription: (String) -> Unit,
-    picture: androidx.compose.ui.graphics.ImageBitmap?, pick: () -> Unit, clear: (() -> Unit)?
+    picture: ImageBitmap?, pick: () -> Unit, clear: (() -> Unit)?
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        YapAvatar(group = true, size = 112, photo = picture)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        YapAvatar(group = true, size = 96, photo = picture)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(pick, Modifier.heightIn(min = 48.dp)) { Text(if (picture == null) "Add a picture" else "Change picture") }
-            if (picture != null && clear != null) TextButton(clear, Modifier.heightIn(min = 48.dp)) { Text("Remove picture") }
+            TextButton(pick, Modifier.heightIn(min = 48.dp)) {
+                Text(
+                    if (picture == null) "Add a picture" else "Change picture",
+                    color = YapSheetPalette.PillActiveText,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (picture != null && clear != null) {
+                TextButton(clear, Modifier.heightIn(min = 48.dp)) {
+                    Text("Remove picture", color = YapSheetPalette.SheetMuted)
+                }
+            }
         }
     }
     InfoField("Group name", name, onName, NameMax, singleLine = true)
@@ -93,24 +119,57 @@ private fun InfoFields(
  */
 @Composable
 internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (String) -> Unit) {
+    GroupCreateContent(
+        hideNames = model.snapshot.hideNames,
+        locked = model.locked,
+        createdGroup = model.createdGroup,
+        onClearCreatedGroup = { model.createdGroup = null },
+        onCreateGroup = { name, description, photo, myName -> model.createGroup(false, name, description, photo, myName) },
+        back = back,
+        invite = invite
+    )
+}
+
+@Composable
+internal fun GroupCreateContent(
+    hideNames: Boolean,
+    locked: Boolean,
+    createdGroup: String?,
+    onClearCreatedGroup: () -> Unit,
+    onCreateGroup: (name: String, description: String, photo: ByteArray?, myName: String) -> Unit,
+    back: () -> Unit,
+    invite: (String) -> Unit
+) {
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var photo by remember { mutableStateOf<ByteArray?>(null) }
     val pick = rememberGroupPhotoPicker { photo = it }
     var myName by rememberSaveable { mutableStateOf(FriendlyName.make()) }
     // The group exists as soon as the engine says so; the next step is to invite the second founder.
-    LaunchedEffect(model.createdGroup) { model.createdGroup?.let { model.createdGroup = null; invite(it) } }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("New group", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            InfoFields(name, { name = it }, description, { description = it }, previewOf(photo), pick, { photo = null })
-            if (model.snapshot.hideNames) {
-                InfoField("Your name in this group", myName, { myName = it }, NameMax, singleLine = true)
-                InfoNote("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
+    LaunchedEffect(createdGroup) { createdGroup?.let { onClearCreatedGroup(); invite(it) } }
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("New group", back)
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                InfoFields(name, { name = it }, description, { description = it }, previewOf(photo), pick, { photo = null })
+                if (hideNames) {
+                    InfoField("Your name in this group", myName, { myName = it }, NameMax, singleLine = true)
+                    YapSheetInfoBanner("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
+                }
+                YapSheetInfoBanner("A group needs two people to start. After you create it, the next step shows a code: scan the second person's code first, then let them scan yours.")
+                Spacer(Modifier.height(4.dp))
+                YapSheetPrimaryButton(
+                    label = "Create group",
+                    onClick = { onCreateGroup(name.trim(), description.trim(), photo, myName) },
+                    enabled = !locked && name.isNotBlank() && (!hideNames || myName.isNotBlank())
+                )
+                Spacer(Modifier.height(24.dp))
             }
-            InfoNote("A group needs two people to start. After you create it, the next step shows a code: the second person scans yours and you scan theirs.")
-            ArrowButton("Create group", { model.createGroup(false, name.trim(), description.trim(), photo, myName) }, enabled = !model.locked && name.isNotBlank() && (!model.snapshot.hideNames || myName.isNotBlank()))
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -119,17 +178,22 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
 @Composable
 private fun StepRow(number: Int, title: String, detail: String, done: Boolean = false, waiting: Boolean = false, active: Boolean = true) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(28.dp)
+                .clip(CircleShape)
+                .background(if (done) YapSheetPalette.PillActiveBg else YapSheetPalette.SheetWhite),
+            contentAlignment = Alignment.Center
+        ) {
             when {
-                done -> Icon(Icons.Default.CheckCircle, null, tint = Lime, modifier = Modifier.size(26.dp))
-                waiting -> CircularProgressIndicator(Modifier.size(22.dp), color = Lime, strokeWidth = 2.dp)
-                else -> Text("$number", color = if (active) White else Soft, style = MaterialTheme.typography.titleMedium)
+                done -> Icon(Icons.Default.CheckCircle, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
+                waiting -> CircularProgressIndicator(Modifier.size(18.dp), color = YapSheetPalette.PillActiveText, strokeWidth = 2.dp)
+                else -> Text("$number", color = if (active) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.titleSmall)
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (active || done || waiting) White else Soft, style = MaterialTheme.typography.titleMedium)
-            Text(detail, color = Soft, style = MaterialTheme.typography.bodySmall)
+            Text(title, color = if (active || done || waiting) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.titleSmall)
+            Text(detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -141,83 +205,244 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     val group = model.snapshot.groups.firstOrNull { it.id == id }
     val code = rememberPairingCode(model, startNearby, inviteGroup = id)
     val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        PageHeader("Invite to Group", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                YapAvatar(group = true, size = 52, photo = group?.info?.photoHash?.let { model.groupImages[it] })
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text(group?.let(::groupName) ?: "Group", color = White, style = MaterialTheme.typography.titleLarge)
-                    if (group != null) Text("${group.members} member" + if (group.members == 1) "" else "s", color = Soft, style = MaterialTheme.typography.bodyMedium)
+    GroupInviteContent(
+        group = group,
+        groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
+        code = code,
+        locked = model.locked,
+        received = received,
+        status = model.status,
+        scan = scan,
+        back = back
+    )
+}
+
+@Composable
+internal fun GroupInviteContent(
+    group: SecureGroup?,
+    groupPhoto: ImageBitmap?,
+    code: PairingCode,
+    locked: Boolean,
+    received: Boolean,
+    status: String,
+    scan: () -> Unit,
+    back: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Invite to Group", back) {
+            if (group != null) {
+                Box(
+                    Modifier.padding(end = 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(YapSheetPalette.StageCard)
+                        .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        "${group.members} member" + if (group.members == 1) "" else "s",
+                        color = YapSheetPalette.StageMuted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
-            Text("This code invites the person into this group, not just as a friend. They scan it, then you scan theirs.", color = Soft,
-                style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
-            PairingCodeView(code, model.locked)
-            Button(onClick = scan, enabled = !model.locked && code.offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Scan their code")
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                YapAvatar(group = true, size = 44, photo = groupPhoto)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(group?.let(::groupName) ?: "Group", color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (received) "Join request received" else "Scan newcomer's code first",
+                        color = if (received) Lime else YapSheetPalette.StageMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
-            FormCard {
-                if (received) StepRow(1, "Request received", "The group's rules decide when they are let in. You can see it under the group's details.", done = true)
-                else StepRow(1, "Waiting for them to scan", "Keep both phones close while they connect.", waiting = true)
+            Spacer(Modifier.height(10.dp))
+            PairingCodeView(code, locked, onDarkStage = true)
+        }
+        Spacer(Modifier.height(10.dp))
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    "This code invites the person into this group, not just as a friend. Scan their code first, then let them scan yours.",
+                    color = YapSheetPalette.SheetInk,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                YapSheetPrimaryButton(
+                    label = "Scan their code",
+                    icon = Icons.Outlined.QrCodeScanner,
+                    enabled = !locked && code.offer != null,
+                    onClick = scan
+                )
+                FormCard {
+                    if (received) {
+                        StepRow(1, "Request received", "The group's rules decide when they are let in. You can see it under the group's details.", done = true)
+                    } else {
+                        StepRow(1, "Waiting for them to scan", "Keep both phones close while they connect.", waiting = true)
+                    }
+                }
+                StatusNoteText(status, locked)
+                if (received) YapSheetPrimaryButton("Done", back, icon = Icons.Default.Check)
+                Spacer(Modifier.height(24.dp))
             }
-            StatusNoteText(model.status, model.locked)
-            if (received) ArrowButton("Done", back, icon = Icons.Default.Check)
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 /**
- * Joining a group, one step at a time (owner decision, 1 December 2026): scan the group invite; when the
- * invitation arrives, one button, "Ask to join"; once the request is sent, one message. Showing our own
- * code is a second choice, behind a link.
+ * Joining a group, one step at a time (owner decision, 1 December 2026): inviter scans the new
+ * member's code first, then the new member scans the group code. When the invitation arrives, one
+ * button, "Ask to join"; once the request is sent, one message.
  */
 @Composable
 internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
     val code = rememberPairingCode(model, startNearby, joinGroup = true)
-    var showCode by remember { mutableStateOf(false) }
     val join = model.snapshot.joins.firstOrNull { !it.inviter }
+    LaunchedEffect(model.snapshot.hideNames) {
+        if (model.snapshot.hideNames && model.joinGroupName.isBlank()) model.joinGroupName = FriendlyName.make()
+    }
+    GroupJoinContent(
+        code = code,
+        locked = model.locked,
+        hideNames = model.snapshot.hideNames,
+        joinGroupName = model.joinGroupName,
+        onJoinGroupName = { model.joinGroupName = it },
+        join = join,
+        status = model.status,
+        scan = scan,
+        onSendJoinRequest = model::sendJoinRequest,
+        back = back
+    )
+}
+
+@Composable
+internal fun GroupJoinContent(
+    code: PairingCode,
+    locked: Boolean,
+    hideNames: Boolean,
+    joinGroupName: String,
+    onJoinGroupName: (String) -> Unit,
+    join: GroupJoinView?,
+    status: String,
+    scan: () -> Unit,
+    onSendJoinRequest: (String) -> Unit,
+    back: () -> Unit
+) {
+    var showCode by remember { mutableStateOf(false) }
     val sent = join?.state == "request_sent"
     val invited = join?.state == "invitation_received"
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        PageHeader("Join a group", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            when {
-                sent -> {
-                    // Nothing else: the search for the other phone is over.
-                    Text("Request sent. The group will appear in your chats once you're let in.", color = White, style = MaterialTheme.typography.titleMedium)
-                    ArrowButton("Done", back, icon = Icons.Default.Check)
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Join a group", back)
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                when {
+                    sent -> {
+                        YapSheetInfoBanner("Request sent. The group will appear in your chats once you're let in.")
+                        YapSheetPrimaryButton("Done", back, icon = Icons.Default.Check)
+                    }
+                    invited -> {
+                        Text(
+                            "You've been invited to a group.",
+                            color = YapSheetPalette.SheetInk,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        YapSheetPrimaryButton("Ask to join", { onSendJoinRequest(join!!.attempt) })
+                    }
+                    else -> {
+                        if (hideNames) {
+                            InfoField("Your name in this group", joinGroupName, onJoinGroupName, NameMax, singleLine = true)
+                            YapSheetInfoBanner("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
+                        }
+                        Text(
+                            "Meet someone who is already in the group in person. Have them scan your code first, then scan the group invite back.",
+                            color = YapSheetPalette.SheetInk,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        FormCard {
+                            StepRow(
+                                number = 1,
+                                title = "Have the inviter scan your code first",
+                                detail = "Show your code so they can register you as a newcomer."
+                            )
+                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                            StepRow(
+                                number = 2,
+                                title = "Scan the group invite",
+                                detail = "Once they scan you, scan their group code back."
+                            )
+                        }
+                        YapSheetPrimaryButton(
+                            label = "Scan the group invite",
+                            icon = Icons.Outlined.QrCodeScanner,
+                            enabled = !locked && code.offer != null && (!hideNames || joinGroupName.isNotBlank()),
+                            onClick = scan
+                        )
+                        StatusNoteText(status, locked)
+                        TextButton(
+                            onClick = { showCode = !showCode },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                if (showCode) "Hide my code" else "Show my code instead",
+                                color = YapSheetPalette.PillActiveText,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (showCode) {
+                            Text(
+                                "The inviter scans this code first, then you scan their group invite.",
+                                color = YapSheetPalette.SheetMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            PairingCodeView(code, locked, onDarkStage = false)
+                        }
+                    }
                 }
-                invited -> {
-                    Text("You've been invited to a group.", color = White, style = MaterialTheme.typography.titleMedium)
-                    ArrowButton("Ask to join", { model.sendJoinRequest(join!!.attempt) })
-                }
-                else -> {
-                    if (model.snapshot.hideNames) {
-                        LaunchedEffect(Unit) { if (model.joinGroupName.isBlank()) model.joinGroupName = FriendlyName.make() }
-                        InfoField("Your name in this group", model.joinGroupName, { model.joinGroupName = it }, NameMax, singleLine = true)
-                        InfoNote("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
-                    }
-                    Text("Someone who is already in the group has to scan you, or you scan them. Meet in person first.", color = Soft,
-                        style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = scan, enabled = !model.locked && code.offer != null && (!model.snapshot.hideNames || model.joinGroupName.isNotBlank()), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                        Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-                        Text("Scan the group invite", style = MaterialTheme.typography.titleMedium)
-                    }
-                    StatusNoteText(model.status, model.locked)
-                    TextButton(onClick = { showCode = !showCode }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (showCode) "Hide my code" else "Show my code instead")
-                    }
-                    if (showCode) {
-                        Text("A member scans this code, then you scan theirs.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                        PairingCodeView(code, model.locked)
-                    }
-                }
+                Spacer(Modifier.height(24.dp))
             }
-            Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun GroupStagePill(
+    icon: ImageVector,
+    label: String,
+    highlight: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (highlight) Lime else YapSheetPalette.StageCard)
+            .border(1.dp, if (highlight) Lime else YapSheetPalette.StageBorder, RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = if (highlight) Ink else YapSheetPalette.StageText, modifier = Modifier.size(16.dp))
+        Text(
+            text = label,
+            color = if (highlight) Ink else YapSheetPalette.StageText,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
@@ -230,116 +455,233 @@ internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: 
 internal fun RealGroupDetailsScreen(
     group: SecureGroup?, model: SecureModel, back: () -> Unit, message: () -> Unit, invite: (String) -> Unit, edit: () -> Unit = {}
 ) {
+    RealGroupDetailsContent(
+        group = group,
+        groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
+        hideNames = model.snapshot.hideNames,
+        messages = group?.let { model.snapshot.groupChats[it.id].orEmpty() }.orEmpty(),
+        images = model.images,
+        back = back,
+        message = message,
+        invite = invite,
+        edit = edit,
+        onApproveJoin = { proposal -> group?.let { model.approveJoin(it.id, proposal) } },
+        onAdmitJoin = { proposal -> group?.let { model.admitJoin(it.id, proposal) } },
+        onVoteRemoval = { proposal -> group?.let { model.voteRemoval(it.id, proposal) } },
+        onProposeRemoval = { key -> group?.let { model.proposeRemoval(it.id, key) } },
+        onSetAdmin = { key, admin -> group?.let { model.setAdmin(it.id, key, admin) } },
+        onChangeSettings = { obj -> group?.let { model.changeSettings(it.id, obj) } },
+        onProposeSettings = { obj -> group?.let { model.proposeSettings(it.id, obj) } },
+        onVoteSettings = { proposal -> group?.let { model.voteSettings(it.id, proposal) } },
+        onSetGroupName = { name -> group?.let { model.setGroupName(it.id, name) } },
+        onClearGroupChat = { group?.let { model.clearGroupChat(it.id) } },
+        onLeaveGroup = { group?.let { model.leaveGroup(it.id) } },
+        onLeaveGroupHere = { group?.let { model.leaveGroupHere(it.id) } }
+    )
+}
+
+@Composable
+internal fun RealGroupDetailsContent(
+    group: SecureGroup?,
+    groupPhoto: ImageBitmap?,
+    hideNames: Boolean,
+    messages: List<ChatMessage>,
+    images: Map<String, ImageBitmap>,
+    back: () -> Unit,
+    message: () -> Unit,
+    invite: (String) -> Unit,
+    edit: () -> Unit = {},
+    onApproveJoin: (String) -> Unit = {},
+    onAdmitJoin: (String) -> Unit = {},
+    onVoteRemoval: (String) -> Unit = {},
+    onProposeRemoval: (String) -> Unit = {},
+    onSetAdmin: (String, Boolean) -> Unit = { _, _ -> },
+    onChangeSettings: (org.json.JSONObject) -> Unit = {},
+    onProposeSettings: (org.json.JSONObject) -> Unit = {},
+    onVoteSettings: (String) -> Unit = {},
+    onSetGroupName: (String) -> Unit = {},
+    onClearGroupChat: () -> Unit = {},
+    onLeaveGroup: () -> Unit = {},
+    onLeaveGroupHere: () -> Unit = {}
+) {
     var all by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Group details", back)
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Group details", back)
         if (group == null) {
-            InfoNote("This group is not on this phone any more.")
+            YapSheetSurface {
+                Box(Modifier.padding(22.dp)) {
+                    YapSheetInfoBanner("This group is not on this phone any more.")
+                }
+            }
             return@Column
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            YapAvatar(group = true, size = 112, photo = group.info.photoHash?.let { model.groupImages[it] })
-            Text(groupName(group), style = MaterialTheme.typography.headlineLarge, color = White)
-            if (group.info.description.isNotBlank()) Text(group.info.description, color = Soft, style = MaterialTheme.typography.bodyLarge)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            YapAvatar(group = true, size = 80, photo = groupPhoto)
+            Spacer(Modifier.height(8.dp))
+            Text(groupName(group), style = MaterialTheme.typography.headlineMedium, color = YapSheetPalette.StageText)
+            if (group.info.description.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(group.info.description, color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.bodyMedium)
+            }
             Text(
                 "${group.members} members" + if (group.collective) " · Collective" else "",
-                color = Soft, style = MaterialTheme.typography.bodyLarge
+                color = YapSheetPalette.StageMuted,
+                style = MaterialTheme.typography.bodySmall
             )
-            ArrowButton("Message", message, icon = Icons.Default.ChatBubbleOutline)
-            // Only with "Hide my real name in groups" on: while it is off the group always gets the screen name, so there is nothing to choose.
-            if (group.member && model.snapshot.hideNames) YourNameInGroup(group, model)
-            if (group.member && group.canEditInfo) ArrowButton("Edit", edit, icon = Icons.Default.Edit)
-            if (group.member) ArrowButton("Invite someone", { invite(group.id) }, icon = Icons.Default.PersonAdd)
-            else InfoNote("You are not a member of this group now. You cannot read or send new messages.")
-            if (group.member && group.requests.isNotEmpty()) FormCard("Asking to join") {
-                group.requests.forEachIndexed { index, request ->
-                    if (index > 0) HorizontalDivider(color = Surface2)
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text(if (request.mine) "Someone you brought" else "Someone asking to join", color = White, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "${request.approvals} approval" + (if (request.approvals == 1) "" else "s") +
-                                if (request.mine) " · you brought them" else "",
-                            color = Soft, style = MaterialTheme.typography.bodyMedium
-                        )
-                        Row {
-                            if (!request.approvedByMe && !request.mine) {
-                                TextButton({ model.approveJoin(group.id, request.proposal) }, Modifier.heightIn(min = 48.dp)) { Text("Approve") }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GroupStagePill(Icons.Default.ChatBubbleOutline, "Message", highlight = true, onClick = message)
+                if (group.member) {
+                    GroupStagePill(Icons.Default.PersonAdd, "Invite someone", onClick = { invite(group.id) })
+                }
+                if (group.member && group.canEditInfo) {
+                    GroupStagePill(Icons.Default.Edit, "Edit", onClick = edit)
+                }
+            }
+        }
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (!group.member) {
+                    YapSheetInfoBanner("You are not a member of this group now. You cannot read or send new messages.")
+                }
+                // Only with "Hide my real name in groups" on: while it is off the group always gets the screen name, so there is nothing to choose.
+                if (group.member && hideNames) YourNameInGroup(group, hideNames, onSetGroupName)
+                if (group.member && group.requests.isNotEmpty()) FormCard("Asking to join") {
+                    group.requests.forEachIndexed { index, request ->
+                        if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text(
+                                if (request.mine) "Someone you brought" else "Someone asking to join",
+                                color = YapSheetPalette.SheetInk,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                "${request.approvals} approval" + (if (request.approvals == 1) "" else "s") +
+                                    if (request.mine) " · you brought them" else "",
+                                color = YapSheetPalette.SheetMuted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Row {
+                                if (!request.approvedByMe && !request.mine) {
+                                    TextButton({ onApproveJoin(request.proposal) }, Modifier.heightIn(min = 48.dp)) {
+                                        Text("Approve", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (request.mine) {
+                                    TextButton({ onAdmitJoin(request.proposal) }, Modifier.heightIn(min = 48.dp)) {
+                                        Text("Let in", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
-                            if (request.mine) {
-                                TextButton({ model.admitJoin(group.id, request.proposal) }, Modifier.heightIn(min = 48.dp)) { Text("Let in") }
+                        }
+                    }
+                }
+                if (group.member && group.removals.isNotEmpty()) FormCard("Removal votes") {
+                    group.removals.forEachIndexed { index, removal ->
+                        if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text("Remove ${group.nameOf(removal.target)}?", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                            Text("${removal.supporters} of ${removal.threshold} votes needed", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                            if (!removal.voted && removal.target != group.me) {
+                                TextButton({ onVoteRemoval(removal.proposal) }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("Vote to remove", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (group.member && group.removals.isNotEmpty()) FormCard("Removal votes") {
-                group.removals.forEachIndexed { index, removal ->
-                    if (index > 0) HorizontalDivider(color = Surface2)
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text("Remove ${group.nameOf(removal.target)}?", color = White, style = MaterialTheme.typography.titleMedium)
-                        Text("${removal.supporters} of ${removal.threshold} votes needed", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                        if (!removal.voted && removal.target != group.me) {
-                            TextButton({ model.voteRemoval(group.id, removal.proposal) }, Modifier.heightIn(min = 48.dp)) { Text("Vote to remove") }
-                        }
-                    }
-                }
-            }
-            GroupSettingsSection(group,
-                change = { model.changeSettings(group.id, it) }, propose = { model.proposeSettings(group.id, it) }, vote = { model.voteSettings(group.id, it) })
-            MediaAndFiles(model.snapshot.groupChats[group.id].orEmpty(), model.images)
-            val people = group.people
-            FormCard(if (all) "All ${people.size} members" else "Members") {
-                (if (all) people else people.take(4)).forEachIndexed { index, person ->
-                    val key = person.key
-                    if (index > 0) HorizontalDivider(color = Surface2)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        YapAvatar(person.name, size = 40)
-                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                            Text(person.name, color = White, style = MaterialTheme.typography.titleMedium)
-                            when (person.role) {
-                                "superadmin" -> Text("SuperAdmin", color = Lime, style = MaterialTheme.typography.labelMedium)
-                                "admin" -> Text("Admin", color = Lime, style = MaterialTheme.typography.labelMedium)
+                GroupSettingsSection(group, change = onChangeSettings, propose = onProposeSettings, vote = onVoteSettings)
+                MediaAndFiles(messages, images)
+                val people = group.people
+                FormCard(if (all) "All ${people.size} members" else "Members") {
+                    (if (all) people else people.take(4)).forEachIndexed { index, person ->
+                        val key = person.key
+                        if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            YapAvatar(person.name, size = 40)
+                            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                                Text(person.name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                                when (person.role) {
+                                    "superadmin" -> Text("SuperAdmin", color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.labelMedium)
+                                    "admin" -> Text("Admin", color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.labelMedium)
+                                }
+                                if (group.member && person.canMakeAdmin) TextButton({ onSetAdmin(key, true) }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("Make admin", color = YapSheetPalette.PillActiveText)
+                                }
+                                if (group.member && person.canRemoveAdmin) TextButton({ onSetAdmin(key, false) }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("Remove admin", color = YapSheetPalette.SheetMuted)
+                                }
                             }
-                            if (group.member && person.canMakeAdmin) TextButton({ model.setAdmin(group.id, key, true) }, Modifier.heightIn(min = 48.dp)) { Text("Make admin") }
-                            if (group.member && person.canRemoveAdmin) TextButton({ model.setAdmin(group.id, key, false) }, Modifier.heightIn(min = 48.dp)) { Text("Remove admin") }
+                            val open = group.removals.any { it.target == key }
+                            if (group.member && key != group.me && !open) {
+                                TextButton({ onProposeRemoval(key) }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("Propose removal", color = YapSheetPalette.SheetDanger)
+                                }
+                            }
                         }
-                        val open = group.removals.any { it.target == key }
-                        if (group.member && key != group.me && !open) {
-                            TextButton({ model.proposeRemoval(group.id, key) }, Modifier.heightIn(min = 48.dp)) { Text("Propose removal") }
+                    }
+                    if (people.size > 4) {
+                        TextButton(onClick = { all = !all }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (all) "Show fewer" else "View all ${people.size}", color = YapSheetPalette.PillActiveText)
                         }
                     }
                 }
-                if (people.size > 4) {
-                    TextButton(onClick = { all = !all }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (all) "Show fewer" else "View all ${people.size}")
-                    }
+                if (group.member) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { confirmClear = true },
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    ) { Text("Clear this chat", fontWeight = FontWeight.SemiBold) }
+                    YapSheetInfoBanner("Removes this group's messages from this phone only. Nothing is sent and the other members keep theirs.")
+                    YapSheetSecondaryButton("Leave group", danger = true, onClick = { confirmLeave = true })
+                } else {
+                    YapSheetSecondaryButton("Remove from this phone", onClick = { onLeaveGroupHere(); back() })
                 }
+                Spacer(Modifier.height(24.dp))
             }
-            if (group.member) {
-                OutlinedButton({ confirmClear = true }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear this chat") }
-                InlineNote("Removes this group's messages from this phone only. Nothing is sent and the other members keep theirs.")
-                TextButton({ confirmLeave = true }, Modifier.heightIn(min = 48.dp)) { Text("Leave group", color = Coral) }
-            } else {
-                TextButton({ model.leaveGroupHere(group.id); back() }, Modifier.heightIn(min = 48.dp)) { Text("Remove from this phone") }
-            }
-            Spacer(Modifier.height(24.dp))
         }
         if (confirmClear) AlertDialog(
             onDismissRequest = { confirmClear = false },
+            containerColor = YapSheetPalette.SheetWhite,
+            titleContentColor = YapSheetPalette.SheetInk,
+            textContentColor = YapSheetPalette.SheetMuted,
             title = { Text("Clear this chat?") },
             text = { Text("This removes the group's messages from this phone only. You stay in the group and nobody is told.") },
-            confirmButton = { TextButton({ confirmClear = false; model.clearGroupChat(group.id) }) { Text("Clear chat") } },
-            dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel") } }
+            confirmButton = {
+                TextButton({ confirmClear = false; onClearGroupChat() }) {
+                    Text("Clear chat", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) } }
         )
         if (confirmLeave) AlertDialog(
             onDismissRequest = { confirmLeave = false },
+            containerColor = YapSheetPalette.SheetWhite,
+            titleContentColor = YapSheetPalette.SheetInk,
+            textContentColor = YapSheetPalette.SheetMuted,
             title = { Text("Leave this group?") },
             text = { Text("You will stop receiving its messages. The others drop you without a vote and change the group keys, so you cannot read what is sent after.") },
-            confirmButton = { TextButton({ confirmLeave = false; model.leaveGroup(group.id) }) { Text("Leave") } },
-            dismissButton = { TextButton({ confirmLeave = false }) { Text("Stay") } }
+            confirmButton = {
+                TextButton({ confirmLeave = false; onLeaveGroup() }) {
+                    Text("Leave", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton({ confirmLeave = false }) { Text("Stay", color = YapSheetPalette.SheetMuted) } }
         )
     }
 }
@@ -347,36 +689,68 @@ internal fun RealGroupDetailsScreen(
 /** Editing the name, description and picture. Only shown to those who may (the engine checks too). */
 @Composable
 internal fun EditGroupScreen(group: SecureGroup?, model: SecureModel, back: () -> Unit) {
+    EditGroupContent(
+        group = group,
+        groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
+        locked = model.locked,
+        onSave = { name, description, newPhoto, removed ->
+            if (group != null) model.setGroupInfo(group.id, name, description, newPhoto, removed)
+        },
+        back = back
+    )
+}
+
+@Composable
+internal fun EditGroupContent(
+    group: SecureGroup?,
+    groupPhoto: ImageBitmap?,
+    locked: Boolean,
+    onSave: (name: String, description: String, newPhoto: ByteArray?, removed: Boolean) -> Unit,
+    back: () -> Unit
+) {
     var name by rememberSaveable(group?.id) { mutableStateOf(group?.info?.name.orEmpty()) }
     var description by rememberSaveable(group?.id) { mutableStateOf(group?.info?.description.orEmpty()) }
     var newPhoto by remember { mutableStateOf<ByteArray?>(null) }
     var removed by remember { mutableStateOf(false) }
     val pick = rememberGroupPhotoPicker { newPhoto = it; removed = false }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Edit group", back)
-        if (group == null || !group.canEditInfo) {
-            InfoNote("You cannot edit this group.")
-            return@Column
-        }
-        val shown = previewOf(newPhoto) ?: if (removed) null else group.info.photoHash?.let { model.groupImages[it] }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            InfoFields(name, { name = it }, description, { description = it }, shown, pick, { newPhoto = null; removed = true })
-            if (group.info.photoHash != null && !group.info.photoHave && newPhoto == null && !removed) {
-                InfoNote("This group's picture has not reached this phone yet.")
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Edit group", back)
+        YapSheetSurface {
+            if (group == null || !group.canEditInfo) {
+                Box(Modifier.padding(22.dp)) {
+                    YapSheetInfoBanner("You cannot edit this group.")
+                }
+                return@YapSheetSurface
             }
-            InfoNote(if (group.collective) "Everyone in a collective can edit this. Members see the change in the chat." else "Admins can edit this. Members see the change in the chat.")
-            ArrowButton("Save", {
-                model.setGroupInfo(group.id, name.trim(), description.trim(), newPhoto, removed)
-                back()
-            }, enabled = !model.locked && name.isNotBlank())
-            Spacer(Modifier.height(24.dp))
+            val shown = previewOf(newPhoto) ?: if (removed) null else groupPhoto
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                InfoFields(name, { name = it }, description, { description = it }, shown, pick, { newPhoto = null; removed = true })
+                if (group.info.photoHash != null && !group.info.photoHave && newPhoto == null && !removed) {
+                    YapSheetInfoBanner("This group's picture has not reached this phone yet.")
+                }
+                YapSheetInfoBanner(if (group.collective) "Everyone in a collective can edit this. Members see the change in the chat." else "Admins can edit this. Members see the change in the chat.")
+                YapSheetPrimaryButton(
+                    label = "Save",
+                    onClick = {
+                        onSave(name.trim(), description.trim(), newPhoto, removed)
+                        back()
+                    },
+                    enabled = !locked && name.isNotBlank()
+                )
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
 }
 
 /** This person's own name in the group, as the group shows it, with a way to change it. */
 @Composable
-private fun YourNameInGroup(group: SecureGroup, model: SecureModel) {
+private fun YourNameInGroup(group: SecureGroup, hideNames: Boolean, onSetGroupName: (String) -> Unit) {
     var editing by remember { mutableStateOf(false) }
     var draft by remember(group.myName) { mutableStateOf(group.myName.orEmpty()) }
     val shown = group.people.firstOrNull { it.me }
@@ -384,20 +758,174 @@ private fun YourNameInGroup(group: SecureGroup, model: SecureModel) {
         if (!editing) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    group.myName ?: if (model.snapshot.hideNames) "No name chosen yet" else "Your screen name",
-                    color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)
+                    group.myName ?: if (hideNames) "No name chosen yet" else "Your screen name",
+                    color = YapSheetPalette.SheetInk,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
                 )
-                TextButton({ draft = group.myName ?: ""; editing = true }, Modifier.heightIn(min = 48.dp)) { Text("Edit") }
+                TextButton({ draft = group.myName ?: ""; editing = true }, Modifier.heightIn(min = 48.dp)) {
+                    Text("Edit", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                }
             }
-            if (shown != null && group.myName == null && !model.snapshot.hideNames) {
-                Text("Members who are not your friends see your screen name.", color = Soft, style = MaterialTheme.typography.bodySmall)
+            if (shown != null && group.myName == null && !hideNames) {
+                Text("Members who are not your friends see your screen name.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
             }
         } else {
             InfoField("Your name in this group", draft, { draft = it }, NameMax, singleLine = true)
             Row {
-                TextButton({ editing = false }, Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
-                TextButton({ model.setGroupName(group.id, draft.trim()); editing = false }, Modifier.heightIn(min = 48.dp), enabled = draft.isNotBlank()) { Text("Save") }
+                TextButton({ editing = false }, Modifier.heightIn(min = 48.dp)) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
+                TextButton({ onSetGroupName(draft.trim()); editing = false }, Modifier.heightIn(min = 48.dp), enabled = draft.isNotBlank()) {
+                    Text("Save", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
+    }
+}
+
+private fun sampleSecureGroup() = SecureGroup(
+    id = "anfield",
+    members = 5,
+    member = true,
+    me = "k1",
+    info = GroupInfoView(
+        name = "Anfield Crew",
+        description = "Match day plans and lift shares."
+    ),
+    canEditInfo = true,
+    people = listOf(
+        GroupPerson("k1", "You", "superadmin", me = true),
+        GroupPerson("k2", "Priya", "admin", me = false, canRemoveAdmin = true),
+        GroupPerson("k3", "Ravi", "member", me = false, canMakeAdmin = true),
+        GroupPerson("k4", "Maya", "member", me = false, canMakeAdmin = true),
+        GroupPerson("k5", "Sam", "member", me = false, canMakeAdmin = true)
+    ),
+    settings = GroupSettings(independentApproval = false, groupRevoking = true, minutes = 15),
+    myRole = "superadmin",
+    canChangeSettings = true,
+    canTurnOnCollective = true,
+    requests = listOf(
+        GroupRequest(proposal = "p1", candidate = "c1", sponsor = "k2", approvals = 1, approvedByMe = false, mine = false)
+    )
+)
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun GroupCreateScreenPreview() {
+    YapTheme(darkTheme = false) {
+        GroupCreateContent(
+            hideNames = false,
+            locked = false,
+            createdGroup = null,
+            onClearCreatedGroup = {},
+            onCreateGroup = { _, _, _, _ -> },
+            back = {},
+            invite = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun GroupInviteScreenPreview() {
+    YapTheme(darkTheme = false) {
+        GroupInviteContent(
+            group = sampleSecureGroup(),
+            groupPhoto = null,
+            code = PairingCode(PairOffer("yap://pair/group-invite-preview", 60_000L, false), 42_000L, emptyList()),
+            locked = false,
+            received = false,
+            status = "Identity ready",
+            scan = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun GroupJoinScreenPreview() {
+    YapTheme(darkTheme = false) {
+        GroupJoinContent(
+            code = PairingCode(PairOffer("yap://pair/group-join-preview", 60_000L, false), 42_000L, emptyList()),
+            locked = false,
+            hideNames = false,
+            joinGroupName = "",
+            onJoinGroupName = {},
+            join = null,
+            status = "Identity ready",
+            scan = {},
+            onSendJoinRequest = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun GroupJoinInvitedScreenPreview() {
+    YapTheme(darkTheme = false) {
+        GroupJoinContent(
+            code = PairingCode(PairOffer("yap://pair/group-join-preview", 60_000L, false), 42_000L, emptyList()),
+            locked = false,
+            hideNames = false,
+            joinGroupName = "",
+            onJoinGroupName = {},
+            join = GroupJoinView(attempt = "a1", inviter = false, state = "invitation_received", group = "anfield"),
+            status = "Identity ready",
+            scan = {},
+            onSendJoinRequest = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun GroupJoinSentScreenPreview() {
+    YapTheme(darkTheme = false) {
+        GroupJoinContent(
+            code = PairingCode(PairOffer("yap://pair/group-join-preview", 60_000L, false), 42_000L, emptyList()),
+            locked = false,
+            hideNames = false,
+            joinGroupName = "",
+            onJoinGroupName = {},
+            join = GroupJoinView(attempt = "a1", inviter = false, state = "request_sent", group = "anfield"),
+            status = "Identity ready",
+            scan = {},
+            onSendJoinRequest = {},
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun RealGroupDetailsScreenPreview() {
+    YapTheme {
+        RealGroupDetailsContent(
+            group = sampleSecureGroup(),
+            groupPhoto = null,
+            hideNames = false,
+            messages = emptyList(),
+            images = emptyMap(),
+            back = {},
+            message = {},
+            invite = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun EditGroupScreenPreview() {
+    YapTheme(darkTheme = false) {
+        EditGroupContent(
+            group = sampleSecureGroup(),
+            groupPhoto = null,
+            locked = false,
+            onSave = { _, _, _, _ -> },
+            back = {}
+        )
     }
 }

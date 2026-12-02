@@ -8,20 +8,29 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -113,22 +122,64 @@ internal const val AppLockExplanation =
     "Asks for your fingerprint, face or phone PIN to open Yap. Your messages are already encrypted on the phone; this stops someone using the app on your unlocked phone."
 
 /** Shown instead of the app while it is locked. Shows nothing from any chat. */
-@androidx.compose.runtime.Composable
+@Composable
 internal fun LockScreen(message: String, unlock: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().background(Ink).safeDrawingPadding().padding(32.dp),
+        Modifier.fillMaxSize().background(YapSheetPalette.StageInk).safeDrawingPadding().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Image(painterResource(R.drawable.yap_logo), contentDescription = "Yap", modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth())
-        Spacer(Modifier.height(16.dp))
-        Text("Yap is locked", color = White, style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(32.dp))
-        Button(onClick = unlock, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Unlock") }
+        Image(painterResource(R.drawable.yap_logo), contentDescription = "Yap", modifier = Modifier.widthIn(max = 200.dp).fillMaxWidth())
+        Spacer(Modifier.height(28.dp))
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(YapSheetPalette.StageCard)
+                .border(1.dp, Lime.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Outlined.Lock, contentDescription = null, tint = Lime, modifier = Modifier.size(30.dp))
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("Yap is locked", color = YapSheetPalette.StageText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Messages are encrypted on this phone.",
+            color = YapSheetPalette.StageMuted,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center
+        )
         if (message.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            Text(message, color = Soft, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(
+                message,
+                color = Coral,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
         }
+        Spacer(Modifier.height(28.dp))
+        YapSheetPrimaryButton(label = "Unlock", onClick = unlock, icon = Icons.Outlined.Fingerprint)
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun LockScreenPreview() {
+    YapTheme {
+        LockScreen(message = "", unlock = {})
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun LockScreenErrorPreview() {
+    YapTheme {
+        LockScreen(
+            message = "The phone's fingerprint or face check is not available right now. Try again in a moment.",
+            unlock = {}
+        )
     }
 }

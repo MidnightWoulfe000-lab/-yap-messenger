@@ -1,5 +1,6 @@
 package org.yapmessenger.app
 
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -7,7 +8,6 @@ import android.provider.Settings
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -23,14 +23,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -62,124 +62,122 @@ internal fun NetworkScreen(
 ) {
     val on = meshVisible
     val active = preview || meshPeers > 0 || internet
-    Box(Modifier.fillMaxSize().background(Ink)) {
+    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         Box(
             Modifier.fillMaxWidth().height(200.dp)
                 .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
         )
         Column(Modifier.fillMaxSize()) {
-            PageHeader("Mesh activity", back)
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        if (preview) "3 sample devices" else "Your local network",
-                        color = White,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(6.dp).background(if (active || on) Lime else Soft.copy(alpha = 0.6f), CircleShape))
-                        Text(
-                            if (preview) "Sample data · not live devices" else "Only connections this phone can see are shown.",
-                            color = Soft.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
+            YapSheetStageHeader("Mesh activity", back) {
+                IconButton(onClick = manage, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.Settings, "Network details", tint = YapSheetPalette.StageText)
                 }
-                IconButton(onClick = manage) { Icon(Icons.Outlined.Settings, "Network details", tint = White) }
             }
-            NetworkVisualisation(preview, reduceMotion, meshPeers, internet, meshLinks, myName, myColour, myPhoto, myAvatarShape)
-            if (preview || meshPeers > 0 || internet) {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
+            NetworkVisualisation(
+                preview = preview,
+                reduceMotion = reduceMotion,
+                meshPeers = meshPeers,
+                internet = internet,
+                modifier = Modifier.fillMaxWidth().height(296.dp).padding(horizontal = 16.dp),
+                meshLinks = meshLinks,
+                myName = myName,
+                myColour = myColour,
+                myPhoto = myPhoto,
+                myAvatarShape = myAvatarShape
+            )
+
+            YapSheetSurface(modifier = Modifier.weight(1f)) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (preview || meshPeers > 0) {
-                        ConnectionLegend("Local mesh", Lime, false)
-                    }
-                    if (preview || internet) {
-                        ConnectionLegend("Internet", NetLink, true)
-                    }
-                }
-            }
-            HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
-            if (preview) {
-                Text(
-                    "CONNECTIONS",
-                    color = Soft.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                Column {
-                    NetworkPeerRow("Ravi", "Direct · Local mesh", accent = Lime)
-                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
-                    NetworkPeerRow("Priya", "Via Ravi · Local mesh", accent = Lime)
-                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
-                    NetworkPeerRow("Maya", "Internet", accent = NetLink)
-                }
-            } else {
-                // The list can briefly lag the count while a link changes; never guess a radio then.
-                val labels = if (meshLinks.size == meshPeers) meshLinks.map { it.label } else List(meshPeers) { "local link" }
-                val hasPeers = labels.isNotEmpty() || internet
-                if (hasPeers) {
-                    Text(
-                        "CONNECTIONS",
-                        color = Soft.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-                Column {
-                    var rendered = 0
-                    labels.forEachIndexed { index, label ->
-                        if (rendered++ > 0) HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
-                        NetworkPeerRow("Mesh node ${index + 1}", "Connected · $label", Icons.Outlined.Hub, accent = Lime)
-                    }
-                    if (internet) {
-                        if (rendered++ > 0) HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
-                        NetworkPeerRow("Configured relay", "Connected · TLS", Icons.Outlined.Language, accent = NetLink)
-                    }
-                }
-                if (meshPeers > 3) Text("Map shows three of $meshPeers active local links", color = Soft, style = MaterialTheme.typography.bodySmall)
-                if (!hasPeers) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Icon(Icons.Outlined.Sensors, null, tint = Soft, modifier = Modifier.size(24.dp))
-                        Text("No devices on the mesh yet. Phones in range will show up automatically.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
-                }
-                if (on) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .heightIn(min = 68.dp)
-                            .clickable(role = Role.Button, onClick = manage)
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.WifiTethering, null, tint = Lime, modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.width(18.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Mesh is on", color = White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text("Phones in range can find and reach you", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                if (preview) "3 sample devices" else "Your local network",
+                                color = YapSheetPalette.SheetInk,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(7.dp).background(if (active || on) Lime else YapSheetPalette.SheetMuted, CircleShape))
+                                Text(
+                                    if (preview) "Sample data · not live devices" else "Only connections this phone can see are shown.",
+                                    color = YapSheetPalette.SheetMuted,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp))
                     }
-                } else {
-                    Spacer(Modifier.height(4.dp))
-                    ArrowButton("Turn on mesh", manage)
+
+                    if (preview || meshPeers > 0 || internet) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (preview || meshPeers > 0) {
+                                ConnectionLegend("Local mesh", if (YapSheetPalette.IsDark) Lime else YapSheetPalette.PillActiveText, false)
+                            }
+                            if (preview || internet) {
+                                ConnectionLegend("Internet", YapSheetPalette.SheetCobalt, true)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+
+                    if (preview) {
+                        YapSheetSectionLabel("Connections", Modifier.padding(top = 4.dp))
+                        Column {
+                            NetworkPeerRow("Ravi", "Direct · Local mesh", accent = Lime)
+                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                            NetworkPeerRow("Priya", "Via Ravi · Local mesh", accent = Lime)
+                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                            NetworkPeerRow("Maya", "Internet", accent = YapSheetPalette.SheetCobalt)
+                        }
+                    } else {
+                        val labels = if (meshLinks.size == meshPeers) meshLinks.map { it.label } else List(meshPeers) { "local link" }
+                        val hasPeers = labels.isNotEmpty() || internet
+                        if (hasPeers) {
+                            YapSheetSectionLabel("Connections", Modifier.padding(top = 4.dp))
+                        }
+                        Column {
+                            var rendered = 0
+                            labels.forEachIndexed { index, label ->
+                                if (rendered++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                NetworkPeerRow("Mesh node ${index + 1}", "Connected · $label", Icons.Outlined.Hub, accent = Lime)
+                            }
+                            if (internet) {
+                                if (rendered++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                NetworkPeerRow("Configured relay", "Connected · TLS", Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
+                            }
+                        }
+                        if (meshPeers > 3) {
+                            Text("Map shows three of $meshPeers active local links", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (!hasPeers) {
+                            YapSheetInfoBanner(
+                                text = "No devices on the mesh yet. Phones in range will show up automatically.",
+                                icon = Icons.Outlined.Sensors
+                            )
+                        }
+                        HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        if (on) {
+                            YapSheetActionRow(
+                                title = "Mesh is on",
+                                subtitle = "Phones in range can find and reach you",
+                                icon = Icons.Outlined.WifiTethering,
+                                iconTint = YapSheetPalette.PillActiveText,
+                                onClick = manage
+                            )
+                        } else {
+                            Spacer(Modifier.height(4.dp))
+                            YapSheetPrimaryButton("Turn on mesh", manage, icon = Icons.Outlined.Hub)
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
                 }
             }
-            Spacer(Modifier.height(20.dp))
-        }
         }
     }
 }
@@ -192,21 +190,26 @@ private fun NetworkPeerRow(
     accent: Color = Lime
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = accent, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(18.dp))
+            Box(
+                Modifier.size(40.dp).background(YapSheetPalette.SheetSurface, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = if (accent == Lime && !YapSheetPalette.IsDark) YapSheetPalette.PillActiveText else accent, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
         } else {
-            YapAvatar(name, size = 42)
-            Spacer(Modifier.width(16.dp))
+            YapAvatar(name, size = 40)
+            Spacer(Modifier.width(14.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(name, color = White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(6.dp).background(accent, CircleShape))
-                Text(connection, color = Soft, style = MaterialTheme.typography.bodyMedium)
+                Text(connection, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -218,7 +221,7 @@ private fun ConnectionLegend(label: String, colour: Color, dashed: Boolean) {
         Canvas(Modifier.size(width = 24.dp, height = 16.dp).clearAndSetSemantics {}) {
             connectionLine(colour, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), dashed)
         }
-        Text(label, color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp))
+        Text(label, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp))
     }
 }
 
@@ -375,25 +378,24 @@ private class FabricPhysicsState(initialPositions: List<Offset>) {
 
 /** Decorative fabric and observed/sample edges are deliberately distinct layers. */
 @Composable
-private fun NetworkVisualisation(
+internal fun NetworkVisualisation(
     preview: Boolean,
     reduceMotion: Boolean,
     meshPeers: Int,
     internet: Boolean,
+    modifier: Modifier = Modifier,
     meshLinks: List<MeshLink> = emptyList(),
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
     myAvatarShape: Int = 0
 ) {
-    // Name the radio only when the list matches the count; otherwise never guess.
     fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
     val motion = systemMotionEnabled() && !reduceMotion
     val phase = if (motion) {
         val transition = rememberInfiniteTransition(label = "Network fabric")
         transition.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "Fabric phase").value
     } else 0f
-    // Radar pulse: rings expand from this phone and fade. Decorative only, never a measured range.
     val pulse = if (motion) {
         val transition = rememberInfiniteTransition(label = "Radar pulse")
         transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "Radar phase").value
@@ -405,7 +407,11 @@ private fun NetworkVisualisation(
         VisualNode("Priya", "Via Ravi", .8f, .24f, tint = Coral),
         VisualNode("Maya", "Internet", .2f, .76f, tint = violet)
     ) else if (meshPeers > 0 || internet) listOf(VisualNode("You", "", .5f, .5f, true, myColour)) +
-        listOf(VisualNode("Node 1", radio(0), .8f, .24f, tint = Blue), VisualNode("Node 2", if (meshPeers > 1) radio(1) else "", .8f, .76f, tint = Coral), VisualNode("Node 3", if (meshPeers > 2) radio(2) else "", .2f, .76f, tint = violet)).take(meshPeers.coerceAtMost(3)) +
+        listOf(
+            VisualNode("Node 1", radio(0), .8f, .24f, tint = Blue),
+            VisualNode("Node 2", if (meshPeers > 1) radio(1) else "", .8f, .76f, tint = Coral),
+            VisualNode("Node 3", if (meshPeers > 2) radio(2) else "", .2f, .76f, tint = violet)
+        ).take(meshPeers.coerceAtMost(3)) +
         if (internet) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink)) else emptyList()
     else listOf(VisualNode("You", "", .5f, .5f, true, myColour))
     val nodeSignature = nodes.map { it.name }
@@ -475,8 +481,7 @@ private fun NetworkVisualisation(
 
     val showLabels = LocalDensity.current.fontScale <= 1.35f
     BoxWithConstraints(
-        Modifier.fillMaxWidth()
-            .aspectRatio(1f)
+        modifier
             .testTag("network-map")
             .pointerInput(nodeSignature, motion) {
                 val hitRadiusPx = 42.dp.toPx()
@@ -538,7 +543,6 @@ private fun NetworkVisualisation(
                         draggedIndex = null
                         pointerNormalized = null
                     } else {
-                        // Let verticalScroll still work on empty space while reacting subtly to taps/presses.
                         var prevNorm = downNorm
                         while (true) {
                             val event = awaitPointerEvent()
@@ -590,8 +594,6 @@ private fun NetworkVisualisation(
             val gridW = physics.gridW
             val gridH = physics.gridH
             val hGrid = physics.height
-            // A continuous folded fabric with 2D wave physics; raised folds catch reflections from the emitted lights.
-            // This is atmosphere, never a graph of additional devices or measured distance.
             for (row in 0..52) for (column in 0..72) {
                 val u = column / 72f * 2.3f - 1.15f
                 val v = row / 52f * 2.3f - 1.15f
@@ -742,19 +744,17 @@ private fun NetworkVisualisation(
                 return Offset(size.width * p.x, size.height * p.y)
             }
             val middle = point(0)
-            // Only the radar pulse; with motion off, a single still ring stands in for it.
-            if (pulse < 0f) drawCircle(Lime.copy(alpha = .18f), size.width * .22f, middle, style = Stroke(1.dp.toPx()))
+            if (pulse < 0f) drawCircle(Lime.copy(alpha = .18f), size.minDimension * .22f, middle, style = Stroke(1.dp.toPx()))
             else for (i in 0..2) {
                 val t = (pulse + i / 3f) % 1f
                 val eased = 1f - (1f - t) * (1f - t)
-                drawCircle(Lime.copy(alpha = .5f * (1f - t).pow(1.4f)), size.width * (.06f + .40f * eased), middle, style = Stroke(1.6.dp.toPx()))
+                drawCircle(Lime.copy(alpha = .5f * (1f - t).pow(1.4f)), size.minDimension * (.06f + .40f * eased), middle, style = Stroke(1.6.dp.toPx()))
             }
             fun link(a: Int, b: Int, internet: Boolean = false) {
                 connectionLine(if (internet) NetLink else Lime, point(a), point(b), internet)
             }
             if (preview) {
                 link(0, 1)
-                // Priya is reached through Ravi: an arc between them, clear of the straight line.
                 val from = point(1)
                 val to = point(2)
                 val mid = (from + to) / 2f
@@ -767,8 +767,7 @@ private fun NetworkVisualisation(
                 }
                 drawPath(relay, Lime, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
                 link(0, 3, true)
-            }
-            else if (meshPeers > 0 || internet) {
+            } else if (meshPeers > 0 || internet) {
                 for (index in 1..meshPeers.coerceAtMost(3)) link(0, index)
                 if (internet) link(0, nodes.lastIndex, true)
             }
@@ -842,8 +841,13 @@ private fun DrawScope.connectionLine(colour: Color, start: Offset, end: Offset, 
     val dash = 5.dp.toPx()
     val gap = 4.dp.toPx()
     while (position < distance) {
-        drawLine(colour, start + direction * position, start + direction * min(position + dash, distance),
-            strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt)
+        drawLine(
+            colour,
+            start + direction * position,
+            start + direction * min(position + dash, distance),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Butt
+        )
         position += dash + gap
     }
 }
@@ -864,6 +868,7 @@ internal fun systemMotionEnabled(): Boolean {
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun NetworkScreenPreview() {
     YapTheme {
