@@ -30,7 +30,11 @@ internal data class ChatMessage(
 /** An attachment as the endpoint reports it. [state] is 0 when it is not in the store, 1 receiving, 3 ready. */
 internal data class AttachmentRef(
     val id: String, val kind: Int, val name: String, val mime: String, val size: Long,
-    val state: Int = 0, val received: Long = 0, val encryptedSize: Long = 0
+    val state: Int = 0, val received: Long = 0, val encryptedSize: Long = 0,
+    /** The length of a voice note in milliseconds (zero for anything else). */
+    val voiceMs: Long = 0,
+    /** An incoming attachment that was not kept because the storage limit was reached. */
+    val noSpace: Boolean = false
 ) {
     val ready get() = state == 3
 }

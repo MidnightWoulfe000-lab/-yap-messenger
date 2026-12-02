@@ -17,7 +17,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: () -> Unit = {}) {
+internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (() -> Unit)? = null) {
     val rows = listOf(
         Triple("Network & connections", "Mesh and internet relay", Icons.Outlined.Hub),
         Triple("Privacy & identity", "Your fingerprint and contacts", Icons.Outlined.Key),
@@ -26,7 +26,7 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
         Triple("App lock", "Fingerprint, face or phone PIN to open Yap", Icons.Outlined.Lock),
         Triple("Enhanced security", "Hide your real name in groups", Icons.Outlined.VisibilityOff),
         Triple("Data & storage", "History and storage", Icons.Outlined.DataUsage),
-        Triple("About Yap", "Version 0.2.0-debug", Icons.Outlined.Info)
+        Triple("About Yap", "Version ${BuildConfig.VERSION_NAME}", Icons.Outlined.Info)
     )
     Box(Modifier.fillMaxSize().background(Ink)) {
         Box(
@@ -41,8 +41,10 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
                     OpenRow(title, subtitle, icon, onClick = { open(title) }, iconTint = Soft)
                     if (index < rows.lastIndex) HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
                 }
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                OpenRow("Preview the full design", "Sample data only, nothing is sent", Icons.Outlined.Science, onClick = preview, iconTint = Soft)
+                if (BuildConfig.DEBUG && preview != null) {
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                    OpenRow("Preview the full design", "Sample data only, nothing is sent", Icons.Outlined.Science, onClick = preview, iconTint = Soft)
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }

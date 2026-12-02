@@ -43,12 +43,14 @@ internal fun YapApp(
     val realChats = secure.snapshot.contacts.map { contact ->
         val latest = secure.snapshot.history.lastOrNull { it.contact == contact.id }?.message
         ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id))
-    } + secure.snapshot.groups.filter { it.member }.map { g ->
+    } + secure.snapshot.groups.map { g ->
         val last = secure.snapshot.groupChats[g.id]?.lastOrNull()
-        ChatSummary("group:${g.id}", groupName(g), last?.body ?: "No messages yet", last?.let { chatListTime(it.createdAt) }.orEmpty(), secure.snapshot.groupUnread[g.id] ?: 0, group = true,
-            photo = g.info.photoHash?.let { secure.groupImages[it] })
+        ChatSummary("group:${g.id}", groupName(g),
+            if (g.member) last?.body ?: "No messages yet" else "You were removed from this group. Open it to remove it from this phone.",
+            last?.let { chatListTime(it.createdAt) }.orEmpty(), secure.snapshot.groupUnread[g.id] ?: 0, group = true,
+            photo = g.info.photoHash?.let { secure.groupImages[it] }, removed = !g.member)
     } + secure.snapshot.waiting.map { w ->
-        ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true)
+        ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true, waiting = true)
     }
     fun back() {
         screen = when (screen) {
@@ -67,11 +69,12 @@ internal fun YapApp(
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && secureId != null) scope.launch {
+        if (uri != null && (secureId != null || groupId != null)) scope.launch {
             val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, uri) }
-            if (jpeg != null) secure.sendPhoto(secureId, jpeg)
+            if (jpeg != null) secure.sendPhoto(secureId ?: groupId!!, jpeg, group = secureId == null)
         }
     }
+    val attachmentActions = rememberAttachmentActions(secure, secureId ?: groupId, inGroup = secureId == null && groupId != null)
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
     fun pair() { secure.scannedQr = ""; secure.endGroupInvite(); secure.joinGroupScan = false; pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group; inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
@@ -111,10 +114,11 @@ internal fun YapApp(
                     newGroup = { screen = "group_create" }, joinGroup = { joinGroupFlow() },
                     myName = profile.name, myColour = avatarColour(profile.colour), myPhoto = profile.photo, myAvatarShape = profile.avatarShape, meshLine = meshLine,
                     meshActive = secure.internetConnected || secure.localPeers > 0,
-                    openProfile = { profileScreen() }, openNetwork = { screen = "network" })
-                "conversation" -> ConversationScreen(chat, messages, preview, if (secureId != null || inGroup) secure.draft else previewDraft,
+                    openProfile = { profileScreen() }, openNetwork = { screen = "network" },
+                    dismissWaiting = { secure.removeWaiting(it) })
+                "conversation" -> CompositionLocalProvider(LocalAttachmentActions provides attachmentActions) { ConversationScreen(chat, messages, preview, if (secureId != null || inGroup) secure.draft else previewDraft,
                     { if (secureId != null || inGroup) secure.draft = it else previewDraft = it }, (secureId != null || inGroup) && secure.busy,
-                    if (secureId != null) secureContact?.phase ?: secure.status else "",
+                    if (secureId != null) secureContact?.phase ?: secure.status.takeUnless { it.startsWith("Identity ready") }.orEmpty() else "",
                     // The sample conversations in the design preview never send anything.
                     if (secureId != null) ({ secure.send(secureId) }) else if (groupId != null) ({ secure.sendGroup(groupId) }) else ({}),
                     back = { back() }, controls = { if (secureId != null) screen = "contact_identity" else if (inGroup) screen = "group" else connections("conversation") },
@@ -123,8 +127,8 @@ internal fun YapApp(
                     sendEnabled = if (inGroup) !secure.locked else secureId == null || secureContact?.ready == true && !secure.locked,
                     secure = secureId != null || inGroup, images = secure.images,
                     groupMembers = if (inGroup) secure.snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
-                    onPhoto = if (secureId != null) ({ pickPhoto.launch("image/*") }) else null,
-                    onDelete = if (secureId != null) ({ m -> secure.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { secure.deleteGroupMessage(groupId, it) } }) else null)
+                    onPhoto = if (secureId != null || inGroup) ({ pickPhoto.launch("image/*") }) else null,
+                    onDelete = if (secureId != null) ({ m -> secure.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { secure.deleteGroupMessage(groupId, it) } }) else null) }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
                     meshPeers = secure.localPeers, internet = secure.internetConnected, meshVisible = secure.meshDiscoverable,
@@ -132,7 +136,7 @@ internal fun YapApp(
                     myPhoto = profile.photo, myAvatarShape = profile.avatarShape
                 )
                 "settings" -> SettingsScreen(open = { settingsPage = it; screen = "preference" }, back = { back() },
-                    preview = { preview = true; selectedChat = "ravi"; screen = "chats" })
+                    preview = if (BuildConfig.DEBUG) ({ preview = true; selectedChat = "ravi"; screen = "chats" }) else null)
                 "preference" -> when {
                     !preview && settingsPage == "Privacy & identity" -> SecureIdentityScreen(secure, back = { back() })
                     !preview && settingsPage == "Data & storage" -> SecureStorageScreen(secure, back = { back() })

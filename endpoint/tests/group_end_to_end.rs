@@ -195,7 +195,7 @@ fn create_join_send_remove_and_rejoin() {
         assert_eq!(
             group_of(&a).unwrap()["events"],
             3,
-            "A published the Genesis, the first group info and its own member name"
+            "A published the Genesis, the first group info and its own name"
         );
         assert!(group_of(&b).is_none(), "B has no log yet");
         assert_eq!(b.view()["groups"]["waiting"].as_array().unwrap().len(), 1);

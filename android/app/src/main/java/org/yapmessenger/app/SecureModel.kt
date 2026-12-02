@@ -38,8 +38,17 @@ internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?
             GroupRequest(x.getString("proposal"), x.getString("candidate"), x.getString("sponsor"), x.getInt("approvals"), x.getBoolean("approved_by_me"), x.getBoolean("mine")) } } }.orEmpty(),
         parseGroupInfo(it.optJSONObject("info")), it.optBoolean("can_edit_info"),
         it.optJSONArray("people")?.let { p -> (0 until p.length()).map { j -> p.getJSONObject(j).let { x ->
-            GroupPerson(x.getString("key"), x.optString("name", "Member"), x.optString("role", "member"), x.optBoolean("me")) } } }.orEmpty(),
+            GroupPerson(x.getString("key"), x.optString("name", "Member"), x.optString("role", "member"), x.optBoolean("me"),
+                x.optBoolean("can_make_admin"), x.optBoolean("can_remove_admin")) } } }.orEmpty(),
+        parseSettings(it.optJSONObject("settings")), it.optString("my_role", "member"), it.optBoolean("can_change_settings"),
+        it.optBoolean("can_turn_on_collective"), it.optBoolean("can_vote_settings"),
+        it.optJSONArray("settings_votes")?.let { v -> (0 until v.length()).map { j -> v.getJSONObject(j).let { x ->
+            GroupSettingsVote(x.getString("proposal"), parseSettings(x.optJSONObject("settings")), x.optInt("supporters"), x.optInt("threshold"),
+                x.optBoolean("voted"), x.optBoolean("can_vote")) } } }.orEmpty(),
         it.text("my_name")) } } }.orEmpty()
+
+internal fun parseSettings(o: JSONObject?): GroupSettings = if (o == null) GroupSettings() else GroupSettings(
+    o.optBoolean("independent_approval"), o.optBoolean("group_revoking"), o.optBoolean("group_scramble"), o.optBoolean("rejection_review"), o.optInt("minutes", 5))
 
 internal fun parseGroupInfo(o: JSONObject?): GroupInfoView = if (o == null) GroupInfoView() else GroupInfoView(
     o.text("name"), o.optString("description"),
@@ -52,13 +61,21 @@ internal fun parseGroupInfo(o: JSONObject?): GroupInfoView = if (o == null) Grou
 internal data class SecureGroup(val id: String, val members: Int, val member: Boolean, val keys: List<String> = emptyList(), val me: String = "", val collective: Boolean = false,
     val windowMs: Long = 0, val removals: List<GroupRemoval> = emptyList(), val requests: List<GroupRequest> = emptyList(),
     val info: GroupInfoView = GroupInfoView(), val canEditInfo: Boolean = false, val people: List<GroupPerson> = emptyList(),
+    val settings: GroupSettings = GroupSettings(), val myRole: String = "member", val canChangeSettings: Boolean = false,
+    val canTurnOnCollective: Boolean = false, val canVoteSettings: Boolean = false, val settingsVotes: List<GroupSettingsVote> = emptyList(),
     /** The name this phone uses in the group when it is not the screen name (only set while real names are hidden or after an edit). */
     val myName: String? = null) {
     /** The name to show for a member key; a key that is not a current member is never shown as a key. */
     fun nameOf(key: String): String = people.firstOrNull { it.key == key }?.name ?: "Former member"
 }
 /** A current member as the group shows them: the name, the role ("superadmin", "admin", "member") and whether it is this phone. */
-internal data class GroupPerson(val key: String, val name: String, val role: String, val me: Boolean)
+internal data class GroupPerson(val key: String, val name: String, val role: String, val me: Boolean,
+    val canMakeAdmin: Boolean = false, val canRemoveAdmin: Boolean = false)
+/** The toolkit settings a group has now (group mechanics §3). [rejectionReview] is what makes a group a collective. */
+internal data class GroupSettings(val independentApproval: Boolean = false, val groupRevoking: Boolean = false, val groupScramble: Boolean = false,
+    val rejectionReview: Boolean = false, val minutes: Int = 5)
+/** A collective's open vote on new settings. */
+internal data class GroupSettingsVote(val proposal: String, val settings: GroupSettings, val supporters: Int, val threshold: Int, val voted: Boolean, val canVote: Boolean)
 
 /** A group's name, description and picture as its log says. [name] is null until the first info arrives. */
 internal data class GroupInfoView(val name: String? = null, val description: String = "", val photoHash: String? = null, val photoSize: Long = 0,
@@ -80,6 +97,8 @@ internal data class SecureSnapshot(val identity: String = "", val route: String 
     val avatars: Map<String, String> = emptyMap(),
     /** "Hide my real name in groups" is on (Enhanced security). */
     val hideNames: Boolean = false,
+    /** The attachment storage limit, what is charged against it, and how many incoming attachments were not kept for lack of room. */
+    val attachmentLimit: Long = 0, val attachmentUsed: Long = 0, val attachmentRefused: Int = 0,
     /** Unread received messages per group (from the engine). */
     val groupUnread: Map<String, Int> = emptyMap())
 
@@ -131,6 +150,8 @@ internal class SecureModel(private val application: Application) {
     var relayConfigured by mutableStateOf(false); private set
     var relayQueued by mutableIntStateOf(0); private set
     var draft by mutableStateOf("")
+    /** Why the last attachment could not be sent, in plain words; cleared by the next send or by the person. */
+    var attachmentNotice by mutableStateOf<String?>(null)
     /** Decoded pictures of ready attachments, by attachment id. */
     val images = mutableStateMapOf<String, ImageBitmap>()
     /** The user's own profile photo (JPEG), kept in the encrypted endpoint database. */
@@ -177,6 +198,8 @@ internal class SecureModel(private val application: Application) {
         custody = { key -> acknowledged(key) })
 
     init {
+        // Plaintext copies made for opening or sharing a file never outlive the app being closed.
+        clearSharedCache()
         submit { openIdentity() }
         timer.scheduleAtFixedRate({
             if (active && initialized && !closed.get() && pumping.compareAndSet(false, true)) {
@@ -214,7 +237,8 @@ internal class SecureModel(private val application: Application) {
             val attachment = it.optJSONObject("attachment")?.let { a ->
                 val stored = states.optJSONObject(a.getString("id"))
                 AttachmentRef(a.getString("id"), a.getInt("kind"), a.getString("name"), a.getString("mime"), a.getLong("size"),
-                    stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"))
+                    stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"),
+                    voiceMs = a.optLong("voice_ms"), noSpace = stored?.optBoolean("no_space") == true)
             }
             if (attachment != null && attachment.name == AvatarFileName) {
                 // A profile photo is not a chat message: it becomes the contact's picture.
@@ -238,18 +262,33 @@ internal class SecureModel(private val application: Application) {
         val groups = parseGroups(view.optJSONObject("groups")?.optJSONArray("list"))
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)
-            (0 until items.length()).map { i -> items.getJSONObject(i).let { ChatMessage(it.getBoolean("mine"), it.getString("text"), "", i.toLong() + 1, it.getLong("created"),
-                sender = if (it.getBoolean("mine")) null else it.optString("sender_name", "Former member"),
-                acknowledgedAt = if (it.isNull("acknowledged_at")) null else it.optLong("acknowledged_at"), group = true,
-                hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left"), gid = it.optString("id").ifEmpty { null }) } } } }.orEmpty()
+            (0 until items.length()).map { i -> items.getJSONObject(i).let { m ->
+                val attachment = m.optJSONObject("attachment")?.let { a ->
+                    val stored = states.optJSONObject(a.getString("id"))
+                    AttachmentRef(a.getString("id"), a.getInt("kind"), a.getString("name"), a.getString("mime"), a.getLong("size"),
+                        stored?.optInt("state") ?: 0, stored?.optLong("received") ?: 0, a.getLong("encrypted_size"),
+                        voiceMs = a.optLong("voice_ms"), noSpace = stored?.optBoolean("no_space") == true)
+                }
+                ChatMessage(m.getBoolean("mine"), m.getString("text"), "", i.toLong() + 1, m.getLong("created"),
+                sender = if (m.getBoolean("mine")) null else m.optString("sender_name", "Former member"),
+                acknowledgedAt = if (m.isNull("acknowledged_at")) null else m.optLong("acknowledged_at"), group = true,
+                hopsLeft = if (m.isNull("hops_left")) null else m.optInt("hops_left"),
+                attachment = attachment,
+                fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { m.getString("text") } },
+                fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }) } } } }.orEmpty()
         val groupUnread = view.optJSONObject("groups")?.optJSONObject("unread")?.let { u -> u.keys().asSequence().associateWith { u.optInt(it) } }.orEmpty()
         val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars,
-            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true, groupUnread = groupUnread)
+            hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true,
+            attachmentLimit = view.optJSONObject("attachment_space")?.optLong("limit") ?: 0,
+            attachmentUsed = view.optJSONObject("attachment_space")?.optLong("used") ?: 0,
+            attachmentRefused = view.optJSONObject("attachment_space")?.optInt("refused") ?: 0,
+            groupUnread = groupUnread)
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
         groups.forEach { g -> if (g.info.photoHave) g.info.photoHash?.let(::loadGroupPhoto) }
-        (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
+        (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id } +
+            groupChats.values.flatten().mapNotNull { m -> m.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
         // A new incoming message while no Yap screen is open: show a generic alert.
         // Never the sender or the text: phones can be seen by others.
         val unread = contacts.sumOf { it.unread } + groupUnread.values.sum()
@@ -288,14 +327,55 @@ internal class SecureModel(private val application: Application) {
             if (bitmap != null) main.post { if (!closed.get()) images[id] = bitmap.asImageBitmap() } else requested.remove(id)
         }
     }
-    /** Sends a photo (already a JPEG within the small-attachment limit) to a contact. */
-    fun sendPhoto(contact: String, jpeg: ByteArray) {
+    /** Sends a photo (already a JPEG within the small-attachment limit) to a contact, or to a group when [group] is true. */
+    fun sendPhoto(target: String, jpeg: ByteArray, group: Boolean = false) =
+        sendAttachment(target, group, 1, "photo.jpg", "image/jpeg", jpeg, 0, "Encrypted photo saved to the outgoing queue")
+    /** Sends a file the person chose. The caller has already checked it fits [SmallAttachmentMaxBytes]. */
+    fun sendFile(target: String, name: String, mime: String, bytes: ByteArray, group: Boolean = false) =
+        sendAttachment(target, group, 3, name, mime, bytes, 0, "Encrypted file saved to the outgoing queue")
+    /** Sends a recorded voice note of [lengthMs] milliseconds. */
+    fun sendVoice(target: String, bytes: ByteArray, lengthMs: Long, group: Boolean = false) =
+        sendAttachment(target, group, 2, "voice-note.m4a", "audio/mp4", bytes, lengthMs, "Encrypted voice note saved to the outgoing queue")
+    private fun sendAttachment(target: String, group: Boolean, kind: Int, name: String, mime: String, bytes: ByteArray, voiceMs: Long, done: String) {
+        main.post { attachmentNotice = null }
         submit {
-            call("send_attachment", JSONObject().put("contact", contact).put("kind", 1).put("name", "photo.jpg").put("mime", "image/jpeg")
-                .put("data", android.util.Base64.encodeToString(jpeg, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)))
-            say("Encrypted photo saved to the outgoing queue")
+            val args = JSONObject().put(if (group) "group" else "contact", target).put("kind", kind).put("name", name).put("mime", mime)
+                .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP))
+            if (voiceMs > 0) args.put("voice_ms", voiceMs)
+            try { call(if (group) "group_send_attachment" else "send_attachment", args); say(done) }
+            catch (error: Exception) {
+                if (repository.locked) throw error
+                val why = attachmentFailure(error.message.orEmpty())
+                main.post { attachmentNotice = why }; say(why)
+            }
         }
     }
+    /** Changes the attachment storage limit (bytes). Nothing already stored is deleted if it is lowered below what is used. */
+    fun setAttachmentLimit(bytes: Long) {
+        submit {
+            try { repository.call("attachment_limit_set", JSONObject().put("bytes", bytes)); call("view") }
+            catch (error: Exception) { if (repository.locked) throw error; say(error.message ?: "The limit could not be changed") }
+        }
+    }
+    /**
+     * Writes the decrypted file of a finished attachment into the app's private cache, where the file provider
+     * can share it, and reports it on the main thread (null if it could not be made). The copy is plaintext:
+     * [clearSharedCache] removes it when the chat is left and at every start.
+     */
+    fun exportAttachment(id: String, name: String, done: (File?) -> Unit) {
+        val accepted = submit(silent = true) {
+            val file = try {
+                val data = repository.call("attachment_get", JSONObject().put("id", id)).getJSONObject("data")
+                val raw = android.util.Base64.decode(data.getString("bytes"), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
+                val folder = File(File(application.cacheDir, SharedCacheFolder), id).apply { mkdirs() }
+                File(folder, safeFileName(name)).also { it.writeBytes(raw) }
+            } catch (_: Exception) { null }
+            main.post { if (!closed.get()) done(file) }
+        }
+        if (!accepted) main.post { done(null) }
+    }
+    /** Deletes every plaintext copy made by [exportAttachment]. */
+    fun clearSharedCache() { File(application.cacheDir, SharedCacheFolder).deleteRecursively() }
     /** Keeps (or removes, with null) the user's profile photo in the encrypted database. */
     fun setProfilePhoto(jpeg: ByteArray?) {
         main.post { profileJpeg = jpeg }
@@ -529,6 +609,20 @@ internal class SecureModel(private val application: Application) {
         call("group_propose_revoke", JSONObject().put("group", group).put("target", target)); groupTick() } }
     fun voteRemoval(group: String, proposal: String) { MeshLog.group("ui: vote to remove"); submit {
         call("group_vote_revoke", JSONObject().put("group", group).put("proposal", proposal)); groupTick() } }
+    /** Changes toolkit settings; only what is passed changes. The engine and the group's rules decide who may. */
+    fun changeSettings(group: String, change: JSONObject) { MeshLog.group("ui: change group settings"); submit {
+        val done = call("group_change_settings", change.put("group", group))
+        say(if (done.optBoolean("valid", false)) "Group settings saved" else "Only the SuperAdmin can change these settings")
+        groupTick() } }
+    /** A collective's members propose new settings; the others vote. */
+    fun proposeSettings(group: String, change: JSONObject) { MeshLog.group("ui: propose group settings"); submit {
+        call("group_propose_settings", change.put("group", group)); say("Vote started"); groupTick() } }
+    fun voteSettings(group: String, proposal: String) { MeshLog.group("ui: vote on group settings"); submit {
+        call("group_vote_settings", JSONObject().put("group", group).put("proposal", proposal)); groupTick() } }
+    fun setAdmin(group: String, target: String, admin: Boolean) { MeshLog.group("ui: set admin $admin"); submit {
+        val done = call("group_set_admin", JSONObject().put("group", group).put("target", target).put("admin", admin))
+        say(if (done.optBoolean("valid", false)) (if (admin) "Made an admin" else "Admin removed") else "The group's rules do not allow that")
+        groupTick() } }
     /** Approves a join request. The age is this phone's own reading: time since it first saw the request. */
     fun approveJoin(group: String, proposal: String) { MeshLog.group("ui: approve a join request"); submit {
         call("group_approve", JSONObject().put("group", group).put("proposal", proposal).put("age_ms", ageOf(proposal))); groupTick() } }

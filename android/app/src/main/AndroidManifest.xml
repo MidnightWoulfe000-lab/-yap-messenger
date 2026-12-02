@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Voice notes. Asked for only when someone first holds the microphone button; nothing records in the background. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <!-- Android 8–11 use location for BLE scans; Android 8–12 use it for Wi-Fi Aware and Direct. -->
@@ -46,6 +48,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Hands a decrypted copy of a received file (in cache/shared) to the app the person picks. Not exported; each grant is for one file. -->
+        <provider android:name=".SharedFileProvider" android:authorities="${applicationId}.fileprovider"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
         <service android:name=".MeshService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <receiver android:name=".BootReceiver" android:exported="false">

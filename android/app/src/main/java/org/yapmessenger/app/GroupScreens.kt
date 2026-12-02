@@ -113,7 +113,7 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
             FormCard("Group scramble") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "A member removed by a vote has this group wiped from their phone when it reaches them. Best effort only: it cannot be guaranteed. Everyone is told before joining, and it cannot be changed later.",
+                        "A member removed by a vote has this group wiped from their phone when it reaches them. Best effort only: it cannot be guaranteed. Everyone is told before joining. Only the SuperAdmin can change it later.",
                         color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = 12.dp)
                     )
                     Switch(checked = scramble, onCheckedChange = { scramble = it })
@@ -152,7 +152,7 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     val code = rememberPairingCode(model, startNearby, inviteGroup = id)
     val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
     Column(Modifier.fillMaxSize().background(Ink)) {
-        PageHeader("Invite to group", back)
+        PageHeader("Invite to Group", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -296,6 +296,8 @@ internal fun RealGroupDetailsScreen(
                     }
                 }
             }
+            GroupSettingsSection(group,
+                change = { model.changeSettings(group.id, it) }, propose = { model.proposeSettings(group.id, it) }, vote = { model.voteSettings(group.id, it) })
             val people = group.people
             FormCard(if (all) "All ${people.size} members" else "Members") {
                 (if (all) people else people.take(4)).forEachIndexed { index, person ->
@@ -309,6 +311,8 @@ internal fun RealGroupDetailsScreen(
                                 "superadmin" -> Text("SuperAdmin", color = Lime, style = MaterialTheme.typography.labelMedium)
                                 "admin" -> Text("Admin", color = Lime, style = MaterialTheme.typography.labelMedium)
                             }
+                            if (group.member && person.canMakeAdmin) TextButton({ model.setAdmin(group.id, key, true) }, Modifier.heightIn(min = 48.dp)) { Text("Make admin") }
+                            if (group.member && person.canRemoveAdmin) TextButton({ model.setAdmin(group.id, key, false) }, Modifier.heightIn(min = 48.dp)) { Text("Remove admin") }
                         }
                         val open = group.removals.any { it.target == key }
                         if (group.member && key != group.me && !open) {
