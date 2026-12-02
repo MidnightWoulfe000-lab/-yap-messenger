@@ -56,7 +56,8 @@ internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Bool
     back: () -> Unit, network: () -> Unit,
     appLockEnabled: Boolean = false, appLockUnavailable: String? = null, onAppLock: (Boolean) -> Unit = {},
     hideNames: Boolean = false, onHideNames: (Boolean) -> Unit = {},
-    messageAlerts: Boolean = true, onMessageAlerts: (Boolean) -> Unit = {}, joinAlerts: Boolean = true, onJoinAlerts: (Boolean) -> Unit = {}) {
+    messageAlerts: Boolean = true, onMessageAlerts: (Boolean) -> Unit = {}, joinAlerts: Boolean = true, onJoinAlerts: (Boolean) -> Unit = {},
+    showText: Boolean = false, onShowText: (Boolean) -> Unit = {}) {
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader(page, back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -75,8 +76,12 @@ internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Bool
                             Switch(checked = joinAlerts, onCheckedChange = onJoinAlerts, modifier = Modifier.semantics { contentDescription = "Group join request notifications" })
                         })
                         HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                        OpenRow("Show message text in notifications", if (showText) "On" else "Off", Icons.Outlined.NotificationsNone, trailing = {
+                            Switch(checked = showText, onCheckedChange = onShowText, modifier = Modifier.semantics { contentDescription = "Show message text in notifications" })
+                        })
+                        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
                     }
-                    InlineNote("New messages, in chats and groups, are announced while nearby messaging runs in the background. Alerts never show names or text. Android may ask for permission to show notifications.")
+                    InlineNote("Each chat has its own notification, titled with the friend's or group's name. Muted chats stay silent. Message text is hidden unless you turn on \"Show message text\"; then notifications show the last message (and the sender in groups) and you can reply from them. Android may ask for permission to show notifications.")
                 }
                 "Appearance" -> {
                     OpenRow("Reduce motion", "Keep the network fabric still", Icons.Outlined.Animation, trailing = {

@@ -165,7 +165,6 @@ internal class SecureModel(private val application: Application) {
     /** True while [MeshService] keeps nearby messaging running with no screen open. */
     @Volatile private var background = false
     private val active get() = foreground || background
-    private var lastUnread = -1
     private var lastRequests = -1
     private val lifecycleLock = Any()
     @Volatile private var initialized = false
@@ -289,11 +288,9 @@ internal class SecureModel(private val application: Application) {
         groups.forEach { g -> if (g.info.photoHave) g.info.photoHash?.let(::loadGroupPhoto) }
         (avatars.values + history.mapNotNull { h -> h.message.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id } +
             groupChats.values.flatten().mapNotNull { m -> m.attachment?.takeIf { a -> a.kind == 1 && a.ready }?.id }).forEach(::loadImage)
-        // A new incoming message while no Yap screen is open: show a generic alert.
-        // Never the sender or the text: phones can be seen by others.
-        val unread = contacts.sumOf { it.unread } + groupUnread.values.sum()
-        if (alertDue(lastUnread, unread, foreground, NotificationSettings.messages(application))) MeshService.notifyNewMessage(application)
-        lastUnread = unread
+        // A new incoming message while no Yap screen is open: one alert per chat, skipping muted chats.
+        // Text and sender are shown only if the person turned that on (see ChatAlerts).
+        ChatAlerts.update(application, next, foreground)
         // A join request this phone can act on gets its own generic alert.
         val requests = actionableJoinRequests(groups)
         if (alertDue(lastRequests, requests, foreground, NotificationSettings.joinRequests(application))) JoinRequestAlert.show(application)
@@ -544,6 +541,19 @@ internal class SecureModel(private val application: Application) {
             try { MeshLog.group("ui: send group text (${body.length} chars)"); call("group_send", JSONObject().put("group", group).put("text", body)); main.post { if (draft == body) draft = "" }; say("Group message saved to the outgoing queue") }
             finally { main.post { busy = false } }
         }) busy = false
+    }
+    /**
+     * Sends a reply typed into a notification: only [text], to one chat, through the same native calls as the chat screen.
+     * It leaves the chat's unsent draft alone. [done] says whether it was saved to the outgoing queue; if the identity
+     * could not be opened, nothing is sent and it says false.
+     */
+    fun sendReply(id: String, group: Boolean, text: String, done: (Boolean) -> Unit) {
+        if (!submit(silent = true) {
+            val sent = initialized && try {
+                call(if (group) "group_send" else "send", JSONObject().put(if (group) "group" else "contact", id).put("text", text)); true
+            } catch (_: Exception) { false }
+            done(sent)
+        }) done(false)
     }
     fun send(contact: String) {
         if (busy) return

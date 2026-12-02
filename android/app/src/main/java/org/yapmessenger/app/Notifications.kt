@@ -13,6 +13,9 @@ internal object NotificationSettings {
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     fun messages(context: Context) = prefs(context).getBoolean("messages", true)
     fun joinRequests(context: Context) = prefs(context).getBoolean("join_requests", true)
+    /** Whether notifications may show message text (and the sender in groups). Off by default: phones can be seen by others. */
+    fun showText(context: Context) = prefs(context).getBoolean("show_text", false)
+    fun setShowText(context: Context, on: Boolean) = prefs(context).edit().putBoolean("show_text", on).apply()
     fun setMessages(context: Context, on: Boolean) = prefs(context).edit().putBoolean("messages", on).apply()
     fun setJoinRequests(context: Context, on: Boolean) = prefs(context).edit().putBoolean("join_requests", on).apply()
 }

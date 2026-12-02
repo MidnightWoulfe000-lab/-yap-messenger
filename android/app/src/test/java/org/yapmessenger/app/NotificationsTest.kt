@@ -12,6 +12,43 @@ class NotificationsTest {
         assertFalse("not when the count falls or stays", alertDue(3, 3, foreground = false, enabled = true))
     }
 
+    @Test fun onlyChatsWithNewMessagesAlert_andMutedChatsAreSkipped() {
+        val before = mapOf("secure:a" to 1, "group:g" to 0)
+        val now = mapOf("secure:a" to 2, "group:g" to 1, "secure:b" to 0)
+        assertEquals(listOf("group:g", "secure:a"), chatsToAlert(before, now, foreground = false, enabled = true) { false })
+        assertEquals(listOf("secure:a"), chatsToAlert(before, now, foreground = false, enabled = true) { it == "group:g" })
+        assertTrue(chatsToAlert(null, now, foreground = false, enabled = true) { false }.isEmpty())
+        assertTrue(chatsToAlert(before, now, foreground = true, enabled = true) { false }.isEmpty())
+        assertTrue(chatsToAlert(before, now, foreground = false, enabled = false) { false }.isEmpty())
+        assertTrue("a chat that was read is not an alert", chatsToAlert(now, before, foreground = false, enabled = true) { false }.isEmpty())
+    }
+
+    @Test fun muteExpiresAndAnExpiredMuteAlertsAgain() {
+        var clock = 1_000L
+        val prefs = ChatPrefs(MemoryBacking()) { clock }
+        prefs.setMuted(listOf("secure:a"), MuteFor.EightHours)
+        prefs.setMuted(listOf("group:g"), MuteFor.Always)
+        val before = mapOf("secure:a" to 0, "group:g" to 0, "secure:c" to 0)
+        val now = mapOf("secure:a" to 1, "group:g" to 1, "secure:c" to 1)
+        assertEquals(listOf("secure:c"), chatsToAlert(before, now, false, true) { prefs.isMuted(it) })
+        clock += MuteFor.EightHours.millis + 1
+        assertEquals(listOf("secure:a", "secure:c"), chatsToAlert(before, now, false, true) { prefs.isMuted(it) })
+    }
+
+    @Test fun textOffNeverRevealsContentOrSender() {
+        assertEquals("New message", alertBody(1, showText = false, text = "secret", sender = "Sam"))
+        assertEquals("3 new messages", alertBody(3, showText = false, text = "secret", sender = "Sam"))
+        assertEquals("New message", alertBody(1, showText = true, text = null, sender = null))
+    }
+
+    @Test fun textOnShowsTheLastMessageAndTheGroupSender() {
+        assertEquals("see you at 6", alertBody(2, showText = true, text = "see you at 6", sender = null))
+        assertEquals("Sam: see you at 6", alertBody(2, showText = true, text = "see you at 6", sender = "Sam"))
+        assertEquals("Photo", alertBody(1, showText = true, text = attachmentLabel(1), sender = null))
+        assertEquals("Voice note", attachmentLabel(2))
+        assertEquals("File", attachmentLabel(3))
+    }
+
     private fun group(member: Boolean, vararg requests: GroupRequest) = SecureGroup("g", 3, member, requests = requests.toList())
 
     @Test fun onlyRequestsThisPhoneCanStillActOnAreCounted() {

@@ -28,6 +28,7 @@ internal fun YapApp(
     val context = androidx.compose.ui.platform.LocalContext.current
     var messageAlerts by remember { mutableStateOf(NotificationSettings.messages(context)) }
     var joinAlerts by remember { mutableStateOf(NotificationSettings.joinRequests(context)) }
+    var showText by remember { mutableStateOf(NotificationSettings.showText(context)) }
     var previewDraft by rememberSaveable { mutableStateOf("") }
     val livePrefs = remember { ChatPrefs.on(context) }
     val previewPrefs = remember { ChatPrefs() }
@@ -94,6 +95,13 @@ internal fun YapApp(
     }
     LaunchedEffect(screen, messages.size, preview, secureId, groupId) {
         if (!preview && screen == "conversation") { if (secureId != null) secure.markRead(secureId) else if (groupId != null) secure.markGroupRead(groupId) }
+        if (!preview && screen == "conversation") ChatAlerts.clear(context, selectedChat)
+    }
+    // A tapped notification opens its chat, once that chat is known on this phone.
+    ChatOpenRequest.chat?.let { requested ->
+        val known = if (requested.startsWith("secure:")) secure.snapshot.contacts.any { it.id == requested.removePrefix("secure:") }
+            else secure.snapshot.groups.any { it.id == requested.removePrefix("group:") }
+        LaunchedEffect(requested, known) { if (known) { preview = false; selectedChat = requested; screen = "conversation"; ChatOpenRequest.chat = null } }
     }
     BackHandler(enabled = screen != "chats" || preview) {
         if (screen == "chats" && preview) preview = false else back()
@@ -159,7 +167,8 @@ internal fun YapApp(
                         onAppLock = { appLock?.turn(it) },
                         hideNames = secure.snapshot.hideNames, onHideNames = { secure.setHideNames(it) },
                         messageAlerts = messageAlerts, onMessageAlerts = { messageAlerts = it; NotificationSettings.setMessages(context, it) },
-                        joinAlerts = joinAlerts, onJoinAlerts = { joinAlerts = it; NotificationSettings.setJoinRequests(context, it) })
+                        joinAlerts = joinAlerts, onJoinAlerts = { joinAlerts = it; NotificationSettings.setJoinRequests(context, it) },
+                        showText = showText, onShowText = { showText = it; NotificationSettings.setShowText(context, it) })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                 "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() }, groupId = inviteGroupId.ifEmpty { null })
