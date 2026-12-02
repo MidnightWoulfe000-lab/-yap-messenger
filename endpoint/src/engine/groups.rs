@@ -406,6 +406,11 @@ impl GroupStore {
                         && state.group_type() == yap_groups::GroupType::Collective,
                     "settings_votes": open_settings_votes(&state, me),
                     "events": log.len(),
+                    // Members this phone's sending key has been handed to: only they can read what
+                    // this phone sends, so the group picture is sent again as this list grows.
+                    "handed_to": state.active_members().iter().map(|m| bytes::hex(&m.0))
+                        .filter(|m| self.pieces.handed.contains_key(&format!("{id}:{m}")))
+                        .collect::<Vec<_>>(),
                     "keys": state.active_members().iter().map(|m| bytes::hex(&m.0)).collect::<Vec<_>>(),
                     "me": bytes::hex(&me.0),
                     "heads": log.heads().len(),
@@ -841,6 +846,8 @@ impl State {
             let Ok(state) = log.state() else { continue };
             let names = Names::of(&log, &state, &me, friends);
             if let Some(list) = messages.as_array_mut() {
+                // The group's picture travels as an attachment but is not a chat message.
+                list.retain(|m| m["attachment"]["name"] != super::GROUP_PHOTO_NAME);
                 for m in list {
                     let key = m["sender"]
                         .as_str()

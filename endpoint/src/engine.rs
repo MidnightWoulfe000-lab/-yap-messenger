@@ -164,6 +164,9 @@ pub struct AttachmentInfo {
 /// The file name that marks a profile photo sent automatically after pairing (a local convention:
 /// the manifest has no field for it, see `stage4.md`).
 pub const AVATAR_NAME: &str = "yap-avatar";
+/// The file name that marks a group's picture sent to its members. Like the avatar it is not a chat
+/// message: it is left out of the group chat view and adopted only if it matches the group's signed info.
+pub const GROUP_PHOTO_NAME: &str = "yap-group-photo";
 /// Message kinds that carry user content and are counted as such.
 fn is_data(kind: u8) -> bool {
     matches!(kind, 1 | 5 | 6)
