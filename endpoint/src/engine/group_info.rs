@@ -6,9 +6,9 @@
 //! change wins; nothing here repeats those rules.
 //!
 //! The picture itself is not in the event, only its hash and size. This phone keeps the bytes of
-//! the pictures it chose (`group_photo_put`). **Gap, stated:** group attachments are not built,
-//! so a picture set on one phone does not reach the others yet; they show a plain placeholder
-//! (`have: false`) until that path exists.
+//! the pictures it chose or received (`group_photo_put`). The vault sends the picture to the group
+//! as a hidden attachment (`GROUP_PHOTO_NAME`) and adopts one that matches the signed hash; until
+//! then a member shows a plain placeholder (`have: false`).
 use super::*;
 use sha2::{Digest, Sha256};
 use yap_groups::{Body, Photo};
@@ -95,6 +95,14 @@ impl State {
     }
 
     /// The bytes of a picture this phone holds, if it does.
+    pub fn group_photo_bytes(&self, hash: &[u8; 32]) -> Option<Vec<u8>> {
+        self.groups
+            .photos
+            .get(&bytes::hex(hash))
+            .map(|p| p.bytes.0.clone())
+    }
+
+    /// The same, as the host's request answers it.
     pub(in crate::engine) fn group_photo_get(&self, hash: &str) -> Result<Value> {
         let key = bytes::hex(&hash32(hash)?);
         Ok(match self.groups.photos.get(&key) {

@@ -10,11 +10,12 @@
 //! contact as soon as pairing is complete.
 use crate::attachments::{Err as AttachErr, PUBLISHED, Store};
 use crate::bytes;
-use crate::engine::{self, AVATAR_NAME, State};
+use crate::engine::{self, AVATAR_NAME, GROUP_PHOTO_NAME, State};
 use anyhow::{Result, anyhow, ensure};
 use rand::{TryRngCore, rngs::OsRng};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use yap_core::attachment::{
     self, CLASS_SMALL, KIND_FILE, KIND_PHOTO, KIND_VOICE, MAX_THUMB, Manifest, PIECE_MAX_BYTES,
@@ -297,6 +298,12 @@ impl Vault {
         if let Some(v) = self.send_avatars(&view, now)? {
             view = v;
         }
+        if let Some(v) = self.send_group_photos(&view, now)? {
+            view = v;
+        }
+        if let Some(v) = self.adopt_group_photos(&view, now)? {
+            view = v;
+        }
         self.add_attachments(&mut view);
         Ok(json!({"ok":true,"view":view,"data":data}))
     }
@@ -512,6 +519,116 @@ impl Vault {
                 "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, ?2)",
                 params![marker, now as i64],
             )?;
+        }
+        Ok(latest)
+    }
+
+    /// Sends a group's picture to its members as a hidden attachment. Only the phone that made the
+    /// group's current info sends it, and again whenever the group's members change, so someone
+    /// who joined later gets it too. A group, picture and member set are marked once sent; a
+    /// failure (no sending key yet, a full outbox) is tried again with the next request.
+    fn send_group_photos(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        let mut latest = None;
+        for g in view["groups"]["list"].as_array().into_iter().flatten() {
+            let (Some(id), Some(hash)) = (g["id"].as_str(), g["info"]["photo"]["hash"].as_str())
+            else {
+                continue;
+            };
+            if g["member"] != true
+                || g["info"]["photo"]["have"] != true
+                || g["info"]["by"] != g["me"]
+            {
+                continue;
+            }
+            let mut keys: Vec<&str> = g["handed_to"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            keys.sort_unstable();
+            let members = bytes::hex(&Sha256::digest(keys.join(",").as_bytes())[..8]);
+            let marker = format!("gphoto.done.{id}.{hash}.{members}");
+            if self.meta_has(&marker) {
+                continue;
+            }
+            let Ok(wanted) = bytes::decode(hash, 32) else {
+                continue;
+            };
+            let Some(photo) = self
+                .state()?
+                .and_then(|s| s.group_photo_bytes(&wanted.try_into().unwrap_or([0; 32])))
+            else {
+                continue;
+            };
+            let args = json!({"group":id,"kind":1,"name":GROUP_PHOTO_NAME,
+                "mime":"image/jpeg","data":bytes::encode(&photo)});
+            let Ok(prepared) = self.prepare_attachment(&args, now) else {
+                continue;
+            };
+            match self.step("group_send_attachment", &prepared, now) {
+                Ok((_, v)) => latest = Some(v),
+                Err(_) => {
+                    if let Some(local) = prepared["local_id"].as_str().and_then(|l| id_of(l).ok()) {
+                        let _ = self.store.delete(&local, None);
+                    }
+                    continue;
+                }
+            }
+            self.store.conn.execute(
+                "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, ?2)",
+                params![marker, now as i64],
+            )?;
+        }
+        Ok(latest)
+    }
+
+    /// Keeps a group's picture that arrived as an attachment, but only one whose size and SHA-256
+    /// match what the group's signed info says; anything else a member sends is ignored.
+    fn adopt_group_photos(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        let mut latest = None;
+        for g in view["groups"]["list"].as_array().into_iter().flatten() {
+            let photo = &g["info"]["photo"];
+            let (Some(id), Some(hash), Some(size)) = (
+                g["id"].as_str(),
+                photo["hash"].as_str(),
+                photo["size"].as_u64(),
+            ) else {
+                continue;
+            };
+            if photo["have"] != false {
+                continue;
+            }
+            let Ok(wanted) = bytes::decode(hash, 32) else {
+                continue;
+            };
+            let candidates: Vec<[u8; 16]> = self
+                .store
+                .list()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, chat, state, _)| chat.as_slice() == id.as_bytes() && *state == 3)
+                .map(|(attachment, ..)| attachment)
+                .collect();
+            for attachment in candidates {
+                let Ok((plain, m)) = self.open_attachment(&attachment) else {
+                    continue;
+                };
+                if m.name != GROUP_PHOTO_NAME
+                    || plain.len() as u64 != size
+                    || Sha256::digest(&plain).as_slice() != wanted.as_slice()
+                {
+                    continue;
+                }
+                if let Ok((_, v)) = self.step(
+                    "group_photo_put",
+                    &json!({"bytes":bytes::encode(&plain)}),
+                    now,
+                ) {
+                    latest = Some(v);
+                    break;
+                }
+            }
         }
         Ok(latest)
     }

@@ -1,5 +1,6 @@
 package org.yapmessenger.app
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -102,7 +103,7 @@ internal fun YapAvatar(
                 bitmap = photo,
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().testTag("avatar-photo")
             )
         } else if (!group && avatarShape in 1 until AvatarShapeNames.size) {
             AvatarHeadShape(avatarShape, accent, onAccent, Modifier.fillMaxSize())
