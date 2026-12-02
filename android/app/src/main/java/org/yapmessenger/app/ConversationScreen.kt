@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -384,7 +383,6 @@ internal fun ConversationScreen(
                 .padding(top = sheetTopOffset),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = YapSheetPalette.SheetWhite,
-            border = if (YapSheetPalette.IsDark) BorderStroke(1.dp, YapSheetPalette.SheetBorder) else null,
             shadowElevation = 10.dp
         ) {
             Column(Modifier.fillMaxSize()) {

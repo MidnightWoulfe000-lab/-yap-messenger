@@ -1,6 +1,5 @@
 package org.yapmessenger.app
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.background
@@ -433,8 +432,8 @@ internal fun YapSheetSurface(
     Surface(
         modifier = modifier.fillMaxSize(),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = YapSheetPalette.SheetWhite,
-        border = if (YapSheetPalette.IsDark) BorderStroke(1.dp, YapSheetPalette.SheetBorder) else null
+        // No outline: on phones with curved edges a side or bottom border sat right on the bezel.
+        color = YapSheetPalette.SheetWhite
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (showHandle) {
