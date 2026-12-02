@@ -123,7 +123,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
   - Each phone dates it by **when it received it**, not by the time the sender's phone put on it, because the sender's clock can be wrong or faked (for example dated 60 days ahead to look active for longer).
   - The removal vote carries the list of members its proposer's phone saw as active, and every phone counts from that list, so every phone counts the same people. **If a phone's own records disagree with the list, the vote's list wins** (user, 26 November 2026): the phone still counts from the list and may only warn its user.
   - **SuperAdmin (user, 26 November 2026):** the creator is the **SuperAdmin**. If the creator leaves or is removed, the admin the members vote in becomes the new SuperAdmin, with **the same protection** as the creator. There is one SuperAdmin at a time.
-  - **Only the SuperAdmin can change the toolkit settings** (rejection review, Independent approval, group revoking, group scramble, and the objection window). Other admins cannot touch them. Normal groups have no objections, so the objection window is a toolkit setting too.
+  - **Only the SuperAdmin can change the toolkit settings** (rejection review, Independent approval, group revoking and the objection window; group scramble is a collective's own setting, changed by its members' vote, §6). Other admins cannot touch them. Normal groups have no objections, so the objection window is a toolkit setting too.
   - **Only the SuperAdmin can overrule another admin's decision.**
   - **Removing the SuperAdmin (user, 26 November 2026):** always possible, **even with group revoking switched off**. Any member can propose a removal vote, and it passes if a **majority of the members active in the last 30 days** accepts it. If it passes, the members must **vote in a new SuperAdmin straight away**.
 - **Two group types (user, 26 November 2026):**
@@ -224,7 +224,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 
 **Agreed direction**
 - An optional **scramble** feature was discussed: a queued command intended to erase local room chat on a revoked device when that device next reconnects.
-- ~~The feature is opt-in when joining the room.~~ **Replaced (user, 26 November 2026):** group scramble is a **group setting**, switched on or off when the group is created, not a choice each member makes. With it on, a member revoked by vote has that group wiped from their devices whether or not they would have chosen it. Joining a group with the setting on is the consent, so the app must show the setting clearly before anyone joins; it is never imposed later. With group revoking switched off it has no effect.
+- ~~The feature is opt-in when joining the room.~~ ~~**Replaced (user, 26 November 2026):** group scramble is a group setting chosen when the group is created.~~ **Replaced (owner, 2 December 2026):** "it can be turned on any time. only its an option locked to a collective." So group scramble exists **only in a collective**. A normal group has no scramble at all, and the create-group screen no longer offers it. A collective can turn it on or off **at any time**, through the collective's settings vote like any other change. The vote screen shows everyone the proposal before they back it, and a vote back to a normal group clears it. With group revoking switched off it still has no effect. The older "never imposed later" rule no longer applies: in a collective the members' vote is the consent. A member removed by a group vote has that group wiped from their devices whether or not they would have chosen it (best effort, below).
 - The intention is to reduce exposure if a device is lost, confiscated or revoked.
 
 **Critical security limitation**
@@ -234,7 +234,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 
 **Decided (user, 26 November 2026)**
 - A scramble can be triggered in two ways:
-  - **Automatically**, when a valid group revocation of that device takes effect, in a group created with group scramble on.
+  - **Automatically**, when a valid group revocation of that device takes effect, in a collective with group scramble on.
   - **By the device's owner**, for example from a friend's phone if theirs is lost or taken.
 
 - **Owner identity:** each device gets an **alphanumeric password**, set up with the profile. The owner uses it to prove who they are when triggering a scramble from a device other than the lost one, such as a friend's phone. This replaces the earlier idea of a PIN.
@@ -254,7 +254,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
   - Any device drops the command once its age passes 24 hours.
   - No device needs a correct clock, only a working stopwatch for the time it held the packet. Delay-tolerant networking uses the same idea for nodes without accurate clocks (the Bundle Age block in RFC 9171).
   - Time spent in transit over a single radio link is not counted, but that is seconds, not hours.
-- **Known flaws (accepted, since group scramble is a setting chosen at group creation):**
+- **Known flaws (accepted, since group scramble is a collective's setting, chosen by its members' vote):**
   - A dishonest **member** forwarder can under-report how long it held the command, stretching its life. Each forwarder signs its own addition, so this can be traced to it afterwards but not prevented.
   - The stopwatch resets when a phone restarts. A forwarder must save the age before shutting down; time spent switched off is lost, so the command lives a little longer than 24 hours of real time.
   - None of this stops an attacker-controlled target device from refusing the command.
@@ -427,4 +427,4 @@ As of 26 November 2026, **stage one** exists in [`groups/`](../groups/README.md)
 
 **Instruction to Codex:** Treat the **Agreed direction** sections as product intent, the **Open** sections as decisions requiring the user's input, and the security qualifications as non-negotiable engineering cautions. Do not silently invent or claim implementation of missing rules.
 
-**Toolkit settings and admin controls in the app (1 December 2026).** The engine has ops to make or remove an admin (`group_set_admin`), to change the toolkit settings as SuperAdmin (`group_change_settings`), and for a collective to vote on a settings change (`group_propose_settings`, `group_vote_settings`). The `groups` crate decides who may; the engine adds one check, that rejection review cannot be turned on with fewer than 2 members. The group details screen has a "Group settings" section that shows each person only what they may use. Owner approved (1 December 2026): the confirm box before making a collective, showing Independent approval and the objection window to a normal group's SuperAdmin, window choices of 1, 5, 15, 30 and 60 minutes, the 2-member check in the engine only, and the vote to switch a collective back. The app offers only that one vote for a collective; the crate allows a vote on any settings change. **Needs owner confirmation:** group scramble can now be switched on or off after creation by the SuperAdmin, while §6 says it is never imposed later.
+**Toolkit settings and admin controls in the app (1 December 2026).** The engine has ops to make or remove an admin (`group_set_admin`), to change the toolkit settings as SuperAdmin (`group_change_settings`), and for a collective to vote on a settings change (`group_propose_settings`, `group_vote_settings`). The `groups` crate decides who may; the engine adds one check, that rejection review cannot be turned on with fewer than 2 members. The group details screen has a "Group settings" section that shows each person only what they may use. Owner approved (1 December 2026): the confirm box before making a collective, showing Independent approval and the objection window to a normal group's SuperAdmin, window choices of 1, 5, 15, 30 and 60 minutes (confirmed by the owner, 2 December 2026), the 2-member check in the engine only, and the vote to switch a collective back. The app offers only that one vote for a collective; the crate allows a vote on any settings change. Group scramble follows the owner's decision of 2 December 2026 (§6): only a collective has it, and its members vote on it.

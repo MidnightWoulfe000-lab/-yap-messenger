@@ -44,7 +44,9 @@ impl State {
             minutes: args.get("minutes").and_then(Value::as_u64).unwrap_or(5),
             independent_approval: flag("independent_approval", true),
             group_revoking: flag("group_revoking", true),
-            group_scramble: flag("group_scramble", false),
+            // Only a collective has group scramble, and it is turned on later by a vote
+            // (owner decision, 2 December 2026).
+            group_scramble: false,
             // An ordinary group cannot start as a collective (owner decision, 29 Nov 2026).
             rejection_review: false,
         };
@@ -380,7 +382,9 @@ impl State {
                 .unwrap_or(now.objection_window_ms() / 60_000),
             flag("independent_approval", now.independent_approval),
             flag("group_revoking", now.group_revoking),
-            flag("group_scramble", now.group_scramble),
+            // Only a collective can have group scramble (owner decision, 2 December 2026), so
+            // anything that leaves a normal group clears it.
+            review && flag("group_scramble", now.group_scramble),
             review,
         )
         .map_err(|e| anyhow::anyhow!("{e:?}"))?

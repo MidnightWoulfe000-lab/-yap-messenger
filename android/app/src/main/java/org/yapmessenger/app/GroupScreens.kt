@@ -88,12 +88,11 @@ private fun InfoFields(
 }
 
 /**
- * Making a group. Only choices the engine really has: group scramble is a setting made once, here, and
- * shown before anyone joins. The collective option is not offered: it is a switch on a group that exists.
+ * Making a group. Only choices the engine really has. A normal group has no group scramble, and the
+ * collective option is not offered here: it is a switch on a group that exists (owner, 2 December 2026).
  */
 @Composable
 internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (String) -> Unit) {
-    var scramble by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var photo by remember { mutableStateOf<ByteArray?>(null) }
@@ -110,16 +109,7 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
                 InfoNote("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
             }
             InfoNote("A group needs two people to start. After you create it, the next step shows a code: the second person scans yours and you scan theirs.")
-            FormCard("Group scramble") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "A member removed by a vote has this group wiped from their phone when it reaches them. Best effort only: it cannot be guaranteed. Everyone is told before joining. Only the SuperAdmin can change it later.",
-                        color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = 12.dp)
-                    )
-                    Switch(checked = scramble, onCheckedChange = { scramble = it })
-                }
-            }
-            ArrowButton("Create group", { model.createGroup(scramble, name.trim(), description.trim(), photo, myName) }, enabled = !model.locked && name.isNotBlank() && (!model.snapshot.hideNames || myName.isNotBlank()))
+            ArrowButton("Create group", { model.createGroup(false, name.trim(), description.trim(), photo, myName) }, enabled = !model.locked && name.isNotBlank() && (!model.snapshot.hideNames || myName.isNotBlank()))
             Spacer(Modifier.height(24.dp))
         }
     }

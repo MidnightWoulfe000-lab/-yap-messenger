@@ -305,7 +305,7 @@ fn only_the_superadmin_changes_the_toolkit_settings() {
             accepted(
                 &mut a,
                 "group_change_settings",
-                json!({"group": group, "group_scramble": true, "minutes": 15})
+                json!({"group": group, "independent_approval": false, "minutes": 15})
             )
             .await
         );
@@ -313,12 +313,21 @@ fn only_the_superadmin_changes_the_toolkit_settings() {
         for p in [&a, &b] {
             let g = group_view(p);
             let s = &g["settings"];
-            assert_eq!(s["group_scramble"], true);
+            assert_eq!(s["independent_approval"], false);
             assert_eq!(s["minutes"], 15);
             assert_eq!(s["group_revoking"], true);
-            assert_eq!(s["independent_approval"], true);
+            assert_eq!(s["group_scramble"], false);
             assert_eq!(s["rejection_review"], false);
         }
+        // A normal group has no group scramble, even for the SuperAdmin.
+        assert!(
+            !accepted(
+                &mut a,
+                "group_change_settings",
+                json!({"group": group, "group_scramble": true})
+            )
+            .await
+        );
         // An unchanged request is not a change.
         assert!(
             !accepted(&mut a, "group_change_settings", json!({"group": group})).await,
@@ -418,6 +427,31 @@ fn a_collective_needs_two_members_and_can_vote_back() {
             .await
         );
         settle(&mut [&mut a, &mut b]).await;
+        // Group scramble is a collective's setting: the members vote it on, and later off.
+        for on in [true, false] {
+            assert!(
+                accepted(
+                    &mut a,
+                    "group_propose_settings",
+                    json!({"group": group, "group_scramble": on})
+                )
+                .await
+            );
+            settle(&mut [&mut a, &mut b]).await;
+            let proposal = group_view(&b)["settings_votes"][0]["proposal"].clone();
+            assert!(
+                accepted(
+                    &mut b,
+                    "group_vote_settings",
+                    json!({"group": group, "proposal": proposal})
+                )
+                .await
+            );
+            settle(&mut [&mut a, &mut b]).await;
+            for p in [&a, &b] {
+                assert_eq!(group_view(p)["settings"]["group_scramble"], on);
+            }
+        }
         for p in [&a, &b] {
             let g = group_view(p);
             assert_eq!(g["collective"], true);
@@ -516,6 +550,25 @@ fn a_non_member_is_refused() {
             )
             .await
         );
+        settle(&mut [&mut a, &mut b]).await;
+        assert_eq!(group_view(&a)["settings"]["group_scramble"], false);
+    });
+}
+
+#[test]
+fn a_new_group_never_has_group_scramble() {
+    run(async {
+        let now = now_ms();
+        let (mut a, mut b) = (Phone::new(now).await, Phone::new(now).await);
+        let made = a
+            .call(
+                "group_create",
+                json!({"minutes": 1, "name": "Walkers", "group_scramble": true}),
+            )
+            .await
+            .unwrap();
+        let group = made["group"].as_str().unwrap().to_owned();
+        join(&mut a, &mut b, &group, 1).await;
         settle(&mut [&mut a, &mut b]).await;
         assert_eq!(group_view(&a)["settings"]["group_scramble"], false);
     });

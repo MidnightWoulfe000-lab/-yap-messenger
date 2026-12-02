@@ -28,16 +28,19 @@ class GroupToolkitUiTest {
 
     @Test fun theSuperAdminSeesTheToolkitSwitches() {
         show(group("superadmin", change = true, turnOn = true))
-        listOf("Removing people by vote", "Group scramble", "Independent approval", "Collective (rejection review)").forEach {
+        listOf("Removing people by vote", "Independent approval", "Collective (rejection review)").forEach {
             compose.onNodeWithContentDescription(it).assertExists()
         }
         compose.onNodeWithText("5 min").assertExists()
         compose.onNodeWithText("Only the SuperAdmin can change these.").assertDoesNotExist()
+        // A normal group has no group scramble at all.
+        compose.onNodeWithContentDescription("Group scramble").assertDoesNotExist()
+        compose.onNodeWithText("Start a vote to turn group scramble on").assertDoesNotExist()
     }
 
     @Test fun theCollectiveSwitchIsHiddenUntilThereAreTwoMembers() {
         show(group("superadmin", change = true, turnOn = false))
-        compose.onNodeWithContentDescription("Group scramble").assertExists()
+        compose.onNodeWithContentDescription("Independent approval").assertExists()
         compose.onNodeWithContentDescription("Collective (rejection review)").assertDoesNotExist()
     }
 
@@ -54,8 +57,8 @@ class GroupToolkitUiTest {
     @Test fun aSwitchSendsOnlyItsOwnChange() {
         val changed = mutableListOf<JSONObject>()
         show(group("superadmin", change = true), changed)
-        compose.onNodeWithContentDescription("Group scramble").performClick()
-        assertEquals(listOf("group_scramble"), changed.single().keys().asSequence().toList())
+        compose.onNodeWithContentDescription("Independent approval").performClick()
+        assertEquals(listOf("independent_approval"), changed.single().keys().asSequence().toList())
         compose.onNodeWithText("15 min").performClick()
         assertEquals(15, changed.last().getInt("minutes"))
     }
@@ -93,5 +96,24 @@ class GroupToolkitUiTest {
         compose.onNodeWithText("Start a vote to go back to a normal group").assertDoesNotExist()
         compose.onNodeWithText("Vote yes").performClick()
         assertEquals(listOf("p1"), voted)
+    }
+
+    @Test fun aCollectiveCanVoteScrambleOnAndOff() {
+        val proposed = mutableListOf<JSONObject>()
+        val review = normal.copy(rejectionReview = true)
+        show(group("member", collective = true, vote = true, settings = review), proposed = proposed)
+        compose.onNodeWithText("Group scramble: off").assertExists()
+        compose.onNodeWithText("Start a vote to turn group scramble off").assertDoesNotExist()
+        compose.onNodeWithText("Start a vote to turn group scramble on").performClick()
+        assertEquals(true, proposed.single().getBoolean("group_scramble"))
+    }
+
+    @Test fun aCollectiveWithScrambleOnOffersTheVoteToTurnItOff() {
+        val proposed = mutableListOf<JSONObject>()
+        val on = normal.copy(rejectionReview = true, groupScramble = true)
+        show(group("member", collective = true, vote = true, settings = on), proposed = proposed)
+        compose.onNodeWithText("Group scramble: on").assertExists()
+        compose.onNodeWithText("Start a vote to turn group scramble off").performClick()
+        assertEquals(false, proposed.single().getBoolean("group_scramble"))
     }
 }

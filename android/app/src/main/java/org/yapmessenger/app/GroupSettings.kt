@@ -16,7 +16,7 @@ internal val WindowChoices = listOf(1, 5, 15, 30, 60)
 /** What each toolkit setting does, in one plain sentence. */
 internal const val IndependentApprovalText = "In bigger groups (5 or more), the person who brought someone in cannot be the only one to approve them."
 internal const val GroupRevokingText = "Members can vote to remove someone. With this off, nobody can be removed by a vote, even a lost or taken phone."
-internal const val GroupScrambleText = "A member removed by a vote has this group wiped from their phone when it reaches them. Best effort only."
+internal const val ScrambleText = "Group scramble: a member removed by a vote has this group wiped from their phone when it reaches them. Best effort only. Only a collective can have it, and the members vote on it."
 internal const val CollectiveText = "No admins. Newcomers can be turned away with a reason, and members vote on removals and changes."
 internal const val WindowText = "How long members have to answer a newcomer once the group is a collective."
 
@@ -24,10 +24,9 @@ internal const val WindowText = "How long members have to answer a newcomer once
 internal fun settingLines(s: GroupSettings): List<String> = listOf(
     "Type: " + if (s.rejectionReview) "collective (no admins)" else "normal group (admins)",
     "Removing people by vote: " + if (s.groupRevoking) "on" else "off",
-    "Group scramble: " + if (s.groupScramble) "on" else "off",
     "Independent approval: " + if (s.independentApproval) "on" else "off",
     "Time to answer a newcomer: ${s.minutes} minute" + if (s.minutes == 1) "" else "s",
-)
+) + if (s.rejectionReview) listOf("Group scramble: " + if (s.groupScramble) "on" else "off") else emptyList()
 
 /** What an open vote would change, in words. */
 internal fun describeChange(now: GroupSettings, vote: GroupSettings): String {
@@ -66,7 +65,6 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
     FormCard("Group settings") {
         if (group.canChangeSettings) {
             SettingSwitch("Removing people by vote", GroupRevokingText, s.groupRevoking) { change(JSONObject().put("group_revoking", it)) }
-            SettingSwitch("Group scramble", GroupScrambleText, s.groupScramble) { change(JSONObject().put("group_scramble", it)) }
             SettingSwitch("Independent approval", IndependentApprovalText, s.independentApproval) { change(JSONObject().put("independent_approval", it)) }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Text("Time to answer a newcomer", color = White, style = MaterialTheme.typography.titleMedium)
@@ -89,6 +87,12 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
                         Text(describeChange(s, v.settings), color = White, style = MaterialTheme.typography.titleMedium)
                         Text("${v.supporters} of ${v.threshold} votes needed", color = Soft, style = MaterialTheme.typography.bodyMedium)
                         if (v.canVote && !v.voted) TextButton({ vote(v.proposal) }, Modifier.heightIn(min = 48.dp)) { Text("Vote yes") }
+                    }
+                }
+                if (s.rejectionReview && group.settingsVotes.none { it.settings.groupScramble != s.groupScramble }) {
+                    Text(ScrambleText, color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
+                    TextButton({ propose(JSONObject().put("group_scramble", !s.groupScramble)) }, Modifier.heightIn(min = 48.dp)) {
+                        Text(if (s.groupScramble) "Start a vote to turn group scramble off" else "Start a vote to turn group scramble on")
                     }
                 }
                 if (s.rejectionReview && group.settingsVotes.none { !it.settings.rejectionReview }) {
