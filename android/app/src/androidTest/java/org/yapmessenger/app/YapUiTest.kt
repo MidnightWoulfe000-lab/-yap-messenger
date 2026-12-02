@@ -57,7 +57,7 @@ class YapUiTest {
             compose.onNodeWithText("Join a group").assertIsDisplayed()
             compose.onNodeWithText("New group").performClick()
         } else compose.onNodeWithText("Start a group").performScrollTo().performClick()
-        compose.onNodeWithText("Group scramble").assertIsDisplayed()
+        compose.onNodeWithText("Group scramble").assertDoesNotExist()
         compose.onNodeWithText("Group name").performTextInput("Test group")
         compose.onNodeWithText("Create group").performScrollTo().performClick()
         // The engine made the group; the next screen is its own invitation screen, not the friend one.

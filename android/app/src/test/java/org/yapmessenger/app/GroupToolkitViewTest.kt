@@ -56,9 +56,9 @@ class GroupToolkitViewTest {
         val lines = settingLines(s)
         assertTrue(lines.contains("Type: normal group (admins)"))
         assertTrue(lines.contains("Removing people by vote: off"))
-        assertTrue(lines.contains("Group scramble: on"))
+        assertTrue("a normal group shows no scramble line", lines.none { it.startsWith("Group scramble") })
         assertTrue(lines.contains("Time to answer a newcomer: 1 minute"))
-        assertTrue(settingLines(s.copy(rejectionReview = true, minutes = 15)).containsAll(listOf("Type: collective (no admins)", "Time to answer a newcomer: 15 minutes")))
+        assertTrue(settingLines(s.copy(rejectionReview = true, minutes = 15)).containsAll(listOf("Type: collective (no admins)", "Time to answer a newcomer: 15 minutes", "Group scramble: on")))
     }
 
     @Test fun aVoteIsDescribedByWhatItChanges() {
