@@ -30,6 +30,7 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(13, 16, 24))
         )
         appLock
+        ChatOpenRequest.chat = intent?.getStringExtra(ChatAlerts.EXTRA_CHAT)
         setContent {
             YapTheme {
                 if (appLock.locked) LockScreen(appLock.message, unlock = { appLock.unlock() }) else
@@ -50,6 +51,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(ChatAlerts.EXTRA_CHAT)?.let { ChatOpenRequest.chat = it }
     }
 
     override fun onStart() {
