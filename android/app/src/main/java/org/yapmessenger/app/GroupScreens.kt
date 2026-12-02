@@ -249,7 +249,8 @@ internal fun RealGroupDetailsScreen(
                 color = Soft, style = MaterialTheme.typography.bodyLarge
             )
             ArrowButton("Message", message, icon = Icons.Default.ChatBubbleOutline)
-            if (group.member) YourNameInGroup(group, model)
+            // Only with "Hide my real name in groups" on: while it is off the group always gets the screen name, so there is nothing to choose.
+            if (group.member && model.snapshot.hideNames) YourNameInGroup(group, model)
             if (group.member && group.canEditInfo) ArrowButton("Edit", edit, icon = Icons.Default.Edit)
             if (group.member) ArrowButton("Invite someone", { invite(group.id) }, icon = Icons.Default.PersonAdd)
             else InfoNote("You are not a member of this group now. You cannot read or send new messages.")

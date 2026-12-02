@@ -75,6 +75,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
   - **Paired friends still see the real name** from pairing. The setting's text says so plainly.
   - While it is off, the screen name and photo are used.
 - **Your own group name** is shown on the group details screen and can be edited there. Editing it sends a new `MemberName` event.
+  - **Only while the switch is on** (owner, 2 December 2026). While it is off the group always gets the screen name, so the group details screen does not show the card.
 
 **Proposed, needs owner confirmation** (the owner's text does not say; these are the smallest choices that follow from it):
 
