@@ -29,6 +29,8 @@ internal fun YapApp(
     var messageAlerts by remember { mutableStateOf(NotificationSettings.messages(context)) }
     var joinAlerts by remember { mutableStateOf(NotificationSettings.joinRequests(context)) }
     var previewDraft by rememberSaveable { mutableStateOf("") }
+    val livePrefs = remember { ChatPrefs.on(context) }
+    val previewPrefs = remember { ChatPrefs() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val secureId = selectedChat.removePrefix("secure:").takeIf { selectedChat.startsWith("secure:") && !preview }
@@ -53,6 +55,8 @@ internal fun YapApp(
         ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true, waiting = true)
     }
     fun back() {
+        // Leaving a chat for the list: its draft is already kept per chat (see the effect below), so the shared box is emptied.
+        if (screen == "conversation") secure.draft = ""
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
             "pairing", "group_invite", "group_join" -> { secure.endGroupInvite(); secure.joinGroupScan = false; pairingBack }
@@ -84,6 +88,10 @@ internal fun YapApp(
         focus.clearFocus()
         if (screen != "conversation") keyboard?.hide()
     }
+    // Each chat keeps its own unsent text on this phone; the shared draft box holds only the open chat's.
+    LaunchedEffect(screen, selectedChat, secure.draft, preview) {
+        if (!preview && screen == "conversation" && (secureId != null || groupId != null)) livePrefs.setDraft(selectedChat, secure.draft)
+    }
     LaunchedEffect(screen, messages.size, preview, secureId, groupId) {
         if (!preview && screen == "conversation") { if (secureId != null) secure.markRead(secureId) else if (groupId != null) secure.markGroupRead(groupId) }
     }
@@ -108,7 +116,10 @@ internal fun YapApp(
                 "chats" -> ChatsScreen(
                     chats = if (preview) previewChats else realChats,
                     preview = preview,
-                    open = { if (!it.startsWith("waiting:")) { selectedChat = it; screen = "conversation" } },
+                    open = { if (!it.startsWith("waiting:")) { if (!preview) secure.draft = livePrefs.draft(it); selectedChat = it; screen = "conversation" } },
+                    prefs = if (preview) previewPrefs else livePrefs,
+                    clearHistory = if (preview) null else ({ ids -> ids.forEach { id -> if (id.startsWith("secure:")) secure.clearChat(id.removePrefix("secure:")) else if (id.startsWith("group:")) secure.clearGroupChat(id.removePrefix("group:")) } }),
+                    markRead = { id -> if (id.startsWith("secure:")) secure.markRead(id.removePrefix("secure:")) else if (id.startsWith("group:")) secure.markGroupRead(id.removePrefix("group:")) },
                     newChat = { if (preview) { selectedChat = "ravi"; screen = "conversation" } else pair() },
                     pairFirst = !preview && secure.snapshot.contacts.isEmpty(),
                     newGroup = { screen = "group_create" }, joinGroup = { joinGroupFlow() },
@@ -155,13 +166,13 @@ internal fun YapApp(
                 "group_join" -> GroupJoinScreen(secure, scan, discoverMesh, back = { back() })
                 "pairing" -> PairingScreen(secure, scan, share, discoverMesh, profile.name, back = { back() })
                 "profile" -> ProfileScreen(profile, secure.snapshot.identity, addFriend = { pair() }, openSettings = { screen = "settings" }, back = { back() })
-                "contact_identity" -> SecureContactScreen(secureContact, secure, share, back = { back() })
+                "contact_identity" -> CompositionLocalProvider(LocalAttachmentActions provides attachmentActions) { SecureContactScreen(secureContact, secure, share, back = { back() }) }
                 "licences" -> MessagingLicencesScreen(back = { back() })
                 "details" -> messages.firstOrNull { it.id == selectedMessage }?.let { MessageDetailsScreen(it, preview) { back() } }
                     ?: MissingMessageScreen { back() }
                 "group_edit" -> EditGroupScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() })
                 "group_create" -> GroupCreateScreen(secure, back = { back() }, invite = { inviteTo(it) })
-                "group" -> if (inGroup) RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() }, message = { screen = "conversation" }, invite = { inviteTo(it) }, edit = { screen = "group_edit" })
+                "group" -> if (inGroup) CompositionLocalProvider(LocalAttachmentActions provides attachmentActions) { RealGroupDetailsScreen(secure.snapshot.groups.firstOrNull { it.id == groupId }, secure, back = { back() }, message = { screen = "conversation" }, invite = { inviteTo(it) }, edit = { screen = "group_edit" }) }
                     else GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
             }
         }

@@ -288,6 +288,7 @@ internal fun RealGroupDetailsScreen(
             }
             GroupSettingsSection(group,
                 change = { model.changeSettings(group.id, it) }, propose = { model.proposeSettings(group.id, it) }, vote = { model.voteSettings(group.id, it) })
+            MediaAndFiles(model.snapshot.groupChats[group.id].orEmpty(), model.images)
             val people = group.people
             FormCard(if (all) "All ${people.size} members" else "Members") {
                 (if (all) people else people.take(4)).forEachIndexed { index, person ->

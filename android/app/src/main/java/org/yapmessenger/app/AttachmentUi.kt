@@ -349,12 +349,16 @@ internal fun AttachmentNotice() {
 internal class VoicePlayer {
     var playing by mutableStateOf(false)
     var positionMs by mutableLongStateOf(0L)
+    /** True once a note is loaded, so the position can be dragged. */
+    var loaded by mutableStateOf(false)
+    /** Playback speed: 1, 1.5 or 2 times. */
+    var speed by mutableFloatStateOf(1f)
     private var player: MediaPlayer? = null
     private var source: File? = null
     fun toggle(file: File) {
         val current = player
         if (current != null && source == file) {
-            if (playing) { current.pause(); playing = false } else { VoiceFocus.take(this); current.start(); playing = true }
+            if (playing) { current.pause(); playing = false } else { VoiceFocus.take(this); current.start(); playing = true; applySpeed(current) }
             return
         }
         stop()
@@ -364,12 +368,24 @@ internal class VoicePlayer {
             p.setOnCompletionListener { playing = false; positionMs = 0; p.seekTo(0) }
             p.prepare()
             VoiceFocus.take(this)
-            p.start(); player = p; source = file; playing = true
+            p.start(); player = p; source = file; playing = true; loaded = true
+            applySpeed(p)
         } catch (_: Exception) { stop() }
+    }
+    private fun applySpeed(p: MediaPlayer) {
+        // Changing the speed of a paused player can start it on some phones, so it is applied only while playing.
+        if (playing) try { p.playbackParams = p.playbackParams.setSpeed(speed) } catch (_: Exception) {}
+    }
+    fun cycleSpeed() {
+        speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
+        player?.let(::applySpeed)
+    }
+    fun seekTo(ms: Long) {
+        try { player?.seekTo(ms.toInt()); positionMs = ms } catch (_: Exception) {}
     }
     fun poll() { positionMs = try { player?.currentPosition?.toLong() ?: 0L } catch (_: Exception) { 0L } }
     fun stop() {
-        playing = false; positionMs = 0
+        playing = false; positionMs = 0; loaded = false
         try { player?.release() } catch (_: Exception) {}
         player = null; source = null
     }
@@ -432,11 +448,26 @@ private fun VoiceNoteContent(attachment: AttachmentRef) {
             val total = attachment.voiceMs
             if (status != null) Text(status, color = Soft, style = MaterialTheme.typography.labelMedium)
             else {
-                if (total > 0) LinearProgressIndicator(progress = { (player.positionMs.toFloat() / total).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), color = Lime, trackColor = Surface2)
+                if (total > 0) {
+                    var dragging by remember { mutableStateOf<Float?>(null) }
+                    val where = dragging ?: (player.positionMs.toFloat() / total).coerceIn(0f, 1f)
+                    Slider(
+                        value = where,
+                        onValueChange = { dragging = it },
+                        onValueChangeFinished = { dragging?.let { player.seekTo((it * total).toLong()) }; dragging = null },
+                        enabled = player.loaded,
+                        colors = SliderDefaults.colors(thumbColor = Lime, activeTrackColor = Lime, inactiveTrackColor = Surface2, disabledThumbColor = Soft, disabledActiveTrackColor = Soft.copy(alpha = 0.5f), disabledInactiveTrackColor = Surface2),
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Voice note position" }
+                    )
+                }
                 Text(if (failed) "Could not be played" else if (player.playing || player.positionMs > 0) "${formatDuration(player.positionMs)} / ${formatDuration(total)}" else formatDuration(total),
                     color = Soft, style = MaterialTheme.typography.labelMedium)
             }
+        }
+        if (status == null && attachment.ready && file != null) TextButton(onClick = player::cycleSpeed, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text(if (player.speed == 1f) "1×" else if (player.speed == 1.5f) "1.5×" else "2×", color = Lime, fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { contentDescription = "Playback speed ${if (player.speed == 1f) "1" else player.speed.toString().removeSuffix(".0")} times. Tap to change." })
         }
     }
 }

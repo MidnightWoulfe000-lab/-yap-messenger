@@ -466,7 +466,7 @@ private fun SecureIdentityContent(
                 Text("What Yap can't do yet", color = White, style = MaterialTheme.typography.titleMedium)
                 Text("Pairing checks keys directly when you scan each other's codes, not who someone is legally.", color = Soft, style = MaterialTheme.typography.bodyMedium)
                 Text("If you use an internet relay, its operator can see when and how much you send, not what.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                Text("Recovering a lost phone, using several phones and group chats aren't available yet.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+                Text("Recovering a lost phone and using several phones aren't available yet.", color = Soft, style = MaterialTheme.typography.bodyMedium)
             }
             StatusNoteText(status, locked, onlyProblems = true)
             Spacer(Modifier.height(24.dp))
@@ -554,6 +554,8 @@ internal fun SecureContactScreen(contact: SecureContact?, model: SecureModel, sh
         share = share,
         retireContact = model::retire,
         clearChat = model::clearChat,
+        media = contact?.let { c -> model.snapshot.history.filter { it.contact == c.id }.map { it.message } }.orEmpty(),
+        images = model.images,
         back = back
     )
 }
@@ -564,6 +566,8 @@ private fun SecureContactContent(
     share: (String) -> Unit,
     retireContact: (String) -> Unit,
     clearChat: (String) -> Unit = {},
+    media: List<ChatMessage> = emptyList(),
+    images: Map<String, androidx.compose.ui.graphics.ImageBitmap> = emptyMap(),
     back: () -> Unit
 ) {
     var retire by remember { mutableStateOf(false) }
@@ -599,6 +603,7 @@ private fun SecureContactContent(
                     Text("Compare this with ${contact.name} if you ever want to double-check their key.", color = Soft, style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                MediaAndFiles(media, images)
                 OutlinedButton(onClick = { clear = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear this chat") }
                 InlineNote("Removes this chat's messages from this phone only. Nothing is sent, and ${contact.name} keeps their copy.")
                 OpenRow(
