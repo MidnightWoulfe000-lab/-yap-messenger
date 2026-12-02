@@ -333,8 +333,57 @@ impl State {
                 proposal: hash_arg("proposal")?,
             },
             "info" => self.info_body(args)?,
+            // Admin and toolkit controls (group mechanics §3). The `groups` crate decides who may.
+            "set_admin" => Body::SetAdmin {
+                target: yap_groups::MemberKey(hash_arg("target")?),
+                admin: args
+                    .get("admin")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| anyhow::anyhow!("say whether to make or remove an admin"))?,
+            },
+            "change_settings" => Body::ChangeSettings {
+                settings: self.settings_from(group, args)?,
+            },
+            "propose_settings" => {
+                let settings = self.settings_from(group, args)?;
+                let log = self.groups.log(group)?;
+                let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                Body::ProposeSettings {
+                    settings,
+                    electorate: state.active_members(),
+                }
+            }
+            "vote_settings" => Body::VoteSettings {
+                proposal: hash_arg("proposal")?,
+            },
             _ => bail!("unknown governance action"),
         };
         self.author(group, body, now).await
+    }
+
+    /// The group's current settings with the changes the request names. Anything it leaves out
+    /// stays as it is, including the temporary-groups flag. Turning rejection review on needs at
+    /// least two members (owner decision, 29 November 2026; checked here, not in the crate).
+    fn settings_from(&self, group: &str, args: &Value) -> Result<Settings> {
+        let log = self.groups.log(group)?;
+        let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let now = state.settings;
+        let flag = |k: &str, d: bool| args.get(k).and_then(Value::as_bool).unwrap_or(d);
+        let review = flag("rejection_review", now.rejection_review);
+        ensure!(
+            !review || now.rejection_review || state.active_count() >= 2,
+            "a collective needs at least 2 members"
+        );
+        Ok(Settings::new(
+            args.get("minutes")
+                .and_then(Value::as_u64)
+                .unwrap_or(now.objection_window_ms() / 60_000),
+            flag("independent_approval", now.independent_approval),
+            flag("group_revoking", now.group_revoking),
+            flag("group_scramble", now.group_scramble),
+            review,
+        )
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+        .with_temporary_groups(now.temporary_groups))
     }
 }

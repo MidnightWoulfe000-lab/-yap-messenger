@@ -55,6 +55,45 @@ fn open_removals(state: &yap_groups::state::GroupState, me: &MemberKey) -> Vec<V
         .collect()
 }
 
+fn role_of(state: &yap_groups::state::GroupState, m: &MemberKey) -> &'static str {
+    if state.is_super_admin(m) {
+        "superadmin"
+    } else if state.is_admin(m) {
+        "admin"
+    } else {
+        "member"
+    }
+}
+
+fn settings_view(s: &yap_groups::Settings) -> Value {
+    json!({
+        "independent_approval": s.independent_approval,
+        "group_revoking": s.group_revoking,
+        "group_scramble": s.group_scramble,
+        "rejection_review": s.rejection_review,
+        "minutes": s.objection_window_ms() / 60_000,
+    })
+}
+
+/// A collective's open votes on new settings: what they would change, and who has backed them.
+fn open_settings_votes(state: &yap_groups::state::GroupState, me: &MemberKey) -> Vec<Value> {
+    state
+        .settings_votes
+        .iter()
+        .filter(|(_, v)| !v.carried && v.settings != state.settings)
+        .map(|(h, v)| {
+            json!({
+                "proposal": bytes::hex(h),
+                "settings": settings_view(&v.settings),
+                "supporters": v.supporters.iter().filter(|m| state.is_active(m)).count(),
+                "threshold": v.threshold,
+                "voted": v.supporters.contains(me),
+                "can_vote": v.electorate.contains(me),
+            })
+        })
+        .collect()
+}
+
 /// Join proposals still waiting for an admission: the candidate is not a member now, and the
 /// proposal belongs to this absence (a proposal from an earlier one cannot be reused).
 fn open_requests(state: &yap_groups::state::GroupState, me: &MemberKey) -> Vec<Value> {
@@ -357,6 +396,15 @@ impl GroupStore {
                     "can_edit_info": state.is_active(me)
                         && (state.group_type() == yap_groups::GroupType::Collective
                             || state.is_admin(me)),
+                    "settings": settings_view(&state.settings),
+                    "my_role": role_of(&state, me),
+                    "can_change_settings": state.is_super_admin(me),
+                    "can_turn_on_collective": state.is_super_admin(me)
+                        && !state.settings.rejection_review
+                        && state.active_count() >= 2,
+                    "can_vote_settings": state.is_active(me)
+                        && state.group_type() == yap_groups::GroupType::Collective,
+                    "settings_votes": open_settings_votes(&state, me),
                     "events": log.len(),
                     "keys": state.active_members().iter().map(|m| bytes::hex(&m.0)).collect::<Vec<_>>(),
                     "me": bytes::hex(&me.0),
@@ -750,14 +798,13 @@ fn people(
     list.sort();
     list.into_iter()
         .map(|(_, _, m)| {
-            let role = if state.is_super_admin(&m) {
-                "superadmin"
-            } else if state.is_admin(&m) {
-                "admin"
-            } else {
-                "member"
-            };
-            json!({"key": bytes::hex(&m.0), "name": names.of_member(&m), "role": role, "me": m == *me})
+            // The crate's own rules for `SetAdmin`: an admin makes an admin; only the
+            // SuperAdmin removes one; nobody changes the SuperAdmin's role.
+            let ordinary = m != *me && !state.is_super_admin(&m);
+            let can_make_admin = ordinary && state.is_admin(me) && !state.is_admin(&m);
+            let can_remove_admin = ordinary && state.is_super_admin(me) && state.is_admin(&m);
+            json!({"key": bytes::hex(&m.0), "name": names.of_member(&m), "role": role_of(state, &m), "me": m == *me,
+                "can_make_admin": can_make_admin, "can_remove_admin": can_remove_admin})
         })
         .collect()
 }

@@ -1181,6 +1181,10 @@ pub async fn transact(
         }
         "group_photo_get" => state.group_photo_get(text("hash")?)?,
         "group_approve"
+        | "group_set_admin"
+        | "group_change_settings"
+        | "group_propose_settings"
+        | "group_vote_settings"
         | "group_admit"
         | "group_propose_revoke"
         | "group_vote_revoke"
