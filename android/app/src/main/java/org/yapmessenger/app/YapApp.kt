@@ -3,6 +3,9 @@ package org.yapmessenger.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -266,6 +269,7 @@ internal fun YapAppContent(
     var showProfileAvatarSheet by rememberSaveable { mutableStateOf(false) }
     val reduceMotion = host.reduceMotion
     val context = LocalContext.current
+    val noSystemAnimations = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     val inspecting = LocalInspectionMode.current
     var previewDraft by rememberSaveable { mutableStateOf("") }
     val livePrefs = host.livePrefs
@@ -355,7 +359,7 @@ internal fun YapAppContent(
     val darkTheme = host.darkModeOverride ?: isSystemInDarkTheme()
     YapTheme(darkTheme = darkTheme) {
     if (!host.onboarded) {
-        Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).safeDrawingPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()) {
             if (profileStoreForLive != null) {
                 OnboardingScreen(profileStoreForLive, host::discoverMesh, onRequestBackground = { BatteryPrompt.request(context) })
             } else {
@@ -376,13 +380,14 @@ internal fun YapAppContent(
                     onRequestBackground = { BatteryPrompt.request(context) }
                 )
             }
+            Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
         return@YapTheme
     }
     val meshLine = if (host.internetConnected) "Internet relay connected"
         else if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
         else "Mesh is off"
-    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).safeDrawingPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()) {
         if (preview) {
             Row(
                 Modifier.fillMaxWidth()
@@ -396,7 +401,19 @@ internal fun YapAppContent(
             }
         }
         Box(Modifier.weight(1f)) {
-            when (screen) {
+            // Opening a chat slides it up from below; going back slides it down. Other screens fade.
+            // Both stop when Reduce motion is on in Yap or animations are removed in Android.
+            AnimatedContent(screen, Modifier.fillMaxSize(), transitionSpec = {
+                val open = initialState == "chats" && targetState == "conversation"
+                val close = initialState == "conversation" && targetState == "chats"
+                when {
+                    reduceMotion || noSystemAnimations -> EnterTransition.None togetherWith ExitTransition.None
+                    open -> (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200))) togetherWith fadeOut(tween(300))
+                    close -> (fadeIn(tween(250))) togetherWith (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220))) using SizeTransform(clip = false)
+                    else -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                }.apply { targetContentZIndex = if (close) -1f else 1f }
+            }, label = "screen") { shown ->
+            when (shown) {
                 "chats" -> ChatsScreen(
                     chats = if (preview) previewChats else realChats,
                     preview = preview,
@@ -627,7 +644,10 @@ internal fun YapAppContent(
                     )
                 } else GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
             }
+            }
         }
+        // The sheet carries on behind the gesture bar instead of stopping above it.
+        Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
     }
 }
