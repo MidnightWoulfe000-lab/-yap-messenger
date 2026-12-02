@@ -371,3 +371,41 @@ fn an_incoming_attachment_that_does_not_fit_is_reported_not_kept() {
     assert_eq!(view["view"]["attachment_space"]["refused"], 1);
     assert!(space(&mut b)["used"].as_u64().unwrap() <= 1_048_576);
 }
+
+#[test]
+fn deleting_one_message_or_clearing_a_chat_removes_its_files() {
+    let d = dir("delete-files");
+    let mut a = Vault::open(&d.join("a.db"), &KEY).unwrap();
+    let mut b = Vault::open(&d.join("b.db"), &KEY).unwrap();
+    call(&mut a, "init", json!({}));
+    call(&mut b, "init", json!({}));
+    pair(&mut a, &mut b);
+    let ca = contact_id(&mut a);
+    for name in ["one.bin", "two.bin"] {
+        call(
+            &mut a,
+            "send_attachment",
+            json!({"contact":ca,"kind":3,"name":name,"mime":"application/octet-stream","data":bytes::encode(&data(70_000))}),
+        );
+    }
+    let files = d.join("a.attachments").join("files");
+    let count = || std::fs::read_dir(&files).unwrap().count();
+    assert_eq!(count(), 2);
+    let view = call(&mut a, "view", json!({}));
+    let first = attachment_messages(&view)
+        .into_iter()
+        .find(|m| m["attachment"]["name"] == "one.bin")
+        .unwrap();
+    call(
+        &mut a,
+        "delete_message",
+        json!({"contact":ca,"ui_id":first["ui_id"]}),
+    );
+    assert_eq!(count(), 1, "the deleted message's file is gone");
+    assert_eq!(
+        attachment_messages(&call(&mut a, "view", json!({}))).len(),
+        1
+    );
+    call(&mut a, "clear_chat", json!({"contact":ca}));
+    assert_eq!(count(), 0, "clearing the chat removes the rest");
+}

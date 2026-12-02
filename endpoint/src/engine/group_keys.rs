@@ -1090,18 +1090,29 @@ impl State {
     }
 
     /// Deletes one message from this phone's copy of a group chat. Nothing is sent.
-    pub(in crate::engine) fn group_delete_message(&mut self, group: &str, id: &str) -> bool {
-        let Some(chat) = self.groups.keys.chats.get_mut(group) else {
-            return false;
-        };
-        let before = chat.len();
-        chat.retain(|m| m.id != id);
-        chat.len() != before
+    /// Returns `None` if there was no such message, else the ids of the attachment files it held.
+    pub(in crate::engine) fn group_delete_message(
+        &mut self,
+        group: &str,
+        id: &str,
+    ) -> Option<Vec<String>> {
+        let chat = self.groups.keys.chats.get_mut(group)?;
+        let at = chat.iter().position(|m| m.id == id)?;
+        let gone = chat.remove(at);
+        Some(gone.attachment.into_iter().map(|a| a.id).collect())
     }
 
     /// Empties this phone's copy of a group chat. Nothing is sent and the group is untouched.
-    pub(in crate::engine) fn group_clear_chat(&mut self, group: &str) {
-        self.groups.keys.chats.remove(group);
+    /// Returns the ids of the attachment files the messages held.
+    pub(in crate::engine) fn group_clear_chat(&mut self, group: &str) -> Vec<String> {
+        self.groups
+            .keys
+            .chats
+            .remove(group)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.attachment.map(|a| a.id))
+            .collect()
     }
 
     /// Marks every message of a group as read.
