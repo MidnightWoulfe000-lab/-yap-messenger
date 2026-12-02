@@ -58,9 +58,11 @@ class YapUiTest {
             compose.onNodeWithText("New group").performClick()
         } else compose.onNodeWithText("Start a group").performScrollTo().performClick()
         compose.onNodeWithText("Group scramble").assertIsDisplayed()
+        // A group needs a name before it can be created; the name is the first text field.
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Test group")
         compose.onNodeWithText("Create group").performScrollTo().performClick()
         // The engine made the group; the next screen is its own invitation screen, not the friend one.
-        compose.waitUntil(20_000) { compose.onAllNodesWithText("Invite to Group").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(20_000) { compose.onAllNodesWithText("Invite to group").fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("This code invites the person into this group", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Waiting for them to scan").assertExists()
