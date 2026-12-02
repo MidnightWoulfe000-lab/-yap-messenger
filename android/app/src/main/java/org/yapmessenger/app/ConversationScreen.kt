@@ -188,6 +188,7 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
             if (preview) Text("Preview only · Sending is disabled", style = MaterialTheme.typography.labelMedium, color = Soft.copy(alpha = 0.7f),
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
             if (secure && !sendEnabled) Text(status, color = Soft, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
+            if (!preview) AttachmentNotice()
             Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes,
                 onPhoto = if (preview) null else onPhoto)
         }
@@ -281,6 +282,7 @@ private fun MessageBubble(
                             Text(
                                 when {
                                     photo.ready -> "Opening photo…"
+                                    photo.noSpace -> "Not saved · attachment storage is full"
                                     photo.state == 0 -> "Photo not available"
                                     else -> "Receiving photo · ${if (photo.encryptedSize > 0) photo.received * 100 / photo.encryptedSize else 0}%"
                                 },
@@ -288,6 +290,8 @@ private fun MessageBubble(
                             )
                         }
                     }
+                } else if (message.attachment != null) {
+                    AttachmentBubbleContent(message.attachment, message.mine, message.sender)
                 } else if (file) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
@@ -421,12 +425,14 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
     val canSend = enabled && bytes in 1..maxBytes && !pending
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(20.dp)
+    val voice = rememberVoiceState()
     val borderColour = when {
         bytes > maxBytes -> Coral
         focused -> Lime.copy(alpha = 0.6f)
         else -> Color.White.copy(alpha = 0.08f)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        VoiceStrip(voice, enabled && !pending)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -435,6 +441,7 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
             if (onPhoto != null) IconButton(onClick = onPhoto, enabled = enabled && !pending, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Image, "Send a photo", tint = if (enabled && !pending) Lime else Soft)
             }
+            AttachmentButtons(voice, enabled && !pending)
             Box(
                 modifier = Modifier
                     .weight(1f)

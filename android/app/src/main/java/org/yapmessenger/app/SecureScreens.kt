@@ -485,7 +485,11 @@ internal fun SecureStorageScreen(model: SecureModel, back: () -> Unit) {
         status = model.status,
         retry = model::retry,
         clearHistory = model::clearHistory,
-        back = back
+        back = back,
+        attachmentLimit = model.snapshot.attachmentLimit,
+        attachmentUsed = model.snapshot.attachmentUsed,
+        attachmentRefused = model.snapshot.attachmentRefused,
+        setAttachmentLimit = model::setAttachmentLimit
     )
 }
 
@@ -498,7 +502,11 @@ private fun SecureStorageContent(
     status: String,
     retry: () -> Unit,
     clearHistory: () -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    attachmentLimit: Long = 0,
+    attachmentUsed: Long = 0,
+    attachmentRefused: Int = 0,
+    setAttachmentLimit: (Long) -> Unit = {}
 ) {
     var confirm by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Ink)) {
@@ -518,6 +526,7 @@ private fun SecureStorageContent(
                 OpenRow("Relay queue", count(relayQueuedCount, "sealed message", "sealed messages"), Icons.Outlined.Hub)
             }
             Text("Messages with paired friends are encrypted on this phone and left out of cloud backups and device transfers.", color = Soft, style = MaterialTheme.typography.bodyMedium)
+            AttachmentStorageSection(attachmentLimit, attachmentUsed, attachmentRefused, setAttachmentLimit, enabled = !locked)
             ArrowButton("Send waiting messages again", retry, enabled = !locked, icon = Icons.Outlined.Refresh)
             OutlinedButton(onClick = { confirm = true }, enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear message history") }
             InlineNote("Clearing history removes the messages shown here. Messages waiting to send still go out, and other phones keep their copies.")

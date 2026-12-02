@@ -8,7 +8,7 @@
 //! Attachments (stage 4): the vault encrypts and cuts a file for sending, keeps incoming
 //! manifests and pieces in the staged attachment store, and sends the profile photo to a
 //! contact as soon as pairing is complete.
-use crate::attachments::{PUBLISHED, Store};
+use crate::attachments::{Err as AttachErr, PUBLISHED, Store};
 use crate::bytes;
 use crate::engine::{self, AVATAR_NAME, State};
 use anyhow::{Result, anyhow, ensure};
@@ -30,8 +30,14 @@ const STATE_KEY: &str = "endpoint.state.v1";
 const SETTINGS_KEY: &str = "host.settings.v1";
 const PHOTO_KEY: &str = "profile.photo.v1";
 const SETTINGS_MAX: usize = 64 * 1024;
-/// Space for attachments, in bytes (a starting value; the owner's setting is not built yet).
-pub const ATTACHMENT_SPACE: u64 = 64 * 1024 * 1024;
+/// Space for attachments, in bytes: the starting value of the owner's setting (5 GB).
+pub const ATTACHMENT_SPACE: u64 = 5 * 1024 * 1024 * 1024;
+/// The smallest and largest limit the setting accepts.
+pub const ATTACHMENT_SPACE_MIN: u64 = 1024 * 1024;
+pub const ATTACHMENT_SPACE_MAX: u64 = 1024 * 1024 * 1024 * 1024;
+const LIMIT_KEY: &str = "attachments.limit";
+const NOSPACE_PREFIX: &str = "nospace.";
+const NOSPACE_KEEP: i64 = 200;
 /// The largest plaintext that still fits the small-attachment limit (262,144 bytes encrypted).
 pub const SMALL_PLAINTEXT_MAX: usize = attachment::SMALL_MAX_ENCRYPTED - 4 * attachment::TAG;
 /// Pieces that arrive before their manifest are kept this long, and at most this many.
@@ -85,6 +91,15 @@ impl Vault {
         finish_erasure(&conn)?;
         let mut store = Store::attach(conn, &path.with_extension("attachments"), ATTACHMENT_SPACE)
             .map_err(|e| anyhow!("attachment folder: {e:?}"))?;
+        let saved: Option<i64> = store
+            .conn
+            .query_row("SELECT ival FROM meta WHERE key = ?1", [LIMIT_KEY], |r| {
+                r.get(0)
+            })
+            .ok();
+        if let Some(limit) = saved {
+            store.limit = limit as u64;
+        }
         store
             .recover()
             .map_err(|e| anyhow!("attachment recovery: {e:?}"))?;
@@ -231,6 +246,26 @@ impl Vault {
                 }
                 return Ok(json!({"ok":true,"data":{}}));
             }
+            "attachment_limit_set" => {
+                let limit = request
+                    .args
+                    .get("bytes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                ensure!(
+                    (ATTACHMENT_SPACE_MIN..=ATTACHMENT_SPACE_MAX).contains(&limit),
+                    "the attachment limit must be between 1 MB and 1 TB"
+                );
+                self.store.conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, ?2)",
+                    params![LIMIT_KEY, limit as i64],
+                )?;
+                self.store.limit = limit;
+                return Ok(json!({"ok":true,"data":self.space()}));
+            }
+            "attachment_limit_get" => {
+                return Ok(json!({"ok":true,"data":self.space()}));
+            }
             "attachment_get" => {
                 let id = id_of(request.args.get("id").and_then(Value::as_str).unwrap_or(""))?;
                 let (plain, m) = self.open_attachment(&id)?;
@@ -240,7 +275,10 @@ impl Vault {
             _ => {}
         }
         self.prune_early(now);
-        let sending = request.op == "send_attachment";
+        let sending = matches!(
+            request.op.as_str(),
+            "send_attachment" | "group_send_attachment"
+        );
         let args = if sending {
             // The vault encrypts and stores the file, then hands the engine the manifest and pieces.
             self.prepare_attachment(&request.args, now)?
@@ -288,9 +326,17 @@ impl Vault {
         let deletes_keys = matches!(op, "retire" | "clear_history");
         let doomed = if deletes_keys {
             self.doomed(op, args)
+        } else if op == "group_leave_local" {
+            // Leaving a group deletes the files of its attachments.
+            self.doomed(op, &json!({"contact": args.get("group")}))
         } else {
             vec![]
         };
+        if op == "clear_history" {
+            self.store
+                .conn
+                .execute("DELETE FROM meta WHERE key LIKE 'nospace.%'", [])?;
+        }
         let tx = self.store.conn.transaction()?;
         sync_outbox(&tx, &queued, &kept, now)?;
         sync_group_log(&tx, &state, now)?;
@@ -333,7 +379,12 @@ impl Vault {
     /// of the engine's `send_attachment`.
     fn prepare_attachment(&mut self, args: &Value, now: u64) -> Result<Value> {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
-        let contact = text("contact");
+        // A group attachment is kept under the group's id, as a chat of its own.
+        let contact = if text("contact").is_empty() {
+            text("group")
+        } else {
+            text("contact")
+        };
         ensure!(!contact.is_empty(), "missing contact");
         let kind = match args.get("kind").and_then(Value::as_u64).unwrap_or(0) {
             1 => KIND_PHOTO,
@@ -341,7 +392,9 @@ impl Vault {
             3 => KIND_FILE,
             _ => return Err(anyhow!("unknown attachment kind")),
         };
-        let plain = bytes::decode(text("data"), SMALL_PLAINTEXT_MAX)?;
+        let plain = bytes::decode(text("data"), SMALL_PLAINTEXT_MAX).map_err(|_| {
+            anyhow!("attachment too big: files are limited to about 256 KB for now")
+        })?;
         let thumb = match args.get("thumb").and_then(Value::as_str) {
             Some(t) => bytes::decode(t, MAX_THUMB)?,
             None => vec![],
@@ -378,7 +431,16 @@ impl Vault {
                 &manifest_bytes,
                 now as i64,
             )
-            .map_err(|e| anyhow!("attachment refused: {e:?}"))?;
+            .map_err(|e| match e {
+                AttachErr::NoSpace => anyhow!(
+                    "attachment storage is full: the limit of {} MB is reached",
+                    self.store.limit / (1024 * 1024)
+                ),
+                AttachErr::TooBig => {
+                    anyhow!("attachment too big: files are limited to about 256 KB for now")
+                }
+                e => anyhow!("attachment refused: {e:?}"),
+            })?;
         let stored = self
             .store
             .write_range(&id, 0, &encrypted, None)
@@ -400,7 +462,7 @@ impl Vault {
             pieces.push(bytes::encode(&piece.encode()));
         }
         Ok(
-            json!({"contact":contact,"manifest":bytes::encode(&manifest_bytes),
+            json!({"contact":contact,"group":contact,"manifest":bytes::encode(&manifest_bytes),
             "pieces":pieces,"local_id":bytes::hex(&id)}),
         )
     }
@@ -476,8 +538,10 @@ impl Vault {
                     &manifest,
                     now as i64,
                 );
-                if admitted.is_ok() {
-                    self.drain_early(&id, text("id"));
+                match admitted {
+                    Ok(()) => self.drain_early(&id, text("id")),
+                    Err(AttachErr::NoSpace) => self.note_no_space(text("id"), now),
+                    Err(_) => {}
                 }
             }
             "piece" => {
@@ -510,6 +574,33 @@ impl Vault {
             }
             _ => {}
         }
+    }
+
+    /// Remembers that an incoming attachment was not kept for lack of space, so the chat can say so.
+    fn note_no_space(&mut self, id: &str, now: u64) {
+        let _ = self.store.conn.execute(
+            "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, ?2)",
+            params![format!("{NOSPACE_PREFIX}{id}"), now as i64],
+        );
+        let _ = self.store.conn.execute(
+            "DELETE FROM meta WHERE key LIKE 'nospace.%' AND key NOT IN
+             (SELECT key FROM meta WHERE key LIKE 'nospace.%' ORDER BY ival DESC LIMIT ?1)",
+            [NOSPACE_KEEP],
+        );
+    }
+
+    /// The limit, what is charged against it and how many incoming attachments were refused for space.
+    fn space(&self) -> Value {
+        let refused: i64 = self
+            .store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM meta WHERE key LIKE 'nospace.%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        json!({"limit":self.store.limit,"used":self.store.charged_total(),"refused":refused})
     }
 
     fn drain_early(&mut self, id: &[u8; 16], hex: &str) {
@@ -583,7 +674,21 @@ impl Vault {
             .into_iter()
             .map(|(id, _, state, got)| (bytes::hex(&id), json!({"state":state,"received":got})))
             .collect();
+        let mut map = map;
+        // An attachment refused for lack of space has no row: state 0 with `no_space` tells the chat.
+        if let Ok(mut st) = self
+            .store
+            .conn
+            .prepare("SELECT key FROM meta WHERE key LIKE 'nospace.%'")
+            && let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0))
+        {
+            for key in rows.flatten() {
+                map.entry(key[NOSPACE_PREFIX.len()..].to_owned())
+                    .or_insert(json!({"state":0,"received":0,"no_space":true}));
+            }
+        }
         if let Some(o) = view.as_object_mut() {
+            o.insert("attachment_space".into(), self.space());
             o.insert("attachments".into(), Value::Object(map));
         }
     }

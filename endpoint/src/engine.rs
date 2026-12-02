@@ -1142,6 +1142,19 @@ pub async fn transact(
             state.group_key_install(text("sender")?, &raw, now).await?
         }
         "group_send" => state.group_send(text("group")?, text("text")?, now).await?,
+        "group_send_attachment" => {
+            let pieces = args
+                .get("pieces")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow::anyhow!("missing pieces"))?
+                .iter()
+                .map(|v| bytes::decode(v.as_str().unwrap_or(""), 61_440 + 25))
+                .collect::<Result<Vec<_>>>()?;
+            let manifest = bytes::decode(text("manifest")?, 4_096 + 512)?;
+            state
+                .group_send_attachment(text("group")?, &manifest, &pieces, now)
+                .await?
+        }
         "group_send_event" => {
             let raw = bytes::decode(text("event")?, 16 * 1024)?;
             state.group_send_event(text("group")?, &raw, now).await?

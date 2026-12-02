@@ -25,6 +25,7 @@ const YGM1: &[u8; 4] = b"YGM1";
 const KIND_HANDOVER_JUSTIFIED: u8 = 1;
 const KIND_HANDOVER_WEEKLY: u8 = 2;
 const KIND_TEXT: u8 = 1;
+const KIND_ATTACHMENT: u8 = 2;
 const KIND_EVENT: u8 = 3;
 const MAX_SKDM: usize = 256;
 pub(super) const MAX_HEADS: usize = 16;
@@ -108,6 +109,9 @@ pub struct GroupMessage {
     /// Hops left in the envelope when it arrived (received messages): as reported, not proven.
     #[serde(default)]
     pub hops_left: Option<u8>,
+    /// Set for an attachment message (`YGM1` kind 2); the bytes live in the attachment store.
+    #[serde(default)]
+    pub attachment: Option<AttachmentInfo>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -520,9 +524,104 @@ impl State {
                 envelope: sent["envelope"].as_str().unwrap_or_default().to_owned(),
                 acknowledged_at: None,
                 hops_left: None,
+                attachment: None,
             },
         );
         Ok(sent)
+    }
+
+    /// Sends a group attachment: its manifest as `YGM1` kind 2 and each piece as its own class-2
+    /// envelope under the sender's group label key (group encryption 5a: a piece has no libsignal
+    /// layer; the manifest's hash authenticates it). The host has already encrypted and stored the file.
+    pub(in crate::engine) async fn group_send_attachment(
+        &mut self,
+        group: &str,
+        manifest: &[u8],
+        pieces: &[Vec<u8>],
+        now: u64,
+    ) -> Result<Value> {
+        let m = Yam1::decode(manifest)
+            .map_err(|e| anyhow::anyhow!("invalid attachment manifest: {e:?}"))?;
+        ensure!(m.equations_hold(), "invalid attachment manifest");
+        ensure!(
+            m.class == CLASS_SMALL && !pieces.is_empty() && pieces.len() <= 5,
+            "an attachment is 1 to 5 pieces"
+        );
+        let mut total = 0u64;
+        for raw in pieces {
+            let piece = Piece::decode(raw, OuterKind::Group, false)
+                .map_err(|e| anyhow::anyhow!("invalid attachment piece: {e:?}"))?;
+            ensure!(
+                piece.id == m.id && piece.check_manifest(&m).is_ok(),
+                "piece does not match its manifest"
+            );
+            total += piece.bytes.len() as u64;
+        }
+        ensure!(total == m.encrypted_size, "pieces do not cover the file");
+        ensure!(
+            self.outbox.len() + 1 + pieces.len() <= 512
+                && self.text_count() + 1 + pieces.len() <= 448,
+            "outgoing storage full; retry later"
+        );
+        let sent = self
+            .group_send_kind(group, KIND_ATTACHMENT, manifest.to_vec(), now)
+            .await?;
+        let (_, me) = self.group_me()?;
+        self.push_chat(
+            group,
+            GroupMessage {
+                id: sent["message"].as_str().unwrap_or_default().to_owned(),
+                mine: true,
+                sender: member_name(&me),
+                text: attachment_label(&m),
+                created: now,
+                envelope: sent["envelope"].as_str().unwrap_or_default().to_owned(),
+                acknowledged_at: None,
+                hops_left: None,
+                attachment: Some(attachment_info(&m)),
+            },
+        );
+        for raw in pieces {
+            self.group_queue_piece(group, raw, now)?;
+        }
+        Ok(sent)
+    }
+
+    /// One attachment piece as a class-2 envelope: the outer layer's piece content type over the
+    /// piece's own bytes (without its leading content-type byte, which the outer layer adds).
+    fn group_queue_piece(&mut self, group: &str, raw: &[u8], now: u64) -> Result<()> {
+        let (_, me) = self.group_me()?;
+        let own = self
+            .groups
+            .keys
+            .own
+            .get(group)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("this group has no sending key yet"))?;
+        let gid: [u8; 16] = bytes::decode(group, 16)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("group id"))?;
+        let label_key: [u8; 32] = own.label_key.0.as_slice().try_into()?;
+        let mut rng = OsRng.unwrap_err();
+        let mut nonce = [0u8; outer::NONCE_BYTES];
+        rand::Rng::fill(&mut rng, &mut nonce);
+        let key = outer_key(&label_key, &gid, &me.0, now);
+        let sealed = outer::seal(&key, &nonce, &[], outer::CT_PIECE, &raw[1..]);
+        let header = Header {
+            class: yap_core::envelope::CLASS_MANY,
+            copies: yap_core::envelope::MAX_COPIES_MANY,
+            id: pairing::random_token(),
+            destination: group_label(&label_key, &gid, outer::hour_of(now)),
+            sender_hint: pairing::random_token(),
+            created_ms: now,
+            expires_ms: now
+                .checked_add(MAX_LIFETIME_MS)
+                .ok_or_else(|| anyhow::anyhow!("clock overflow"))?,
+            hops: yap_core::envelope::MAX_HOPS,
+        };
+        let envelope = Envelope::new(header, sealed)
+            .map_err(|_| anyhow::anyhow!("group piece exceeds the envelope bound"))?;
+        self.queue(group, envelope, 6, now)
     }
 
     /// Sends a signed governance event to the group as `YGM1` kind 3 (the payload is the event).
@@ -801,7 +900,7 @@ impl State {
                 .map_err(|_| anyhow::anyhow!("group id"))?;
             let lk: [u8; 32] = key.label_key.0.as_slice().try_into()?;
             let okey = outer_key(&lk, &gid, &sender.0, header.created_ms);
-            let Ok((_, skm)) =
+            let Ok((content_type, skm)) =
                 outer::open(&okey, &[], outer::KIND_GROUP, false, envelope.ciphertext())
             else {
                 self.gt(format!(
@@ -810,6 +909,29 @@ impl State {
                 ));
                 continue;
             };
+            if content_type == outer::CT_PIECE {
+                // An attachment piece: no libsignal layer; the manifest's hash decides its worth.
+                ensure!(
+                    sender != me && self.active_member_of(&group, &sender)?,
+                    "the sender is not an active member"
+                );
+                ensure!(
+                    group_label(&lk, &gid, outer::hour_of(header.created_ms)) == header.destination,
+                    "label does not match the creation time"
+                );
+                ensure!(
+                    self.covering_removals(&group, &sender, key.generation)
+                        .is_none(),
+                    "no pieces are accepted under a replaced generation"
+                );
+                let mut raw = vec![outer::CT_PIECE];
+                raw.extend_from_slice(&skm);
+                let piece = Piece::decode(&raw, OuterKind::Group, false)
+                    .map_err(|e| anyhow::anyhow!("invalid attachment piece: {e:?}"))?;
+                return Ok(json!({"group": group, "duplicate": false,
+                    "attachment": {"type":"piece","contact":group,"id":bytes::hex(&piece.id),
+                    "offset":piece.offset,"total":piece.total,"bytes":bytes::encode(&piece.bytes)}}));
+            }
             // Decrypt on a copy of the sender-key store so a refused message advances nothing.
             let mut keys = self.groups.keys.sender_keys.clone();
             let plain = match group_decrypt(&skm, &mut keys, &sender_address(&sender)).await {
@@ -878,9 +1000,44 @@ impl State {
                 );
                 return Ok(json!({"group": group, "event": true}));
             }
+            if m.kind == KIND_ATTACHMENT {
+                let y = Yam1::decode(&m.payload)
+                    .map_err(|e| anyhow::anyhow!("invalid attachment manifest: {e:?}"))?;
+                ensure!(y.equations_hold(), "invalid attachment manifest");
+                let id = bytes::hex(&m.id);
+                if self
+                    .groups
+                    .keys
+                    .chats
+                    .get(&group)
+                    .is_some_and(|c| c.iter().any(|x| x.id == id))
+                {
+                    return Ok(json!({"duplicate": true}));
+                }
+                self.groups.keys.sender_keys = keys;
+                self.push_chat(
+                    &group,
+                    GroupMessage {
+                        id: id.clone(),
+                        mine: false,
+                        sender: member_name(&sender),
+                        text: attachment_label(&y),
+                        created: m.creation,
+                        envelope: String::new(),
+                        acknowledged_at: None,
+                        hops_left: Some(header.hops),
+                        attachment: Some(attachment_info(&y)),
+                    },
+                );
+                return Ok(json!({"group": group, "duplicate": false,
+                    "attachment": {"type":"manifest","contact":group,"id":bytes::hex(&y.id),
+                    "kind":y.kind,"plaintext":y.plaintext_size,"encrypted":y.encrypted_size,
+                    "segments":y.segments,"manifest":bytes::encode(&m.payload),
+                    "message":id,"created":m.creation}}));
+            }
             ensure!(
                 m.kind == KIND_TEXT,
-                "only group text and events are handled"
+                "only group text, attachments and events are handled"
             );
             let text = read_text(&m.payload)?;
             let id = bytes::hex(&m.id);
@@ -905,6 +1062,7 @@ impl State {
                     envelope: String::new(),
                     acknowledged_at: None,
                     hops_left: Some(header.hops),
+                    attachment: None,
                 },
             );
             return Ok(json!({"group": group, "duplicate": false}));
