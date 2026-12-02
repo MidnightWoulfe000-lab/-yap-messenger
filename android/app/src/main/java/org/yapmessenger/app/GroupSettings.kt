@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -44,10 +45,21 @@ internal fun describeChange(now: GroupSettings, vote: GroupSettings): String {
 private fun SettingSwitch(label: String, sentence: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label, color = White, style = MaterialTheme.typography.titleMedium)
-            Text(sentence, color = Soft, style = MaterialTheme.typography.bodyMedium)
+            Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+            Text(sentence, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
         }
-        Switch(checked = checked, onCheckedChange = onChecked, modifier = Modifier.semantics { contentDescription = label })
+        Switch(
+            checked = checked,
+            onCheckedChange = onChecked,
+            modifier = Modifier.semantics { contentDescription = label },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Ink,
+                checkedTrackColor = Lime,
+                uncheckedThumbColor = YapSheetPalette.SheetMuted,
+                uncheckedTrackColor = YapSheetPalette.SheetWhite,
+                uncheckedBorderColor = YapSheetPalette.SheetHandle
+            )
+        )
     }
 }
 
@@ -67,12 +79,22 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
             SettingSwitch("Removing people by vote", GroupRevokingText, s.groupRevoking) { change(JSONObject().put("group_revoking", it)) }
             SettingSwitch("Independent approval", IndependentApprovalText, s.independentApproval) { change(JSONObject().put("independent_approval", it)) }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Text("Time to answer a newcomer", color = White, style = MaterialTheme.typography.titleMedium)
-                Text(WindowText, color = Soft, style = MaterialTheme.typography.bodyMedium)
+                Text("Time to answer a newcomer", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                Text(WindowText, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
                 Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (WindowChoices + s.minutes).distinct().sorted().forEach { m ->
-                        FilterChip(selected = m == s.minutes, onClick = { if (m != s.minutes) change(JSONObject().put("minutes", m)) },
-                            label = { Text("$m min") }, modifier = Modifier.heightIn(min = 48.dp))
+                        FilterChip(
+                            selected = m == s.minutes,
+                            onClick = { if (m != s.minutes) change(JSONObject().put("minutes", m)) },
+                            label = { Text("$m min") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = YapSheetPalette.SheetWhite,
+                                labelColor = YapSheetPalette.SheetInk,
+                                selectedContainerColor = YapSheetPalette.PillActiveBg,
+                                selectedLabelColor = YapSheetPalette.PillActiveText
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
                     }
                 }
             }
@@ -80,36 +102,57 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
                 SettingSwitch("Collective (rejection review)", CollectiveText, false) { if (it) confirmCollective = true }
             }
         } else {
-            settingLines(s).forEach { Text(it, color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp)) }
+            settingLines(s).forEach {
+                Text(it, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+            }
             if (group.collective && group.canVoteSettings) {
                 group.settingsVotes.forEach { v ->
                     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                        Text(describeChange(s, v.settings), color = White, style = MaterialTheme.typography.titleMedium)
-                        Text("${v.supporters} of ${v.threshold} votes needed", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                        if (v.canVote && !v.voted) TextButton({ vote(v.proposal) }, Modifier.heightIn(min = 48.dp)) { Text("Vote yes") }
+                        Text(describeChange(s, v.settings), color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                        Text("${v.supporters} of ${v.threshold} votes needed", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                        if (v.canVote && !v.voted) {
+                            TextButton({ vote(v.proposal) }, Modifier.heightIn(min = 48.dp)) {
+                                Text("Vote yes", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
                 if (s.rejectionReview && group.settingsVotes.none { it.settings.groupScramble != s.groupScramble }) {
-                    Text(ScrambleText, color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
+                    Text(ScrambleText, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
                     TextButton({ propose(JSONObject().put("group_scramble", !s.groupScramble)) }, Modifier.heightIn(min = 48.dp)) {
-                        Text(if (s.groupScramble) "Start a vote to turn group scramble off" else "Start a vote to turn group scramble on")
+                        Text(
+                            if (s.groupScramble) "Start a vote to turn group scramble off" else "Start a vote to turn group scramble on",
+                            color = YapSheetPalette.PillActiveText,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
                 if (s.rejectionReview && group.settingsVotes.none { !it.settings.rejectionReview }) {
-                    TextButton({ propose(JSONObject().put("rejection_review", false)) }, Modifier.heightIn(min = 48.dp)) { Text("Start a vote to go back to a normal group") }
+                    TextButton({ propose(JSONObject().put("rejection_review", false)) }, Modifier.heightIn(min = 48.dp)) {
+                        Text("Start a vote to go back to a normal group", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             } else if (group.collective) {
-                Text("Settings of a collective change by a member vote.", color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                Text("Settings of a collective change by a member vote.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
             } else {
-                Text("Only the SuperAdmin can change these.", color = Soft, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                Text("Only the SuperAdmin can change these.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }
     if (confirmCollective) AlertDialog(
         onDismissRequest = { confirmCollective = false },
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
         title = { Text("Make this a collective?") },
         text = { Text("Every admin role ends, and there is no SuperAdmin. Newcomers go through rejection review, and any later change to these settings needs a vote of the members. You cannot undo this by yourself.") },
-        confirmButton = { TextButton({ confirmCollective = false; change(JSONObject().put("rejection_review", true)) }) { Text("Make collective") } },
-        dismissButton = { TextButton({ confirmCollective = false }) { Text("Cancel") } }
+        confirmButton = {
+            TextButton({ confirmCollective = false; change(JSONObject().put("rejection_review", true)) }) {
+                Text("Make collective", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton({ confirmCollective = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
+        }
     )
 }

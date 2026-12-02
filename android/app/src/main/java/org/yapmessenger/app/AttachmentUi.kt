@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Mic
@@ -266,8 +265,8 @@ internal fun VoiceHoldButton(state: VoiceState, enabled: Boolean) {
     }
     fun allowed() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val colour = when {
-        !enabled -> Surface2
-        state.recording && state.willCancel -> Soft
+        !enabled -> YapSheetPalette.SheetSurface
+        state.recording && state.willCancel -> YapSheetPalette.SheetMuted
         state.recording -> Coral
         else -> Lime
     }
@@ -301,7 +300,7 @@ internal fun VoiceHoldButton(state: VoiceState, enabled: Boolean) {
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Outlined.Mic, null, tint = if (enabled) Ink else Soft)
+        Icon(Icons.Outlined.Mic, null, tint = if (enabled) Ink else YapSheetPalette.SheetMuted)
     }
 }
 
@@ -311,25 +310,35 @@ internal fun VoiceStrip(state: VoiceState, enabled: Boolean) {
     val actions = LocalAttachmentActions.current ?: return
     val clip = state.clip
     when {
-        state.recording -> Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(if (state.willCancel) Soft else Coral, CircleShape))
+        state.recording -> Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(10.dp).background(if (state.willCancel) YapSheetPalette.SheetMuted else Coral, CircleShape))
             Spacer(Modifier.width(10.dp))
             Text(
                 if (state.willCancel) "Let go to cancel" else "Recording ${formatDuration(state.elapsed)} of 1:00 · let go to send · slide left to cancel",
-                color = White, style = MaterialTheme.typography.labelLarge
+                color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.labelLarge
             )
         }
         clip != null -> {
             val player = rememberVoicePlayer()
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 PlayButton(player.playing, "voice note") { player.toggle(clip.file) }
-                Text("Voice note ${formatDuration(clip.lengthMs)}", color = White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = { player.stop(); state.discard() }) { Icon(Icons.Outlined.Delete, "Discard the voice note", tint = Soft) }
-                Button(onClick = { player.stop(); sendVoiceClip(state, actions) },
-                    enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)) { Text("Send") }
+                Text("Voice note ${formatDuration(clip.lengthMs)}", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = { player.stop(); state.discard() }) { Icon(Icons.Outlined.Delete, "Discard the voice note", tint = YapSheetPalette.SheetMuted) }
+                Button(
+                    onClick = { player.stop(); sendVoiceClip(state, actions) },
+                    enabled = enabled,
+                    colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
+                ) { Text("Send") }
             }
         }
-        state.hint != null -> Text(state.hint.orEmpty(), color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
+        state.hint != null -> Text(state.hint.orEmpty(), color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
     }
 }
 
@@ -338,9 +347,9 @@ internal fun VoiceStrip(state: VoiceState, enabled: Boolean) {
 internal fun AttachmentNotice() {
     val actions = LocalAttachmentActions.current ?: return
     val notice = actions.notice ?: return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(notice, color = Coral, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-        TextButton(onClick = actions.dismissNotice) { Text("OK") }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(notice, color = YapSheetPalette.SheetDanger, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = actions.dismissNotice) { Text("OK", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -408,8 +417,11 @@ internal fun rememberVoicePlayer(): VoicePlayer {
 
 @Composable
 private fun PlayButton(playing: Boolean, what: String, onClick: () -> Unit) {
-    FilledIconButton(onClick = onClick, modifier = Modifier.size(44.dp),
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Lime, contentColor = Ink)) {
+    FilledIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(44.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Ink, contentColor = Lime)
+    ) {
         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause $what" else "Play $what")
     }
 }
@@ -419,7 +431,7 @@ private fun PlayButton(playing: Boolean, what: String, onClick: () -> Unit) {
 /** The inside of a bubble for a voice note or a file. [from] is who sent it, for the warning before a file is opened. */
 @Composable
 internal fun AttachmentBubbleContent(attachment: AttachmentRef, mine: Boolean, from: String?) {
-    if (attachment.kind == 2) VoiceNoteContent(attachment) else FileContent(attachment, mine, from)
+    if (attachment.kind == 2) VoiceNoteContent(attachment, mine) else FileContent(attachment, mine, from)
 }
 
 @Composable
@@ -431,12 +443,16 @@ private fun statusLine(attachment: AttachmentRef): String? = when {
 }
 
 @Composable
-private fun VoiceNoteContent(attachment: AttachmentRef) {
+private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
     val actions = LocalAttachmentActions.current
     val player = rememberVoicePlayer()
     var file by remember(attachment.id) { mutableStateOf<File?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
     val status = statusLine(attachment)
+    val titleColor = if (mine) Ink else YapSheetPalette.SheetInk
+    val subColor = if (mine) Ink.copy(alpha = 0.72f) else YapSheetPalette.SheetMuted
+    val accentColor = if (mine) Ink else YapSheetPalette.PillActiveText
+    val trackInactive = if (mine) Ink.copy(alpha = 0.22f) else YapSheetPalette.SheetHandle
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.widthIn(min = 200.dp)) {
         if (attachment.ready && actions != null) PlayButton(player.playing, "voice note") {
             val ready = file
@@ -444,9 +460,9 @@ private fun VoiceNoteContent(attachment: AttachmentRef) {
             else actions.export(attachment) { made -> if (made != null) { file = made; player.toggle(made) } else failed = true }
         }
         Column(Modifier.weight(1f, fill = false)) {
-            Text("Voice note", color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("Voice note", color = titleColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             val total = attachment.voiceMs
-            if (status != null) Text(status, color = Soft, style = MaterialTheme.typography.labelMedium)
+            if (status != null) Text(status, color = subColor, style = MaterialTheme.typography.labelMedium)
             else {
                 if (total > 0) {
                     var dragging by remember { mutableStateOf<Float?>(null) }
@@ -456,18 +472,39 @@ private fun VoiceNoteContent(attachment: AttachmentRef) {
                         onValueChange = { dragging = it },
                         onValueChangeFinished = { dragging?.let { player.seekTo((it * total).toLong()) }; dragging = null },
                         enabled = player.loaded,
-                        colors = SliderDefaults.colors(thumbColor = Lime, activeTrackColor = Lime, inactiveTrackColor = Surface2, disabledThumbColor = Soft, disabledActiveTrackColor = Soft.copy(alpha = 0.5f), disabledInactiveTrackColor = Surface2),
+                        colors = SliderDefaults.colors(
+                            thumbColor = accentColor,
+                            activeTrackColor = accentColor,
+                            inactiveTrackColor = trackInactive,
+                            disabledThumbColor = subColor,
+                            disabledActiveTrackColor = subColor.copy(alpha = 0.5f),
+                            disabledInactiveTrackColor = trackInactive
+                        ),
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Voice note position" }
                     )
                 }
-                Text(if (failed) "Could not be played" else if (player.playing || player.positionMs > 0) "${formatDuration(player.positionMs)} / ${formatDuration(total)}" else formatDuration(total),
-                    color = Soft, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    if (failed) "Could not be played"
+                    else if (player.playing || player.positionMs > 0) "${formatDuration(player.positionMs)} / ${formatDuration(total)}"
+                    else formatDuration(total),
+                    color = subColor,
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
         }
-        if (status == null && attachment.ready && file != null) TextButton(onClick = player::cycleSpeed, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text(if (player.speed == 1f) "1×" else if (player.speed == 1.5f) "1.5×" else "2×", color = Lime, fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { contentDescription = "Playback speed ${if (player.speed == 1f) "1" else player.speed.toString().removeSuffix(".0")} times. Tap to change." })
+        if (status == null && attachment.ready && file != null) TextButton(
+            onClick = player::cycleSpeed,
+            modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp)
+        ) {
+            Text(
+                if (player.speed == 1f) "1×" else if (player.speed == 1.5f) "1.5×" else "2×",
+                color = accentColor,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics {
+                    contentDescription = "Playback speed ${if (player.speed == 1f) "1" else player.speed.toString().removeSuffix(".0")} times. Tap to change."
+                }
+            )
         }
     }
 }
@@ -479,33 +516,43 @@ private fun FileContent(attachment: AttachmentRef, mine: Boolean, from: String?)
     var asking by remember(attachment.id) { mutableStateOf(false) }
     val status = statusLine(attachment)
     val name = safeFileName(attachment.name.ifEmpty { "file" })
-    Row(verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.then(if (attachment.ready && actions != null) Modifier.clickable(onClickLabel = "Open or share this file") { asking = true } else Modifier)) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.then(if (attachment.ready && actions != null) Modifier.clickable(onClickLabel = "Open or share this file") { asking = true } else Modifier)
+    ) {
         Box(Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(name, color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(status ?: formatBytes(attachment.size), color = Soft, style = MaterialTheme.typography.labelMedium)
+            Text(name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(status ?: formatBytes(attachment.size), color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
         }
     }
     if (asking && actions != null) AlertDialog(
         onDismissRequest = { asking = false },
-        containerColor = Surface, titleContentColor = White, textContentColor = Soft,
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
         title = { Text(name) },
         text = {
-            Text(if (mine) "${formatBytes(attachment.size)}. Choose which app opens it or receives it."
-            else "${formatBytes(attachment.size)}, from ${from ?: "a contact"}. Yap never opens files itself and cannot check what is inside this one. " +
-                "Only open it if you trust the sender, and choose the app yourself.")
+            Text(
+                if (mine) "${formatBytes(attachment.size)}. Choose which app opens it or receives it."
+                else "${formatBytes(attachment.size)}, from ${from ?: "a contact"}. Yap never opens files itself and cannot check what is inside this one. " +
+                    "Only open it if you trust the sender, and choose the app yourself."
+            )
         },
         confirmButton = {
-            TextButton(onClick = { asking = false; shareExported(context, actions, attachment, view = true) }) { Text("Open with…") }
+            TextButton(onClick = { asking = false; shareExported(context, actions, attachment, view = true) }) {
+                Text("Open with…", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+            }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { asking = false; shareExported(context, actions, attachment, view = false) }) { Text("Share…") }
-                TextButton(onClick = { asking = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") }
+                TextButton(onClick = { asking = false; shareExported(context, actions, attachment, view = false) }) {
+                    Text("Share…", color = YapSheetPalette.PillActiveText)
+                }
+                TextButton(onClick = { asking = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
             }
         }
     )
@@ -535,22 +582,51 @@ internal val AttachmentLimitChoices = listOf(1L, 2L, 5L, 10L, 20L).map { it * 10
 internal fun AttachmentStorageSection(limit: Long, used: Long, refused: Int, setLimit: (Long) -> Unit, enabled: Boolean = true) {
     val full = limit > 0 && used + 262_144 > limit
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Attachment storage", color = White, style = MaterialTheme.typography.titleMedium)
-        Text(if (limit > 0) "${formatBytes(used)} used of ${formatBytes(limit)}" else "Reading…", color = Soft, style = MaterialTheme.typography.bodyMedium)
-        if (limit > 0) LinearProgressIndicator(progress = { (used.toFloat() / limit).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth(), color = if (full) Coral else Lime, trackColor = Surface2)
+        Text("Attachment storage", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (limit > 0) "${formatBytes(used)} used of ${formatBytes(limit)}" else "Reading…",
+            color = YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (limit > 0) LinearProgressIndicator(
+            progress = { (used.toFloat() / limit).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+            color = if (full) YapSheetPalette.SheetDanger else Lime,
+            trackColor = YapSheetPalette.SheetSurface
+        )
         FlowRowCompat {
             AttachmentLimitChoices.forEach { choice ->
-                FilterChip(selected = choice == limit, onClick = { setLimit(choice) }, enabled = enabled,
-                    label = { Text(formatBytes(choice)) }, modifier = Modifier.semantics { contentDescription = "Limit ${formatBytes(choice)}" })
+                val selected = choice == limit
+                FilterChip(
+                    selected = selected,
+                    onClick = { setLimit(choice) },
+                    enabled = enabled,
+                    label = { Text(formatBytes(choice)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = YapSheetPalette.SheetSurface,
+                        labelColor = YapSheetPalette.SheetInk,
+                        selectedContainerColor = YapSheetPalette.PillActiveBg,
+                        selectedLabelColor = YapSheetPalette.PillActiveText
+                    ),
+                    modifier = Modifier.semantics { contentDescription = "Limit ${formatBytes(choice)}" }
+                )
             }
         }
-        if (full) Text("The limit is reached. Photos, files and voice notes cannot be sent, and ones you receive are shown as not saved, until you raise the limit or clear history.",
-            color = Coral, style = MaterialTheme.typography.bodyMedium)
-        if (refused > 0) Text("$refused incoming ${if (refused == 1) "attachment was" else "attachments were"} not saved because the limit was reached. The sender is not told.",
-            color = Coral, style = MaterialTheme.typography.bodyMedium)
-        Text("Photos, files and voice notes are kept encrypted on this phone. For now each one can be up to about 256 KB. Clearing history deletes their files.",
-            color = Soft, style = MaterialTheme.typography.bodyMedium)
+        if (full) Text(
+            "The limit is reached. Photos, files and voice notes cannot be sent, and ones you receive are shown as not saved, until you raise the limit or clear history.",
+            color = YapSheetPalette.SheetDanger,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (refused > 0) Text(
+            "$refused incoming ${if (refused == 1) "attachment was" else "attachments were"} not saved because the limit was reached. The sender is not told.",
+            color = YapSheetPalette.SheetDanger,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            "Photos, files and voice notes are kept encrypted on this phone. For now each one can be up to about 256 KB. Clearing history deletes their files.",
+            color = YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodyMedium
+        )
     }
 }
 

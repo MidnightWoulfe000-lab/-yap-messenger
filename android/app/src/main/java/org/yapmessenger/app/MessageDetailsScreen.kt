@@ -1,5 +1,6 @@
 package org.yapmessenger.app
 
+import android.content.res.Configuration
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,12 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 private enum class JourneyStepState { DONE, PENDING, FAILED }
 
@@ -123,54 +123,56 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
         )
     }
 
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
-        Column(Modifier.fillMaxSize()) {
-            PageHeader("Message journey", back)
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Message journey", back)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 14.dp)) {
+            MessagePreviewBlock(message)
+        }
+        YapSheetSurface {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                MessagePreviewBlock(message)
-
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionLabel("TIMELINE")
+                    YapSheetSectionLabel("TIMELINE")
                     Column {
                         steps.forEachIndexed { index, step ->
                             JourneyTimelineRow(step = step, isLast = index == steps.lastIndex)
                         }
                     }
-                    if (message.group && message.mine) InlineNote("No delivery receipts in groups.")
+                    if (message.group && message.mine) YapSheetInfoBanner("No delivery receipts in groups.")
                 }
 
-                HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+                HorizontalDivider(color = YapSheetPalette.SheetDivider)
 
                 Column {
-                    SectionLabel("DETAILS", Modifier.padding(bottom = 6.dp))
-                    OpenRow(
+                    YapSheetSectionLabel("DETAILS", Modifier.padding(bottom = 6.dp))
+                    YapSheetActionRow(
                         title = "Route",
                         subtitle = route.describe(preview),
                         icon = Icons.Outlined.Hub,
-                        iconTint = if (route == MessageRoute.Unknown || route == MessageRoute.NotKnownWhenSent) Soft else Lime
+                        iconTint = if (route == MessageRoute.Unknown || route == MessageRoute.NotKnownWhenSent) {
+                            YapSheetPalette.SheetMuted
+                        } else {
+                            YapSheetPalette.PillActiveText
+                        }
                     )
-                    HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
-                    OpenRow(
-                        title = if (message.secure) "End-to-end encrypted" else "Sample preview",
-                        subtitle = if (message.secure) "Keys and message history stay on your phones"
-                        else if (preview) "Illustrative route and delivery states"
-                        else "Illustrative route and delivery states",
-                        icon = if (message.secure) Icons.Outlined.Lock else Icons.Outlined.Science,
-                        iconTint = if (message.secure) Lime else Soft
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    val encrypted = message.secure || message.group
+                    YapSheetActionRow(
+                        title = if (encrypted) "End-to-end encrypted" else "Sample preview",
+                        subtitle = if (encrypted) "Keys and message history stay on your phones" else "Illustrative route and delivery states",
+                        icon = if (encrypted) Icons.Outlined.Lock else Icons.Outlined.Science,
+                        iconTint = if (encrypted) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted
                     )
                 }
 
-                HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+                HorizontalDivider(color = YapSheetPalette.SheetDivider)
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InlineNote(
+                    YapSheetInfoBanner(
                         when {
                             message.mine && delivered -> "Delivery confirms the recipient's phone received it. Yap does not send read receipts."
                             message.mine && message.group -> "Sent means a nearby phone or relay took it. It does not confirm that anyone has it, or has read it."
@@ -180,23 +182,13 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                         }
                     )
                     if (route == MessageRoute.Unknown) {
-                        InlineNote("Yap doesn't yet record which phones carried a message, so the hop path isn't shown for live messages.")
+                        YapSheetInfoBanner("Yap doesn't yet record which phones carried a message, so the hop path isn't shown for live messages.")
                     }
                 }
                 Spacer(Modifier.height(24.dp))
             }
         }
     }
-}
-
-@Composable
-private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        color = Soft.copy(alpha = 0.7f),
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
-        modifier = modifier
-    )
 }
 
 @Composable
@@ -213,8 +205,8 @@ private fun MessagePreviewBlock(message: ChatMessage) {
         Modifier.fillMaxWidth()
             .clip(container)
             .background(Color(0xFF0D111A), container)
-            .border(1.dp, Surface2.copy(alpha = 0.55f), container)
-            .padding(16.dp)
+            .border(1.dp, YapSheetPalette.StageBorder, container)
+            .padding(14.dp)
     ) {
         val align = if (message.mine) Alignment.CenterEnd else Alignment.CenterStart
         if (file) {
@@ -222,8 +214,8 @@ private fun MessagePreviewBlock(message: ChatMessage) {
                 Modifier.align(align)
                     .widthIn(max = 280.dp)
                     .clip(bubble)
-                    .background(Color(0xFF161C2B), bubble)
-                    .border(1.dp, Blue.copy(alpha = 0.5f), bubble)
+                    .background(YapSheetPalette.StageCard, bubble)
+                    .border(1.dp, Blue.copy(alpha = 0.55f), bubble)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -235,9 +227,9 @@ private fun MessagePreviewBlock(message: ChatMessage) {
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text(message.fileName, color = White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(message.fileName, color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (!message.fileSize.isNullOrEmpty()) {
-                        Text(message.fileSize, color = Soft, style = MaterialTheme.typography.labelMedium)
+                        Text(message.fileSize, color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -248,13 +240,13 @@ private fun MessagePreviewBlock(message: ChatMessage) {
                     .clip(bubble)
                     .then(
                         if (message.mine) Modifier.background(LimeBrush, bubble)
-                        else Modifier.background(Color(0xFF161C2B), bubble).border(1.dp, Color.White.copy(alpha = 0.08f), bubble)
+                        else Modifier.background(YapSheetPalette.StageCard, bubble).border(1.dp, YapSheetPalette.StageBorder, bubble)
                     )
                     .padding(horizontal = 15.dp, vertical = 10.dp)
             ) {
                 Text(
                     message.body,
-                    color = if (message.mine) Ink else White,
+                    color = if (message.mine) Ink else YapSheetPalette.StageText,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = if (message.mine) FontWeight.Medium else FontWeight.Normal
                     )
@@ -266,13 +258,18 @@ private fun MessagePreviewBlock(message: ChatMessage) {
 
 @Composable
 private fun JourneyTimelineRow(step: JourneyStep, isLast: Boolean) {
+    val activeDot = YapSheetPalette.PillActiveText
+    val idleLine = YapSheetPalette.SheetDivider
+    val pendingBorder = YapSheetPalette.SheetMuted
+    val sheetBg = YapSheetPalette.SheetWhite
+    val danger = YapSheetPalette.SheetDanger
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Canvas(Modifier.width(24.dp).fillMaxHeight()) {
             val cx = size.width / 2f
             val cy = 12.dp.toPx()
             val dotRadius = 5.5.dp.toPx()
             if (!isLast) {
-                val lineColor = if (step.state == JourneyStepState.DONE) Lime.copy(alpha = 0.45f) else Surface2
+                val lineColor = if (step.state == JourneyStepState.DONE) activeDot.copy(alpha = 0.45f) else idleLine
                 drawLine(
                     color = lineColor,
                     start = Offset(cx, cy + dotRadius + 3.dp.toPx()),
@@ -282,20 +279,20 @@ private fun JourneyTimelineRow(step: JourneyStep, isLast: Boolean) {
             }
             when (step.state) {
                 JourneyStepState.DONE -> {
-                    drawCircle(Lime.copy(alpha = 0.18f), radius = dotRadius + 4.dp.toPx(), center = Offset(cx, cy))
-                    drawCircle(Lime, radius = dotRadius, center = Offset(cx, cy))
+                    drawCircle(activeDot.copy(alpha = 0.16f), radius = dotRadius + 4.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(activeDot, radius = dotRadius, center = Offset(cx, cy))
                 }
                 JourneyStepState.FAILED -> {
-                    drawCircle(Coral.copy(alpha = 0.18f), radius = dotRadius + 4.dp.toPx(), center = Offset(cx, cy))
-                    drawCircle(Coral, radius = dotRadius, center = Offset(cx, cy))
+                    drawCircle(danger.copy(alpha = 0.18f), radius = dotRadius + 4.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(danger, radius = dotRadius, center = Offset(cx, cy))
                 }
                 JourneyStepState.PENDING -> {
-                    drawCircle(Ink, radius = dotRadius, center = Offset(cx, cy))
+                    drawCircle(sheetBg, radius = dotRadius, center = Offset(cx, cy))
                     drawCircle(
-                        Soft.copy(alpha = 0.55f),
+                        pendingBorder.copy(alpha = 0.65f),
                         radius = dotRadius,
                         center = Offset(cx, cy),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx())
+                        style = Stroke(1.8.dp.toPx())
                     )
                 }
             }
@@ -309,9 +306,9 @@ private fun JourneyTimelineRow(step: JourneyStep, isLast: Boolean) {
                 Text(
                     step.title,
                     color = when (step.state) {
-                        JourneyStepState.DONE -> White
-                        JourneyStepState.FAILED -> Coral
-                        JourneyStepState.PENDING -> Soft
+                        JourneyStepState.DONE -> YapSheetPalette.SheetInk
+                        JourneyStepState.FAILED -> YapSheetPalette.SheetDanger
+                        JourneyStepState.PENDING -> YapSheetPalette.SheetMuted
                     },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -320,31 +317,30 @@ private fun JourneyTimelineRow(step: JourneyStep, isLast: Boolean) {
                 if (step.time.isNotEmpty()) {
                     Text(
                         step.time,
-                        color = Soft.copy(alpha = 0.8f),
+                        color = YapSheetPalette.SheetMuted,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
-            Text(step.detail, color = Soft, style = MaterialTheme.typography.bodySmall)
+            Text(step.detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
 internal fun MissingMessageScreen(back: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
-        Column(Modifier.fillMaxSize()) {
-            PageHeader("Message journey", back)
-            InlineNote("This message is no longer in this session.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Message journey", back)
+        YapSheetSurface {
+            Box(Modifier.padding(22.dp)) {
+                YapSheetInfoBanner("This message is no longer in this session.")
+            }
         }
     }
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun MessageDetailsScreenPreview() {
     val now = 1_760_000_000_000L
@@ -369,7 +365,7 @@ fun MessageDetailsScreenPreview() {
 @Composable
 fun MessageDetailsScreenPendingPreview() {
     val now = 1_760_000_000_000L
-    YapTheme {
+    YapTheme(darkTheme = false) {
         MessageDetailsScreen(
             message = ChatMessage(
                 mine = true,
@@ -382,5 +378,53 @@ fun MessageDetailsScreenPendingPreview() {
             preview = false,
             back = {}
         )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun MessageDetailsScreenGroupPreview() {
+    val now = 1_760_000_000_000L
+    YapTheme(darkTheme = false) {
+        MessageDetailsScreen(
+            message = ChatMessage(
+                mine = true,
+                body = "Meet outside the main gate at 6?",
+                id = 3L,
+                createdAt = now - 60_000L,
+                acknowledgedAt = now - 45_000L,
+                group = true
+            ),
+            preview = false,
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun MessageDetailsScreenFailedPreview() {
+    val now = 1_760_000_000_000L
+    YapTheme(darkTheme = false) {
+        MessageDetailsScreen(
+            message = ChatMessage(
+                mine = true,
+                body = "Can you send the notes?",
+                id = 4L,
+                createdAt = now - 3_600_000L,
+                failureReason = "Expired before delivery",
+                secure = true
+            ),
+            preview = false,
+            back = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun MissingMessageScreenPreview() {
+    YapTheme(darkTheme = false) {
+        MissingMessageScreen(back = {})
     }
 }

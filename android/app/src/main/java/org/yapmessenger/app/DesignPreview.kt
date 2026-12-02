@@ -3,7 +3,6 @@ package org.yapmessenger.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -11,7 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.ZoneId
@@ -58,42 +57,64 @@ internal fun GroupDetailsScreen(chat: ChatSummary, back: () -> Unit, message: ()
     var dialog by remember { mutableStateOf("") }
     var all by remember { mutableStateOf(false) }
     val members = listOf("Ravi", "Maya", "Priya", "Arjun", "Sam", "Alex")
-    Column(Modifier.fillMaxSize()) {
-        PageHeader("Group details", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            YapAvatar(group = true, size = 112)
-            Text(chat.name, style = MaterialTheme.typography.headlineLarge, color = White)
-            Text("6 members · Sample group", color = Soft, style = MaterialTheme.typography.bodyLarge)
-            ArrowButton("Message", message, icon = Icons.Default.ChatBubbleOutline)
-            FormCard(if (all) "All 6 members" else "Members") {
-                (if (all) members else members.take(4)).forEachIndexed { index, name ->
-                    if (index > 0) HorizontalDivider(color = Surface2)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        YapAvatar(name, size = 40)
-                        Text(name, color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 14.dp))
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Group details", back)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            YapAvatar(group = true, size = 80)
+            Spacer(Modifier.height(8.dp))
+            Text(chat.name, style = MaterialTheme.typography.headlineMedium, color = YapSheetPalette.StageText)
+            Text("6 members · Sample group", color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.bodySmall)
+        }
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                YapSheetPrimaryButton("Message", onClick = message, icon = Icons.Default.ChatBubbleOutline)
+                FormCard(if (all) "All 6 members" else "Members") {
+                    (if (all) members else members.take(4)).forEachIndexed { index, name ->
+                        if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            YapAvatar(name, size = 40)
+                            Text(
+                                name,
+                                color = YapSheetPalette.SheetInk,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f).padding(start = 14.dp)
+                            )
+                        }
+                    }
+                    TextButton(onClick = { all = !all }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (all) "Show fewer" else "View all 6", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                TextButton(onClick = { all = !all }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (all) "Show fewer" else "View all 6") }
+                YapSheetActionRow(
+                    title = "Membership requests",
+                    subtitle = "Review invitations and requests",
+                    icon = Icons.Default.GroupAdd,
+                    onClick = { dialog = "Membership requests" }
+                )
+                YapSheetInfoBanner("This is a read-only design preview. Group messaging and membership requests are planned; no invitations are sent here.")
+                Spacer(Modifier.height(24.dp))
             }
-            ActionRow("Membership requests", "Review invitations and requests", Icons.Default.GroupAdd, onClick = { dialog = "Membership requests" })
-            InfoNote("This is a read-only design preview. Group messaging and membership requests are planned; no invitations are sent here.")
-            Spacer(Modifier.height(24.dp))
         }
     }
-    if (dialog.isNotEmpty()) AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(dialog) },
+    if (dialog.isNotEmpty()) AlertDialog(
+        onDismissRequest = { dialog = "" },
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
+        title = { Text(dialog) },
         text = { Text("This is a read-only design preview. Group messaging and membership requests are planned; no invitations are sent here.") },
-        confirmButton = { TextButton(onClick = { dialog = "" }) { Text("Close") } })
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFF06080E)
-@Composable
-fun GroupDetailsScreenPreview() {
-    YapTheme {
-        GroupDetailsScreen(
-            chat = previewChats[1],
-            back = {},
-            message = {}
-        )
-    }
+        confirmButton = {
+            TextButton(onClick = { dialog = "" }) {
+                Text("Close", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
 }

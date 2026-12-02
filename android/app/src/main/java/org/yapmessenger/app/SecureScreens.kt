@@ -1,14 +1,18 @@
 package org.yapmessenger.app
 
+import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -25,16 +29,19 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -59,29 +66,21 @@ internal class PairingCode(val offer: PairOffer?, val remainingMs: Long, val add
 @Composable
 internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, joinGroup: Boolean = false, inviteGroup: String? = null): PairingCode {
     val offer = model.snapshot.offer
-    // Friends added during this visit, so the screen can show them progressing to "added".
     val knownIds = remember { model.snapshot.contacts.map { it.id }.toSet() }
     val added = model.snapshot.contacts.filter { it.id !in knownIds }
-    // Also after the code expires (ten minutes), so the screen never waits on a spinner.
     LaunchedEffect(offer == null) { if (offer == null) model.ensureOffer() }
-    // Scanning is the consent step: add straight away, no form. Both phones still confirm each other.
     LaunchedEffect(model.scannedQr) {
         val code = model.scannedQr
         if (code.isNotEmpty()) {
             model.scannedQr = ""
             if (!model.meshEnabled) startNearby()
-            // The screen decides, not model state: the scanner is another activity, and a phone
-            // that recreates this one would otherwise scan a group invite as a plain friend code.
             model.importPairing(code, "", joinGroup || model.joinGroupScan)
         }
     }
-    // The code changes every minute; the group invitation mark goes with the code, so it is set again.
     LaunchedEffect(offer?.qr, model.inviteGroup, inviteGroup) {
         val group = inviteGroup ?: model.inviteGroup
         if (group != null && offer != null) model.inviteToGroup(group)
     }
-    // A code a friend has already scanned is left alone:
-    // reserved once we scanned them, held once their phone found it (it sent a PAIR_FIND for it).
     val reserved = offer?.reserved == true
     val born = remember(offer?.qr) { SystemClock.elapsedRealtime() }
     var remaining by remember(offer?.qr) { mutableLongStateOf(CODE_LIFETIME_MS) }
@@ -96,23 +95,38 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, jo
     return PairingCode(offer, remaining, added)
 }
 
-/** The QR, its countdown and the "locked" placeholder: the same on every screen that shows our code. */
+/** The QR, its countdown and the "locked" placeholder: shared on pairing and group invite/join screens. */
 @Composable
-internal fun PairingCodeView(code: PairingCode, locked: Boolean) {
+internal fun PairingCodeView(code: PairingCode, locked: Boolean, onDarkStage: Boolean = true) {
     val offer = code.offer
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val mutedColor = if (onDarkStage) YapSheetPalette.StageMuted else YapSheetPalette.SheetMuted
+    val trackColor = if (onDarkStage) YapSheetPalette.StageBorder else YapSheetPalette.SheetSurface
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         if (offer != null) {
             PairingQr(offer.qr)
             if (offer.reserved) {
-                Text("Your code was scanned. Now scan theirs to finish connecting.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Your code was scanned. Now scan theirs to finish connecting.",
+                    color = if (onDarkStage) Lime else YapSheetPalette.PillActiveText,
+                    style = MaterialTheme.typography.bodySmall
+                )
             } else {
-                LinearProgressIndicator(progress = { code.remainingMs / CODE_LIFETIME_MS.toFloat() }, color = Lime, trackColor = Surface2,
-                    modifier = Modifier.fillMaxWidth().widthIn(max = 340.dp).height(4.dp).clip(RoundedCornerShape(2.dp)))
-                Text("New code in ${(code.remainingMs + 999) / 1000}s", color = Soft, style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(
+                    progress = { code.remainingMs / CODE_LIFETIME_MS.toFloat() },
+                    color = Lime,
+                    trackColor = trackColor,
+                    modifier = Modifier.width(216.dp).height(4.dp).clip(CircleShape)
+                )
+                Text("New code in ${(code.remainingMs + 999) / 1000}s", color = mutedColor, style = MaterialTheme.typography.bodySmall)
             }
         } else {
-            Box(Modifier.size(264.dp), contentAlignment = Alignment.Center) {
-                if (locked) Text("Protected identity is locked", color = Soft) else CircularProgressIndicator(color = Lime)
+            Box(Modifier.size(216.dp), contentAlignment = Alignment.Center) {
+                if (locked) Text("Protected identity is locked", color = mutedColor)
+                else CircularProgressIndicator(color = Lime)
             }
         }
     }
@@ -134,7 +148,7 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
 }
 
 @Composable
-private fun PairingContent(
+internal fun PairingContent(
     code: PairingCode,
     locked: Boolean,
     searching: Boolean,
@@ -147,59 +161,109 @@ private fun PairingContent(
     val offer = code.offer
     val added = code.added
     var more by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        PageHeader("Add a friend", back)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Both phones need to scan — let your friend scan your code, and scan theirs back.", color = Soft,
-                style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
-            PairingCodeView(code, locked)
-            Button(onClick = scan, enabled = !locked && offer != null, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Scan their code")
-            }
-            if (searching) {
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(22.dp), color = Lime, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text("Looking for their phone", color = White, style = MaterialTheme.typography.titleMedium)
-                        Text("Keep both phones close while they connect.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                    }
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Add a friend", back) {
+            if (offer != null) {
+                Box(
+                    Modifier.padding(end = 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(YapSheetPalette.StageCard)
+                        .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (offer.reserved) "Code held" else "Rotates in ${(code.remainingMs + 999) / 1000}s",
+                        color = if (offer.reserved) Lime else YapSheetPalette.StageMuted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
-            added.forEach { contact ->
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (contact.ready) Icon(Icons.Outlined.CheckCircle, null, tint = Lime, modifier = Modifier.size(22.dp))
-                    else CircularProgressIndicator(Modifier.size(22.dp), color = Lime, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (contact.ready) "${contact.name} added" else contact.name, color = White, style = MaterialTheme.typography.titleMedium)
-                        Text(if (contact.ready) "You can message them now." else contact.phase, color = Soft, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (contact.ready) TextButton(onClick = back) { Text("Done") }
-                }
-            }
-            if (added.isEmpty()) StatusNoteText(status, locked)
-            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { more = !more })
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            PairingCodeView(code, locked, onDarkStage = true)
+        }
+        Spacer(Modifier.height(10.dp))
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(if (more) "Hide other ways" else "Other ways to add a friend", color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Icon(if (more) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Soft)
-            }
-            if (more) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Friends are added by scanning their code, with both phones close together. A code can't be typed in: it works only with the phone that shows it.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Both phones need to scan — let your friend scan your code, and scan theirs back.",
+                    color = YapSheetPalette.SheetInk,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                YapSheetPrimaryButton(
+                    label = "Scan their code",
+                    icon = Icons.Outlined.QrCodeScanner,
+                    enabled = !locked && offer != null,
+                    onClick = scan
+                )
+                if (searching) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(YapSheetPalette.PillActiveBg)
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = YapSheetPalette.PillActiveText, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Looking for their phone", color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.titleSmall)
+                            Text("Keep both phones close while they connect.", color = YapSheetPalette.PillActiveText.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
+                added.forEach { contact ->
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (contact.ready) Icon(Icons.Outlined.CheckCircle, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
+                        else CircularProgressIndicator(Modifier.size(20.dp), color = YapSheetPalette.PillActiveText, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(if (contact.ready) "${contact.name} added" else contact.name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                            Text(if (contact.ready) "You can message them now." else contact.phase, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (contact.ready) TextButton(onClick = back) {
+                            Text("Done", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (added.isEmpty()) StatusNoteText(status, locked)
+                HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button, onClick = { more = !more })
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (more) "Hide other ways" else "Other ways to add a friend",
+                        color = YapSheetPalette.SheetInk,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(if (more) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = YapSheetPalette.SheetMuted)
+                }
+                if (more) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Friends are added by scanning their code, with both phones close together. A code can't be typed in: it works only with the phone that shows it.",
+                            color = YapSheetPalette.SheetMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -208,14 +272,26 @@ private fun PairingContent(
 @Composable
 private fun PairingQr(value: String) {
     val grid = remember(value) {
-        val m = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 1, 1,
-            mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 0))
+        val m = QRCodeWriter().encode(
+            value,
+            BarcodeFormat.QR_CODE,
+            1,
+            1,
+            mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 0)
+        )
         Array(m.height) { y -> BooleanArray(m.width) { x -> m[x, y] } }
     }
     val ink = Lime
     Crossfade(grid, animationSpec = tween(250), label = "code") { g ->
-        Canvas(Modifier.fillMaxWidth().widthIn(max = 340.dp).aspectRatio(1f).clip(RoundedCornerShape(28.dp)).background(Ink)
-            .semantics { contentDescription = "Your Yap pairing code. It changes every minute." }) {
+        Canvas(
+            Modifier.sizeIn(maxWidth = 216.dp, maxHeight = 216.dp)
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Ink)
+                .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(24.dp))
+                .semantics { contentDescription = "Your Yap pairing code. It changes every minute." }
+        ) {
             val n = g.size
             val cell = size.width / (n + 4)
             val o = cell * 2
@@ -224,7 +300,6 @@ private fun PairingQr(value: String) {
             fun eye(x: Int, y: Int) = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)
             fun dark(x: Int, y: Int) = x in 0 until n && y in 0 until n && g[y][x] && !eye(x, y) &&
                 hypot(x + .5f - centre, y + .5f - centre) > hole
-            // Squiggles: neighbouring modules join into rounded strokes; a lone module is a dot.
             val pen = cell * .86f
             fun at(x: Int, y: Int) = Offset(o + (x + .5f) * cell, o + (y + .5f) * cell)
             for (y in 0 until n) for (x in 0 until n) if (dark(x, y)) {
@@ -250,12 +325,12 @@ private fun PairingQr(value: String) {
 /**
  * The model's status line. "Identity ready · experimental debug build" is the idle default and says
  * nothing new on each page, so it is hidden; anything else (locked, errors, progress) is shown.
- * [onlyProblems] shows plain text rather than a card, for pages where the status is a footnote.
  */
 @Composable
 internal fun StatusNoteText(status: String, locked: Boolean, onlyProblems: Boolean = false) {
     if (status.isBlank() || status.startsWith("Identity ready")) return
-    if (onlyProblems) Text(status, color = Soft) else InlineNote(status, accent = if (locked) Coral else Lime)
+    if (onlyProblems) Text(status, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
+    else YapSheetInfoBanner(status, danger = locked)
 }
 
 @Composable
@@ -269,19 +344,19 @@ private fun SecureField(
     password: Boolean = false
 ) {
     val colors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = White,
-        unfocusedTextColor = White,
-        focusedContainerColor = Color(0xFF111520),
-        unfocusedContainerColor = Color(0xFF111520),
-        focusedBorderColor = Lime,
-        unfocusedBorderColor = Surface2,
-        cursorColor = Lime
+        focusedTextColor = YapSheetPalette.SheetInk,
+        unfocusedTextColor = YapSheetPalette.SheetInk,
+        focusedContainerColor = YapSheetPalette.SheetSurface,
+        unfocusedContainerColor = YapSheetPalette.SheetSurface,
+        focusedBorderColor = YapSheetPalette.PillActiveText,
+        unfocusedBorderColor = YapSheetPalette.SheetBorder,
+        cursorColor = YapSheetPalette.PillActiveText
     )
     if (password) {
         OutlinedTextField(
             value,
             onValueChange,
-            label = { Text(label) },
+            label = { Text(label, color = YapSheetPalette.SheetMuted) },
             singleLine = singleLine,
             shape = RoundedCornerShape(16.dp),
             colors = colors,
@@ -292,8 +367,8 @@ private fun SecureField(
         OutlinedTextField(
             value,
             onValueChange,
-            label = { Text(label) },
-            placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = Soft.copy(alpha = 0.7f)) }) else null,
+            label = { Text(label, color = YapSheetPalette.SheetMuted) },
+            placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = YapSheetPalette.SheetMuted.copy(alpha = 0.7f)) }) else null,
             singleLine = singleLine,
             maxLines = maxLines,
             shape = RoundedCornerShape(16.dp),
@@ -326,7 +401,7 @@ internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit,
 }
 
 @Composable
-private fun SecureConnectionsContent(
+internal fun SecureConnectionsContent(
     relayUrl: String,
     localLinks: List<MeshLink>,
     localPeers: Int,
@@ -349,71 +424,175 @@ private fun SecureConnectionsContent(
     var ca by remember { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
-        Column(Modifier.fillMaxSize()) {
-            PageHeader("Connections", back)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            val byRadio = localLinks.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
-            val connected = when (localPeers) { 0 -> "No phones connected"; 1 -> "1 phone connected"; else -> "$localPeers phones connected" }
-            OpenRow("Mesh", connected + if (byRadio.isNotEmpty() && localLinks.size == localPeers) " · $byRadio" else "", Icons.Outlined.Hub)
-            Text("Sends encrypted messages to phones in range over Bluetooth and Wi-Fi, even in the background. No internet, router or hotspot needed. Queued messages survive a restart.", color = Soft, style = MaterialTheme.typography.bodyLarge)
-            if (locked) ArrowButton("Retry opening protected identity", reopen, enabled = true, icon = Icons.Outlined.Refresh)
-            else ArrowButton(if (meshEnabled) "Restart mesh" else "Turn on mesh", enableMesh,
-                enabled = identity.isNotEmpty(), icon = if (meshEnabled) Icons.Outlined.Refresh else Icons.Outlined.Hub)
-            if (meshEnabled) OutlinedButton(onClick = disableMesh, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Pause mesh") }
-            if (Build.VERSION.SDK_INT < 29) InlineNote("This phone can use Wi-Fi only. Bluetooth mesh needs Android 10 or later.")
-            StatusNoteText(status, locked, onlyProblems = true)
-            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-            Row(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = { showAdvanced = !showAdvanced })
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+    val byRadio = localLinks.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
+    val connected = when (localPeers) {
+        0 -> "No phones connected"
+        1 -> "1 phone connected"
+        else -> "$localPeers phones connected"
+    }
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Connections", back)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(YapSheetPalette.StageCard)
+                    .border(1.dp, if (meshEnabled) Lime.copy(alpha = 0.5f) else YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("Advanced: relay and nearby log", color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Soft)
+                Text(
+                    if (meshEnabled) "Mesh on · $connected" else "Mesh paused",
+                    color = if (meshEnabled) Lime else YapSheetPalette.StageMuted,
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
-            if (showAdvanced) {
-                val context = LocalContext.current
-                var copied by remember { mutableStateOf(false) }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Mesh log", style = MaterialTheme.typography.titleMedium, color = White)
-                    Text("Recent Bluetooth and Wi-Fi steps, to help fix connection problems. It lists events only, never names, addresses or messages, and is cleared when Yap closes.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = {
-                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap mesh log", MeshLog.text()))
-                        copied = true
-                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (copied) "Copied. Paste it where you need it" else "Copy mesh log") }
-                }
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Internet relay", style = MaterialTheme.typography.titleMedium, color = White)
-                        Text(if (internetConnected) "Connected over TLS" else if (relayConfigured) "Configured" else "Disabled", color = if (internetConnected) Lime else Soft, style = MaterialTheme.typography.labelMedium)
-                    }
-                    Text("Use a relay you control. Its operator must register this phone's mailbox token. No public relay is enabled by default.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                    SecureField(url, { url = it.take(2048) }, label = "Relay URL", placeholder = "wss://host:port/yap/v1")
-                    SecureField(credential, { credential = it.take(128) }, label = "Relay credential", password = true)
-                    Text("Leave the credential blank to keep it for this exact URL.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Private relay CA certificate") }
-                    if (advanced) {
-                        SecureField(ca, { ca = it.take(8192) }, label = "Public PEM CA certificate · optional", singleLine = false, maxLines = 5)
-                        Text("Only add a CA you trust for your relay. Hostname checks remain enabled. Never paste a private key. Blank keeps the saved CA for this URL.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                    }
-                    ArrowButton("Save relay configuration", { saveRelay(url, credential, ca); credential = ""; ca = "" }, enabled = url.isNotBlank() && !locked, icon = Icons.Outlined.Check)
-                    if (relayConfigured) OutlinedButton(onClick = removeRelay, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Disable internet relay") }
-                    Text("Mailbox token", color = White, style = MaterialTheme.typography.titleSmall)
-                    SelectionContainer { Text(route, color = Soft, style = MaterialTheme.typography.bodySmall) }
-                }
+            Box(
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(YapSheetPalette.StageCard)
+                    .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    if (internetConnected) "Relay connected" else if (relayConfigured) "Relay configured" else "Relay off",
+                    color = if (internetConnected) Lime else YapSheetPalette.StageMuted,
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
-            Spacer(Modifier.height(24.dp))
         }
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                YapSheetActionRow(
+                    title = "Mesh",
+                    subtitle = connected + if (byRadio.isNotEmpty() && localLinks.size == localPeers) " · $byRadio" else "",
+                    icon = Icons.Outlined.Hub,
+                    iconTint = if (meshEnabled) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted
+                )
+                Text(
+                    "Sends encrypted messages to phones in range over Bluetooth and Wi-Fi, even in the background. No internet, router or hotspot needed. Queued messages survive a restart.",
+                    color = YapSheetPalette.SheetMuted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (locked) {
+                    YapSheetPrimaryButton("Retry opening protected identity", reopen, enabled = true, icon = Icons.Outlined.Refresh)
+                } else {
+                    YapSheetPrimaryButton(
+                        label = if (meshEnabled) "Restart mesh" else "Turn on mesh",
+                        onClick = enableMesh,
+                        enabled = identity.isNotEmpty(),
+                        icon = if (meshEnabled) Icons.Outlined.Refresh else Icons.Outlined.Hub
+                    )
+                }
+                if (meshEnabled) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = disableMesh,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    ) { Text("Pause mesh", fontWeight = FontWeight.SemiBold) }
+                }
+                if (Build.VERSION.SDK_INT < 29) {
+                    YapSheetInfoBanner("This phone can use Wi-Fi only. Bluetooth mesh needs Android 10 or later.")
+                }
+                HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                KeepsStoppingHelp()
+                StatusNoteText(status, locked, onlyProblems = true)
+                HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button, onClick = { showAdvanced = !showAdvanced })
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Advanced: relay and nearby log",
+                        color = YapSheetPalette.SheetInk,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = YapSheetPalette.SheetMuted)
+                }
+                if (showAdvanced) {
+                    val context = LocalContext.current
+                    var copied by remember { mutableStateOf(false) }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Mesh log", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
+                        Text(
+                            "Recent Bluetooth and Wi-Fi steps, to help fix connection problems. It lists events only, never names, addresses or messages, and is cleared when Yap closes.",
+                            color = YapSheetPalette.SheetMuted,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap mesh log", MeshLog.text()))
+                                copied = true
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) { Text(if (copied) "Copied. Paste it where you need it" else "Copy mesh log") }
+                    }
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Internet relay", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
+                            Text(
+                                if (internetConnected) "Connected over TLS" else if (relayConfigured) "Configured" else "Disabled",
+                                color = if (internetConnected) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        Text(
+                            "Use a relay you control. Its operator must register this phone's mailbox token. No public relay is enabled by default.",
+                            color = YapSheetPalette.SheetMuted,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        SecureField(url, { url = it.take(2048) }, label = "Relay URL", placeholder = "wss://host:port/yap/v1")
+                        SecureField(credential, { credential = it.take(128) }, label = "Relay credential", password = true)
+                        Text("Leave the credential blank to keep it for this exact URL.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Private relay CA certificate", color = YapSheetPalette.PillActiveText)
+                        }
+                        if (advanced) {
+                            SecureField(ca, { ca = it.take(8192) }, label = "Public PEM CA certificate · optional", singleLine = false, maxLines = 5)
+                            Text(
+                                "Only add a CA you trust for your relay. Hostname checks remain enabled. Never paste a private key. Blank keeps the saved CA for this URL.",
+                                color = YapSheetPalette.SheetMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        YapSheetPrimaryButton(
+                            label = "Save relay configuration",
+                            onClick = { saveRelay(url, credential, ca); credential = ""; ca = "" },
+                            enabled = url.isNotBlank() && !locked,
+                            icon = Icons.Outlined.Check
+                        )
+                        if (relayConfigured) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = removeRelay,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) { Text("Disable internet relay") }
+                        }
+                        Text("Mailbox token", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall)
+                        SelectionContainer { Text(route, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
 }
@@ -430,47 +609,66 @@ internal fun SecureIdentityScreen(model: SecureModel, back: () -> Unit) {
 }
 
 @Composable
-private fun SecureIdentityContent(
+internal fun SecureIdentityContent(
     identity: String,
     locked: Boolean,
     status: String,
     reopen: () -> Unit,
     back: () -> Unit
 ) {
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
-        Column(Modifier.fillMaxSize()) {
-            PageHeader("Privacy & identity", back)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Chats with paired friends are private to the two of you. Keys and history stay on this phone, in Android's protected storage.", color = White, style = MaterialTheme.typography.bodyLarge)
-            if (locked) OutlinedButton(onClick = reopen, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Retry opening protected identity") }
-            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Your fingerprint", color = White, style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Fingerprint, null, tint = Lime, modifier = Modifier.size(32.dp))
-                    Spacer(Modifier.width(14.dp))
-                    SelectionContainer {
-                        Text(identity.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") }, color = Soft,
-                            style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                    }
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Privacy & identity", back)
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    "Chats with paired friends are private to the two of you. Keys and history stay on this phone, in Android's protected storage.",
+                    color = YapSheetPalette.SheetInk,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                if (locked) {
+                    YapSheetPrimaryButton("Retry opening protected identity", onClick = reopen)
                 }
-                Text("A friend can compare this with what their phone shows to confirm it is really you.", color = Soft, style = MaterialTheme.typography.bodySmall)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(YapSheetPalette.SheetSurface)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Fingerprint, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Your fingerprint", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                    }
+                    SelectionContainer {
+                        Text(
+                            identity.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") },
+                            color = YapSheetPalette.SheetInk,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Text(
+                        "A friend can compare this with what their phone shows to confirm it is really you.",
+                        color = YapSheetPalette.SheetMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                YapSheetInfoBanner("Experimental build. Not independently security-audited.", danger = true)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("What Yap can't do yet", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                    Text("Pairing checks keys directly when you scan each other's codes, not who someone is legally.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                    Text("If you use an internet relay, its operator can see when and how much you send, not what.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                    Text("Recovering a lost phone and using several phones aren't available yet.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                }
+                StatusNoteText(status, locked, onlyProblems = true)
+                Spacer(Modifier.height(24.dp))
             }
-            HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-            InlineNote("Experimental build. Not independently security-audited.", accent = Coral)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("What Yap can't do yet", color = White, style = MaterialTheme.typography.titleMedium)
-                Text("Pairing checks keys directly when you scan each other's codes, not who someone is legally.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                Text("If you use an internet relay, its operator can see when and how much you send, not what.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-                Text("Recovering a lost phone and using several phones aren't available yet.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-            }
-            StatusNoteText(status, locked, onlyProblems = true)
-            Spacer(Modifier.height(24.dp))
-        }
         }
     }
 }
@@ -494,7 +692,7 @@ internal fun SecureStorageScreen(model: SecureModel, back: () -> Unit) {
 }
 
 @Composable
-private fun SecureStorageContent(
+internal fun SecureStorageContent(
     historyCount: Int,
     queuedCount: Int,
     relayQueuedCount: Int,
@@ -509,41 +707,79 @@ private fun SecureStorageContent(
     setAttachmentLimit: (Long) -> Unit = {}
 ) {
     var confirm by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
-        Column(Modifier.fillMaxSize()) {
-            PageHeader("Data & storage", back)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            fun count(n: Int, one: String, many: String) = if (n == 0) "None" else if (n == 1) "1 $one" else "$n $many"
-            Column {
-                OpenRow("Saved messages", count(historyCount, "message", "messages"), Icons.Outlined.ChatBubbleOutline)
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                OpenRow("Waiting to send", count(queuedCount, "encrypted message", "encrypted messages"), Icons.AutoMirrored.Outlined.ScheduleSend)
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                OpenRow("Relay queue", count(relayQueuedCount, "sealed message", "sealed messages"), Icons.Outlined.Hub)
+    fun count(n: Int, one: String, many: String) = if (n == 0) "None" else if (n == 1) "1 $one" else "$n $many"
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Data & storage", back)
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column {
+                    YapSheetActionRow(
+                        "Saved messages",
+                        count(historyCount, "message", "messages"),
+                        Icons.Outlined.ChatBubbleOutline,
+                        iconTint = YapSheetPalette.PillActiveText
+                    )
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    YapSheetActionRow(
+                        "Waiting to send",
+                        count(queuedCount, "encrypted message", "encrypted messages"),
+                        Icons.AutoMirrored.Outlined.ScheduleSend,
+                        iconTint = YapSheetPalette.PillActiveText
+                    )
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    YapSheetActionRow(
+                        "Relay queue",
+                        count(relayQueuedCount, "sealed message", "sealed messages"),
+                        Icons.Outlined.Hub,
+                        iconTint = YapSheetPalette.PillActiveText
+                    )
+                }
+                Text(
+                    "Messages with paired friends are encrypted on this phone and left out of cloud backups and device transfers.",
+                    color = YapSheetPalette.SheetMuted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                FormCard {
+                    AttachmentStorageSection(attachmentLimit, attachmentUsed, attachmentRefused, setAttachmentLimit, enabled = !locked)
+                }
+                YapSheetPrimaryButton("Send waiting messages again", retry, enabled = !locked, icon = Icons.Outlined.Refresh)
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { confirm = true },
+                    enabled = !locked,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = YapSheetPalette.SheetDanger,
+                        disabledContentColor = YapSheetPalette.SheetMuted
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                ) { Text("Clear message history", fontWeight = FontWeight.SemiBold) }
+                YapSheetInfoBanner("Clearing history removes the messages shown here. Messages waiting to send still go out, and other phones keep their copies.")
+                StatusNoteText(status, locked, onlyProblems = true)
+                Spacer(Modifier.height(24.dp))
             }
-            Text("Messages with paired friends are encrypted on this phone and left out of cloud backups and device transfers.", color = Soft, style = MaterialTheme.typography.bodyMedium)
-            AttachmentStorageSection(attachmentLimit, attachmentUsed, attachmentRefused, setAttachmentLimit, enabled = !locked)
-            ArrowButton("Send waiting messages again", retry, enabled = !locked, icon = Icons.Outlined.Refresh)
-            OutlinedButton(onClick = { confirm = true }, enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear message history") }
-            InlineNote("Clearing history removes the messages shown here. Messages waiting to send still go out, and other phones keep their copies.")
-            StatusNoteText(status, locked, onlyProblems = true)
-            Spacer(Modifier.height(24.dp))
-        }
         }
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        containerColor = Surface,
-        titleContentColor = White,
-        textContentColor = Soft,
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
         title = { Text("Clear message history?") },
         text = { Text("This removes the messages shown on this phone. Messages waiting to send will still be sent. Your contacts and keys stay.") },
-        confirmButton = { TextButton(onClick = { clearHistory(); confirm = false }) { Text("Clear history") } },
-        dismissButton = { TextButton(onClick = { confirm = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+        confirmButton = {
+            TextButton(onClick = { clearHistory(); confirm = false }) {
+                Text("Clear history", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirm = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
+        }
     )
 }
 
@@ -561,120 +797,208 @@ internal fun SecureContactScreen(contact: SecureContact?, model: SecureModel, sh
 }
 
 @Composable
-private fun SecureContactContent(
+internal fun SecureContactContent(
     contact: SecureContact?,
     share: (String) -> Unit,
     retireContact: (String) -> Unit,
     clearChat: (String) -> Unit = {},
     media: List<ChatMessage> = emptyList(),
-    images: Map<String, androidx.compose.ui.graphics.ImageBitmap> = emptyMap(),
+    images: Map<String, ImageBitmap> = emptyMap(),
     back: () -> Unit
 ) {
     var retire by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
-        Column(Modifier.fillMaxSize()) {
-            PageHeader("Contact identity", back)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (contact != null) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    YapAvatar(contact.name, size = 64)
-                    Spacer(Modifier.width(16.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(contact.name, color = White, style = MaterialTheme.typography.headlineMedium)
-                        Text(contact.phase, color = if (contact.ready) Lime else Soft, style = MaterialTheme.typography.bodyMedium)
-                    }
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Contact identity", back)
+        if (contact != null) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    Modifier.border(2.dp, if (contact.ready) Lime else Blue, CircleShape)
+                        .padding(3.dp)
+                ) {
+                    YapAvatar(contact.name, size = 72)
                 }
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting scan back", color = White, style = MaterialTheme.typography.titleMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Fingerprint, null, tint = Lime, modifier = Modifier.size(32.dp))
-                        Spacer(Modifier.width(14.dp))
-                        SelectionContainer {
-                            Text(contact.fingerprint.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") }, color = Soft,
-                                style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                        }
-                    }
-                    Text("Compare this with ${contact.name} if you ever want to double-check their key.", color = Soft, style = MaterialTheme.typography.bodySmall)
-                }
-                HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-                MediaAndFiles(media, images)
-                OutlinedButton(onClick = { clear = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Clear this chat") }
-                InlineNote("Removes this chat's messages from this phone only. Nothing is sent, and ${contact.name} keeps their copy.")
-                OpenRow(
-                    title = "Retire this session…",
-                    subtitle = "Cancel pending messages and remove this contact session",
-                    icon = Icons.Outlined.DeleteOutline,
-                    onClick = { retire = true },
-                    iconTint = Coral,
-                    titleColor = Coral
+                Spacer(Modifier.height(8.dp))
+                Text(contact.name, color = YapSheetPalette.StageText, style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    contact.phase,
+                    color = if (contact.ready) Lime else YapSheetPalette.StageMuted,
+                    style = MaterialTheme.typography.bodySmall
                 )
-                InlineNote("Retiring cancels this phone's old outgoing ciphertext and disables the old session. Already relayed copies cannot be recalled.")
-            } else Text("Contact session has been retired", color = Soft)
-            Spacer(Modifier.height(24.dp))
+            }
         }
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (contact != null) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(YapSheetPalette.SheetSurface)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Fingerprint, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting scan back",
+                                color = YapSheetPalette.SheetInk,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        SelectionContainer {
+                            Text(
+                                contact.fingerprint.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") },
+                                color = YapSheetPalette.SheetInk,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Text(
+                            "Compare this with ${contact.name} if you ever want to double-check their key.",
+                            color = YapSheetPalette.SheetMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    MediaAndFiles(media, images)
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { clear = true },
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    ) { Text("Clear this chat", fontWeight = FontWeight.SemiBold) }
+                    YapSheetInfoBanner("Removes this chat's messages from this phone only. Nothing is sent, and ${contact.name} keeps their copy.")
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    YapSheetActionRow(
+                        title = "Retire this session…",
+                        subtitle = "Cancel pending messages and remove this contact session",
+                        icon = Icons.Outlined.DeleteOutline,
+                        onClick = { retire = true },
+                        iconTint = YapSheetPalette.SheetDanger,
+                        titleColor = YapSheetPalette.SheetDanger
+                    )
+                    YapSheetInfoBanner("Retiring cancels this phone's old outgoing ciphertext and disables the old session. Already relayed copies cannot be recalled.")
+                } else {
+                    Text("Contact session has been retired", color = YapSheetPalette.SheetMuted)
+                }
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
     if (clear && contact != null) AlertDialog(
         onDismissRequest = { clear = false },
-        containerColor = Surface,
-        titleContentColor = White,
-        textContentColor = Soft,
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
         title = { Text("Clear this chat?") },
         text = { Text("This removes every message with ${contact.name} from this phone only. Nobody else is told, and the friendship stays.") },
-        confirmButton = { TextButton(onClick = { clearChat(contact.id); clear = false }) { Text("Clear chat") } },
-        dismissButton = { TextButton(onClick = { clear = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+        confirmButton = {
+            TextButton(onClick = { clearChat(contact.id); clear = false }) {
+                Text("Clear chat", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) } }
     )
     if (retire && contact != null) AlertDialog(
         onDismissRequest = { retire = false },
-        containerColor = Surface,
-        titleContentColor = White,
-        textContentColor = Soft,
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
         title = { Text("Retire this session?") },
         text = { Text("Cancel pending ciphertext for ${contact.name} and remove the current session. Pair in person again before sending.") },
-        confirmButton = { TextButton(onClick = { retireContact(contact.id); retire = false; back() }) { Text("Retire session") } },
-        dismissButton = { TextButton(onClick = { retire = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+        confirmButton = {
+            TextButton(onClick = { retireContact(contact.id); retire = false; back() }) {
+                Text("Retire session", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = { retire = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) } }
     )
 }
 
 @Composable
-internal fun AboutContent(licences: (() -> Unit)?) {
-    Wordmark(56.dp)
-    Text("Nobody gets to silence you.", color = Lime, style = MaterialTheme.typography.headlineMedium)
-    Text("Communication is a right, not a privilege.", color = White, style = MaterialTheme.typography.bodyLarge)
-    Text("Version ${BuildConfig.VERSION_NAME}", color = Soft)
+internal fun AboutContent(licences: (() -> Unit)?, onStageHeader: Boolean = false) {
+    if (!onStageHeader) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(YapSheetPalette.StageInk)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Wordmark(48.dp)
+            Text("Nobody gets to silence you.", color = Lime, style = MaterialTheme.typography.titleLarge)
+            Text("Communication is a right, not a privilege.", color = YapSheetPalette.StageText, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    Text("Version ${BuildConfig.VERSION_NAME}", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
     if (licences != null) {
-        InlineNote("Experimental paired messaging, foreground local relaying and optional internet relay. Not independently security-audited.", accent = Coral)
-        Text("The native adapter includes libsignal under AGPLv3. Original Yap core sources remain GPLv3; dependency notices and source build instructions accompany the debug release.", color = Soft)
-        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
-        OpenRow("Source & licences", "Dependency notices and source build instructions", Icons.Outlined.Description, licences)
-        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+        YapSheetInfoBanner(
+            "Experimental paired messaging, foreground local relaying and optional internet relay. Not independently security-audited.",
+            danger = true
+        )
+        Text(
+            "The native adapter includes libsignal under AGPLv3. Original Yap core sources remain GPLv3; dependency notices and source build instructions accompany the debug release.",
+            color = YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        HorizontalDivider(color = YapSheetPalette.SheetDivider)
+        YapSheetActionRow(
+            title = "Source & licences",
+            subtitle = "Dependency notices and source build instructions",
+            icon = Icons.Outlined.Description,
+            onClick = licences
+        )
+        HorizontalDivider(color = YapSheetPalette.SheetDivider)
         if (!BuildConfig.DEBUG) {
             // Release builds carry no updater.
         } else if (!LocalInspectionMode.current) {
             DebugUpdateSection()
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Debug build updates", style = MaterialTheme.typography.titleMedium, color = White)
-                Text("Build preview. Fetches the latest debug APK from GitHub when you ask.", color = Soft)
-                OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check for update") }
+                Text("Debug build updates", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
+                Text("Build preview. Fetches the latest debug APK from GitHub when you ask.", color = YapSheetPalette.SheetMuted)
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {},
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("Check for update") }
             }
         }
-    } else InlineNote("Free, open source and offline first. GPLv3. Experimental software: it has not been independently audited.")
+    } else {
+        YapSheetInfoBanner("Free, open source and offline first. GPLv3. Experimental software: it has not been independently audited.")
+    }
 }
 
 @Composable
 internal fun AboutMessagingScreen(licences: () -> Unit, back: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        PageHeader("About Yap", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            AboutContent(licences)
-            Spacer(Modifier.height(24.dp))
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("About Yap", back)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Wordmark(52.dp)
+            Text("Nobody gets to silence you.", color = Lime, style = MaterialTheme.typography.headlineMedium)
+            Text("Communication is a right, not a privilege.", color = YapSheetPalette.StageText, style = MaterialTheme.typography.bodyLarge)
+        }
+        YapSheetSurface {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                AboutContent(licences, onStageHeader = true)
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
 }
@@ -682,17 +1006,51 @@ internal fun AboutMessagingScreen(licences: () -> Unit, back: () -> Unit) {
 @Composable
 internal fun MessagingLicencesScreen(back: () -> Unit) {
     val context = LocalContext.current
-    var text by remember { mutableStateOf("Loading licence notices…") }
-    LaunchedEffect(Unit) { text = withContext(Dispatchers.IO) { context.assets.open("messaging-licences.txt").bufferedReader().use { it.readText() } } }
-    Column(Modifier.fillMaxSize().background(Ink)) { PageHeader("Source & licences", back)
-        SelectionContainer { Text(text, color = Soft, modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) }
+    val inspecting = LocalInspectionMode.current
+    var text by remember {
+        mutableStateOf(
+            if (inspecting) runCatching { context.assets.open("messaging-licences.txt").bufferedReader().use { it.readText() } }
+                .getOrElse { "Yap Android debug messaging uses the AGPL-3.0-only libsignal endpoint and GPL-3.0-only relay core. Third-party dependencies retain their own licences." }
+            else "Loading licence notices…"
+        )
+    }
+    LaunchedEffect(Unit) {
+        if (!inspecting) {
+            text = withContext(Dispatchers.IO) { context.assets.open("messaging-licences.txt").bufferedReader().use { it.readText() } }
+        }
+    }
+    MessagingLicencesContent(text, back)
+}
+
+@Composable
+internal fun MessagingLicencesContent(text: String, back: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Source & licences", back)
+        YapSheetSurface {
+            SelectionContainer {
+                Text(
+                    text,
+                    color = YapSheetPalette.SheetMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Composable
+fun MessagingLicencesScreenPreview() {
+    YapTheme(darkTheme = false) {
+        MessagingLicencesScreen(back = {})
     }
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
 @Composable
 fun SecureConnectionsScreenPreview() {
-    YapTheme {
+    YapTheme(darkTheme = false) {
         SecureConnectionsContent(
             relayUrl = "",
             localLinks = listOf(MeshLink.BLUETOOTH, MeshLink.WIFI_DIRECT),
@@ -717,7 +1075,7 @@ fun SecureConnectionsScreenPreview() {
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
 @Composable
 fun SecureIdentityScreenPreview() {
-    YapTheme {
+    YapTheme(darkTheme = false) {
         SecureIdentityContent(
             identity = "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF",
             locked = false,
@@ -731,7 +1089,7 @@ fun SecureIdentityScreenPreview() {
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
 @Composable
 fun SecureStorageScreenPreview() {
-    YapTheme {
+    YapTheme(darkTheme = false) {
         SecureStorageContent(
             historyCount = 12,
             queuedCount = 1,
@@ -748,7 +1106,7 @@ fun SecureStorageScreenPreview() {
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
 @Composable
 fun PairingScreenPreview() {
-    YapTheme {
+    YapTheme(darkTheme = false) {
         PairingContent(
             code = PairingCode(PairOffer(qr = "yap://pair/preview-sample-offer-token", expires = 60_000L, reserved = false), 42_000L, emptyList()),
             locked = false,
@@ -763,6 +1121,7 @@ fun PairingScreenPreview() {
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun SecureContactScreenPreview() {
     YapTheme {
@@ -785,7 +1144,7 @@ fun SecureContactScreenPreview() {
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
 @Composable
 fun AboutMessagingScreenPreview() {
-    YapTheme {
+    YapTheme(darkTheme = false) {
         AboutMessagingScreen(licences = {}, back = {})
     }
 }
