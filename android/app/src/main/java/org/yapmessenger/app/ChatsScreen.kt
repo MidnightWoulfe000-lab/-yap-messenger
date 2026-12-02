@@ -2,6 +2,17 @@ package org.yapmessenger.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +26,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,15 +54,41 @@ internal data class ChatSummary(val id: String, val name: String, val snippet: S
 @Composable
 internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (String) -> Unit, newChat: () -> Unit, pairFirst: Boolean = false,
     newGroup: (() -> Unit)? = null, joinGroup: (() -> Unit)? = null,
-    myName: String = "", myColour: Color = Lime, myPhoto: androidx.compose.ui.graphics.ImageBitmap? = null, myAvatarShape: Int = 0, meshLine: String = "", meshActive: Boolean = false, openProfile: () -> Unit = {}, openNetwork: () -> Unit = {}, dismissWaiting: (String) -> Unit = {}) {
+    myName: String = "", myColour: Color = Lime, myPhoto: androidx.compose.ui.graphics.ImageBitmap? = null, myAvatarShape: Int = 0, meshLine: String = "", meshActive: Boolean = false, openProfile: () -> Unit = {}, openNetwork: () -> Unit = {}, dismissWaiting: (String) -> Unit = {},
+    prefs: ChatPrefs = remember { ChatPrefs() }, clearHistory: ((List<String>) -> Unit)? = null, markRead: (String) -> Unit = {}) {
     var filter by rememberSaveable(preview) { mutableStateOf("All") }
     var search by rememberSaveable(preview) { mutableStateOf(false) }
     var query by rememberSaveable(preview) { mutableStateOf("") }
     var chooser by rememberSaveable { mutableStateOf(false) }
     val hasGroups = !preview && newGroup != null && joinGroup != null
-    val visible = chats.filter { (filter != "Groups" || it.group) && (filter != "Unread" || it.unread > 0) &&
-        (query.isBlank() || it.name.contains(query, true) || it.snippet.contains(query, true)) }
+    var showArchived by rememberSaveable(preview) { mutableStateOf(false) }
+    var selectedRaw by rememberSaveable(preview) { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
+    var muteMenu by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val archivedIds = prefs.archivedIds()
+    val pinnedIds = prefs.pinnedIds()
+    val archivedChats = archivedList(chats, archivedIds)
+    fun flagged(c: ChatSummary) = c.unread > 0 || prefs.isMarkedUnread(c.id)
+    fun matches(c: ChatSummary) = query.isBlank() || c.name.contains(query, true) || c.snippet.contains(query, true)
+    val visible = if (showArchived) archivedChats.filter(::matches)
+        else mainList(chats, archivedIds, pinnedIds).filter { (filter != "Groups" || it.group) && (filter != "Unread" || flagged(it)) && matches(it) }
+    val selection = selectedRaw.split("\n").filter { id -> id.isNotEmpty() && chats.any { it.id == id && selectable(it) } }
+    val selecting = selection.isNotEmpty()
+    val picked = chats.filter { it.id in selection }
     val tabs = listOf("All", "Groups", "Unread")
+    fun archive(ids: List<String>, on: Boolean) {
+        prefs.setArchived(ids, on)
+        selectedRaw = ""
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val label = (if (ids.size == 1) "Chat " else "${ids.size} chats ") + if (on) "archived" else "moved back"
+            if (snackbar.showSnackbar(label, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) prefs.setArchived(ids, !on)
+        }
+    }
+    fun openChat(id: String) { prefs.setMarkedUnread(listOf(id), false); open(id) }
+    BackHandler(enabled = selecting || showArchived) { if (selecting) selectedRaw = "" else showArchived = false }
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     // Swipe sideways to move between the tabs. Vertical scrolling is untouched: only a mostly-horizontal drag counts.
     val swipe = Modifier.pointerInput(filter, rtl) {
@@ -108,7 +147,13 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                     )
                 }
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                if (showArchived) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showArchived = false; selectedRaw = "" }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to chats", tint = White) }
+                        Text("Archived (${archivedChats.size})", style = MaterialTheme.typography.titleLarge, color = White, modifier = Modifier.semantics { heading() })
+                    }
+                    HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+                } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     tabs.forEach { label ->
                         val on = filter == label
                         val unread = chats.sumOf { it.unread }
@@ -133,9 +178,10 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                         }
                     }
                 }
-                HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
+                if (!showArchived) HorizontalDivider(color = Surface2.copy(alpha = 0.45f))
                 Spacer(Modifier.height(4.dp))
                 // Mesh activity: open status row matching the Hub icon used on permissions/onboarding.
+                if (!showArchived) {
                 Row(
                     Modifier.fillMaxWidth()
                         .heightIn(min = 52.dp)
@@ -158,8 +204,18 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                     )
                     Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp))
                 }
+                if (archivedChats.isNotEmpty() && filter == "All" && query.isBlank()) Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClickLabel = "Open archived chats", role = Role.Button) { showArchived = true; selectedRaw = "" },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Archive, null, tint = Soft, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Archived (${archivedChats.size})", style = MaterialTheme.typography.titleMedium, color = White, modifier = Modifier.weight(1f))
+                    Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp))
+                }
+                }
                 Spacer(Modifier.height(6.dp))
-                if (pairFirst) {
+                if (pairFirst && !showArchived) {
                     Spacer(Modifier.height(28.dp))
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -195,72 +251,34 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                 }
             }
             itemsIndexed(visible, key = { _, chat -> chat.id }) { index, chat ->
-                val unread = chat.unread > 0
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(role = Role.Button) { open(chat.id) }
-                        .padding(vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    YapAvatar(
-                        chat.name.takeIf { preview || chat.id.startsWith("secure:") } ?: "",
-                        chat.group,
-                        size = 52,
-                        shape = CircleShape,
-                        photo = chat.photo
+                val chosen = chat.id in selection
+                val row: @Composable () -> Unit = {
+                    ChatRow(
+                        chat, preview, chosen, flagged(chat), prefs.isMarkedUnread(chat.id) && chat.unread == 0,
+                        prefs.isPinned(chat.id), prefs.isMuted(chat.id), prefs.draft(chat.id),
+                        onClick = {
+                            if (selecting && selectable(chat)) selectedRaw = toggled(selection, chat.id).joinToString("\n")
+                            else openChat(chat.id)
+                        },
+                        onLongClick = { if (selectable(chat)) selectedRaw = (if (chosen) selection else selection + chat.id).joinToString("\n") },
+                        archiveAction = if (selectable(chat)) ({ archive(listOf(chat.id), !showArchived) }) else null,
+                        dismissWaiting = dismissWaiting
                     )
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                chat.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (chat.time.isNotEmpty()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    chat.time,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (unread) Lime else Soft
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                chat.snippet,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (unread) White else Soft,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (chat.removed) {
-                                Spacer(Modifier.width(10.dp))
-                                Text("Removed", style = MaterialTheme.typography.labelMedium, color = Coral,
-                                    modifier = Modifier.background(Coral.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
-                            }
-                            if (chat.waiting) {
-                                Spacer(Modifier.width(6.dp))
-                                TextButton({ dismissWaiting(chat.id.removePrefix("waiting:")) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Dismiss this request" }) { Text("Dismiss", color = Coral) }
-                            }
-                            if (unread) {
-                                Spacer(Modifier.width(10.dp))
-                                Box(
-                                    Modifier.size(24.dp).background(Lime, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(chat.unread.toString(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Ink)
-                                }
-                            }
-                        }
-                    }
                 }
+                if (selectable(chat) && !selecting) {
+                    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = {
+                        if (it == SwipeToDismissBoxValue.EndToStart) { archive(listOf(chat.id), !showArchived); true } else false
+                    })
+                    SwipeToDismissBox(dismiss, enableDismissFromStartToEnd = false, backgroundContent = {
+                        Box(Modifier.fillMaxSize().background(Blue.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(end = 24.dp), contentAlignment = Alignment.CenterEnd) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (showArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, null, tint = White)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (showArchived) "Unarchive" else "Archive", color = White, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }) { Box(Modifier.background(Ink)) { row() } }
+                } else row()
                 if (index < visible.lastIndex) {
                     HorizontalDivider(
                         color = Surface2.copy(alpha = 0.35f),
@@ -268,15 +286,59 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                     )
                 }
             }
-            if (visible.isEmpty() && (!pairFirst || filter != "All" || query.isNotBlank())) item {
+            if (visible.isEmpty() && (!pairFirst || filter != "All" || query.isNotBlank() || showArchived)) item {
+                val (title, detail) = when {
+                    showArchived && query.isBlank() -> "No archived chats" to "Chats you archive wait here. A new message does not bring one back."
+                    query.isNotBlank() -> "No chats found" to "Try different words."
+                    filter == "Unread" -> "You're all caught up" to "Chats with new messages show up here."
+                    filter == "Groups" -> "No groups yet" to (if (hasGroups) "Start a group, or join one by scanning a member's code." else "Groups you start or join show up here.")
+                    else -> "No chats here yet" to "Try All or change your search."
+                }
                 Column(Modifier.fillMaxWidth().padding(vertical = 48.dp)) {
-                    Text(if (filter == "Groups" && !preview) "Groups are coming later" else "No chats here yet", style = MaterialTheme.typography.titleLarge, color = White)
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = White)
                     Spacer(Modifier.height(8.dp))
-                    Text(if (filter == "Groups" && !preview) "Direct chats with paired friends work over the mesh."
-                        else "Try All or change your search.", color = Soft)
+                    Text(detail, color = Soft)
+                    if (filter == "Groups" && !showArchived && query.isBlank() && hasGroups) Row(Modifier.padding(top = 8.dp)) {
+                        TextButton(onClick = { newGroup?.invoke() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Start a group") }
+                        TextButton(onClick = { joinGroup?.invoke() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Join a group") }
+                    }
                 }
             }
         }
+        if (selecting) {
+            val allPinned = selectionAllPinned(pinnedIds, selection)
+            val anyUnread = picked.any(::flagged)
+            val anyMuted = selection.any { prefs.isMuted(it) }
+            Row(Modifier.fillMaxWidth().background(Color(0xFF0A0D15)).heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { selectedRaw = "" }) { Icon(Icons.Default.Close, "Cancel selection", tint = White) }
+                Text("${selection.size}", style = MaterialTheme.typography.titleLarge, color = White, modifier = Modifier.weight(1f).semantics { contentDescription = "${selection.size} selected" })
+                IconButton(onClick = { archive(selection, !showArchived) }) { Icon(if (showArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive, if (showArchived) "Unarchive" else "Archive", tint = White) }
+                if (clearHistory != null) IconButton(onClick = { confirmClear = true }) { Icon(Icons.Outlined.DeleteOutline, "Delete history", tint = White) }
+                Box {
+                    IconButton(onClick = { muteMenu = true }) { Icon(if (anyMuted) Icons.Outlined.NotificationsOff else Icons.Outlined.NotificationsNone, "Mute", tint = White) }
+                    DropdownMenu(muteMenu, { muteMenu = false }, containerColor = Surface2) {
+                        MuteFor.entries.forEach { m -> DropdownMenuItem(text = { Text(m.label, color = White) }, onClick = { muteMenu = false; prefs.setMuted(selection, m); selectedRaw = "" }) }
+                        if (anyMuted) DropdownMenuItem(text = { Text("Unmute", color = White) }, onClick = { muteMenu = false; prefs.setMuted(selection, null); selectedRaw = "" })
+                    }
+                }
+                if (!showArchived) IconButton(onClick = {
+                    if (!prefs.setPinned(selection, !allPinned)) scope.launch { snackbar.showSnackbar("You can pin up to $MaxPinned chats") } else selectedRaw = ""
+                }) { Icon(Icons.Outlined.PushPin, if (allPinned) "Unpin" else "Pin", tint = if (allPinned) Lime else White) }
+                IconButton(onClick = {
+                    if (anyUnread) { picked.filter { it.unread > 0 }.forEach { markRead(it.id) }; prefs.setMarkedUnread(selection, false) } else prefs.setMarkedUnread(selection, true)
+                    selectedRaw = ""
+                }) { Icon(if (anyUnread) Icons.Outlined.MarkChatRead else Icons.Outlined.MarkChatUnread, if (anyUnread) "Mark as read" else "Mark as unread", tint = White) }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (pairFirst) 16.dp else 96.dp, start = 16.dp, end = 16.dp))
+        if (confirmClear && clearHistory != null) AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = Surface, titleContentColor = White, textContentColor = Soft,
+            title = { Text(if (selection.size == 1) "Delete this chat's history?" else "Delete the history of ${selection.size} chats?") },
+            text = { Text("This removes the messages from this phone only. Nobody else is told, and the chats stay in your list.") },
+            confirmButton = { TextButton(onClick = { confirmClear = false; clearHistory(selection); selectedRaw = "" }) { Text("Delete history") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+        )
         if (!pairFirst) {
             FloatingActionButton(
                 onClick = { if (hasGroups) chooser = true else newChat() },
@@ -297,6 +359,70 @@ internal fun ChatsScreen(chats: List<ChatSummary>, preview: Boolean, open: (Stri
                 ChooserRow(Icons.Outlined.PersonAdd, "Add a friend", "Scan each other's codes to start a private chat.") { chooser = false; newChat() }
                 ChooserRow(Icons.Outlined.GroupAdd, "New group", "Make a group, then invite the second person.") { chooser = false; newGroup?.invoke() }
                 ChooserRow(Icons.Outlined.QrCodeScanner, "Join a group", "Scan someone who is already in a group.") { chooser = false; joinGroup?.invoke() }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatRow(chat: ChatSummary, preview: Boolean, chosen: Boolean, unread: Boolean, dot: Boolean, pinned: Boolean, muted: Boolean, draft: String,
+    onClick: () -> Unit, onLongClick: () -> Unit, archiveAction: (() -> Unit)?, dismissWaiting: (String) -> Unit) {
+    val (draftLabel, text) = listSnippet(chat.snippet, if (chat.waiting || chat.removed) "" else draft)
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (chosen) Lime.copy(alpha = 0.12f) else Color.Transparent)
+            .semantics { selected = chosen; if (archiveAction != null) customActions = listOf(CustomAccessibilityAction("Archive or unarchive") { archiveAction(); true }) }
+            .combinedClickable(role = Role.Button, onLongClickLabel = "Select chats", onLongClick = onLongClick, onClick = onClick)
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box {
+            YapAvatar(chat.name.takeIf { preview || chat.id.startsWith("secure:") } ?: "", chat.group, size = 52, shape = CircleShape, photo = chat.photo)
+            if (chosen) Box(Modifier.align(Alignment.BottomEnd).size(22.dp).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Check, "Selected", tint = Ink, modifier = Modifier.size(15.dp))
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(chat.name, style = MaterialTheme.typography.titleMedium, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (pinned) { Spacer(Modifier.width(6.dp)); Icon(Icons.Outlined.PushPin, "Pinned", tint = Soft, modifier = Modifier.size(15.dp)) }
+                if (muted) { Spacer(Modifier.width(6.dp)); Icon(Icons.Outlined.NotificationsOff, "Muted", tint = Soft, modifier = Modifier.size(15.dp)) }
+                if (chat.time.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(chat.time, style = MaterialTheme.typography.labelSmall, color = if (unread && !muted) Lime else Soft)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (draftLabel == null) AnnotatedString(text) else buildAnnotatedString { withStyle(SpanStyle(color = Lime)) { append(draftLabel) }; append(text) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (unread) White else Soft,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (chat.removed) {
+                    Spacer(Modifier.width(10.dp))
+                    Text("Removed", style = MaterialTheme.typography.labelMedium, color = Coral,
+                        modifier = Modifier.background(Coral.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+                if (chat.waiting) {
+                    Spacer(Modifier.width(6.dp))
+                    TextButton({ dismissWaiting(chat.id.removePrefix("waiting:")) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Dismiss this request" }) { Text("Dismiss", color = Coral) }
+                }
+                if (chat.unread > 0) {
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.size(24.dp).background(if (muted) Soft else Lime, CircleShape), contentAlignment = Alignment.Center) {
+                        Text(chat.unread.toString(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Ink)
+                    }
+                } else if (dot) {
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.size(14.dp).background(if (muted) Soft else Lime, CircleShape).semantics { contentDescription = "Marked unread" })
+                }
             }
         }
     }

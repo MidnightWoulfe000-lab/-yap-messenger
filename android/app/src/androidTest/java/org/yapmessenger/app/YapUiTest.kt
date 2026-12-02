@@ -184,12 +184,50 @@ class YapUiTest {
 
     @Test fun searchAndGroupFiltersHaveHonestEmptyStates() {
         compose.onNodeWithText("Groups").performClick()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Groups are coming later"))
-        compose.onNodeWithText("Groups are coming later").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("No groups yet"))
+        compose.onNodeWithText("No groups yet").assertIsDisplayed()
         compose.onNodeWithText("All").performClick()
         compose.onNodeWithContentDescription("Search chats").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("missing name")
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("No chats here yet"))
-        compose.onNodeWithText("No chats here yet").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("No chats found"))
+        compose.onNodeWithText("No chats found").assertIsDisplayed()
+    }
+
+    private fun longPress(name: String) = compose.onNodeWithText(name).performTouchInput { longClick() }
+
+    @Test fun longPressSelectsChatsAndBackLeavesSelection() {
+        preview()
+        longPress("Ravi")
+        compose.onNodeWithContentDescription("1 selected").assertExists()
+        compose.onNodeWithText("Anfield Crew").performClick()
+        compose.onNodeWithContentDescription("2 selected").assertExists()
+        // The sample preview never changes real history, so it offers no Delete history.
+        compose.onNodeWithContentDescription("Delete history").assertDoesNotExist()
+        back()
+        compose.onNodeWithContentDescription("Cancel selection").assertDoesNotExist()
+        compose.onNodeWithText("Design preview · Sample data").assertIsDisplayed()
+    }
+
+    @Test fun archivedChatsLeaveTheListAndComeBack() {
+        preview()
+        longPress("Ravi")
+        compose.onNodeWithContentDescription("Archive").performClick()
+        compose.onNodeWithText("Archived (1)").assertIsDisplayed()
+        compose.onAllNodesWithText("Ravi").assertCountEquals(0)
+        compose.onNodeWithText("Archived (1)").performClick()
+        compose.onNodeWithText("Ravi").assertIsDisplayed()
+        longPress("Ravi")
+        compose.onNodeWithContentDescription("Unarchive").performClick()
+        compose.onNodeWithText("No archived chats").assertIsDisplayed()
+    }
+
+    @Test fun pinningStopsAtThreeChats() {
+        preview()
+        listOf("Ravi", "Anfield Crew", "Maya", "Design Circle").forEach { name ->
+            longPress(name)
+            compose.onNodeWithContentDescription("Pin").performClick()
+        }
+        // The fourth pin was refused, so exactly three pin icons show.
+        compose.onAllNodesWithContentDescription("Pinned").assertCountEquals(3)
     }
 }

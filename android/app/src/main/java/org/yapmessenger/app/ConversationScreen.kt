@@ -1,6 +1,14 @@
 package org.yapmessenger.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CheckCircleOutline
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -34,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -66,7 +75,33 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
     val listState = rememberLazyListState()
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
     viewing?.let { PhotoViewer(it) { viewing = null } }
-    LaunchedEffect(messages.size, pending) { if (messages.isNotEmpty()) listState.scrollToItem(messages.size) }
+    val scope = rememberCoroutineScope()
+    var chosen by remember { mutableStateOf(setOf<Long>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var matchAt by remember { mutableIntStateOf(0) }
+    val matches = remember(messages, query) { searchMatches(messages, query) }
+    val selecting = chosen.isNotEmpty()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.activity.compose.BackHandler(enabled = selecting || searching) { if (selecting) chosen = emptySet() else { searching = false; query = "" } }
+    // Stay at the bottom only while the reader is there: a message arriving while they read older ones must not move the list.
+    var followBottom by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.drop(1).collect { if (!it) followBottom = !listState.canScrollForward } }
+    var seen by remember { mutableIntStateOf(messages.size) }
+    LaunchedEffect(messages.size, pending) {
+        if (messages.isNotEmpty() && (followBottom || messages.last().mine)) { listState.scrollToItem(messages.size); followBottom = true }
+    }
+    LaunchedEffect(messages.size, followBottom) { if (followBottom) seen = messages.size }
+    val fresh = newSince(messages, seen)
+    val awayFromBottom by remember { derivedStateOf { listState.canScrollForward } }
+    LaunchedEffect(matches) { matchAt = matches.lastIndex.coerceAtLeast(0); matches.getOrNull(matchAt)?.let { listState.scrollToItem(it + 1) } }
+    fun step(up: Boolean) {
+        if (matches.isEmpty()) return
+        matchAt = stepMatch(matchAt, matches.size, up)
+        scope.launch { listState.scrollToItem(matches[matchAt] + 1) }
+    }
     val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
     val subtitle = when {
         // A real group shows its real member count; the sample text is the design preview's only.
@@ -95,7 +130,34 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
         }
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxWidth().background(Color(0xFF0A0D15))) {
-                Row(
+                if (selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { chosen = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection", tint = White) }
+                    Text("${chosen.size} selected", color = White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    val copyText = selectionCopyText(messages, chosen)
+                    IconButton(onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(copyText))
+                        android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                        chosen = emptySet()
+                    }, enabled = copyText.isNotEmpty()) { Icon(Icons.Outlined.ContentCopy, "Copy", tint = if (copyText.isNotEmpty()) White else Soft) }
+                    if (onDelete != null && !preview) IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete for me", tint = White) }
+                } else if (searching) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search", tint = White) }
+                    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                    TextField(
+                        query, { query = it }, singleLine = true,
+                        placeholder = { Text("Search this chat", color = Soft.copy(alpha = 0.7f)) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { step(true) }),
+                        colors = TextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Lime, unfocusedIndicatorColor = Surface2, cursorColor = Lime),
+                        modifier = Modifier.weight(1f).focusRequester(focus)
+                    )
+                    Text(if (query.isBlank()) "" else if (matches.isEmpty()) "None" else "${matchAt + 1}/${matches.size}", color = Soft, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
+                    IconButton(onClick = { step(true) }, enabled = matches.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowUp, "Previous match", tint = if (matches.isNotEmpty()) White else Soft) }
+                    IconButton(onClick = { step(false) }, enabled = matches.isNotEmpty()) { Icon(Icons.Default.KeyboardArrowDown, "Next match", tint = if (matches.isNotEmpty()) White else Soft) }
+                } else Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -126,13 +188,15 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                             )
                         }
                     }
+                    IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search this chat", tint = White) }
                     IconButton(onClick = controls) { Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = White) }
                 }
                 HorizontalDivider(color = Surface2.copy(alpha = 0.35f))
             }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 item {
@@ -181,13 +245,28 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
                         image = message.attachment?.let { images[it.id] },
                         details = { details(message.id) },
                         delete = onDelete?.takeIf { !preview && !message.notice }?.let { d -> { d(message) } },
-                        openPhoto = { viewing = it }
+                        openPhoto = { viewing = it },
+                        selecting = selecting, chosen = message.id in chosen,
+                        toggle = { chosen = if (message.id in chosen) chosen - message.id else chosen + message.id },
+                        query = query, active = matches.getOrNull(matchAt) == index && query.isNotBlank()
                     )
                 }
                 if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
                     Text(status, style = MaterialTheme.typography.bodySmall, color = Soft,
                         modifier = Modifier.padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
                 }
+            }
+            if (awayFromBottom && !selecting) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
+                    SmallFloatingActionButton(
+                        onClick = { scope.launch { listState.scrollToItem(messages.size); followBottom = true; seen = messages.size } },
+                        containerColor = Surface2, contentColor = White, shape = CircleShape, modifier = Modifier.size(48.dp)
+                    ) { Icon(Icons.Default.KeyboardArrowDown, if (fresh > 0) "Jump to latest, $fresh new" else "Jump to latest") }
+                    if (fresh > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).defaultMinSize(minWidth = 22.dp, minHeight = 22.dp).background(Lime, CircleShape).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+                        Text(if (fresh > 99) "99+" else "$fresh", color = Ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             }
             if (preview) Text("Preview only · Sending is disabled", style = MaterialTheme.typography.labelMedium, color = Soft.copy(alpha = 0.7f),
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
@@ -196,6 +275,18 @@ internal fun ConversationScreen(chat: ChatSummary, messages: List<ChatMessage>, 
             Composer(draft = if (preview) "" else draft, onDraft = onDraft, pending = pending, enabled = !preview && sendEnabled, send = send, maxBytes = maxBytes,
                 onPhoto = if (preview) null else onPhoto)
         }
+        if (confirmDelete && onDelete != null) AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = Surface, titleContentColor = White, textContentColor = Soft,
+            title = { Text(if (chosen.size == 1) "Delete this message?" else "Delete ${chosen.size} messages?") },
+            text = { Text("They are removed from this phone only. Nobody else is told, and other phones keep their copies.") },
+            confirmButton = { TextButton(onClick = {
+                confirmDelete = false
+                messages.filter { it.id in chosen && !it.notice }.forEach(onDelete)
+                chosen = emptySet()
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }, colors = ButtonDefaults.textButtonColors(contentColor = Soft)) { Text("Cancel") } }
+        )
     }
 }
 
@@ -217,13 +308,19 @@ private fun MessageBubble(
     image: ImageBitmap? = null,
     details: () -> Unit,
     delete: (() -> Unit)? = null,
-    openPhoto: (ImageBitmap) -> Unit = {}
+    openPhoto: (ImageBitmap) -> Unit = {},
+    selecting: Boolean = false,
+    chosen: Boolean = false,
+    toggle: () -> Unit = {},
+    query: String = "",
+    active: Boolean = false
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
+    Column(Modifier.fillMaxWidth().background(if (chosen) Lime.copy(alpha = 0.12f) else Color.Transparent).semantics { selected = chosen },
+        horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start) {
         if (message.sender != null && !sameAsPrev) {
             Text(message.sender, color = Lime, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp, bottom = 2.dp))
         }
@@ -270,8 +367,8 @@ private fun MessageBubble(
                         // A tap opens a photo full screen; a tap on text does nothing. Long press shows Copy and Message details.
                         onClickLabel = if (photo != null && image != null) "Open photo" else null,
                         onLongClickLabel = "Message options",
-                        onLongClick = { menu = true },
-                        onClick = { if (photo != null && image != null) openPhoto(image) }
+                        onLongClick = { if (selecting) toggle() else menu = true },
+                        onClick = { if (selecting) toggle() else if (photo != null && image != null) openPhoto(image) }
                     )
                     .padding(horizontal = 15.dp, vertical = 10.dp)
             ) {
@@ -314,7 +411,7 @@ private fun MessageBubble(
                     }
                 } else {
                     Text(
-                        message.body,
+                        messageText(message.body, if (message.mine) Ink else Lime, query, active, Coral.copy(alpha = 0.35f), Coral),
                         color = if (message.mine) Ink else White,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontWeight = if (message.mine) FontWeight.Medium else FontWeight.Normal
@@ -345,6 +442,7 @@ private fun MessageBubble(
                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(copyable))
                     android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
                 }
+                MessageMenuItem(Icons.Outlined.CheckCircleOutline, "Select") { menu = false; toggle() }
                 MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
                 if (delete != null) MessageMenuItem(Icons.Outlined.Delete, "Delete for me") { menu = false; confirmDelete = true }
             }
