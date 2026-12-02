@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Forum
@@ -435,6 +436,30 @@ private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
     }
 }
 
+/** One paperclip that opens a small menu: Photo and File, each only where it can be sent. */
+@Composable
+private fun AttachMenu(actions: AttachmentActions?, onPhoto: (() -> Unit)?, enabled: Boolean) {
+    if (actions == null && onPhoto == null) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.AttachFile, "Attach", tint = if (enabled) Lime else Soft)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Surface2) {
+            if (onPhoto != null) DropdownMenuItem(
+                text = { Text("Photo", color = White) },
+                leadingIcon = { Icon(Icons.Outlined.Image, null, tint = Lime) },
+                onClick = { open = false; onPhoto() }
+            )
+            if (actions != null) DropdownMenuItem(
+                text = { Text("File", color = White) },
+                leadingIcon = { Icon(Icons.Outlined.Description, null, tint = Lime) },
+                onClick = { open = false; actions.pickFile() }
+            )
+        }
+    }
+}
+
 @Composable
 private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean, enabled: Boolean, send: () -> Unit, maxBytes: Int, onPhoto: (() -> Unit)? = null) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
@@ -442,6 +467,7 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(20.dp)
     val voice = rememberVoiceState()
+    val actions = LocalAttachmentActions.current
     val borderColour = when {
         bytes > maxBytes -> Coral
         focused -> Lime.copy(alpha = 0.6f)
@@ -451,13 +477,10 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
         VoiceStrip(voice, enabled && !pending)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (onPhoto != null) IconButton(onClick = onPhoto, enabled = enabled && !pending, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.Image, "Send a photo", tint = if (enabled && !pending) Lime else Soft)
-            }
-            AttachmentButtons(voice, enabled && !pending)
+            AttachMenu(actions, onPhoto, enabled && !pending && !voice.recording)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -493,11 +516,12 @@ private fun Composer(draft: String, onDraft: (String) -> Unit, pending: Boolean,
                     modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
                 )
             }
-            FilledIconButton(
+            if (bytes == 0 && actions != null) VoiceHoldButton(voice, enabled && !pending)
+            else FilledIconButton(
                 onClick = send,
                 enabled = canSend,
                 modifier = Modifier.size(48.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = Lime,
                     contentColor = Ink,

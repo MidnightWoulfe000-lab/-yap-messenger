@@ -1,6 +1,8 @@
 package org.yapmessenger.app
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,15 +32,54 @@ class AttachmentUiTest {
 
     @Test fun theComposerOffersFilesAndVoiceNotesOnlyWhereTheyCanBeSent() {
         chat(emptyList(), null)
-        compose.onNodeWithContentDescription("Send a file").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Attach").assertDoesNotExist()
         compose.onNodeWithContentDescription("Hold to record a voice note").assertDoesNotExist()
+    }
+
+    @Test fun anEmptyFieldShowsTheMicrophoneNotSend() {
+        chat(emptyList(), actions())
+        compose.onNodeWithContentDescription("Hold to record a voice note").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
+    }
+
+    @Test fun typingSwapsTheMicrophoneForSend() {
+        compose.setContent {
+            YapTheme {
+                CompositionLocalProvider(LocalAttachmentActions provides actions()) {
+                    var draft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+                    ConversationScreen(ChatSummary("secure:c", "Sam", ""), emptyList(), false, draft, { draft = it }, false, "", {}, {}, {}, {}, {}, secure = true)
+                }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("hi")
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        compose.onNodeWithContentDescription("Hold to record a voice note").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextReplacement("")
+        compose.onNodeWithContentDescription("Hold to record a voice note").assertIsDisplayed()
+    }
+
+    @Test fun theAttachMenuOffersPhotoAndFile() {
+        var photos = 0
+        compose.setContent {
+            YapTheme {
+                CompositionLocalProvider(LocalAttachmentActions provides actions()) {
+                    ConversationScreen(ChatSummary("secure:c", "Sam", ""), emptyList(), false, "", {}, false, "", {}, {}, {}, {}, {}, secure = true, onPhoto = { photos++ })
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Attach").performClick()
+        compose.onNodeWithText("Photo").assertIsDisplayed()
+        compose.onNodeWithText("File").assertIsDisplayed()
+        compose.onNodeWithText("Photo").performClick()
+        assertEquals(1, photos)
     }
 
     @Test fun theFileAndMicrophoneButtonsAreThere() {
         var picked = 0
         chat(emptyList(), actions(picked = { picked++ }))
         compose.onNodeWithContentDescription("Hold to record a voice note").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Send a file").performClick()
+        compose.onNodeWithContentDescription("Attach").performClick()
+        compose.onNodeWithText("File").performClick()
         assertEquals(1, picked)
     }
 

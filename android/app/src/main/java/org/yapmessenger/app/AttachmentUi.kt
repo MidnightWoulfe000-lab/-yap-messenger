@@ -15,7 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -215,6 +218,8 @@ internal class VoiceState(val recorder: VoiceRecorder) {
     var elapsed by mutableLongStateOf(0L)
     var clip by mutableStateOf<VoiceClip?>(null)
     var hint by mutableStateOf<String?>(null)
+    /** True while the finger is slid far enough left that letting go cancels the recording. */
+    var willCancel by mutableStateOf(false)
     fun begin(): Boolean {
         clip?.file?.delete(); clip = null; hint = null
         val ok = recorder.start { finish() }
@@ -225,7 +230,7 @@ internal class VoiceState(val recorder: VoiceRecorder) {
         if (!recording) return
         recording = false
         val result = recorder.stop()
-        if (result == null) hint = "That was too short. Hold the microphone button while you speak." else clip = result
+        if (result == null) hint = "That was too short. Hold the microphone button while you speak, then let go to send." else clip = result
     }
     fun discard() { clip?.file?.delete(); clip = null; hint = null }
 }
@@ -239,41 +244,64 @@ internal fun rememberVoiceState(): VoiceState {
     return state
 }
 
-/** The attach-a-file and hold-to-record buttons that sit in the composer next to the photo button. */
+/** Sends the finished voice note through the existing attachment path, then clears it. */
+internal fun sendVoiceClip(state: VoiceState, actions: AttachmentActions) {
+    val clip = state.clip ?: return
+    val bytes = try { clip.file.readBytes() } catch (_: Exception) { null }
+    if (bytes != null) actions.sendVoice(bytes, clip.lengthMs) else actions.setNotice("The voice note could not be read.")
+    state.discard()
+}
+
+/**
+ * The round microphone button that takes the send button's place while the message box is empty. Hold to record and let go
+ * to send; slide left before letting go to cancel. Assistive tools that cannot hold can double-tap to start and again to stop,
+ * and the note then waits above the box to be reviewed and sent.
+ */
 @Composable
-internal fun AttachmentButtons(state: VoiceState, enabled: Boolean) {
+internal fun VoiceHoldButton(state: VoiceState, enabled: Boolean) {
     val actions = LocalAttachmentActions.current ?: return
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         state.hint = if (granted) "Microphone allowed. Hold the microphone button to record." else "Yap needs the microphone permission to record a voice note."
     }
     fun allowed() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    IconButton(onClick = actions.pickFile, enabled = enabled && !state.recording, modifier = Modifier.size(48.dp)) {
-        Icon(Icons.Outlined.AttachFile, "Send a file", tint = if (enabled) Lime else Soft)
+    val colour = when {
+        !enabled -> Surface2
+        state.recording && state.willCancel -> Soft
+        state.recording -> Coral
+        else -> Lime
     }
     Box(
         Modifier.size(48.dp)
+            .background(colour, CircleShape)
             .semantics {
                 contentDescription = "Hold to record a voice note"
-                // Holding is not possible with every assistive tool: a double tap starts, and the next one stops.
                 onClick("Start or stop recording") {
                     if (enabled) { if (state.recording) state.finish() else if (allowed()) state.begin() else permission.launch(Manifest.permission.RECORD_AUDIO) }
                     true
                 }
             }
             .pointerInput(enabled) {
-                detectTapGestures(
-                    onPress = {
-                        if (!enabled) return@detectTapGestures
-                        if (!allowed()) { permission.launch(Manifest.permission.RECORD_AUDIO); return@detectTapGestures }
-                        if (state.begin()) { tryAwaitRelease(); state.finish() }
-                    },
-                    onTap = { if (!state.recording && state.clip == null && allowed()) state.hint = "Hold the microphone button while you speak." }
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!enabled) return@awaitEachGesture
+                    if (!allowed()) { permission.launch(Manifest.permission.RECORD_AUDIO); return@awaitEachGesture }
+                    if (!state.begin()) return@awaitEachGesture
+                    val cancelDistance = 96.dp.toPx()
+                    do {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        state.willCancel = change.position.x - down.position.x < -cancelDistance
+                        change.consume()
+                    } while (change.pressed)
+                    val cancelled = state.willCancel
+                    state.willCancel = false
+                    state.finish()
+                    if (cancelled) state.discard() else sendVoiceClip(state, actions)
+                }
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Outlined.Mic, null, tint = if (!enabled) Soft else if (state.recording) Coral else Lime)
+        Icon(Icons.Outlined.Mic, null, tint = if (enabled) Ink else Soft)
     }
 }
 
@@ -283,10 +311,13 @@ internal fun VoiceStrip(state: VoiceState, enabled: Boolean) {
     val actions = LocalAttachmentActions.current ?: return
     val clip = state.clip
     when {
-        state.recording -> Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(Coral, CircleShape))
+        state.recording -> Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(if (state.willCancel) Soft else Coral, CircleShape))
             Spacer(Modifier.width(10.dp))
-            Text("Recording ${formatDuration(state.elapsed)} of 1:00 · let go to stop", color = White, style = MaterialTheme.typography.labelLarge)
+            Text(
+                if (state.willCancel) "Let go to cancel" else "Recording ${formatDuration(state.elapsed)} of 1:00 · let go to send · slide left to cancel",
+                color = White, style = MaterialTheme.typography.labelLarge
+            )
         }
         clip != null -> {
             val player = rememberVoicePlayer()
@@ -294,12 +325,8 @@ internal fun VoiceStrip(state: VoiceState, enabled: Boolean) {
                 PlayButton(player.playing, "voice note") { player.toggle(clip.file) }
                 Text("Voice note ${formatDuration(clip.lengthMs)}", color = White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                 IconButton(onClick = { player.stop(); state.discard() }) { Icon(Icons.Outlined.Delete, "Discard the voice note", tint = Soft) }
-                Button(onClick = {
-                    player.stop()
-                    val bytes = try { clip.file.readBytes() } catch (_: Exception) { null }
-                    if (bytes != null) actions.sendVoice(bytes, clip.lengthMs) else actions.setNotice("The voice note could not be read.")
-                    state.discard()
-                }, enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)) { Text("Send") }
+                Button(onClick = { player.stop(); sendVoiceClip(state, actions) },
+                    enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)) { Text("Send") }
             }
         }
         state.hint != null -> Text(state.hint.orEmpty(), color = Soft, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
