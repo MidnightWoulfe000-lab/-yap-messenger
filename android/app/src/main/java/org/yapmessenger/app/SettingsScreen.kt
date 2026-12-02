@@ -55,7 +55,8 @@ internal fun SettingsScreen(open: (String) -> Unit, back: () -> Unit, preview: (
 internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Boolean, onReduceMotion: (Boolean) -> Unit,
     back: () -> Unit, network: () -> Unit,
     appLockEnabled: Boolean = false, appLockUnavailable: String? = null, onAppLock: (Boolean) -> Unit = {},
-    hideNames: Boolean = false, onHideNames: (Boolean) -> Unit = {}) {
+    hideNames: Boolean = false, onHideNames: (Boolean) -> Unit = {},
+    messageAlerts: Boolean = true, onMessageAlerts: (Boolean) -> Unit = {}, joinAlerts: Boolean = true, onJoinAlerts: (Boolean) -> Unit = {}) {
     Column(Modifier.fillMaxSize().background(Ink)) {
         PageHeader(page, back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -64,7 +65,19 @@ internal fun PreferenceScreen(page: String, preview: Boolean, reduceMotion: Bool
                     OpenRow("Connections", "Nearby messaging and its status", Icons.Outlined.Hub, network)
                 }
                 "Privacy & identity" -> InlineNote("Sample page in the design preview. Your real privacy and identity settings are in Settings when the preview is closed.")
-                "Notifications" -> InlineNote("New messages are announced while nearby messaging runs in the background. Android may ask for permission to show notifications.")
+                "Notifications" -> {
+                    if (!preview) {
+                        OpenRow("Messages", if (messageAlerts) "On" else "Off", Icons.Outlined.NotificationsNone, trailing = {
+                            Switch(checked = messageAlerts, onCheckedChange = onMessageAlerts, modifier = Modifier.semantics { contentDescription = "Message notifications" })
+                        })
+                        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                        OpenRow("Group join requests", if (joinAlerts) "On" else "Off", Icons.Outlined.NotificationsNone, trailing = {
+                            Switch(checked = joinAlerts, onCheckedChange = onJoinAlerts, modifier = Modifier.semantics { contentDescription = "Group join request notifications" })
+                        })
+                        HorizontalDivider(color = Surface2.copy(alpha = 0.5f))
+                    }
+                    InlineNote("New messages, in chats and groups, are announced while nearby messaging runs in the background. Alerts never show names or text. Android may ask for permission to show notifications.")
+                }
                 "Appearance" -> {
                     OpenRow("Reduce motion", "Keep the network fabric still", Icons.Outlined.Animation, trailing = {
                         Switch(checked = reduceMotion, onCheckedChange = onReduceMotion, modifier = Modifier.semantics { contentDescription = "Reduce motion" })

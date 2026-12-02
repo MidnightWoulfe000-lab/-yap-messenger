@@ -473,6 +473,7 @@ impl State {
             "parked": self.groups.parked.len(),
             "joins": self.group_joins_view(),
             "chats": self.named_chats(&friends),
+            "unread": self.group_unread_view(),
             "waiting": waiting,
         }))
     }

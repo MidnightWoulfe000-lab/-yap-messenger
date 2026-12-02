@@ -109,6 +109,9 @@ pub struct GroupMessage {
     /// Hops left in the envelope when it arrived (received messages): as reported, not proven.
     #[serde(default)]
     pub hops_left: Option<u8>,
+    /// A received message the person has not opened the group to read yet.
+    #[serde(default)]
+    pub unread: bool,
     /// Set for an attachment message (`YGM1` kind 2); the bytes live in the attachment store.
     #[serde(default)]
     pub attachment: Option<AttachmentInfo>,
@@ -524,6 +527,7 @@ impl State {
                 envelope: sent["envelope"].as_str().unwrap_or_default().to_owned(),
                 acknowledged_at: None,
                 hops_left: None,
+                unread: false,
                 attachment: None,
             },
         );
@@ -579,6 +583,7 @@ impl State {
                 acknowledged_at: None,
                 hops_left: None,
                 attachment: Some(attachment_info(&m)),
+                unread: false,
             },
         );
         for raw in pieces {
@@ -1027,6 +1032,7 @@ impl State {
                         acknowledged_at: None,
                         hops_left: Some(header.hops),
                         attachment: Some(attachment_info(&y)),
+                        unread: true,
                     },
                 );
                 return Ok(json!({"group": group, "duplicate": false,
@@ -1062,6 +1068,7 @@ impl State {
                     envelope: String::new(),
                     acknowledged_at: None,
                     hops_left: Some(header.hops),
+                    unread: true,
                     attachment: None,
                 },
             );
@@ -1080,6 +1087,50 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Deletes one message from this phone's copy of a group chat. Nothing is sent.
+    /// Returns `None` if there was no such message, else the ids of the attachment files it held.
+    pub(in crate::engine) fn group_delete_message(
+        &mut self,
+        group: &str,
+        id: &str,
+    ) -> Option<Vec<String>> {
+        let chat = self.groups.keys.chats.get_mut(group)?;
+        let at = chat.iter().position(|m| m.id == id)?;
+        let gone = chat.remove(at);
+        Some(gone.attachment.into_iter().map(|a| a.id).collect())
+    }
+
+    /// Empties this phone's copy of a group chat. Nothing is sent and the group is untouched.
+    /// Returns the ids of the attachment files the messages held.
+    pub(in crate::engine) fn group_clear_chat(&mut self, group: &str) -> Vec<String> {
+        self.groups
+            .keys
+            .chats
+            .remove(group)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.attachment.map(|a| a.id))
+            .collect()
+    }
+
+    /// Marks every message of a group as read.
+    pub(in crate::engine) fn group_mark_read(&mut self, group: &str) {
+        if let Some(chat) = self.groups.keys.chats.get_mut(group) {
+            chat.iter_mut().for_each(|m| m.unread = false);
+        }
+    }
+
+    pub(in crate::engine) fn group_unread_view(&self) -> Value {
+        json!(
+            self.groups
+                .keys
+                .chats
+                .iter()
+                .map(|(g, c)| (g.clone(), json!(c.iter().filter(|m| m.unread).count())))
+                .collect::<serde_json::Map<_, _>>()
+        )
     }
 
     pub(in crate::engine) fn group_chats_view(&self) -> Value {

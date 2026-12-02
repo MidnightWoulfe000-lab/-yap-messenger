@@ -352,6 +352,16 @@ impl Vault {
         for id in doomed {
             let _ = self.store.delete(&id, None);
         }
+        // "Delete for me" and "Clear this chat" remove the files of the messages they removed.
+        for id in data
+            .get("removed_attachments")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().and_then(|s| id_of(s).ok()))
+        {
+            let _ = self.store.delete(&id, None);
+        }
         if deletes_keys {
             // Best effort here; the marker survives a failure and every start retries it.
             let _ = finish_erasure(&self.store.conn);

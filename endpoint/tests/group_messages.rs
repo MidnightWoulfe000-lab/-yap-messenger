@@ -280,3 +280,54 @@ fn both_members_can_talk_and_text_limits_hold() {
         );
     });
 }
+
+fn unread(p: &Phone) -> u64 {
+    p.view()["groups"]["unread"][gid()].as_u64().unwrap_or(0)
+}
+
+#[test]
+fn group_messages_count_as_unread_until_read_and_can_be_deleted_here() {
+    run(async {
+        let (mut a, mut b) = pair_in_group().await;
+        hand_over(&mut a, &mut b).await;
+        for t in ["one", "two", "three"] {
+            a.call("group_send", json!({"group": gid(), "text": t}))
+                .await
+                .unwrap();
+        }
+        carry(&mut a, &mut b).await;
+        assert_eq!(unread(&b), 3);
+        assert_eq!(unread(&a), 0, "my own messages are never unread");
+        b.call("mark_group_read", json!({"group": gid()}))
+            .await
+            .unwrap();
+        assert_eq!(unread(&b), 0);
+        // Delete one message here only.
+        let id = chat(&b).iter().find(|m| m["text"] == "two").unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let out = b
+            .call("delete_group_message", json!({"group": gid(), "id": id}))
+            .await
+            .unwrap();
+        assert_eq!(out["deleted"], true);
+        let mut texts: Vec<_> = chat(&b).iter().map(|m| m["text"].clone()).collect();
+        texts.sort_by_key(|t| t.to_string());
+        assert_eq!(texts, vec![json!("one"), json!("three")]);
+        assert_eq!(chat(&a).len(), 3, "the sender's copy is untouched");
+        // A deleted message that arrives again is not shown again as new: it is a duplicate only
+        // while it is held, so just check clearing.
+        b.call("clear_group_chat", json!({"group": gid()}))
+            .await
+            .unwrap();
+        assert!(chat(&b).is_empty());
+        assert_eq!(chat(&a).len(), 3);
+        // The group itself and its key survive: b can still receive.
+        a.call("group_send", json!({"group": gid(), "text": "four"}))
+            .await
+            .unwrap();
+        carry(&mut a, &mut b).await;
+        assert_eq!(unread(&b), 1);
+    });
+}

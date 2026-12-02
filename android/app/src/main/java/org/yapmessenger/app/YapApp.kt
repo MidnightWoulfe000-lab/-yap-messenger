@@ -25,6 +25,9 @@ internal fun YapApp(
     var pairingBack by rememberSaveable { mutableStateOf("chats") }
     var profileBack by rememberSaveable { mutableStateOf("chats") }
     val reduceMotion = profile.reduceMotion
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var messageAlerts by remember { mutableStateOf(NotificationSettings.messages(context)) }
+    var joinAlerts by remember { mutableStateOf(NotificationSettings.joinRequests(context)) }
     var previewDraft by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -44,7 +47,7 @@ internal fun YapApp(
         val last = secure.snapshot.groupChats[g.id]?.lastOrNull()
         ChatSummary("group:${g.id}", groupName(g),
             if (g.member) last?.body ?: "No messages yet" else "You were removed from this group. Open it to remove it from this phone.",
-            last?.let { chatListTime(it.createdAt) }.orEmpty(), group = true,
+            last?.let { chatListTime(it.createdAt) }.orEmpty(), secure.snapshot.groupUnread[g.id] ?: 0, group = true,
             photo = g.info.photoHash?.let { secure.groupImages[it] }, removed = !g.member)
     } + secure.snapshot.waiting.map { w ->
         ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true, waiting = true)
@@ -64,7 +67,6 @@ internal fun YapApp(
             else -> "chats"
         }
     }
-    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && (secureId != null || groupId != null)) scope.launch {
@@ -82,8 +84,8 @@ internal fun YapApp(
         focus.clearFocus()
         if (screen != "conversation") keyboard?.hide()
     }
-    LaunchedEffect(screen, messages.size, preview, secureId) {
-        if (!preview && screen == "conversation") { if (secureId != null) secure.markRead(secureId) }
+    LaunchedEffect(screen, messages.size, preview, secureId, groupId) {
+        if (!preview && screen == "conversation") { if (secureId != null) secure.markRead(secureId) else if (groupId != null) secure.markGroupRead(groupId) }
     }
     BackHandler(enabled = screen != "chats" || preview) {
         if (screen == "chats" && preview) preview = false else back()
@@ -125,7 +127,8 @@ internal fun YapApp(
                     sendEnabled = if (inGroup) !secure.locked else secureId == null || secureContact?.ready == true && !secure.locked,
                     secure = secureId != null || inGroup, images = secure.images,
                     groupMembers = if (inGroup) secure.snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
-                    onPhoto = if (secureId != null || inGroup) ({ pickPhoto.launch("image/*") }) else null) }
+                    onPhoto = if (secureId != null || inGroup) ({ pickPhoto.launch("image/*") }) else null,
+                    onDelete = if (secureId != null) ({ m -> secure.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { secure.deleteGroupMessage(groupId, it) } }) else null) }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
                     meshPeers = secure.localPeers, internet = secure.internetConnected, meshVisible = secure.meshDiscoverable,
@@ -143,7 +146,9 @@ internal fun YapApp(
                         { profile.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") },
                         appLockEnabled = appLock?.enabled == true, appLockUnavailable = appLock?.unavailableReason() ?: if (appLock == null) "Not available in this preview." else null,
                         onAppLock = { appLock?.turn(it) },
-                        hideNames = secure.snapshot.hideNames, onHideNames = { secure.setHideNames(it) })
+                        hideNames = secure.snapshot.hideNames, onHideNames = { secure.setHideNames(it) },
+                        messageAlerts = messageAlerts, onMessageAlerts = { messageAlerts = it; NotificationSettings.setMessages(context, it) },
+                        joinAlerts = joinAlerts, onJoinAlerts = { joinAlerts = it; NotificationSettings.setJoinRequests(context, it) })
                 }
                 "connections" -> SecureConnectionsScreen(secure, discoverMesh, back = { back() })
                 "group_invite" -> GroupInviteScreen(secure, scan, discoverMesh, back = { back() }, groupId = inviteGroupId.ifEmpty { null })

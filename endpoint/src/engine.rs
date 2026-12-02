@@ -1119,6 +1119,49 @@ pub async fn transact(
             state.messages.clear();
             json!({})
         }
+        "delete_message" => {
+            let (contact, ui_id) = (
+                text("contact")?,
+                args.get("ui_id")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| anyhow::anyhow!("ui_id is required"))?,
+            );
+            let mut removed = Vec::new();
+            state.messages.retain(|m| {
+                let gone = m.contact == contact && m.ui_id == ui_id;
+                if gone && let Some(a) = &m.attachment {
+                    removed.push(a.id.clone());
+                }
+                !gone
+            });
+            json!({"removed_attachments": removed})
+        }
+        "clear_chat" => {
+            let contact = text("contact")?;
+            // A contact's profile photo is not a chat message: it stays.
+            let mut removed = Vec::new();
+            state.messages.retain(|m| {
+                let a = m.attachment.as_ref().filter(|a| a.name != AVATAR_NAME);
+                let gone = m.contact == contact && (a.is_some() || m.attachment.is_none());
+                if gone && let Some(a) = a {
+                    removed.push(a.id.clone());
+                }
+                !gone
+            });
+            json!({"removed_attachments": removed})
+        }
+        "delete_group_message" => {
+            let removed = state.group_delete_message(text("group")?, text("id")?);
+            json!({"deleted": removed.is_some(), "removed_attachments": removed.unwrap_or_default()})
+        }
+        "clear_group_chat" => {
+            let removed = state.group_clear_chat(text("group")?);
+            json!({"removed_attachments": removed})
+        }
+        "mark_group_read" => {
+            state.group_mark_read(text("group")?);
+            json!({})
+        }
         "group_event" => {
             let raw = bytes::decode(text("event")?, 16 * 1024)?;
             state.group_event(&raw, now)?
