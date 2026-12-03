@@ -116,22 +116,39 @@ internal class PairingApdu(private val payload: () -> ByteArray?) {
     }
 }
 
-/** Reader side: select the card, then read the payload in slices. Returns null if anything is off. */
-internal fun readPairingPayload(transceive: (ByteArray) -> ByteArray): String? {
-    val select = byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, NfcPairing.AID.size.toByte()) + NfcPairing.AID + byteArrayOf(0x00)
-    if (!endsOk(transceive(select))) return null
-    val out = java.io.ByteArrayOutputStream()
-    while (out.size() <= MAX_PAYLOAD) {
-        val at = out.size()
-        val read = byteArrayOf(0x80.toByte(), 0xB0.toByte(), (at shr 8).toByte(), at.toByte(), PairingApdu.MAX_SLICE.toByte())
-        val reply = transceive(read)
-        if (!endsOk(reply)) return null
-        val slice = reply.copyOfRange(0, reply.size - 2)
-        out.write(slice)
-        if (slice.size < PairingApdu.MAX_SLICE) return if (out.size() == 0) null else out.toString(Charsets.UTF_8.name())
-    }
-    return null
+/** What a tap produced. */
+internal sealed interface NfcRead {
+    /** The other phone's code, exactly the text its QR code shows. */
+    data class Got(val text: String) : NfcRead
+    /** Something answered, but it is not a Yap phone showing a code. */
+    data object WrongPhone : NfcRead
+    /** The phones moved apart before the whole code had been read. */
+    data object PulledApart : NfcRead
 }
+
+/** Reader side: select the card, then read the payload in slices. */
+internal fun readPairingResult(transceive: (ByteArray) -> ByteArray): NfcRead {
+    try {
+        val select = byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, NfcPairing.AID.size.toByte()) + NfcPairing.AID + byteArrayOf(0x00)
+        if (!endsOk(transceive(select))) return NfcRead.WrongPhone
+        val out = java.io.ByteArrayOutputStream()
+        while (out.size() <= MAX_PAYLOAD) {
+            val at = out.size()
+            val read = byteArrayOf(0x80.toByte(), 0xB0.toByte(), (at shr 8).toByte(), at.toByte(), PairingApdu.MAX_SLICE.toByte())
+            val reply = transceive(read)
+            if (!endsOk(reply)) return NfcRead.WrongPhone
+            val slice = reply.copyOfRange(0, reply.size - 2)
+            out.write(slice)
+            if (slice.size < PairingApdu.MAX_SLICE) return if (out.size() == 0) NfcRead.WrongPhone else NfcRead.Got(out.toString(Charsets.UTF_8.name()))
+        }
+        return NfcRead.WrongPhone
+    } catch (e: java.io.IOException) {
+        return NfcRead.PulledApart
+    }
+}
+
+/** The same read, for callers that only want the text. */
+internal fun readPairingPayload(transceive: (ByteArray) -> ByteArray): String? = (readPairingResult(transceive) as? NfcRead.Got)?.text
 
 private const val MAX_PAYLOAD = 8 * 1024
 private fun endsOk(reply: ByteArray) = reply.size >= 2 && reply[reply.size - 2] == 0x90.toByte() && reply[reply.size - 1] == 0.toByte()
@@ -147,42 +164,61 @@ class YapNfcService : HostApduService() {
 }
 
 /**
- * Keeps NFC working for as long as it is on screen. Pass [serve] (the code's text) to answer as a card,
- * and [onRead] to read another phone. Both stop when this leaves the screen or the app is paused.
+ * Keeps NFC working for as long as it is on screen. [serve] is the code's text to answer as a card with;
+ * [reading] says this phone should also read another phone, with the outcome of each tap going to [onResult].
+ * Both stop when this leaves the screen or the app is paused.
+ *
+ * A phone cannot be a card while it is reading, so when it must do both (two friends pairing) it takes
+ * turns in short, uneven windows. Two phones doing that find each other within a second or two.
  */
 @Composable
-internal fun NfcPairingSession(serve: String?, onRead: ((String) -> Unit)? = null) {
+internal fun NfcPairingSession(serve: String?, reading: Boolean = false, onResult: ((NfcRead) -> Unit)? = null) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val read by rememberUpdatedState(onRead)
+    val result by rememberUpdatedState(onResult)
     val text by rememberUpdatedState(serve)
-    DisposableEffect(owner, serve != null, onRead != null) {
-        val activity = context as? Activity
-        val adapter = NfcAdapter.getDefaultAdapter(context)
-        fun start() {
-            if (text != null) NfcPairing.serving = text
-            if (read != null && activity != null && adapter != null && adapter.isEnabled) {
-                adapter.enableReaderMode(activity, { tag: Tag ->
-                    val got = runCatching {
-                        IsoDep.get(tag)?.let { iso ->
-                            iso.connect(); iso.timeout = 3000
-                            try { readPairingPayload { iso.transceive(it) } } finally { runCatching { iso.close() } }
-                        }
-                    }.getOrNull()
-                    if (got != null) activity.runOnUiThread { read?.invoke(got) }
-                }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
-            }
-        }
-        fun stop() {
-            NfcPairing.serving = null
-            if (activity != null && adapter != null) runCatching { adapter.disableReaderMode(activity) }
-        }
+    val wantRead = reading && onResult != null
+    var resumed by remember { mutableStateOf(false) }
+    DisposableEffect(owner) {
         val watcher = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) start() else if (event == Lifecycle.Event.ON_PAUSE) stop()
+            if (event == Lifecycle.Event.ON_RESUME) resumed = true else if (event == Lifecycle.Event.ON_PAUSE) resumed = false
         }
         owner.lifecycle.addObserver(watcher)
-        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) start()
-        onDispose { owner.lifecycle.removeObserver(watcher); stop() }
+        resumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        onDispose { owner.lifecycle.removeObserver(watcher); resumed = false }
+    }
+    // Answer as a card whenever there is something to offer.
+    DisposableEffect(resumed, serve != null) {
+        if (resumed && text != null) NfcPairing.serving = text
+        onDispose { NfcPairing.serving = null }
+    }
+    // Read, taking turns with the card side when both are wanted.
+    val taking = wantRead && serve != null
+    var readerOn by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(resumed, taking) {
+        readerOn = true
+        if (resumed && taking) while (true) {
+            kotlinx.coroutines.delay((700..1500).random().toLong())
+            readerOn = !readerOn
+        }
+    }
+    DisposableEffect(resumed, wantRead, readerOn) {
+        val activity = context as? Activity
+        val adapter = NfcAdapter.getDefaultAdapter(context)
+        if (resumed && wantRead && readerOn && activity != null && adapter != null && adapter.isEnabled) {
+            adapter.enableReaderMode(activity, { tag: Tag ->
+                val outcome = IsoDep.get(tag)?.let { iso ->
+                    try {
+                        iso.connect(); iso.timeout = 3000
+                        readPairingResult { iso.transceive(it) }
+                    } catch (e: java.io.IOException) {
+                        NfcRead.PulledApart
+                    } finally { runCatching { iso.close() } }
+                } ?: NfcRead.WrongPhone
+                activity.runOnUiThread { result?.invoke(outcome) }
+            }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null)
+        }
+        onDispose { if (activity != null && adapter != null) runCatching { adapter.disableReaderMode(activity) } }
     }
 }
 
