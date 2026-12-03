@@ -30,6 +30,8 @@ internal val previewMessages = listOf(
     ChatMessage(false, "Nice. Can you send the notes?", id = 103, createdAt = sampleTime(14, 24)),
     ChatMessage(false, "Voice note", id = 110, createdAt = sampleTime(14, 24),
         attachment = AttachmentRef(PreviewVoiceId, 2, "voice.m4a", "audio/mp4", 41_000, state = 3, voiceMs = 34_000)),
+    ChatMessage(true, "Voice note", id = 111, createdAt = sampleTime(14, 24),
+        attachment = AttachmentRef(PreviewVoiceId, 2, "voice.m4a", "audio/mp4", 22_000, state = 3, voiceMs = 12_000)),
     ChatMessage(true, "meeting_notes.pdf", "Delivered", id = 104, createdAt = sampleTime(14, 25),
         acknowledgedAt = sampleTime(14, 26), fileName = "meeting_notes.pdf", fileSize = "2.4 MB", recipientReceiptAt = sampleTime(14, 28)),
     ChatMessage(true, "Meeting at the café?", id = 105, createdAt = sampleTime(14, 28),

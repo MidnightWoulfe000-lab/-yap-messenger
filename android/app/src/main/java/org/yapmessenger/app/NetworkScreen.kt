@@ -63,10 +63,6 @@ internal fun NetworkScreen(
     val on = meshVisible
     val active = preview || meshPeers > 0 || internet
     Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
-        Box(
-            Modifier.fillMaxWidth().height(200.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.08f), Color.Transparent)))
-        )
         Column(Modifier.fillMaxSize()) {
             YapSheetStageHeader("Mesh activity", back) {
                 IconButton(onClick = manage, modifier = Modifier.size(48.dp)) {

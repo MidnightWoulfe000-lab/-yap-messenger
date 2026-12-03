@@ -626,7 +626,8 @@ private fun MessageBubble(
                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
             )
         }
-        val file = message.fileName != null
+        // Voice notes take the normal bubble (lime when yours), so the bars and times stay easy to read; other files get the blue file bubble.
+        val file = message.fileName != null && message.attachment?.kind != 2
         val photo = message.attachment?.takeIf { it.kind == 1 }
         val bubble = RoundedCornerShape(
             topStart = if (!message.mine && sameAsPrev) 8.dp else 20.dp,
