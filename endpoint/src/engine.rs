@@ -606,22 +606,24 @@ impl State {
 
     /// Applies a reaction that arrived from `id`, or keeps it until its message turns up.
     /// Returns what the host needs to decide on a notification.
-    fn take_reaction(
-        &mut self,
-        id: &str,
-        r: &crate::extras::Reaction,
-        at: u64,
-        now: u64,
-    ) -> Value {
+    fn take_reaction(&mut self, id: &str, r: &crate::extras::Reaction, at: u64, now: u64) -> Value {
         let target = bytes::hex(&r.target);
         if let Some(m) = self
             .messages
             .iter_mut()
             .find(|m| m.contact == id && m.id == target)
         {
-            let before = m.reactions.iter().find(|x| x.who == "them").map(|x| x.emoji.clone());
+            let before = m
+                .reactions
+                .iter()
+                .find(|x| x.who == "them")
+                .map(|x| x.emoji.clone());
             crate::extras::apply_reaction(&mut m.reactions, "them", &r.emoji, at);
-            let after = m.reactions.iter().find(|x| x.who == "them").map(|x| x.emoji.clone());
+            let after = m
+                .reactions
+                .iter()
+                .find(|x| x.who == "them")
+                .map(|x| x.emoji.clone());
             let changed = before != after && after.is_some();
             return json!({"type":"reaction","chat":id,"target":target,"emoji":r.emoji,
                 "applied":true,"notify":changed && m.mine});
@@ -1062,7 +1064,9 @@ impl State {
             _ => bail!("unsupported authenticated message kind"),
         }
         if event.get("type").and_then(Value::as_str) == Some("reaction") {
-            return Ok(json!({"custody":bytes::encode(&key),"duplicate":false,"attachment":Value::Null,"reaction":event}));
+            return Ok(
+                json!({"custody":bytes::encode(&key),"duplicate":false,"attachment":Value::Null,"reaction":event}),
+            );
         }
         Ok(json!({"custody":bytes::encode(&key),"duplicate":false,"attachment":event}))
     }
@@ -1298,7 +1302,9 @@ pub async fn transact(
                     text("text")?,
                     args.get("reply_to").and_then(Value::as_str),
                     args.get("quote").and_then(Value::as_str).unwrap_or(""),
-                    args.get("forwarded").and_then(Value::as_bool).unwrap_or(false),
+                    args.get("forwarded")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     now,
                 )
                 .await?
@@ -1414,7 +1420,9 @@ pub async fn transact(
                     text("text")?,
                     args.get("reply_to").and_then(Value::as_str),
                     args.get("quote").and_then(Value::as_str).unwrap_or(""),
-                    args.get("forwarded").and_then(Value::as_bool).unwrap_or(false),
+                    args.get("forwarded")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     now,
                 )
                 .await?

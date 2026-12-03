@@ -159,7 +159,6 @@ async fn admit(
         .unwrap();
 }
 
-
 fn chat(p: &Phone, group: &str) -> Vec<Value> {
     p.view()["groups"]["chats"][group]
         .as_array()
@@ -204,11 +203,17 @@ fn a_reply_and_a_reaction_reach_the_whole_group_and_a_late_member_catches_up() {
         settle(&mut [&mut a, &mut b, &mut c]).await;
 
         // A talks; everyone has it. Then C goes away.
-        a.call("group_send", json!({"group": group, "text": "who is coming?"}))
-            .await
-            .unwrap();
+        a.call(
+            "group_send",
+            json!({"group": group, "text": "who is coming?"}),
+        )
+        .await
+        .unwrap();
         settle(&mut [&mut a, &mut b, &mut c]).await;
-        let original = find(&a, &group, "who is coming?")["id"].as_str().unwrap().to_owned();
+        let original = find(&a, &group, "who is coming?")["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert_eq!(find(&c, &group, "who is coming?")["id"], original.as_str());
 
         // B replies (with a quote), A forwards a line, B reacts, A reacts to the reply.
@@ -224,9 +229,12 @@ fn a_reply_and_a_reaction_reach_the_whole_group_and_a_late_member_catches_up() {
         )
         .await
         .unwrap();
-        b.call("group_react", json!({"group": group, "target": original, "emoji": "👍"}))
-            .await
-            .unwrap();
+        b.call(
+            "group_react",
+            json!({"group": group, "target": original, "emoji": "👍"}),
+        )
+        .await
+        .unwrap();
         // Only A and B swap for now.
         settle(&mut [&mut a, &mut b]).await;
         let reply = find(&a, &group, "I am");
@@ -244,9 +252,15 @@ fn a_reply_and_a_reaction_reach_the_whole_group_and_a_late_member_catches_up() {
         assert_eq!(find(&b, &group, "I am")["mine"], true);
         assert_eq!(find(&a, &group, "passed on")["forwarded"], true);
         assert_eq!(find(&b, &group, "passed on")["forwarded"], true);
-        assert_eq!(emoji_of(&find(&a, &group, "who is coming?"), &hb), Some("👍".into()));
+        assert_eq!(
+            emoji_of(&find(&a, &group, "who is coming?"), &hb),
+            Some("👍".into())
+        );
         assert_eq!(emoji_of(&find(&b, &group, "I am"), &ha), Some("❤".into()));
-        assert_eq!(emoji_of(&find(&b, &group, "who is coming?"), "me"), Some("👍".into()));
+        assert_eq!(
+            emoji_of(&find(&b, &group, "who is coming?"), "me"),
+            Some("👍".into())
+        );
 
         // C comes back and hears everything, in the reverse of the order it was said.
         let mut late = a.envelopes().await;
@@ -260,36 +274,56 @@ fn a_reply_and_a_reaction_reach_the_whole_group_and_a_late_member_catches_up() {
         assert_eq!(at_c["reply_to"], original.as_str());
         assert_eq!(at_c["reply_quote"], "who is coming?");
         assert_eq!(find(&c, &group, "passed on")["forwarded"], true);
-        assert_eq!(emoji_of(&find(&c, &group, "who is coming?"), &hb), Some("👍".into()));
+        assert_eq!(
+            emoji_of(&find(&c, &group, "who is coming?"), &hb),
+            Some("👍".into())
+        );
         assert_eq!(emoji_of(&at_c, &ha), Some("❤".into()));
 
         // A new reaction from B replaces the old one everywhere; an empty one removes it.
-        b.call("group_react", json!({"group": group, "target": original, "emoji": "😂"}))
-            .await
-            .unwrap();
+        b.call(
+            "group_react",
+            json!({"group": group, "target": original, "emoji": "😂"}),
+        )
+        .await
+        .unwrap();
         settle(&mut [&mut a, &mut b, &mut c]).await;
         for p in [&a, &b, &c] {
             let m = find(p, &group, "who is coming?");
             assert_eq!(
-                m["reactions"].as_array().unwrap().iter().filter(|r| r["emoji"] == "😂" || r["emoji"] == "👍").count(),
+                m["reactions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r["emoji"] == "😂" || r["emoji"] == "👍")
+                    .count(),
                 1,
                 "one reaction per person"
             );
         }
-        assert_eq!(emoji_of(&find(&c, &group, "who is coming?"), &hb), Some("😂".into()));
+        assert_eq!(
+            emoji_of(&find(&c, &group, "who is coming?"), &hb),
+            Some("😂".into())
+        );
         b.now += 10;
-        b.call("group_react", json!({"group": group, "target": original, "emoji": ""}))
-            .await
-            .unwrap();
+        b.call(
+            "group_react",
+            json!({"group": group, "target": original, "emoji": ""}),
+        )
+        .await
+        .unwrap();
         settle(&mut [&mut a, &mut b, &mut c]).await;
         assert_eq!(emoji_of(&find(&a, &group, "who is coming?"), &hb), None);
         assert_eq!(chat(&c, &group).len(), 3, "reactions are not chat rows");
 
         // Strangers cannot react: a non-member's reaction is refused by the engine.
         assert!(
-            a.call("group_react", json!({"group": group, "target": "00".repeat(16), "emoji": "👍"}))
-                .await
-                .is_err(),
+            a.call(
+                "group_react",
+                json!({"group": group, "target": "00".repeat(16), "emoji": "👍"})
+            )
+            .await
+            .is_err(),
             "a message that is not in the chat cannot be reacted to"
         );
         let _ = (hc,);
@@ -308,7 +342,11 @@ fn one_to_one_reply_forward_and_reaction_with_a_reaction_before_its_message() {
         deliver(&mut b, &mut a).await;
         let bid = b.view()["contacts"][0]["id"].clone();
         let original = a.view()["messages"][0]["id"].as_str().unwrap().to_owned();
-        assert_eq!(b.view()["messages"][0]["id"], original.as_str(), "both sides name it the same");
+        assert_eq!(
+            b.view()["messages"][0]["id"],
+            original.as_str(),
+            "both sides name it the same"
+        );
 
         // B replies with a quote and reacts to the original.
         b.call(
@@ -317,9 +355,12 @@ fn one_to_one_reply_forward_and_reaction_with_a_reaction_before_its_message() {
         )
         .await
         .unwrap();
-        b.call("react", json!({"contact": bid, "target": original, "emoji": "👍"}))
-            .await
-            .unwrap();
+        b.call(
+            "react",
+            json!({"contact": bid, "target": original, "emoji": "👍"}),
+        )
+        .await
+        .unwrap();
         deliver(&mut b, &mut a).await;
         deliver(&mut a, &mut b).await;
         let view = a.view();
@@ -329,7 +370,11 @@ fn one_to_one_reply_forward_and_reaction_with_a_reaction_before_its_message() {
         assert_eq!(reply["reply_quote"], "dinner?");
         assert_eq!(msgs[0]["reactions"][0]["who"], "them");
         assert_eq!(msgs[0]["reactions"][0]["emoji"], "👍");
-        assert_eq!(a.view()["queued"], 0, "receipts cleared the reaction and the reply");
+        assert_eq!(
+            a.view()["queued"],
+            0,
+            "receipts cleared the reaction and the reply"
+        );
 
         // A forwards text, and replaces then removes a reaction of their own.
         a.call(
@@ -338,25 +383,62 @@ fn one_to_one_reply_forward_and_reaction_with_a_reaction_before_its_message() {
         )
         .await
         .unwrap();
-        a.call("react", json!({"contact": id, "target": original, "emoji": "❤"}))
-            .await
-            .unwrap();
+        a.call(
+            "react",
+            json!({"contact": id, "target": original, "emoji": "❤"}),
+        )
+        .await
+        .unwrap();
         a.now += 10;
-        a.call("react", json!({"contact": id, "target": original, "emoji": ""}))
-            .await
-            .unwrap();
+        a.call(
+            "react",
+            json!({"contact": id, "target": original, "emoji": ""}),
+        )
+        .await
+        .unwrap();
         deliver(&mut a, &mut b).await;
         let bview = b.view();
-        let fwd = bview["messages"].as_array().unwrap().iter().find(|m| m["body"] == "worth passing on").unwrap().clone();
+        let fwd = bview["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["body"] == "worth passing on")
+            .unwrap()
+            .clone();
         assert_eq!(fwd["forwarded"], true);
-        let held = bview["messages"][0]["reactions"].as_array().unwrap().clone();
-        assert!(held.iter().all(|r| r["who"] == "me"), "A's reaction was replaced and then removed: {held:?}");
+        let held = bview["messages"][0]["reactions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(
+            held.iter().all(|r| r["who"] == "me"),
+            "A's reaction was replaced and then removed: {held:?}"
+        );
 
         // Bad input is refused before anything is queued.
         let before = a.view()["queued"].clone();
-        assert!(a.call("send_extras", json!({"contact": id, "text": "x"})).await.is_err(), "plain text uses the plain kind");
-        assert!(a.call("react", json!({"contact": id, "target": original, "emoji": "a b"})).await.is_err());
-        assert!(a.call("react", json!({"contact": id, "target": "00".repeat(16), "emoji": "👍"})).await.is_err());
+        assert!(
+            a.call("send_extras", json!({"contact": id, "text": "x"}))
+                .await
+                .is_err(),
+            "plain text uses the plain kind"
+        );
+        assert!(
+            a.call(
+                "react",
+                json!({"contact": id, "target": original, "emoji": "a b"})
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            a.call(
+                "react",
+                json!({"contact": id, "target": "00".repeat(16), "emoji": "👍"})
+            )
+            .await
+            .is_err()
+        );
         assert_eq!(a.view()["queued"], before);
     });
 }
@@ -367,19 +449,29 @@ fn a_one_to_one_reaction_that_arrives_first_waits_for_its_message_and_notifies_o
         let (mut a, mut b) = paired().await;
         let aid = a.view()["contacts"][0]["id"].clone();
         let bid = b.view()["contacts"][0]["id"].clone();
-        a.call("send", json!({"contact": aid, "text": "one"})).await.unwrap();
+        a.call("send", json!({"contact": aid, "text": "one"}))
+            .await
+            .unwrap();
         let first = a.envelopes().await;
         let original = a.view()["messages"][0]["id"].as_str().unwrap().to_owned();
         // B gets the message, reacts, and A hears it: that is a reaction to A's own message.
         for p in &first {
-            b.call("receive", json!({"bytes": p["bytes"]})).await.unwrap();
+            b.call("receive", json!({"bytes": p["bytes"]}))
+                .await
+                .unwrap();
         }
-        b.call("react", json!({"contact": bid, "target": original, "emoji": "😂"}))
-            .await
-            .unwrap();
+        b.call(
+            "react",
+            json!({"contact": bid, "target": original, "emoji": "😂"}),
+        )
+        .await
+        .unwrap();
         let mut notified = Vec::new();
         for p in b.envelopes().await {
-            let r = a.call("receive", json!({"bytes": p["bytes"]})).await.unwrap();
+            let r = a
+                .call("receive", json!({"bytes": p["bytes"]}))
+                .await
+                .unwrap();
             if !r["reaction"].is_null() {
                 notified.push(r["reaction"].clone());
             }
@@ -391,10 +483,25 @@ fn a_one_to_one_reaction_that_arrives_first_waits_for_its_message_and_notifies_o
         // Now B sends a message and A reacts to it, but the message reaches B's side ordering:
         // A's reaction to B's message is a reaction to the other person's message: no notification
         // on the reactor's own phone, and B hears of it as a reaction to their own message.
-        b.call("send", json!({"contact": bid, "text": "two"})).await.unwrap();
+        b.call("send", json!({"contact": bid, "text": "two"}))
+            .await
+            .unwrap();
         deliver(&mut b, &mut a).await;
-        let two = a.view()["messages"].as_array().unwrap().iter().find(|m| m["body"] == "two").unwrap()["id"].as_str().unwrap().to_owned();
-        a.call("react", json!({"contact": aid, "target": two, "emoji": "👍"})).await.unwrap();
+        let two = a.view()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["body"] == "two")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        a.call(
+            "react",
+            json!({"contact": aid, "target": two, "emoji": "👍"}),
+        )
+        .await
+        .unwrap();
         let mut at_b = Vec::new();
         for p in a.envelopes().await {
             if let Ok(r) = b.call("receive", json!({"bytes": p["bytes"]})).await
@@ -403,7 +510,10 @@ fn a_one_to_one_reaction_that_arrives_first_waits_for_its_message_and_notifies_o
                 at_b.push(r["reaction"].clone());
             }
         }
-        assert!(at_b.iter().any(|r| r["notify"] == true && r["applied"] == true));
+        assert!(
+            at_b.iter()
+                .any(|r| r["notify"] == true && r["applied"] == true)
+        );
     });
 }
 
@@ -413,19 +523,31 @@ fn a_reaction_for_a_message_that_never_comes_is_dropped_after_seven_days() {
         let (mut a, mut b) = paired().await;
         let aid = a.view()["contacts"][0]["id"].clone();
         let bid = b.view()["contacts"][0]["id"].clone();
-        a.call("send", json!({"contact": aid, "text": "lost"})).await.unwrap();
+        a.call("send", json!({"contact": aid, "text": "lost"}))
+            .await
+            .unwrap();
         let original = a.view()["messages"][0]["id"].as_str().unwrap().to_owned();
         let held_back = a.envelopes().await;
         // B hears about it first through a second path: here B knows the message, A's phone does not
         // get it. So instead make A react to a message of B's that only reaches B's own side first.
         for p in &held_back {
-            b.call("receive", json!({"bytes": p["bytes"]})).await.unwrap();
+            b.call("receive", json!({"bytes": p["bytes"]}))
+                .await
+                .unwrap();
         }
-        b.call("react", json!({"contact": bid, "target": original, "emoji": "👍"})).await.unwrap();
+        b.call(
+            "react",
+            json!({"contact": bid, "target": original, "emoji": "👍"}),
+        )
+        .await
+        .unwrap();
         // A's copy of the chat is wiped before the reaction arrives, so the message is gone.
         a.call("clear_chat", json!({"contact": aid})).await.unwrap();
         for p in b.envelopes().await {
-            let r = a.call("receive", json!({"bytes": p["bytes"]})).await.unwrap();
+            let r = a
+                .call("receive", json!({"bytes": p["bytes"]}))
+                .await
+                .unwrap();
             if !r["reaction"].is_null() {
                 assert_eq!(r["reaction"]["applied"], false);
                 assert_eq!(r["reaction"]["notify"], false);
@@ -435,6 +557,44 @@ fn a_reaction_for_a_message_that_never_comes_is_dropped_after_seven_days() {
         a.now += 7 * 86_400_000 + 1;
         a.call("view", json!({})).await.unwrap();
         a.call("clear_chat", json!({"contact": aid})).await.unwrap();
-        assert_eq!(a.state.pending_reaction_count(), 0, "dropped after seven days");
+        assert_eq!(
+            a.state.pending_reaction_count(),
+            0,
+            "dropped after seven days"
+        );
+    });
+}
+
+#[test]
+fn a_reaction_can_be_any_single_emoji_and_nothing_longer() {
+    run(async {
+        let (mut a, mut b) = paired().await;
+        let aid = a.view()["contacts"][0]["id"].clone();
+        a.call("send", json!({"contact": aid, "text": "pick one"}))
+            .await
+            .unwrap();
+        deliver(&mut a, &mut b).await;
+        let bid = b.view()["contacts"][0]["id"].clone();
+        let original = a.view()["messages"][0]["id"].as_str().unwrap().to_owned();
+        let family = "\u{1F468}\u{1F3FD}\u{200D}\u{1F469}\u{1F3FD}\u{200D}\u{1F467}\u{1F3FD}\u{200D}\u{1F466}\u{1F3FD}";
+        b.call(
+            "react",
+            json!({"contact": bid, "target": original, "emoji": family}),
+        )
+        .await
+        .unwrap();
+        deliver(&mut b, &mut a).await;
+        assert_eq!(a.view()["messages"][0]["reactions"][0]["emoji"], family);
+        for bad in ["\u{1F44D}\u{1F44D}", "hello", "\u{1F44D}x", " "] {
+            assert!(
+                b.call(
+                    "react",
+                    json!({"contact": bid, "target": original, "emoji": bad})
+                )
+                .await
+                .is_err(),
+                "{bad:?} must be refused"
+            );
+        }
     });
 }

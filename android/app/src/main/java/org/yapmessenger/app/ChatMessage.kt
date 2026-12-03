@@ -74,3 +74,39 @@ internal data class AttachmentRef(
 
 /** The file name that marks a profile photo sent automatically after pairing. */
 internal const val AvatarFileName = "yap-avatar"
+
+/**
+ * A text field of the endpoint's JSON, or null when it is missing, null or empty. (org.json's own optString turns a JSON null into the
+ * text "null", which once made every plain message look like a reply.)
+ */
+internal fun optText(o: org.json.JSONObject, key: String): String? = if (o.isNull(key)) null else o.optString(key).ifEmpty { null }
+
+/**
+ * Whether [text] is exactly one emoji: a symbol or pictograph, a flag (two regional indicators) or a keycap, then any variation
+ * selectors, skin tones and tag characters, optionally joined to more of the same by zero-width joiners. The same rule as the endpoint's,
+ * so a reaction this phone offers is one the other phone accepts. Two emoji, text, or more than 16 code points or 64 bytes is not.
+ */
+internal fun isSingleEmoji(text: String): Boolean {
+    val points = text.codePoints().toArray()
+    if (points.isEmpty() || points.size > 16 || text.toByteArray(Charsets.UTF_8).size > 64) return false
+    fun modifier(c: Int) = c == 0xFE0E || c == 0xFE0F || c == 0x20E3 || c in 0x1F3FB..0x1F3FF || c in 0xE0020..0xE007F
+    fun regional(c: Int) = c in 0x1F1E6..0x1F1FF
+    fun base(c: Int) = !Character.isISOControl(c) && !Character.isWhitespace(c) && !modifier(c) && c != 0x200D &&
+        (c == 0xA9 || c == 0xAE || c == 0x203C || c == 0x2049 || c == 0x2122 || c == 0x2139 || c == 0x24C2 || c in 0x2190..0x2BFF ||
+            c == 0x3030 || c == 0x303D || c == 0x3297 || c == 0x3299 || c in 0x1F000..0x1FAFF)
+    var i = 0
+    var parts = 0
+    while (true) {
+        val first = points.getOrNull(i++) ?: return false
+        if ((first in '0'.code..'9'.code) || first == '#'.code || first == '*'.code) {
+            if (points.getOrNull(i) == 0xFE0F) i++
+            if (points.getOrNull(i++) != 0x20E3) return false
+        } else if (regional(first)) {
+            if (!regional(points.getOrNull(i++) ?: return false)) return false
+        } else if (!base(first)) return false
+        while (i < points.size && modifier(points[i])) i++
+        parts++
+        if (i == points.size) return true
+        if (points[i++] != 0x200D || parts >= 8) return false
+    }
+}
