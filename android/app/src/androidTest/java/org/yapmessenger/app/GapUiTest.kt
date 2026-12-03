@@ -60,10 +60,25 @@ class GapUiTest {
         compose.onNodeWithText("Network & connections").assertExists()
     }
 
-    @Test fun addFriendIsTheQrButtonOnTheSettingsCard() {
+    @Test fun pullingTheSettingsSheetDownRevealsAddAFriend() {
         var added = 0
         compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", addFriend = { added++ }) } }
-        compose.onNodeWithContentDescription("Add a friend").performClick()
+        // No small QR icon on the header any more.
+        compose.onNodeWithContentDescription("Add a friend").assertDoesNotExist()
+        // A short pull springs back without doing anything.
+        compose.onNodeWithText("Tap to edit profile").performTouchInput { swipe(center, center.copy(y = center.y + 60f), 200) }
+        compose.waitForIdle()
+        assertEquals(0, added)
+        // A long pull and release opens Add a friend.
+        compose.onNodeWithText("Tap to edit profile").performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
+        compose.waitForIdle()
+        assertEquals(1, added)
+    }
+
+    @Test fun addFriendStaysReachableWithoutPulling() {
+        var added = 0
+        compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", addFriend = { added++ }) } }
+        compose.onNodeWithText("Add a friend").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         assertEquals(1, added)
     }
 
