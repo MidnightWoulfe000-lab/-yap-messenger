@@ -187,24 +187,28 @@ internal fun TapGuide(
         Text(text.detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TapPhones(otherMoves) }
         Text(text.still, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium)
-        if (problem != null) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Coral.copy(alpha = 0.16f)).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(problem.what, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall)
-                Text(problem.fix, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium)
-                if (problem == TapProblem.NfcOff) TextButton(onClick = openNfcSettings) {
-                    Icon(Icons.Outlined.Nfc, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Turn on NFC", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
+        if (problem != null) TapProblemCard(problem, openNfcSettings)
         if (qrLabel != null && onQr != null) TextButton(onClick = onQr, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Icon(Icons.Outlined.QrCode2, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(qrLabel, color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** What went wrong, how to fix it, and a way to turn NFC on when that is the problem. */
+@Composable
+internal fun TapProblemCard(problem: TapProblem, openNfcSettings: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Coral.copy(alpha = 0.16f)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(problem.what, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall)
+        Text(problem.fix, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium)
+        if (problem == TapProblem.NfcOff) TextButton(onClick = openNfcSettings) {
+            Icon(Icons.Outlined.Nfc, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Turn on NFC", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
         }
     }
 }

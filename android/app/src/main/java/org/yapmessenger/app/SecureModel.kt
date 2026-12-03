@@ -447,6 +447,8 @@ internal class SecureModel(private val application: Application) {
         val offer = publicState.offer
         if (initialized && offer?.reserved != true) pairCall("offer", JSONObject())
     } }
+    /** The person asked for a new code after a pairing went wrong: drop even a code a friend has found. */
+    fun newCode() { submit { pairCall("offer", JSONObject().put("force", true)); say("New code ready. Scan each other again.") } }
     fun ensureOffer() { submit { if (initialized && publicState.offer == null) pairCall("offer", JSONObject()) } }
     /** Marks the code on screen as an invitation to `group` (hex-free: the engine's own id text). Both people still scan each other's codes. */
     /** The invitation is over: the code on screen goes back to being an ordinary friend code. */
