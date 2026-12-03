@@ -21,6 +21,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.compose.ui.unit.dp
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
@@ -91,5 +92,26 @@ class GifUiTest {
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("GIF", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("animation.gif").assertDoesNotExist()
+    }
+
+    @Test fun aReceivedStickerIsDrawnWithoutABubbleAtAboutOneHundredAndSixtyDp() {
+        val file = File(File(context.cacheDir, SharedCacheFolder).apply { mkdirs() }, "sticker-test.png")
+        val bitmap = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888) // fully transparent
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val sticker = ChatMessage(false, "sticker.png", id = 1, createdAt = 1_760_000_000_000L, sender = "Sam", fileName = "sticker.png", fileSize = "1 KB",
+            attachment = AttachmentRef("s1", 3, "sticker.png", "image/png", file.length(), state = 3, encryptedSize = 100))
+        val text = ChatMessage(false, "hello", id = 2, createdAt = 1_760_000_001_000L, sender = "Sam")
+        compose.setContent {
+            YapTheme {
+                CompositionLocalProvider(LocalAttachmentActions provides actions(export = { _, done -> done(file) })) {
+                    ConversationScreen(ChatSummary("secure:c", "Sam", ""), listOf(sticker, text), false, "", {}, false, "", {}, {}, {}, {}, {}, secure = true)
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Sticker").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Sticker").assertWidthIsEqualTo(160.dp).assertHeightIsEqualTo(160.dp)
+        compose.onAllNodesWithTag("no-bubble").assertCountEquals(1)
+        compose.onAllNodesWithTag("bubble").assertCountEquals(1) // only the text message has one
+        compose.onNodeWithText("sticker.png").assertDoesNotExist()
     }
 }

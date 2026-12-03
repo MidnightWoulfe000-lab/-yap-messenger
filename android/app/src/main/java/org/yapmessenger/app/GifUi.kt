@@ -51,8 +51,68 @@ import java.io.File
 /** A GIF is an attachment of the file kind whose type says image/gif. */
 internal val AttachmentRef.isGif get() = kind == 3 && mime.equals("image/gif", ignoreCase = true)
 
-/** The line a chat list or a quoted reply shows for a message: "GIF" for a GIF, otherwise the message's own text. */
-internal fun previewLine(message: ChatMessage): String = if (message.attachment?.isGif == true) "GIF" else message.body
+/**
+ * A sticker is an attachment of the file kind, WebP or PNG, whose name starts "sticker." The attachment format has no field to say
+ * "sticker", so the sending phone uses this name and the receiving phone decides from it (and the type) alone. Nothing else is guessed.
+ */
+internal val AttachmentRef.isSticker get() = kind == 3 && name.startsWith("sticker.", ignoreCase = true) &&
+    (mime.equals("image/webp", ignoreCase = true) || mime.equals("image/png", ignoreCase = true))
+
+/** The line a chat list or a quoted reply shows for a message: "GIF" or "Sticker" for those, otherwise the message's own text. */
+internal fun previewLine(message: ChatMessage): String = when {
+    message.attachment?.isGif == true -> "GIF"
+    message.attachment?.isSticker == true -> "Sticker"
+    else -> message.body
+}
+
+internal const val StickerTooBigMessage = "That sticker is too big to send. A sticker can be up to about 250 KB."
+
+private fun ByteArray.hasAscii(text: String, at: Int) = size >= at + text.length && text.indices.all { this[at + it] == text[it].code.toByte() }
+private val PngSignature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+internal fun isPng(bytes: ByteArray) = bytes.size > 33 && PngSignature.indices.all { bytes[it] == PngSignature[it] }
+internal fun isWebp(bytes: ByteArray) = bytes.size > 21 && bytes.hasAscii("RIFF", 0) && bytes.hasAscii("WEBP", 8)
+
+/** True for an animated WebP (an extended header with the animation flag). */
+internal fun isAnimatedWebp(bytes: ByteArray) = isWebp(bytes) && bytes.hasAscii("VP8X", 12) && (bytes[20].toInt() and 0x02) != 0
+
+/** True when a PNG or WebP has see-through parts, judged from its header alone. */
+internal fun hasTransparency(bytes: ByteArray): Boolean = when {
+    isPng(bytes) -> (bytes[25].toInt() == 4 || bytes[25].toInt() == 6) || (0 until bytes.size - 4).any { bytes.hasAscii("tRNS", it) }
+    isWebp(bytes) -> when {
+        bytes.hasAscii("VP8X", 12) -> (bytes[20].toInt() and 0x10) != 0
+        bytes.hasAscii("VP8L", 12) -> bytes.size > 24 && bytes[20].toInt() == 0x2F && (bytes[24].toInt() and 0x10) != 0
+        else -> false
+    }
+    else -> false
+}
+
+/**
+ * The file type and name a keyboard picture is sent under when it is a sticker: a transparent or animated WebP or PNG. Null for
+ * anything else, which goes as a photo. Only the keyboard's route asks; a picture chosen in the gallery is always a photo.
+ */
+internal fun stickerFormat(bytes: ByteArray): Pair<String, String>? = when {
+    !isPng(bytes) && !isWebp(bytes) -> null
+    !(hasTransparency(bytes) || isAnimatedWebp(bytes)) -> null
+    isPng(bytes) -> "image/png" to "sticker.png"
+    else -> "image/webp" to "sticker.webp"
+}
+
+/** A still sticker over the size limit, made smaller (a PNG that keeps its see-through parts). Null if it cannot be. */
+internal fun shrinkSticker(bytes: ByteArray): ByteArray? = try {
+    var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    var result: ByteArray? = null
+    while (bitmap != null && result == null) {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        val sized = if (longest > 512) Bitmap.createScaledBitmap(bitmap, bitmap.width * 512 / longest, bitmap.height * 512 / longest, true) else bitmap
+        val out = java.io.ByteArrayOutputStream()
+        sized.compress(Bitmap.CompressFormat.PNG, 100, out)
+        if (out.size() <= SmallPhotoMaxBytes) result = out.toByteArray()
+        else if (sized.width <= 64 || sized.height <= 64) break
+        else bitmap = Bitmap.createScaledBitmap(sized, sized.width * 4 / 5, sized.height * 4 / 5, true)
+    }
+    result
+} catch (_: Throwable) { null }
 
 internal const val GifTooBigMessage = "That GIF is too big to send. A GIF can be up to about 250 KB."
 internal const val PictureNotReadMessage = "That picture could not be read."
@@ -113,11 +173,23 @@ internal fun prepareStillPicture(bytes: ByteArray): ByteArray? = try {
  * Sends what [readPicture] found: a GIF whole, as an attachment (so it stays animated), and anything else as a photo.
  * Says so in plain words when it is too big or cannot be read. Nothing is sent in those cases.
  */
-internal suspend fun deliverPicture(picture: PictureToSend?, actions: AttachmentActions?, sendPhoto: (ByteArray) -> Unit) {
+internal suspend fun deliverPicture(picture: PictureToSend?, actions: AttachmentActions?, fromKeyboard: Boolean = false, sendPhoto: (ByteArray) -> Unit) {
+    val sticker = if (fromKeyboard && picture != null && !picture.isGif) stickerFormat(picture.bytes) else null
     when {
         actions == null -> {}
         picture == null -> actions.setNotice(PictureNotReadMessage)
         picture.isGif -> if (picture.tooBig) actions.setNotice(GifTooBigMessage) else actions.sendFile("animation.gif", "image/gif", picture.bytes)
+        sticker != null -> {
+            // A sticker is sent whole, so a see-through background and any animation survive. A still one that is too big is shrunk.
+            val fits = picture.bytes.size <= SmallPhotoMaxBytes
+            val bytes = when {
+                fits -> picture.bytes
+                isAnimatedWebp(picture.bytes) -> null
+                else -> withContext(Dispatchers.Default) { shrinkSticker(picture.bytes) }
+            }
+            if (bytes == null) actions.setNotice(StickerTooBigMessage)
+            else actions.sendFile(if (fits) sticker.second else "sticker.png", if (fits) sticker.first else "image/png", bytes)
+        }
         picture.tooBig -> actions.setNotice("That picture is too big to send.")
         else -> withContext(Dispatchers.Default) { prepareStillPicture(picture.bytes) }?.let(sendPhoto) ?: actions.setNotice(PictureNotReadMessage)
     }
@@ -204,14 +276,17 @@ internal fun loadGif(file: File): GifPicture? = try {
 } catch (_: Throwable) { null }
 
 /**
- * A GIF in a chat bubble: it loops, has rounded corners like a photo and no file-name card. With system animations
- * off it shows its first frame and a small "GIF" badge, and a tap plays or pauses it.
+ * A GIF or sticker in a chat. A GIF loops inside the bubble with rounded corners and no file-name card. A sticker has no bubble
+ * and no background: it is drawn about 160dp square and keeps its transparency. With system animations off either one shows its
+ * first frame (a GIF with a small "GIF" badge, an animated sticker with "Play"), and a tap plays or pauses it.
  */
 @Composable
 internal fun GifContent(attachment: AttachmentRef, mine: Boolean, selecting: Boolean) {
     val actions = LocalAttachmentActions.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val sticker = attachment.isSticker
+    val noun = if (sticker) "sticker" else "GIF"
     val reduced = remember { animationsOff(context) }
     var picture by remember(attachment.id) { mutableStateOf<GifPicture?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
@@ -229,32 +304,41 @@ internal fun GifContent(attachment: AttachmentRef, mine: Boolean, selecting: Boo
     LaunchedEffect(shown, reduced) { if (shown != null && !reduced) shown.play() }
     val frame = RoundedCornerShape(14.dp)
     if (shown == null) {
-        Box(Modifier.size(width = 200.dp, height = 140.dp).clip(frame).background(YapSheetPalette.SheetSurface), contentAlignment = Alignment.Center) {
+        val holder = if (sticker) Modifier.size(160.dp) else Modifier.size(width = 200.dp, height = 140.dp).clip(frame).background(YapSheetPalette.SheetSurface)
+        Box(holder, contentAlignment = Alignment.Center) {
             Text(
                 when {
-                    failed -> "GIF could not be opened"
-                    attachment.ready -> "Opening GIF…"
+                    failed -> "The $noun could not be opened"
+                    attachment.ready -> "Opening $noun…"
                     attachment.noSpace -> "Not saved · attachment storage is full"
-                    attachment.state == 0 -> "GIF not available"
-                    else -> "Receiving GIF · ${if (attachment.encryptedSize > 0) attachment.received * 100 / attachment.encryptedSize else 0}%"
+                    attachment.state == 0 -> "${noun.replaceFirstChar { it.uppercase() }} not available"
+                    else -> "Receiving $noun · ${if (attachment.encryptedSize > 0) attachment.received * 100 / attachment.encryptedSize else 0}%"
                 },
-                color = if (mine) Ink else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium
+                color = if (mine && !sticker) Ink else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium
             )
         }
         return
     }
     val canTap = reduced && shown.animated && !selecting
+    val size = if (sticker) Modifier.size(160.dp) else Modifier.widthIn(max = 240.dp).heightIn(max = 300.dp).aspectRatio(shown.width.toFloat() / shown.height).clip(frame)
     Box(
-        Modifier.widthIn(max = 240.dp).heightIn(max = 300.dp).aspectRatio(shown.width.toFloat() / shown.height).clip(frame)
-            .then(if (canTap) Modifier.clickable(role = Role.Button, onClickLabel = if (shown.playing) "Pause GIF" else "Play GIF") { if (shown.playing) shown.pause() else shown.play() } else Modifier)
-            .semantics { contentDescription = if (shown.animated && !shown.playing) "GIF, paused" else "GIF" }
+        size
+            .then(if (canTap) Modifier.clickable(role = Role.Button, onClickLabel = if (shown.playing) "Pause $noun" else "Play $noun") { if (shown.playing) shown.pause() else shown.play() } else Modifier)
+            .semantics { contentDescription = (if (sticker) "Sticker" else "GIF") + if (shown.animated && !shown.playing) ", paused" else "" }
     ) {
-        Canvas(Modifier.matchParentSize().onSizeChanged { shown.drawable.setBounds(0, 0, it.width, it.height) }) {
+        Canvas(Modifier.matchParentSize().onSizeChanged {
+            // The picture is fitted inside its box and centred, so a sticker is never stretched.
+            val scale = minOf(it.width.toFloat() / shown.width, it.height.toFloat() / shown.height)
+            val w = (shown.width * scale).toInt(); val h = (shown.height * scale).toInt()
+            val left = (it.width - w) / 2; val top = (it.height - h) / 2
+            shown.drawable.setBounds(left, top, left + w, top + h)
+        }) {
             shown.frame
             drawIntoCanvas { shown.drawable.draw(it.nativeCanvas) }
         }
-        if (!shown.playing) Text(
-            "GIF", color = Ink, style = MaterialTheme.typography.labelSmall,
+        val badge = if (sticker) "Play".takeIf { shown.animated && !shown.playing } else "GIF".takeIf { !shown.playing }
+        if (badge != null) Text(
+            badge, color = Ink, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Lime, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }

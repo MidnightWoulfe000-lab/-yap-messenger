@@ -333,11 +333,11 @@ internal fun YapAppContent(
     val scope = rememberCoroutineScope()
     val attachmentActions = host.rememberAttachments(secureId ?: groupId, inGroup = secureId == null && groupId != null)
     // A photo, GIF or sticker from the gallery or from the keyboard. A GIF is sent whole so it stays animated; anything else is a photo.
-    fun sendPicture(picture: PictureToSend?) {
+    fun sendPicture(picture: PictureToSend?, fromKeyboard: Boolean = false) {
         val target = secureId ?: groupId ?: return
         scope.launch {
             val sendAs = secureId == null
-            deliverPicture(picture, attachmentActions) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
+            deliverPicture(picture, attachmentActions, fromKeyboard) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
         }
     }
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
@@ -466,7 +466,7 @@ internal fun YapAppContent(
                     groupMembers = if (inGroup) snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
                     onPhoto = if (secureId != null || inGroup) ({ if (!inspecting) pickPhoto.launch("image/*") }) else null,
                     // The keyboard's permission to read a picture ends when this returns, so the bytes are read now.
-                    onPicture = if (secureId != null || inGroup) ({ uri, type -> if (!inspecting) sendPicture(readPicture(context, uri, type)) }) else null,
+                    onPicture = if (secureId != null || inGroup) ({ uri, type -> if (!inspecting) sendPicture(readPicture(context, uri, type), fromKeyboard = true) }) else null,
                     onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,

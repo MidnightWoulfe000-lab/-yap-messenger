@@ -752,7 +752,9 @@ private fun MessageBubble(
             )
         }
         // Voice notes take the normal bubble (lime when yours), so the bars and times stay easy to read; other files get the blue file bubble.
-        val file = message.fileName != null && message.attachment?.kind != 2
+        val sticker = message.attachment?.isSticker == true
+        // A GIF sits in a normal bubble and a sticker in none, so neither gets the blue file card.
+        val file = message.fileName != null && message.attachment?.kind != 2 && !sticker && message.attachment?.isGif != true
         val photo = message.attachment?.takeIf { it.kind == 1 }
         val bubble = RoundedCornerShape(
             topStart = if (!message.mine && sameAsPrev) 8.dp else 20.dp,
@@ -760,7 +762,9 @@ private fun MessageBubble(
             bottomStart = if (!message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp,
             bottomEnd = if (message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp
         )
-        val modifier = if (file) {
+        val modifier = if (sticker) {
+            Modifier
+        } else if (file) {
             Modifier.clip(bubble)
                 .background(YapSheetPalette.CobaltSoft, bubble)
                 .border(1.dp, YapSheetPalette.FileBorder, bubble)
@@ -790,6 +794,7 @@ private fun MessageBubble(
                 Column(
                     Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
                         .onGloballyPositioned { place[0] = it; if (chosen) onAnchor(it.boundsInWindow()) }
+                        .then(Modifier.semantics { this.testTag = if (sticker) "no-bubble" else "bubble" })
                         .then(modifier)
                         .combinedClickable(
                             onClickLabel = if (photo != null && image != null) "Open photo" else null,
@@ -797,7 +802,7 @@ private fun MessageBubble(
                             onLongClick = toggle,
                             onClick = { if (selecting) toggle() else if (photo != null && image != null) openPhoto(image) }
                         )
-                        .padding(horizontal = 15.dp, vertical = 10.dp)
+                        .padding(horizontal = if (sticker) 0.dp else 15.dp, vertical = if (sticker) 0.dp else 10.dp)
                 ) {
                     if (message.forwarded) Text(
                         "Forwarded", color = if (message.mine) Ink.copy(alpha = 0.7f) else YapSheetPalette.SheetMuted,
@@ -830,7 +835,7 @@ private fun MessageBubble(
                                 )
                             }
                         }
-                    } else if (message.attachment?.isGif == true) {
+                    } else if (message.attachment?.isGif == true || sticker) {
                         GifContent(message.attachment, message.mine, selecting)
                     } else if (message.attachment != null) {
                         AttachmentBubbleContent(message.attachment, message.mine, message.sender)
