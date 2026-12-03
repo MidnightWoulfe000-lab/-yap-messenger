@@ -31,6 +31,8 @@ fn dir(name: &str) -> PathBuf {
 struct P {
     v: Vault,
     view: Value,
+    /// Milliseconds added to the clock, to let time pass.
+    skew: u64,
 }
 
 impl P {
@@ -42,13 +44,14 @@ impl P {
         Self {
             v,
             view: out["view"].clone(),
+            skew: 0,
         }
     }
     fn try_call(&mut self, op: &str, args: Value) -> Result<Value, String> {
         let out: Value = serde_json::from_str(
             &self
                 .v
-                .execute(&json!({"op":op,"args":args}).to_string(), now()),
+                .execute(&json!({"op":op,"args":args}).to_string(), now() + self.skew),
         )
         .unwrap();
         if out["ok"] != true {
@@ -311,4 +314,47 @@ fn a_file_that_does_not_match_the_signed_picture_is_ignored() {
     settle(&mut [&mut a, &mut b]);
     assert_eq!(have(&a), true);
     assert_eq!(held(&mut a, &json!(hash)).unwrap(), real);
+}
+
+/// The key can reach a member after the picture, which is then dropped and nobody is told, so the
+/// author sends it again after 5 minutes, 1 hour and 1 day, and then stops.
+#[test]
+fn the_author_sends_the_picture_again_after_a_while_and_then_stops() {
+    let (mut a, mut b, group) = two("again");
+    set_photo(&mut a, &group, &picture(100_000, 9));
+    settle(&mut [&mut a, &mut b]);
+    let count = |a: &P| a.view["attachments"].as_object().unwrap().len();
+    let first = count(&a);
+    let minute = 60_000u64;
+    // (time passed since the start, sends so far after ticking at that time)
+    for (at, extra) in [
+        (minute, 0),
+        (6 * minute, 1),
+        (10 * minute, 1),
+        (70 * minute, 2),
+        (24 * 60 * minute, 2),
+        (24 * 60 * minute + 71 * minute, 3),
+        (10 * 24 * 60 * minute, 3),
+    ] {
+        a.skew = at;
+        a.call("group_tick", json!({}));
+        assert_eq!(count(&a), first + extra, "at {} minutes", at / minute);
+    }
+}
+
+#[test]
+fn a_picture_chosen_when_the_group_is_made_reaches_the_other_founder() {
+    let d = dir("made");
+    let (mut a, mut b) = (P::new(&d, "a.db"), P::new(&d, "b.db"));
+    let photo = picture(240_000, 5);
+    let put = a.call("group_photo_put", json!({"bytes": bytes::encode(&photo)}));
+    let made = a.call(
+        "group_create",
+        json!({"minutes": 1, "name": "Walkers", "photo_hash": put["hash"], "photo_size": put["size"]}),
+    );
+    let group = made["group"].as_str().unwrap().to_owned();
+    join(&mut a, &mut b, &group, 1);
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(have(&a), true, "{}", a.group()["info"]);
+    assert_eq!(have(&b), true, "{}", b.group()["info"]);
 }
