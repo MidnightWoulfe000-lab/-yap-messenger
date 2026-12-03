@@ -231,6 +231,31 @@ internal fun prepareStillPicture(bytes: ByteArray): ByteArray? = try {
     }
 } catch (_: Throwable) { null }
 
+/** The first bytes of the picture behind [uri], enough to tell a GIF from a still without reading the whole file. */
+internal fun pictureHead(context: Context, uri: Uri): ByteArray = try {
+    context.contentResolver.openInputStream(uri)?.use { input -> val head = ByteArray(16); head.copyOf(maxOf(0, input.read(head))) } ?: ByteArray(0)
+} catch (_: Throwable) { ByteArray(0) }
+
+/**
+ * Sends a picture chosen in the gallery or the attach sheet. A GIF is read whole and goes through [deliverPicture] (so it stays
+ * animated and is shrunk if it is big). Anything else is a photo: it is decoded straight from the address, scaled and compressed to fit
+ * by [preparePhoto], whatever its size, so an ordinary 3 to 8 MB phone photo is never refused for being big.
+ */
+internal suspend fun deliverChosenPicture(
+    context: Context, uri: Uri, actions: AttachmentActions?,
+    preparing: (Boolean) -> Unit = {},
+    sendPhoto: (ByteArray) -> Unit
+) {
+    if (actions == null) return
+    if (looksLikeGif(withContext(Dispatchers.IO) { pictureHead(context, uri) })) {
+        deliverPicture(withContext(Dispatchers.IO) { readPicture(context, uri, null) }, actions, false, preparing, sendPhoto)
+        return
+    }
+    val jpeg = withContext(Dispatchers.IO) { preparePhoto(context, uri) }
+    logPicture("photo chosen: result=${jpeg?.size ?: -1}")
+    if (jpeg == null) actions.setNotice(PictureNotReadMessage) else sendPhoto(jpeg)
+}
+
 /**
  * Sends what [readPicture] found: a GIF whole, as an attachment (so it stays animated), and anything else as a photo.
  * Says so in plain words when it is too big or cannot be read. Nothing is sent in those cases.

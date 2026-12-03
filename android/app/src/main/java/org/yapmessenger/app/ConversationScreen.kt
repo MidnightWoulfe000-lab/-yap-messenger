@@ -114,7 +114,9 @@ internal fun ConversationScreen(
     /** What the paperclip and the camera button do. Null where nothing can be sent (and in the design preview). */
     attach: AttachChoices? = null,
     /** Shown above the message field while something is being prepared for sending, such as "Preparing GIF…". */
-    busyNote: String? = null
+    busyNote: String? = null,
+    /** Drawn over the whole chat screen (the camera's photo preview). */
+    overlay: @Composable BoxScope.() -> Unit = {}
 ) {
     var attachOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -619,6 +621,7 @@ internal fun ConversationScreen(
         }
 
         if (attachOpen && attach != null && !preview) AttachSheet(attach, onDismiss = { attachOpen = false })
+        overlay()
 
         if (confirmDelete && onDelete != null) AlertDialog(
             onDismissRequest = { confirmDelete = false },

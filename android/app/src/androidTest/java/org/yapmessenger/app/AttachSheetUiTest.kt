@@ -66,8 +66,12 @@ class AttachSheetUiTest {
         compose.onNodeWithContentDescription("Drag to resize or close").assertIsDisplayed()
     }
 
-    private fun sheet(access: MediaAccess, items: List<MediaItem> = emptyList()) = compose.setContent {
-        YapTheme { AttachSheet(choices(), {}, accessNow = { access }, loadMedia = { items }) }
+    private fun sheet(access: MediaAccess, items: List<MediaItem> = emptyList()) {
+        compose.setContent { YapTheme { AttachSheet(choices(), {}, accessNow = { access }, loadMedia = { items }) } }
+        // The grid is filled on a background thread, so wait for it before looking.
+        if (items.isNotEmpty() && access != MediaAccess.None) compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Latest photos and videos").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test fun withoutPhotoAccessTheSheetSaysSoAndTheButtonsStillWork() {
