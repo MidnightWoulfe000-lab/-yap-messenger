@@ -303,11 +303,11 @@ internal fun YapAppContent(
         else ChatSummary("", "No conversation", "")
     val realChats = snapshot.contacts.map { contact ->
         val latest = snapshot.history.lastOrNull { it.contact == contact.id }?.message
-        ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id), lastAt = latest?.createdAt ?: 0)
+        ChatSummary("secure:${contact.id}", contact.name, latest?.let(::previewLine) ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id), lastAt = latest?.createdAt ?: 0)
     } + snapshot.groups.map { g ->
         val last = snapshot.groupChats[g.id]?.lastOrNull()
         ChatSummary("group:${g.id}", groupName(g),
-            if (g.member) last?.body ?: "No messages yet" else "You were removed from this group. Open it to remove it from this phone.",
+            if (g.member) last?.let(::previewLine) ?: "No messages yet" else "You were removed from this group. Open it to remove it from this phone.",
             last?.let { chatListTime(it.createdAt) }.orEmpty(), snapshot.groupUnread[g.id] ?: 0, group = true,
             photo = g.info.photoHash?.let { host.groupImages[it] }, removed = !g.member, lastAt = last?.createdAt ?: 0)
     } + snapshot.waiting.map { w ->
@@ -331,13 +331,20 @@ internal fun YapAppContent(
         }
     }
     val scope = rememberCoroutineScope()
-    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && (secureId != null || groupId != null)) scope.launch {
-            val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, uri) }
-            if (jpeg != null) host.sendPhoto(secureId ?: groupId!!, jpeg, group = secureId == null)
+    val attachmentActions = host.rememberAttachments(secureId ?: groupId, inGroup = secureId == null && groupId != null)
+    // A photo, GIF or sticker from the gallery or from the keyboard. A GIF is sent whole so it stays animated; anything else is a photo.
+    fun sendPicture(picture: PictureToSend?) {
+        val target = secureId ?: groupId ?: return
+        scope.launch {
+            val sendAs = secureId == null
+            deliverPicture(picture, attachmentActions) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
         }
     }
-    val attachmentActions = host.rememberAttachments(secureId ?: groupId, inGroup = secureId == null && groupId != null)
+    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && (secureId != null || groupId != null)) scope.launch {
+            sendPicture(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPicture(context, uri, null) })
+        }
+    }
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
     fun pair() { host.beginPairing(); pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { host.beginGroupInvite(group); inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
@@ -458,6 +465,8 @@ internal fun YapAppContent(
                     secure = secureId != null || inGroup, images = host.images,
                     groupMembers = if (inGroup) snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
                     onPhoto = if (secureId != null || inGroup) ({ if (!inspecting) pickPhoto.launch("image/*") }) else null,
+                    // The keyboard's permission to read a picture ends when this returns, so the bytes are read now.
+                    onPicture = if (secureId != null || inGroup) ({ uri, type -> if (!inspecting) sendPicture(readPicture(context, uri, type)) }) else null,
                     onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,

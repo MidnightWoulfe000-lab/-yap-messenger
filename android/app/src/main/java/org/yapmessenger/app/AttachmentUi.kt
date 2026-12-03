@@ -102,7 +102,9 @@ internal class AttachmentActions(
     val export: (AttachmentRef, (File?) -> Unit) -> Unit,
     val notice: String?,
     val dismissNotice: () -> Unit,
-    val setNotice: (String) -> Unit
+    val setNotice: (String) -> Unit,
+    /** Sends bytes as a file attachment (a GIF from the keyboard or gallery). */
+    val sendFile: (name: String, mime: String, bytes: ByteArray) -> Unit = { _, _, _ -> }
 )
 internal val LocalAttachmentActions = staticCompositionLocalOf<AttachmentActions?> { null }
 
@@ -129,7 +131,8 @@ internal fun rememberAttachmentActions(model: SecureModel, target: String?, inGr
         export = { att, done -> model.exportAttachment(att.id, att.name, done) },
         notice = model.attachmentNotice,
         dismissNotice = { model.attachmentNotice = null },
-        setNotice = { model.attachmentNotice = it }
+        setNotice = { model.attachmentNotice = it },
+        sendFile = { name, mime, bytes -> model.sendFile(target, name, mime, bytes, inGroup) }
     )
 }
 
