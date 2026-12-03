@@ -22,8 +22,7 @@ class MessageDetailsUiTest {
 
     @Test fun previewCannotSend() {
         compose.setContent { YapTheme { YapApp(secure = secure, discoverMesh = {}, scan = {}, share = {}, profile = profile) } }
-        compose.onNodeWithContentDescription("Your profile").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Preview the full design").performScrollTo().performClick()
         compose.onNodeWithText("Ravi").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()

@@ -10,7 +10,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -36,11 +45,38 @@ internal fun SettingsScreen(
     joinAlerts: Boolean = true,
     onJoinAlerts: (Boolean) -> Unit = {},
     showText: Boolean = false,
-    onShowText: (Boolean) -> Unit = {}
+    onShowText: (Boolean) -> Unit = {},
+    myName: String = "",
+    myColour: Color = Lime,
+    myPhoto: ImageBitmap? = null,
+    myAvatarShape: Int = 0,
+    openProfile: () -> Unit = {},
+    addFriend: () -> Unit = {}
 ) {
     Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         Column(Modifier.fillMaxSize()) {
             YapSheetStageHeader("Settings", back)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+                        .clickable(onClickLabel = "Edit your profile", role = Role.Button, onClick = openProfile),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    YapAvatar(myName, size = 56, tint = myColour, photo = myPhoto, avatarShape = myAvatarShape)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(myName.ifEmpty { "No name set" }, style = MaterialTheme.typography.titleLarge,
+                            color = if (myName.isEmpty()) YapSheetPalette.StageMuted else YapSheetPalette.StageText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Tap to edit profile", style = MaterialTheme.typography.bodyMedium, color = YapSheetPalette.StageMuted)
+                    }
+                }
+                IconButton(onClick = addFriend, modifier = Modifier.size(48.dp).semantics { contentDescription = "Add a friend" }) {
+                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = Lime)
+                }
+            }
             YapSheetSurface {
                 Column(
                     Modifier

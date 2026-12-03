@@ -49,4 +49,38 @@ class GapUiTest {
         compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, preview = null) } }
         compose.onNodeWithText("Preview the full design").assertDoesNotExist()
     }
+
+    @Test fun tappingTheProfileCardOpensYourProfile() {
+        var opened = 0
+        compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", openProfile = { opened++ }) } }
+        compose.onNodeWithText("Sam").assertIsDisplayed()
+        compose.onNodeWithText("Tap to edit profile").performClick()
+        assertEquals(1, opened)
+        // Settings lives on this page, not behind another one.
+        compose.onNodeWithText("Network & connections").assertExists()
+    }
+
+    @Test fun addFriendIsTheQrButtonOnTheSettingsCard() {
+        var added = 0
+        compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", addFriend = { added++ }) } }
+        compose.onNodeWithContentDescription("Add a friend").performClick()
+        assertEquals(1, added)
+    }
+
+    @Test fun yourProfileChangesTheNameAndHasNoSettingsEntries() {
+        val saved = mutableListOf<String>()
+        compose.setContent {
+            YapTheme {
+                ProfileContent(name = "Sam", colour = 0, avatarShape = 0, reduceMotion = true, photo = null, photoSaving = false, photoError = "",
+                    fingerprint = "abcd1234", onSaveProfile = { n, _, _ -> saved += n }, onPickPhoto = {}, onRemovePhoto = {}, back = {})
+            }
+        }
+        compose.onNodeWithText("Display name").assertDoesNotExist()
+        compose.onNodeWithText("Add a friend").assertDoesNotExist()
+        compose.onNodeWithText("Settings").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Change name").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Alex")
+        compose.onNodeWithText("Save name").performClick()
+        assertEquals(listOf("Alex"), saved)
+    }
 }

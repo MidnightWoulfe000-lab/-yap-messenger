@@ -32,8 +32,7 @@ class YapUiTest {
 
     private fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
     private fun preview() {
-        compose.onNodeWithContentDescription("Your profile").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Preview the full design").performScrollTo().performClick()
         compose.onNodeWithText("Design preview · Sample data").assertIsDisplayed()
     }
@@ -126,11 +125,9 @@ class YapUiTest {
         compose.onNodeWithText("Relay URL").performScrollTo().assertIsDisplayed()
         back()
         back()
-        compose.onNodeWithContentDescription("Your profile").performClick()
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Privacy & identity").performScrollTo().performClick()
         compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
-        back()
         back()
         back()
         compose.onNodeWithText("All").assertIsDisplayed()

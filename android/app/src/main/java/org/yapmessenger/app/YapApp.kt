@@ -274,7 +274,6 @@ internal fun YapAppContent(
     var settingsPage by rememberSaveable { mutableStateOf("") }
     var controlsBack by rememberSaveable { mutableStateOf("network") }
     var pairingBack by rememberSaveable { mutableStateOf("chats") }
-    var profileBack by rememberSaveable { mutableStateOf("chats") }
     var showOnboardingAvatarSheet by rememberSaveable { mutableStateOf(false) }
     var showProfileAvatarSheet by rememberSaveable { mutableStateOf(false) }
     val reduceMotion = host.reduceMotion
@@ -323,11 +322,11 @@ internal fun YapAppContent(
             "group_create" -> "chats"
             "group_edit" -> "group"
             "network" -> "chats"
-            "profile" -> profileBack
+            "profile" -> "settings"
             "licences" -> "preference"
             "connections" -> controlsBack
             "preference" -> "settings"
-            "settings" -> "profile"
+            "settings" -> "chats"
             else -> "chats"
         }
     }
@@ -343,7 +342,7 @@ internal fun YapAppContent(
     fun pair() { host.beginPairing(); pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { host.beginGroupInvite(group); inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
     fun joinGroupFlow() { host.beginGroupJoin(); pairingBack = "chats"; screen = "group_join" }
-    fun profileScreen() { profileBack = screen; screen = "profile" }
+    fun settingsScreen() { screen = "settings" }
     LaunchedEffect(screen, preview) {
         focus.clearFocus()
         if (screen != "conversation") keyboard?.hide()
@@ -442,7 +441,7 @@ internal fun YapAppContent(
                     newGroup = { screen = "group_create" }, joinGroup = { joinGroupFlow() },
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatarShape = host.myAvatarShape, meshLine = meshLine,
                     meshActive = host.internetConnected || host.localPeers > 0,
-                    openProfile = { profileScreen() }, openNetwork = { screen = "network" },
+                    openProfile = { settingsScreen() }, openNetwork = { screen = "network" },
                     dismissWaiting = { host.removeWaiting(it) })
                 "conversation" -> {
                     val activePrefs = if (preview) previewPrefs else livePrefs
@@ -500,7 +499,9 @@ internal fun YapAppContent(
                     joinAlerts = host.joinAlerts,
                     onJoinAlerts = { host.joinAlerts = it },
                     showText = host.showText,
-                    onShowText = { host.showText = it }
+                    onShowText = { host.showText = it },
+                    myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatarShape = host.myAvatarShape,
+                    openProfile = { screen = "profile" }, addFriend = { pair() }
                 )
                 "preference" -> when {
                     !preview && settingsPage == "Privacy & identity" -> SecureIdentityContent(snapshot.identity, host.locked, host.status, host::reopen, back = { back() })
@@ -587,7 +588,7 @@ internal fun YapAppContent(
                 }
                 "profile" -> {
                     if (profileStoreForLive != null) {
-                        ProfileScreen(profileStoreForLive, snapshot.identity, addFriend = { pair() }, openSettings = { screen = "settings" }, back = { back() })
+                        ProfileScreen(profileStoreForLive, snapshot.identity, back = { back() })
                     } else {
                         ProfileContent(
                             name = host.myName,
@@ -601,8 +602,6 @@ internal fun YapAppContent(
                             onSaveProfile = host::saveProfile,
                             onPickPhoto = { showProfileAvatarSheet = false },
                             onRemovePhoto = host::removeProfilePhoto,
-                            addFriend = { pair() },
-                            openSettings = { screen = "settings" },
                             back = { back() },
                             showAvatarSheet = showProfileAvatarSheet,
                             onShowAvatarSheet = { showProfileAvatarSheet = it }
