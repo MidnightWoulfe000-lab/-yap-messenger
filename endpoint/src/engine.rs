@@ -210,7 +210,7 @@ impl State {
             groups: GroupStore::default(),
             pending_reactions: Vec::new(),
         };
-        result.make_offer(now).await?;
+        result.make_offer(now, false).await?;
         Ok(result)
     }
     fn local_id(&self) -> Result<String> {
@@ -323,10 +323,13 @@ impl State {
             .retain(|_, v| now.saturating_sub(v.start) < 60_000);
         Ok(())
     }
-    async fn make_offer(&mut self, now: u64) -> Result<()> {
+    /// `force` is the person asking for a new code (after a pairing that went wrong): the code a
+    /// friend has found is dropped and its keys retired, so their half-finished scan simply fails.
+    async fn make_offer(&mut self, now: u64, force: bool) -> Result<()> {
         // A code a friend has already found (their `PAIR_FIND` matched it) stays until it expires:
         // replacing it would leave their scan pointing at a code that no longer exists.
-        if let Some(nonce) = self.current_offer.as_ref()
+        if !force
+            && let Some(nonce) = self.current_offer.as_ref()
             && let Some(o) = self.offers.get(nonce)
             && o.handed
             && o.bound.is_none()
@@ -1275,7 +1278,8 @@ pub async fn transact(
     let mut data = match op {
         "init" | "view" => json!({}),
         "offer" => {
-            state.make_offer(now).await?;
+            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            state.make_offer(now, force).await?;
             json!({"trace":state.take_trace()})
         }
         "scan" => {
@@ -1640,5 +1644,31 @@ fn attachment_info(m: &Yam1) -> AttachmentInfo {
         name: m.name.clone(),
         mime: m.mime.clone(),
         voice_ms: m.voice_ms,
+    }
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    fn current(state: &State) -> String {
+        state.current_offer.clone().unwrap()
+    }
+
+    #[test]
+    fn a_found_code_is_kept_unless_the_person_asks_for_a_new_one() {
+        futures::executor::block_on(async {
+            let mut state = State::new(1_000_000).await.unwrap();
+            let found = current(&state);
+            state.offers.get_mut(&found).unwrap().handed = true;
+            state.make_offer(1_000_500, false).await.unwrap();
+            assert_eq!(current(&state), found);
+            state.make_offer(1_001_000, true).await.unwrap();
+            assert_ne!(current(&state), found);
+            assert!(!state.offers.contains_key(&found));
+            assert_eq!(state.crypto.prekeys.0.len(), 1);
+            assert_eq!(state.crypto.pq.0.len(), 1);
+            assert_eq!(state.crypto.signed.0.len(), 1);
+        });
     }
 }

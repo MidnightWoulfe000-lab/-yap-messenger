@@ -212,7 +212,7 @@ impl State {
             .as_ref()
             .is_none_or(|n| !self.offers.contains_key(n))
         {
-            self.make_offer(now).await?;
+            self.make_offer(now, false).await?;
         }
         let nonce = self
             .current_offer

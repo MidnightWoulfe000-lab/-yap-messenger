@@ -43,6 +43,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
@@ -57,7 +61,13 @@ import kotlin.math.hypot
 private const val CODE_LIFETIME_MS = 60_000L
 
 /** What the code panel shows: the current offer, its countdown, and friends added during this visit. */
-internal class PairingCode(val offer: PairOffer?, val remainingMs: Long, val added: List<SecureContact>)
+internal class PairingCode(
+    val offer: PairOffer?,
+    val remainingMs: Long,
+    val added: List<SecureContact>,
+    /** Swap even a held code for a fresh one, for when a pairing went wrong. */
+    val newCode: () -> Unit = {}
+)
 
 /**
  * The logic every code screen shares: keep an offer alive, import what the scanner returns, rotate the
@@ -77,9 +87,14 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, jo
             model.importPairing(code, "", joinGroup || model.joinGroupScan)
         }
     }
+    // A group screen that opens on a code still held from an earlier pairing that went wrong starts
+    // with a fresh code: a held code can't be marked for a group ("this code is already in use").
+    val groupFlow = joinGroup || inviteGroup != null || model.inviteGroup != null || model.joinGroupScan
+    val heldAtEntry: String? = androidx.compose.runtime.saveable.rememberSaveable { offer?.takeIf { o -> o.reserved }?.qr.orEmpty() }.ifEmpty { null }
+    LaunchedEffect(Unit) { if (groupFlow && heldAtEntry != null) model.newCode() }
     LaunchedEffect(offer?.qr, model.inviteGroup, inviteGroup) {
         val group = inviteGroup ?: model.inviteGroup
-        if (group != null && offer != null) model.inviteToGroup(group)
+        if (group != null && offer != null && offer.qr != heldAtEntry) model.inviteToGroup(group)
     }
     val reserved = offer?.reserved == true
     val born = remember(offer?.qr) { SystemClock.elapsedRealtime() }
@@ -92,7 +107,7 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, jo
             delay(250)
         }
     }
-    return PairingCode(offer, remaining, added)
+    return PairingCode(offer, remaining, added, newCode = model::newCode)
 }
 
 /** The QR, its countdown and the "locked" placeholder: shared on pairing and group invite/join screens. */
@@ -114,6 +129,15 @@ internal fun PairingCodeView(code: PairingCode, locked: Boolean, onDarkStage: Bo
                     color = if (onDarkStage) Lime else YapSheetPalette.PillActiveText,
                     style = MaterialTheme.typography.bodySmall
                 )
+                Text(
+                    "Didn't work? Get a new code, then scan each other again.",
+                    color = mutedColor,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
+                TextButton(onClick = code.newCode, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("New code", color = if (onDarkStage) Lime else YapSheetPalette.PillActiveText, style = MaterialTheme.typography.titleSmall)
+                }
             } else {
                 LinearProgressIndicator(
                     progress = { code.remainingMs / CODE_LIFETIME_MS.toFloat() },
@@ -185,29 +209,12 @@ internal fun PairingContent(
     importPairing: (String, String) -> Unit,
     back: () -> Unit
 ) {
-    val offer = code.offer
     val added = code.added
-    var more by remember { mutableStateOf(false) }
+    // With NFC the page is just the tap; the QR code waits in a sheet. Without NFC the QR code is the page.
+    val tapMain = nfc != NfcState.None
+    var qrOpen by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
-        YapSheetStageHeader("Add a friend", back) {
-            if (offer != null) {
-                Box(
-                    Modifier.padding(end = 12.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(YapSheetPalette.StageCard)
-                        .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (offer.reserved) "Code held" else "Rotates in ${(code.remainingMs + 999) / 1000}s",
-                        color = if (offer.reserved) Lime else YapSheetPalette.StageMuted,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-            }
-        }
-        // With NFC, tapping leads and the code moves below as the backup. Without it, the code is the main view.
-        val tapMain = nfc != NfcState.None
+        YapSheetStageHeader("Add a friend", back)
         if (!tapMain) Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -223,36 +230,20 @@ internal fun PairingContent(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (tapMain) {
-                    TapGuide(
-                        text = friendStepText(),
-                        done = added.map { if (it.ready) "${it.name} added ✓" else "Got ${tapName(it.name)}'s code ✓" },
-                        problem = tapProblem,
-                        otherMoves = false,
-                        openNfcSettings = openNfcSettings,
-                        qrLabel = null,
-                        onQr = null
-                    )
-                    Text("No NFC? Use a QR code instead", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Step 1: show your code and let your friend scan it. Step 2: scan theirs back. Both phones need to scan.",
-                        color = YapSheetPalette.SheetMuted,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    PairingCodeView(code, locked, onDarkStage = false)
+                    val step = friendStepText()
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                        TapPhones(otherMoves = false, modifier = Modifier.scale(1.6f))
+                    }
+                    Text(step.title, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    Text(step.detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                    if (tapProblem != null) TapProblemCard(tapProblem, openNfcSettings)
                 } else {
                     YapSheetInfoBanner("This phone has no NFC, so you add friends with a QR code.")
-                    Text(
-                        "Step 1: show your code and let your friend scan it. Step 2: scan theirs back. Both phones need to scan.",
-                        color = YapSheetPalette.SheetInk,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
+                    QrSteps(code, locked, showCode = false, scan = scan)
                 }
-                YapSheetPrimaryButton(
-                    label = "Scan their code",
-                    icon = Icons.Outlined.QrCodeScanner,
-                    enabled = !locked && offer != null,
-                    onClick = scan
-                )
                 if (searching) {
                     Row(
                         Modifier.fillMaxWidth()
@@ -285,34 +276,57 @@ internal fun PairingContent(
                     }
                 }
                 if (added.isEmpty()) StatusNoteText(status, locked)
-                HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                Row(
-                    Modifier.fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(role = Role.Button, onClick = { more = !more })
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                if (tapMain) TextButton(
+                    onClick = { qrOpen = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text(
-                        if (more) "Hide other ways" else "Other ways to add a friend",
-                        color = YapSheetPalette.SheetInk,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(if (more) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = YapSheetPalette.SheetMuted)
+                    Icon(Icons.Outlined.QrCode2, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("No NFC? Use a QR code", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
                 }
-                if (more) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "Friends are added by scanning their code, with both phones close together. A code can't be typed in: it works only with the phone that shows it.",
-                            color = YapSheetPalette.SheetMuted,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+    if (tapMain && qrOpen) QrSheet(code, locked, scan, onDismiss = { qrOpen = false })
+}
+
+/** The two QR steps, the code when asked, and the scan button. */
+@Composable
+private fun QrSteps(code: PairingCode, locked: Boolean, showCode: Boolean, scan: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            "Step 1: show your code and let your friend scan it. Step 2: scan theirs back. Both phones need to scan.",
+            color = YapSheetPalette.SheetInk,
+            style = MaterialTheme.typography.bodyLarge
+        )
+        if (showCode) PairingCodeView(code, locked, onDarkStage = false)
+        YapSheetPrimaryButton(
+            label = "Scan their code",
+            icon = Icons.Outlined.QrCodeScanner,
+            enabled = !locked && code.offer != null,
+            onClick = scan
+        )
+    }
+}
+
+/** The QR code for phones that can't tap, in a sheet that rises part way, like the forward sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QrSheet(code: PairingCode, locked: Boolean, scan: () -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        containerColor = YapSheetPalette.SheetWhite,
+        contentColor = YapSheetPalette.SheetInk,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Add with a QR code", style = MaterialTheme.typography.titleLarge, color = YapSheetPalette.SheetInk)
+            QrSteps(code, locked, showCode = true, scan = scan)
         }
     }
 }

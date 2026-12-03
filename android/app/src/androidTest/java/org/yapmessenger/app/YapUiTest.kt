@@ -42,8 +42,7 @@ class YapUiTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Your Yap pairing code", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Scan their code").performScrollTo().assertIsEnabled()
-        // The add-friend screen no longer shows a fingerprint, even under "Other ways to add a friend".
-        compose.onNodeWithText("Other ways to add a friend").performScrollTo().performClick()
+        // The add-friend screen no longer shows a fingerprint.
         compose.onNodeWithText("Your fingerprint").assertDoesNotExist()
     }
 
@@ -62,7 +61,7 @@ class YapUiTest {
         // The engine made the group; the next screen is its own invitation screen, not the friend one.
         compose.waitUntil(20_000) { compose.onAllNodesWithText("Invite to Group").fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("This code invites the person into this group", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("This code invites the person into this group", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Waiting for them to scan").assertExists()
         back()
         if (compose.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().isNotEmpty()) {

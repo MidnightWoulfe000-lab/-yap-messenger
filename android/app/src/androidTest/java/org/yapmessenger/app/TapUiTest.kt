@@ -125,11 +125,14 @@ class TapUiTest {
 
     @Test fun addAFriendLeadsWithTappingAndKeepsTheQrAsBackup() {
         friend(NfcState.On)
-        compose.onNodeWithText("One step").assertIsDisplayed()
         compose.onNodeWithText("Hold your phone against the back of your friend's phone.").assertIsDisplayed()
         compose.onNodeWithText("Both of you need Yap open on this screen.").assertIsDisplayed()
-        compose.onNodeWithText("No NFC? Use a QR code instead").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Scan their code").performScrollTo().assertIsDisplayed()
+        // The QR code is not on the page: it waits in a sheet behind one small link.
+        compose.onNodeWithText("Scan their code").assertDoesNotExist()
+        compose.onNodeWithText("No NFC? Use a QR code").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Add with a QR code").assertIsDisplayed()
+        compose.onNodeWithText("Scan their code").assertExists()
     }
 
     @Test fun addAFriendWithNfcOffExplainsAndOffersTheSwitch() {
