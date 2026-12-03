@@ -77,6 +77,8 @@ internal interface YapAppHost {
 
     fun discoverMesh()
     fun scan()
+    /** A code read by tapping phones: handled exactly like a scanned QR code. */
+    fun tapRead(text: String)
     fun share(text: String)
     fun beginPairing()
     fun beginGroupInvite(group: String)
@@ -204,6 +206,7 @@ private fun rememberSecureAppHost(
 
             override fun discoverMesh() = discoverMesh.invoke()
             override fun scan() = scan.invoke()
+            override fun tapRead(text: String) { secure.scannedQr = text }
             override fun share(text: String) = share.invoke(text)
             override fun beginPairing() { secure.scannedQr = ""; secure.endGroupInvite(); secure.joinGroupScan = false }
             override fun beginGroupInvite(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group }
@@ -650,7 +653,7 @@ internal fun YapAppContent(
                     val group = snapshot.groups.firstOrNull { it.id == id }
                     val code = host.rememberPairingCodeState(joinGroup = false, inviteGroup = id)
                     val received = snapshot.joins.any { it.inviter && it.state == "request_received" }
-                    GroupInviteContent(
+                    GroupInviteScreen(
                         group = group,
                         groupPhoto = group?.info?.photoHash?.let { host.groupImages[it] },
                         code = code,
@@ -658,6 +661,7 @@ internal fun YapAppContent(
                         received = received,
                         status = host.status,
                         scan = host::scan,
+                        tapRead = host::tapRead,
                         back = { back() }
                     )
                 }
@@ -667,7 +671,7 @@ internal fun YapAppContent(
                     LaunchedEffect(snapshot.hideNames) {
                         if (snapshot.hideNames && host.joinGroupName.isBlank()) host.joinGroupName = FriendlyName.make()
                     }
-                    GroupJoinContent(
+                    GroupJoinScreen(
                         code = code,
                         locked = host.locked,
                         hideNames = snapshot.hideNames,
@@ -677,12 +681,13 @@ internal fun YapAppContent(
                         status = host.status,
                         scan = host::scan,
                         onSendJoinRequest = host::sendJoinRequest,
+                        tapRead = host::tapRead,
                         back = { back() }
                     )
                 }
                 "pairing" -> {
                     val code = host.rememberPairingCodeState(joinGroup = false, inviteGroup = null)
-                    PairingContent(
+                    PairingScreen(
                         code = code,
                         locked = host.locked,
                         searching = host.searching,
@@ -690,6 +695,7 @@ internal fun YapAppContent(
                         status = host.status,
                         scan = host::scan,
                         importPairing = host::importPairing,
+                        tapRead = host::tapRead,
                         back = { back() }
                     )
                 }
@@ -948,6 +954,7 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
 
     override fun discoverMesh() { meshEnabled = true; meshDiscoverable = true }
     override fun scan() {}
+    override fun tapRead(text: String) {}
     override fun share(text: String) {}
     override fun beginPairing() {}
     override fun beginGroupInvite(group: String) {}

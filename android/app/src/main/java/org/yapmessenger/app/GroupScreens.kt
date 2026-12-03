@@ -200,11 +200,17 @@ private fun StepRow(number: Int, title: String, detail: String, done: Boolean = 
 
 /** Inviting someone into a group: our code, marked for the group, and where their request has got to. */
 @Composable
-internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit, groupId: String? = null) {
-    val id = groupId ?: model.inviteGroup
-    val group = model.snapshot.groups.firstOrNull { it.id == id }
-    val code = rememberPairingCode(model, startNearby, inviteGroup = id)
-    val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
+internal fun GroupInviteScreen(
+    group: SecureGroup?,
+    groupPhoto: ImageBitmap?,
+    code: PairingCode,
+    locked: Boolean,
+    received: Boolean,
+    status: String,
+    scan: () -> Unit,
+    tapRead: (String) -> Unit,
+    back: () -> Unit
+) {
     // Two taps, in the reviewed order: read the newcomer's code, check who they are, then offer ours.
     val nfc = rememberNfcState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -220,7 +226,7 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     NfcPairingSession(
         serve = if (phase == AdminPhase.Second) code.offer?.qr else null,
         reading = phase == AdminPhase.First,
-        onResult = { if (it is NfcRead.Got) model.scannedQr = it.text else tracker.onResult(it) }
+        onResult = { if (it is NfcRead.Got) tapRead(it.text) else tracker.onResult(it) }
     )
     StepBuzz(phase.ordinal)
     GroupInviteContent(
@@ -230,11 +236,11 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
         onAdd = { approved = true },
         openNfcSettings = { openNfcSettings(context) },
         group = group,
-        groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
+        groupPhoto = groupPhoto,
         code = code,
-        locked = model.locked,
+        locked = locked,
         received = received,
-        status = model.status,
+        status = status,
         scan = scan,
         back = back
     )
@@ -350,9 +356,19 @@ internal fun GroupInviteContent(
  * button, "Ask to join"; once the request is sent, one message.
  */
 @Composable
-internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
-    val code = rememberPairingCode(model, startNearby, joinGroup = true)
-    val join = model.snapshot.joins.firstOrNull { !it.inviter }
+internal fun GroupJoinScreen(
+    code: PairingCode,
+    locked: Boolean,
+    hideNames: Boolean,
+    joinGroupName: String,
+    onJoinGroupName: (String) -> Unit,
+    join: GroupJoinView?,
+    status: String,
+    scan: () -> Unit,
+    onSendJoinRequest: (String) -> Unit,
+    tapRead: (String) -> Unit,
+    back: () -> Unit
+) {
     val nfc = rememberNfcState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val finished = join?.state == "request_sent" || join?.state == "invitation_received"
@@ -361,25 +377,22 @@ internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: 
     NfcPairingSession(
         serve = if (!finished && phase == NewcomerPhase.First) code.offer?.qr else null,
         reading = !finished && phase == NewcomerPhase.Second,
-        onResult = { if (it is NfcRead.Got) model.scannedQr = it.text else tracker.onResult(it) }
+        onResult = { if (it is NfcRead.Got) tapRead(it.text) else tracker.onResult(it) }
     )
     StepBuzz(phase.ordinal + if (finished) 1 else 0)
-    LaunchedEffect(model.snapshot.hideNames) {
-        if (model.snapshot.hideNames && model.joinGroupName.isBlank()) model.joinGroupName = FriendlyName.make()
-    }
     GroupJoinContent(
         phase = phase,
         problem = currentTapProblem(nfc, tracker.read, tracker.timedOut),
         openNfcSettings = { openNfcSettings(context) },
         code = code,
-        locked = model.locked,
-        hideNames = model.snapshot.hideNames,
-        joinGroupName = model.joinGroupName,
-        onJoinGroupName = { model.joinGroupName = it },
+        locked = locked,
+        hideNames = hideNames,
+        joinGroupName = joinGroupName,
+        onJoinGroupName = onJoinGroupName,
         join = join,
-        status = model.status,
+        status = status,
         scan = scan,
-        onSendJoinRequest = model::sendJoinRequest,
+        onSendJoinRequest = onSendJoinRequest,
         back = back
     )
 }
