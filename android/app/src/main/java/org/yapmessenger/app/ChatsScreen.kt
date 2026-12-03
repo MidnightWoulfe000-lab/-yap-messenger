@@ -504,7 +504,7 @@ internal fun ChatsScreen(
                             }
                         }
 
-                        itemsIndexed(visible, key = { _, chat -> chat.id }) { index, chat ->
+                        itemsIndexed(visible, key = { _, chat -> chat.id }) { _, chat ->
                             val chosen = chat.id in selection
                             val row: @Composable () -> Unit = {
                                 ChatRow(
@@ -544,12 +544,6 @@ internal fun ChatsScreen(
                                     }
                                 }) { Box(Modifier.background(YapSheetPalette.SheetWhite)) { row() } }
                             } else row()
-                            if (index < visible.lastIndex) {
-                                HorizontalDivider(
-                                    color = YapSheetPalette.SheetDivider,
-                                    modifier = Modifier.padding(start = 80.dp, end = 18.dp)
-                                )
-                            }
                         }
 
                         if (visible.isEmpty() && (!pairFirst || filter != "All" || query.isNotBlank() || showArchived)) {
@@ -746,16 +740,16 @@ private fun ChatRow(
             .background(if (chosen) YapSheetPalette.PillActiveBg else Color.Transparent)
             .semantics { selected = chosen; if (archiveAction != null) customActions = listOf(CustomAccessibilityAction("Archive or unarchive") { archiveAction(); true }) }
             .combinedClickable(role = Role.Button, onLongClickLabel = "Select chats", onLongClick = onLongClick, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.sharedAvatar(chat.id)) {
-            YapAvatar(chat.name.takeIf { preview || chat.id.startsWith("secure:") } ?: "", chat.group, size = 48, shape = CircleShape, photo = chat.photo)
+            YapAvatar(chat.name.takeIf { preview || chat.id.startsWith("secure:") } ?: "", chat.group, size = 52, shape = CircleShape, photo = chat.photo)
             if (chosen) Box(Modifier.align(Alignment.BottomEnd).size(20.dp).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Check, "Selected", tint = Ink, modifier = Modifier.size(14.dp))
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -778,7 +772,7 @@ private fun ChatRow(
                     )
                 }
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(5.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (draftLabel == null) AnnotatedString(text)
