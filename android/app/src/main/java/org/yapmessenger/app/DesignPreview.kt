@@ -28,6 +28,8 @@ internal val previewMessages = listOf(
     ChatMessage(true, "Yeah, just left the shop.", id = 102, createdAt = sampleTime(14, 23),
         acknowledgedAt = sampleTime(14, 23), recipientReceiptAt = sampleTime(14, 23)),
     ChatMessage(false, "Nice. Can you send the notes?", id = 103, createdAt = sampleTime(14, 24)),
+    ChatMessage(false, "Voice note", id = 110, createdAt = sampleTime(14, 24),
+        attachment = AttachmentRef(PreviewVoiceId, 2, "voice.m4a", "audio/mp4", 41_000, state = 3, voiceMs = 34_000)),
     ChatMessage(true, "meeting_notes.pdf", "Delivered", id = 104, createdAt = sampleTime(14, 25),
         acknowledgedAt = sampleTime(14, 26), fileName = "meeting_notes.pdf", fileSize = "2.4 MB", recipientReceiptAt = sampleTime(14, 28)),
     ChatMessage(true, "Meeting at the café?", id = 105, createdAt = sampleTime(14, 28),
@@ -118,3 +120,10 @@ internal fun GroupDetailsScreen(chat: ChatSummary, back: () -> Unit, message: ()
         }
     )
 }
+
+/** The design preview's sample voice note has no recording, so its bars are a fixed sample shape. */
+internal const val PreviewVoiceId = "preview-voice-note"
+internal val previewVoiceShape = floatArrayOf(
+    .2f, .35f, .6f, .45f, .8f, .55f, .3f, .7f, .9f, .65f, .4f, .25f, .5f, .75f, .6f, .35f, .2f, .45f,
+    .85f, 1f, .7f, .5f, .3f, .55f, .4f, .65f, .8f, .5f, .3f, .2f, .45f, .6f, .35f, .25f, .15f, .1f
+)
