@@ -43,7 +43,11 @@ internal fun chatsWithNewReactions(previous: Set<String>?, now: Set<String>, for
     else (now - previous).map { it.substringBefore('|') }.distinct().filter { !muted(it) }.sorted()
 
 /** What an attachment is called when it is the last message: its kind, never its file name. */
-internal fun attachmentLabel(kind: Int) = when (kind) { 1 -> "Photo"; 2 -> "Voice note"; else -> "File" }
+internal fun attachmentLabel(kind: Int, mime: String = "", name: String = "") = when {
+    kind == 3 && mime.equals("image/gif", ignoreCase = true) -> "GIF"
+    kind == 3 && AttachmentRef("", kind, name, mime, 0).isSticker -> "Sticker"
+    else -> when (kind) { 1 -> "Photo"; 2 -> "Voice note"; else -> "File" }
+}
 
 /** Asks the app to open one chat. Set by a tapped notification and used once the app is unlocked and showing. */
 internal object ChatOpenRequest {
@@ -102,7 +106,7 @@ internal object ChatAlerts {
             snapshot.history.lastOrNull { it.contact == id && !it.message.mine }?.message
         } else snapshot.groupChats[chat.removePrefix("group:")]?.lastOrNull { !it.mine }
         message ?: return null to null
-        val text = message.attachment?.let { attachmentLabel(it.kind) } ?: message.body
+        val text = message.attachment?.let { attachmentLabel(it.kind, it.mime, it.name) } ?: message.body
         return text to message.sender
     }
 

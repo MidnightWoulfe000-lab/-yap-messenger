@@ -108,7 +108,9 @@ internal fun ConversationScreen(
     replyTo: ReplyTarget? = null,
     onReplyChange: (ReplyTarget?) -> Unit = {},
     onReact: ((ChatMessage, String) -> Unit)? = null,
-    onForward: ((List<ChatMessage>) -> Unit)? = null
+    onForward: ((List<ChatMessage>) -> Unit)? = null,
+    /** A picture handed over by the keyboard (its GIF or sticker button): the address and the type it announced. Null where nothing can be sent. */
+    onPicture: ((android.net.Uri, String?) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -601,6 +603,7 @@ internal fun ConversationScreen(
                     send = send,
                     maxBytes = maxBytes,
                     onPhoto = if (preview) null else onPhoto,
+                    onPicture = if (preview) null else onPicture,
                     focus = composerFocus
                 )
             }
@@ -749,7 +752,9 @@ private fun MessageBubble(
             )
         }
         // Voice notes take the normal bubble (lime when yours), so the bars and times stay easy to read; other files get the blue file bubble.
-        val file = message.fileName != null && message.attachment?.kind != 2
+        val sticker = message.attachment?.isSticker == true
+        // A GIF sits in a normal bubble and a sticker in none, so neither gets the blue file card.
+        val file = message.fileName != null && message.attachment?.kind != 2 && !sticker && message.attachment?.isGif != true
         val photo = message.attachment?.takeIf { it.kind == 1 }
         val bubble = RoundedCornerShape(
             topStart = if (!message.mine && sameAsPrev) 8.dp else 20.dp,
@@ -757,7 +762,9 @@ private fun MessageBubble(
             bottomStart = if (!message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp,
             bottomEnd = if (message.mine) (if (sameAsNext) 8.dp else 6.dp) else 20.dp
         )
-        val modifier = if (file) {
+        val modifier = if (sticker) {
+            Modifier
+        } else if (file) {
             Modifier.clip(bubble)
                 .background(YapSheetPalette.CobaltSoft, bubble)
                 .border(1.dp, YapSheetPalette.FileBorder, bubble)
@@ -787,6 +794,7 @@ private fun MessageBubble(
                 Column(
                     Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
                         .onGloballyPositioned { place[0] = it; if (chosen) onAnchor(it.boundsInWindow()) }
+                        .then(Modifier.semantics { this.testTag = if (sticker) "no-bubble" else "bubble" })
                         .then(modifier)
                         .combinedClickable(
                             onClickLabel = if (photo != null && image != null) "Open photo" else null,
@@ -794,7 +802,7 @@ private fun MessageBubble(
                             onLongClick = toggle,
                             onClick = { if (selecting) toggle() else if (photo != null && image != null) openPhoto(image) }
                         )
-                        .padding(horizontal = 15.dp, vertical = 10.dp)
+                        .padding(horizontal = if (sticker) 0.dp else 15.dp, vertical = if (sticker) 0.dp else 10.dp)
                 ) {
                     if (message.forwarded) Text(
                         "Forwarded", color = if (message.mine) Ink.copy(alpha = 0.7f) else YapSheetPalette.SheetMuted,
@@ -827,6 +835,8 @@ private fun MessageBubble(
                                 )
                             }
                         }
+                    } else if (message.attachment?.isGif == true || sticker) {
+                        GifContent(message.attachment, message.mine, selecting)
                     } else if (message.attachment != null) {
                         AttachmentBubbleContent(message.attachment, message.mine, message.sender)
                     } else if (file) {
@@ -1046,6 +1056,7 @@ private fun Composer(
     send: () -> Unit,
     maxBytes: Int,
     onPhoto: (() -> Unit)? = null,
+    onPicture: ((android.net.Uri, String?) -> Unit)? = null,
     focus: FocusRequester = remember { FocusRequester() }
 ) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
@@ -1054,6 +1065,13 @@ private fun Composer(
     val shape = RoundedCornerShape(24.dp)
     val voice = rememberVoiceState()
     val actions = LocalAttachmentActions.current
+    // The field keeps its own text state so that it can take GIFs and stickers from the keyboard (only this kind of field tells the
+    // keyboard that it does). The draft the screen holds and the field's text follow each other.
+    val field = androidx.compose.foundation.text.input.rememberTextFieldState(draft)
+    val currentDraft by rememberUpdatedState(draft)
+    val currentOnDraft by rememberUpdatedState(onDraft)
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { if (it != currentDraft) currentOnDraft(it) } }
+    LaunchedEffect(draft) { if (field.text.toString() != draft) field.edit { replace(0, length, draft) } }
     val borderColour = when {
         bytes > maxBytes -> YapSheetPalette.SheetDanger
         focused -> if (YapSheetPalette.IsDark) Lime.copy(alpha = 0.6f) else YapSheetPalette.PillActiveText.copy(alpha = 0.45f)
@@ -1075,31 +1093,22 @@ private fun Composer(
                     .border(1.dp, borderColour, shape)
                     .padding(horizontal = 4.dp)
             ) {
-                TextField(
-                    value = draft,
-                    onValueChange = onDraft,
+                androidx.compose.foundation.text.BasicTextField(
+                    state = field,
                     enabled = enabled,
-                    placeholder = { Text("Message…", color = YapSheetPalette.SheetMuted) },
-                    singleLine = false,
-                    maxLines = 4,
-                    isError = bytes > maxBytes,
+                    lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { if (canSend) send() }),
-                    colors = TextFieldDefaults.colors(
-                        focusedTextColor = YapSheetPalette.SheetInk,
-                        unfocusedTextColor = YapSheetPalette.SheetInk,
-                        disabledTextColor = YapSheetPalette.SheetMuted,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        errorContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        errorIndicatorColor = Color.Transparent,
-                        cursorColor = YapSheetPalette.PillActiveText
-                    ),
+                    onKeyboardAction = { if (canSend) send() },
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(YapSheetPalette.PillActiveText),
+                    decorator = { inner ->
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            if (field.text.isEmpty()) Text("Message…", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyLarge)
+                            inner()
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                        .then(if (onPicture != null && enabled && !pending) Modifier.keyboardPictures(onPicture) else Modifier)
                 )
             }
             if (bytes == 0 && actions != null) VoiceHoldButton(voice, enabled && !pending)

@@ -66,3 +66,13 @@ The user approved a refined direction that keeps the original identity (black, e
 - **Onboarding and profile:** first-run onboarding and a local profile (name and avatar colour, stored on the phone only and never sent to contacts).
 
 This supersedes the earlier mockup for look and feel. The rules about honest network state, receipts and sample data still apply.
+
+## GIFs and stickers from the keyboard
+
+Owner decision, 3 December 2026: Yap has no GIF or sticker search and contacts no GIF or sticker service. Pictures come from the keyboard (its GIF and sticker buttons, through the message field's rich-content route) or from the gallery.
+
+- **GIFs** are sent unchanged as a file attachment of type `image/gif`, so they stay animated. They have the same size limit as a photo (about 250 KB).
+- **Stickers** are sent unchanged as a file attachment of type `image/webp` or `image/png`, named `sticker.webp` or `sticker.png`. The sending phone makes this choice only for pictures that came from the keyboard and are transparent or animated; anything from the gallery is a photo.
+- **How the other phone knows.** The attachment format has no field for "sticker", and adding one would mean changing the protected `core/` code, so none was added. The receiving phone decides from the attachment itself: the file kind, a `sticker.` name and a WebP or PNG type (`AttachmentRef.isSticker`). It does not guess from the picture's contents. A person who sends an ordinary file with that name and type will therefore see it drawn as a sticker.
+- **In the chat:** a GIF loops inside a normal bubble. A sticker has no bubble or background and is about 160 dp square, with the time and status small underneath. With system animations off both show their first frame and a tap plays them.
+- **Chat list and notifications** say "GIF" or "Sticker". Forwarding re-sends the same name and type, so a forwarded GIF or sticker keeps its kind.
