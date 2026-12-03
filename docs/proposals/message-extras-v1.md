@@ -106,13 +106,13 @@ as the quote alone.
 | Field | Size | Rule |
 | --- | --- | --- |
 | target | 16 | the message ID being reacted to (same IDs as above) |
-| emoji length | 1 | 0 to 32 |
-| emoji | that many bytes | UTF-8, at most 8 characters, no control characters or spaces. Length 0 removes the sender's reaction |
+| emoji length | 1 | 0 to 64 |
+| emoji | that many bytes | UTF-8, exactly one emoji and at most 16 code points: a symbol or pictograph, a flag (two regional indicators) or a keycap, then any variation selectors, skin tones and tag characters, optionally joined to more of the same by zero-width joiners (families, professions). Two emoji, text, spaces and control characters are refused. Length 0 removes the sender's reaction |
 
 Nothing may follow. The reactor is the authenticated sender (the contact, or the group member who
 signed the sender-key message), so nobody can react as someone else. One reaction per person per
 message: the one with the newer creation time replaces the older, and an older one that arrives
-late is ignored. The screen offers six emoji; the format accepts any, so a later phone can offer more.
+late is ignored. The screen offers six quick emoji and a picker for any other single emoji.
 
 ### Refusals
 

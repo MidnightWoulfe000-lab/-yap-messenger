@@ -637,7 +637,12 @@ impl State {
     }
 
     /// Reactions that arrived before the group message `id`, for it to start with.
-    fn take_group_pending(&mut self, group: &str, id: &str, now: u64) -> Vec<crate::extras::Reacted> {
+    fn take_group_pending(
+        &mut self,
+        group: &str,
+        id: &str,
+        now: u64,
+    ) -> Vec<crate::extras::Reacted> {
         let mut out = Vec::new();
         for p in crate::extras::take_pending(&mut self.pending_reactions, group, id, now) {
             crate::extras::apply_reaction(&mut out, &p.who, &p.emoji, p.at);
@@ -1173,9 +1178,17 @@ impl State {
                     .get_mut(&group)
                     .and_then(|c| c.iter_mut().find(|x| x.id == target));
                 if let Some(msg) = applied {
-                    let before = msg.reactions.iter().find(|x| x.who == who).map(|x| x.emoji.clone());
+                    let before = msg
+                        .reactions
+                        .iter()
+                        .find(|x| x.who == who)
+                        .map(|x| x.emoji.clone());
                     crate::extras::apply_reaction(&mut msg.reactions, &who, &r.emoji, m.creation);
-                    let after = msg.reactions.iter().find(|x| x.who == who).map(|x| x.emoji.clone());
+                    let after = msg
+                        .reactions
+                        .iter()
+                        .find(|x| x.who == who)
+                        .map(|x| x.emoji.clone());
                     let notify = before != after && after.is_some() && msg.mine;
                     return Ok(json!({"group": group, "duplicate": false, "reaction":
                         {"type":"reaction","chat":group,"target":target,"emoji":r.emoji,"applied":true,"notify":notify}}));

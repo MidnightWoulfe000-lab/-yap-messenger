@@ -11,7 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -115,6 +118,8 @@ internal fun ConversationScreen(
     var stageExpanded by rememberSaveable { mutableStateOf(false) }
     val matches = remember(messages, query) { searchMatches(messages, query) }
     val selecting = chosen.isNotEmpty()
+    val single = messages.firstOrNull { it.id in chosen && !it.notice }.takeIf { chosen.size == 1 }
+    var pickerOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -168,6 +173,11 @@ internal fun ConversationScreen(
                 ) {
                     IconButton(onClick = { chosen = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection", tint = YapSheetPalette.StageText) }
                     Text("${chosen.size} selected", color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    val single = messages.firstOrNull { it.id in chosen && !it.notice }.takeIf { chosen.size == 1 }
+                    if (single != null && onReact != null && single.msgId != null && !preview) IconButton(onClick = {
+                        onReplyChange(ReplyTarget(single.msgId, quoteOf(single.body), if (single.mine) "You" else single.sender ?: chat.name)); chosen = emptySet()
+                    }) { Icon(Icons.AutoMirrored.Outlined.Reply, "Reply", tint = YapSheetPalette.StageText) }
+                    if (single != null) IconButton(onClick = { details(single.id) }) { Icon(Icons.Outlined.Info, "Message details", tint = YapSheetPalette.StageText) }
                     val copyText = selectionCopyText(messages, chosen)
                     IconButton(onClick = {
                         clipboard.setText(AnnotatedString(copyText))
@@ -482,8 +492,6 @@ internal fun ConversationScreen(
                                 sameAsNext = sameAsNext,
                                 showMeta = !sameAsNext || message.failureReason != null || message.state.isNotEmpty(),
                                 image = message.attachment?.let { images[it.id] },
-                                details = { details(message.id) },
-                                delete = onDelete?.takeIf { !preview && !message.notice }?.let { d -> { d(message) } },
                                 openPhoto = { viewing = it },
                                 selecting = selecting,
                                 chosen = message.id in chosen,
@@ -513,6 +521,16 @@ internal fun ConversationScreen(
                         }
                     }
 
+                    if (single != null && !preview && onReact != null && single.msgId != null) {
+                        val mine = single.reactions.firstOrNull { it.who == "me" }?.emoji
+                        ReactionRow(mine, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), onPick = { emoji ->
+                            onReact(single, if (emoji == mine) "" else emoji); chosen = emptySet()
+                        }, more = { pickerOpen = true })
+                    }
+                    if (pickerOpen && single != null && onReact != null) EmojiPickerDialog(
+                        dismiss = { pickerOpen = false },
+                        pick = { emoji -> pickerOpen = false; onReact(single, emoji); chosen = emptySet() }
+                    )
                     if (awayFromBottom && !selecting) {
                         Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
                             SmallFloatingActionButton(
@@ -621,8 +639,6 @@ private fun MessageBubble(
     sameAsNext: Boolean,
     showMeta: Boolean,
     image: ImageBitmap? = null,
-    details: () -> Unit,
-    delete: (() -> Unit)? = null,
     openPhoto: (ImageBitmap) -> Unit = {},
     selecting: Boolean = false,
     chosen: Boolean = false,
@@ -636,15 +652,57 @@ private fun MessageBubble(
     onReact: ((String) -> Unit)? = null,
     onForward: (() -> Unit)? = null
 ) {
-    var menu by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val limit = with(density) { SwipeTrigger.toPx() }
+    val reach = with(density) { SwipeReach.toPx() }
+    val shift = remember { androidx.compose.animation.core.Animatable(0f) }
+    val swipeScope = rememberCoroutineScope()
+    val motion = systemMotionEnabled()
+    val canSwipe = !selecting && (onReply != null || onForward != null)
+    val actions = buildList {
+        if (onReply != null) add(CustomAccessibilityAction("Reply") { onReply(); true })
+        if (onForward != null) add(CustomAccessibilityAction("Forward") { onForward(); true })
+    }
 
+    Box(
+        Modifier.fillMaxWidth().then(if (!canSwipe) Modifier else Modifier.pointerInput(onReply, onForward) {
+            var passed = false
+            detectHorizontalDragGestures(
+                onDragStart = { passed = false },
+                onDragEnd = {
+                    val at = shift.value
+                    if (at >= limit && onReply != null) onReply() else if (at <= -limit && onForward != null) onForward()
+                    swipeScope.launch { if (motion) shift.animateTo(0f) else shift.snapTo(0f) }
+                },
+                onDragCancel = { swipeScope.launch { shift.snapTo(0f) } },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    val next = (shift.value + amount * 0.6f).coerceIn(if (onForward != null) -reach else 0f, if (onReply != null) reach else 0f)
+                    swipeScope.launch { shift.snapTo(next) }
+                    val now = kotlin.math.abs(next) >= limit
+                    if (now && !passed) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    passed = now
+                }
+            )
+        })
+    ) {
+        val progress = (kotlin.math.abs(shift.value) / limit).coerceIn(0f, 1f)
+        if (shift.value > 0f) Icon(
+            Icons.AutoMirrored.Outlined.Reply, null,
+            tint = if (progress >= 1f) Lime else YapSheetPalette.SheetMuted,
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(24.dp).graphicsLayer { alpha = progress; scaleX = 0.6f + 0.4f * progress; scaleY = 0.6f + 0.4f * progress }
+        )
+        if (shift.value < 0f) Icon(
+            Icons.AutoMirrored.Outlined.Send, null,
+            tint = if (progress >= 1f) Lime else YapSheetPalette.SheetMuted,
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).size(24.dp).graphicsLayer { alpha = progress; scaleX = 0.6f + 0.4f * progress; scaleY = 0.6f + 0.4f * progress }
+        )
     Column(
         Modifier.fillMaxWidth()
+            .offset { androidx.compose.ui.unit.IntOffset(shift.value.toInt(), 0) }
             .background(if (chosen) YapSheetPalette.PillActiveBg else Color.Transparent)
-            .semantics { selected = chosen },
+            .semantics { selected = chosen; if (actions.isNotEmpty()) customActions = actions },
         horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start
     ) {
         if (message.sender != null && !sameAsPrev) {
@@ -691,15 +749,14 @@ private fun MessageBubble(
                     )
                 }
             }
-            val copyable = messageCopyText(message)
             Box {
                 Column(
                     Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
                         .then(modifier)
                         .combinedClickable(
                             onClickLabel = if (photo != null && image != null) "Open photo" else null,
-                            onLongClickLabel = "Message options",
-                            onLongClick = { if (selecting) toggle() else menu = true },
+                            onLongClickLabel = "Select message",
+                            onLongClick = toggle,
                             onClick = { if (selecting) toggle() else if (photo != null && image != null) openPhoto(image) }
                         )
                         .padding(horizontal = 15.dp, vertical = 10.dp)
@@ -709,7 +766,7 @@ private fun MessageBubble(
                         style = MaterialTheme.typography.labelSmall.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
-                    if (message.replyTo != null || message.replyQuote != null) QuoteBlock(message, original, peerName, { if (selecting) toggle() else openOriginal() }) { if (selecting) toggle() else menu = true }
+                    if (message.replyTo != null || message.replyQuote != null) QuoteBlock(message, original, peerName, { if (selecting) toggle() else openOriginal() }, toggle)
                     if (photo != null) {
                         val frame = RoundedCornerShape(14.dp)
                         if (image != null) {
@@ -768,55 +825,6 @@ private fun MessageBubble(
                         )
                     }
                 }
-                if (confirmDelete && delete != null) AlertDialog(
-                    onDismissRequest = { confirmDelete = false },
-                    containerColor = YapSheetPalette.SheetWhite,
-                    titleContentColor = YapSheetPalette.SheetInk,
-                    textContentColor = YapSheetPalette.SheetMuted,
-                    title = { Text("Delete this message?") },
-                    text = { Text("It is removed from this phone only. Nobody else is told, and other phones keep their copies.") },
-                    confirmButton = {
-                        TextButton(onClick = { confirmDelete = false; delete() }) {
-                            Text("Delete", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) }
-                    }
-                )
-                DropdownMenu(
-                    expanded = menu,
-                    onDismissRequest = { menu = false },
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = YapSheetPalette.SheetWhite,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 12.dp
-                ) {
-                    if (onReact != null) Row(Modifier.padding(horizontal = 8.dp)) {
-                        val mine = message.reactions.firstOrNull { it.who == "me" }?.emoji
-                        QuickReactions.forEach { emoji ->
-                            Box(
-                                Modifier.size(48.dp).clip(CircleShape)
-                                    .background(if (emoji == mine) YapSheetPalette.PillActiveBg else Color.Transparent)
-                                    .clickable(role = Role.Button, onClickLabel = if (emoji == mine) "Remove reaction $emoji" else "React $emoji") {
-                                        menu = false; onReact(if (emoji == mine) "" else emoji)
-                                    }
-                                    .semantics { contentDescription = if (emoji == mine) "Remove reaction $emoji" else "React $emoji" },
-                                contentAlignment = Alignment.Center
-                            ) { Text(emoji, fontSize = 24.sp) }
-                        }
-                    }
-                    if (onReply != null) MessageMenuItem(Icons.AutoMirrored.Outlined.Reply, "Reply") { menu = false; onReply() }
-                    if (onForward != null) MessageMenuItem(Icons.AutoMirrored.Outlined.Send, "Forward") { menu = false; onForward() }
-                    if (copyable != null) MessageMenuItem(Icons.Outlined.ContentCopy, "Copy") {
-                        menu = false
-                        clipboard.setText(AnnotatedString(copyable))
-                        android.widget.Toast.makeText(context, "Message copied", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                    MessageMenuItem(Icons.Outlined.CheckCircleOutline, "Select") { menu = false; toggle() }
-                    MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
-                    if (delete != null) MessageMenuItem(Icons.Outlined.Delete, "Delete for me") { menu = false; confirmDelete = true }
-                }
             }
         }
         if (message.reactions.isNotEmpty()) Row(Modifier.padding(top = 4.dp, start = 6.dp, end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -864,6 +872,7 @@ private fun MessageBubble(
             }
         }
     }
+    }
 }
 
 /** The quoted message inside a reply bubble. Tapping it scrolls to the original when this phone has it. */
@@ -880,7 +889,7 @@ private fun QuoteBlock(message: ChatMessage, original: ChatMessage?, peerName: S
     Row(
         Modifier.padding(bottom = 6.dp).fillMaxWidth().heightIn(min = 36.dp)
             .clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.08f))
-            .combinedClickable(role = Role.Button, onClickLabel = if (original != null) "Go to the original message" else null, onLongClickLabel = "Message options", onLongClick = longPress, onClick = { if (original != null) open() })
+            .combinedClickable(role = Role.Button, onClickLabel = if (original != null) "Go to the original message" else null, onLongClickLabel = "Select message", onLongClick = longPress, onClick = { if (original != null) open() })
             .semantics(mergeDescendants = true) { contentDescription = "Replying to $author: $text" },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1195,18 +1204,29 @@ internal fun messageCopyText(message: ChatMessage): String? {
 }
 
 /** One row of the long-press menu: a lime/green icon in a soft circle, then the label. */
+
+/** How far a message must be dragged before the swipe counts, and how far it can go. */
+private val SwipeTrigger = 64.dp
+private val SwipeReach = 96.dp
+
+/** The quick reactions, shown above a selected message, with a "+" for any other emoji. */
 @Composable
-private fun MessageMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) },
-        leadingIcon = {
+private fun ReactionRow(mine: String?, modifier: Modifier, onPick: (String) -> Unit, more: () -> Unit) {
+    Surface(modifier, shape = RoundedCornerShape(28.dp), color = YapSheetPalette.SheetWhite, shadowElevation = 10.dp, border = androidx.compose.foundation.BorderStroke(1.dp, YapSheetPalette.SheetBorder)) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            QuickReactions.forEach { emoji ->
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(if (emoji == mine) YapSheetPalette.PillActiveBg else Color.Transparent)
+                        .clickable(role = Role.Button) { onPick(emoji) }
+                        .semantics { contentDescription = if (emoji == mine) "Remove reaction $emoji" else "React $emoji" },
+                    contentAlignment = Alignment.Center
+                ) { Text(emoji, fontSize = 24.sp) }
+            }
             Box(
-                Modifier.size(34.dp).background(YapSheetPalette.PillActiveBg, CircleShape),
+                Modifier.size(48.dp).clip(CircleShape).background(YapSheetPalette.SheetSurface)
+                    .clickable(role = Role.Button, onClick = more).semantics { contentDescription = "More emoji" },
                 contentAlignment = Alignment.Center
-            ) { Icon(icon, contentDescription = null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp)) }
-        },
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        modifier = Modifier.heightIn(min = 52.dp).widthIn(min = 210.dp)
-    )
+            ) { Icon(Icons.Default.Add, null, tint = YapSheetPalette.SheetInk) }
+        }
+    }
 }

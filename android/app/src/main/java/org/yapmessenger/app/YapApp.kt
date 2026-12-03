@@ -304,13 +304,13 @@ internal fun YapAppContent(
         else ChatSummary("", "No conversation", "")
     val realChats = snapshot.contacts.map { contact ->
         val latest = snapshot.history.lastOrNull { it.contact == contact.id }?.message
-        ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id))
+        ChatSummary("secure:${contact.id}", contact.name, latest?.body ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id), lastAt = latest?.createdAt ?: 0)
     } + snapshot.groups.map { g ->
         val last = snapshot.groupChats[g.id]?.lastOrNull()
         ChatSummary("group:${g.id}", groupName(g),
             if (g.member) last?.body ?: "No messages yet" else "You were removed from this group. Open it to remove it from this phone.",
             last?.let { chatListTime(it.createdAt) }.orEmpty(), snapshot.groupUnread[g.id] ?: 0, group = true,
-            photo = g.info.photoHash?.let { host.groupImages[it] }, removed = !g.member)
+            photo = g.info.photoHash?.let { host.groupImages[it] }, removed = !g.member, lastAt = last?.createdAt ?: 0)
     } + snapshot.waiting.map { w ->
         ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true, waiting = true)
     }
@@ -467,7 +467,12 @@ internal fun YapAppContent(
                     onReact = if (secureId != null || inGroup) ({ m, emoji -> m.msgId?.let { host.react(selectedChat, it, emoji) } }) else null,
                     onForward = if (secureId != null || inGroup) ({ items -> if (items.isNotEmpty()) forwarding = items }) else null) }
                     forwarding?.let { items ->
-                        ForwardPicker(realChats.filter { !it.waiting && !it.removed }, items.size, { forwarding = null }) { targets -> host.forward(items, targets); forwarding = null }
+                        ForwardScreen(realChats, livePrefs.archivedIds(), items.size, { forwarding = null }) { targets ->
+                            host.forward(items, targets)
+                            forwarding = null
+                            if (targets.size == 1) { host.replyTo = null; host.draft = livePrefs.draft(targets[0]); selectedChat = targets[0]; screen = "conversation" }
+                            else android.widget.Toast.makeText(context, "Forwarded to ${targets.size} chats", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 "network" -> NetworkScreen(

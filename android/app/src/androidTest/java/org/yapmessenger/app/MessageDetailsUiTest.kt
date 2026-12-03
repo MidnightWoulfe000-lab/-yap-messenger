@@ -118,9 +118,9 @@ class MessageDetailsUiTest {
         var opened = -1L
         conversation(listOf(ChatMessage(false, "hello there", "", 7, 1_760_000_000_000L, group = true)), details = { opened = it })
         compose.onNodeWithText("hello there").performTouchInput { longClick() }
-        compose.onNodeWithText("Copy").assertIsDisplayed()
-        compose.onNodeWithText("Message details").assertIsDisplayed()
-        compose.onNodeWithText("Message details").performClick()
+        compose.onNodeWithContentDescription("Copy").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Message details").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Message details").performClick()
         compose.runOnIdle { assertEquals(7L, opened) }
     }
 
@@ -129,14 +129,14 @@ class MessageDetailsUiTest {
         var opened = -1L
         conversation(listOf(ChatMessage(false, "just a tap", "", 8, 1_760_000_000_000L, group = true)), details = { opened = it })
         compose.onNodeWithText("just a tap").performClick()
-        compose.onNodeWithText("Copy").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Copy").assertDoesNotExist()
         compose.runOnIdle { assertEquals(-1L, opened) }
     }
 
     @Test fun copyPutsTheTextOnTheClipboard() {
         conversation(listOf(ChatMessage(true, "copy me", "", 1, 1_760_000_000_000L, group = true)))
         compose.onNodeWithText("copy me").performTouchInput { longClick() }
-        compose.onNodeWithText("Copy").performClick()
+        compose.onNodeWithContentDescription("Copy").performClick()
         compose.runOnIdle {
             val clip = (androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
                 .getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip
@@ -149,8 +149,8 @@ class MessageDetailsUiTest {
         val bitmap = androidx.compose.ui.graphics.ImageBitmap(40, 30)
         conversation(listOf(ChatMessage(false, "", "", 1, 1_760_000_000_000L, attachment = photo)), mapOf("a1" to bitmap))
         compose.onNodeWithContentDescription("Photo").performTouchInput { longClick() }
-        compose.onNodeWithText("Copy").assertDoesNotExist()
-        compose.onNodeWithText("Message details").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Copy").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Message details").assertIsDisplayed()
     }
 
     @Test fun tappingAPhotoOpensItFullScreenAndCloseReturns() {

@@ -82,7 +82,9 @@ internal data class ChatSummary(
     /** A group join attempt that has not been answered yet; it can be dismissed from the list. */
     val waiting: Boolean = false,
     /** A group this phone was removed from; it stays listed so it can be removed from this phone. */
-    val removed: Boolean = false
+    val removed: Boolean = false,
+    /** When the last message was sent or received (milliseconds), zero when there is none. Used to order chats by recent activity. */
+    val lastAt: Long = 0
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)

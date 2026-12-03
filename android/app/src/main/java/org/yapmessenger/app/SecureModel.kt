@@ -248,7 +248,7 @@ internal class SecureModel(private val application: Application) {
                 failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true,
                 attachment = attachment,
                 hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left"),
-                msgId = it.optString("id").ifEmpty { null }, replyTo = it.optString("reply_to").ifEmpty { null }, replyQuote = if (it.isNull("reply_quote")) null else it.optString("reply_quote"),
+                msgId = optText(it, "id"), replyTo = optText(it, "reply_to"), replyQuote = optText(it, "reply_quote"),
                 forwarded = it.optBoolean("forwarded"), reactions = parseReactions(it.optJSONArray("reactions")),
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { it.getString("body") } },
                 fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }))
@@ -274,7 +274,7 @@ internal class SecureModel(private val application: Application) {
                 sender = if (m.getBoolean("mine")) null else m.optString("sender_name", "Former member"),
                 acknowledgedAt = if (m.isNull("acknowledged_at")) null else m.optLong("acknowledged_at"), group = true,
                 hopsLeft = if (m.isNull("hops_left")) null else m.optInt("hops_left"),
-                msgId = m.optString("id").ifEmpty { null }, replyTo = m.optString("reply_to").ifEmpty { null }, replyQuote = if (m.isNull("reply_quote")) null else m.optString("reply_quote"),
+                msgId = optText(m, "id"), replyTo = optText(m, "reply_to"), replyQuote = optText(m, "reply_quote"),
                 forwarded = m.optBoolean("forwarded"), reactions = parseReactions(m.optJSONArray("reactions")),
                 attachment = attachment,
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { m.getString("text") } },

@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,7 +29,8 @@ class MessageExtrasUiTest {
         ChatMessage(true, "Yes please", id = 2, createdAt = 2_000, secure = true, msgId = "bb", replyTo = "aa", replyQuote = "Dinner at eight?",
             reactions = listOf(ReactionRef("them", thumbs), ReactionRef("me", thumbs))),
         ChatMessage(false, "Passing this on", id = 3, createdAt = 3_000, secure = true, msgId = "cc", forwarded = true),
-        ChatMessage(false, "About something older", id = 4, createdAt = 4_000, secure = true, msgId = "dd", replyTo = "gone", replyQuote = "A message this phone no longer has")
+        ChatMessage(true, "hi", id = 4, createdAt = 4_000, secure = true, msgId = "dd"),
+        ChatMessage(false, "About something older", id = 5, createdAt = 5_000, secure = true, msgId = "ee", replyTo = "gone", replyQuote = "A message this phone no longer has")
     )
 
     private fun show(reply: ReplyTarget? = null) {
@@ -53,24 +56,69 @@ class MessageExtrasUiTest {
         compose.onNodeWithContentDescription("2 people reacted $thumbs, tap to remove", substring = true).assertExists()
     }
 
-    @Test fun longPressOffersSixReactionsReplyAndForward() {
+    @Test fun aPlainMessageHasNoQuoteBlock() {
         show()
-        compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { longClick() }
-        QuickReactions.forEach { compose.onNodeWithContentDescription("React $it").assertIsDisplayed() }
-        compose.onNodeWithText("Reply").assertIsDisplayed()
-        compose.onNodeWithText("Forward").assertIsDisplayed()
-        compose.onNodeWithContentDescription("React ${QuickReactions[2]}").performClick()
-        assertEquals("aa" to QuickReactions[2], reacted)
+        // Five messages, two of them replies; the plain ones show nothing.
+        compose.onAllNodes(hasContentDescription("Replying to", substring = true)).assertCountEquals(2)
+        compose.onNodeWithText("hi").assertIsDisplayed()
     }
 
-    @Test fun replyAndForwardReportTheMessage() {
+    @Test fun longPressSelectsTheMessageAndOffersOnlyTheEmojiRow() {
         show()
         compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { longClick() }
-        compose.onNodeWithText("Reply").performClick()
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        QuickReactions.forEach { compose.onNodeWithContentDescription("React $it").assertIsDisplayed() }
+        compose.onNodeWithContentDescription("More emoji").assertIsDisplayed()
+        // No list menu: the actions live in the selection bar.
+        compose.onNodeWithText("Message details").assertDoesNotExist()
+        compose.onNodeWithText("Delete for me").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Copy").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Message details").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Forward").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reply").assertIsDisplayed()
+        compose.onNodeWithContentDescription("React ${QuickReactions[2]}").performClick()
+        assertEquals("aa" to QuickReactions[2], reacted)
+        compose.onNodeWithText("1 selected").assertDoesNotExist()
+    }
+
+    @Test fun theSelectionBarRepliesAndForwards() {
+        show()
+        compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Reply").performClick()
         assertEquals(ReplyTarget("aa", "Dinner at eight?", "Friend"), replied)
         compose.onNodeWithText("Passing this on").performTouchInput { longClick() }
-        compose.onNodeWithText("Forward").performClick()
+        compose.onNodeWithContentDescription("Forward").performClick()
         assertEquals(listOf("Passing this on"), forwarded)
+    }
+
+    @Test fun anyEmojiCanBeChosenFromThePlusButton() {
+        show()
+        compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("More emoji").performClick()
+        compose.onNodeWithText("Choose an emoji").assertIsDisplayed()
+        compose.onAllNodes(hasSetTextAction()).onLast().performTextInput("ab")
+        compose.onNodeWithText("That isn't a single emoji").assertIsDisplayed()
+        compose.onNodeWithText("React").assertIsNotEnabled()
+        val family = String(intArrayOf(0x1F468, 0x200D, 0x1F469, 0x200D, 0x1F467, 0x200D, 0x1F466), 0, 7)
+        compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement(family)
+        compose.onNodeWithText("React").assertIsEnabled().performClick()
+        assertEquals("aa" to family, reacted)
+    }
+
+    @Test fun swipingRightRepliesAndSwipingLeftForwards() {
+        show()
+        compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { swipeRight() }
+        assertEquals(ReplyTarget("aa", "Dinner at eight?", "Friend"), replied)
+        compose.onNodeWithText("Passing this on").performTouchInput { swipeLeft() }
+        assertEquals(listOf("Passing this on"), forwarded)
+    }
+
+    @Test fun replyAndForwardAreAlsoAccessibilityActions() {
+        show()
+        val node = compose.onNodeWithText("Passing this on").fetchSemanticsNode()
+        val row = generateSequence(node) { it.parent }.first { n -> SemanticsProperties.Selected in n.config }
+        val labels = row.config[SemanticsActions.CustomActions].map { it.label }
+        assertEquals(listOf("Reply", "Forward"), labels)
     }
 
     @Test fun myOwnReactionIsMarkedAndTappingItRemovesIt() {
