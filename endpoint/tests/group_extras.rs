@@ -316,6 +316,24 @@ fn a_reply_and_a_reaction_reach_the_whole_group_and_a_late_member_catches_up() {
         assert_eq!(emoji_of(&find(&a, &group, "who is coming?"), &hb), None);
         assert_eq!(chat(&c, &group).len(), 3, "reactions are not chat rows");
 
+        // A forwarded group message is handed on like any other: once a carrier takes its envelope, the clock goes.
+        assert!(find(&a, &group, "passed on")["acknowledged_at"].is_null());
+        for packet in a.envelopes().await {
+            let raw = bytes::decode(packet["bytes"].as_str().unwrap(), 70_000).unwrap();
+            if yap_core::envelope::Envelope::decode(&raw)
+                .unwrap()
+                .header()
+                .class
+                == 2
+            {
+                a.call("ack", json!({"key": packet["key"]})).await.unwrap();
+            }
+        }
+        assert!(
+            !find(&a, &group, "passed on")["acknowledged_at"].is_null(),
+            "accepted by a carrier"
+        );
+
         // Strangers cannot react: a non-member's reaction is refused by the engine.
         assert!(
             a.call(

@@ -22,7 +22,9 @@ class MessageExtrasUiTest {
     private var replied: ReplyTarget? = null
     private var reacted: Pair<String, String>? = null
     private var forwarded: List<String>? = null
+    private var replyState by mutableStateOf<ReplyTarget?>(null)
 
+    private val density get() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
     private val thumbs = QuickReactions[0]
     private val messages = listOf(
         ChatMessage(false, "Dinner at eight?", id = 1, createdAt = 1_000, secure = true, msgId = "aa"),
@@ -34,13 +36,14 @@ class MessageExtrasUiTest {
     )
 
     private fun show(reply: ReplyTarget? = null) {
+        replyState = reply
         compose.setContent {
             YapTheme {
                 var draft by remember { mutableStateOf("") }
                 ConversationScreen(ChatSummary("secure:x", "Friend", "Ready"), messages, preview = false,
                     draft = draft, onDraft = { draft = it }, pending = false, status = "", send = {},
                     back = {}, controls = {}, group = {}, details = {}, maxBytes = 4096, sendEnabled = true, secure = true,
-                    replyTo = reply, onReplyChange = { replied = it },
+                    replyTo = replyState, onReplyChange = { replied = it; replyState = it },
                     onReact = { m, e -> reacted = (m.msgId ?: "") to e },
                     onForward = { items -> forwarded = items.map { it.body } })
             }
@@ -111,6 +114,33 @@ class MessageExtrasUiTest {
         assertEquals(ReplyTarget("aa", "Dinner at eight?", "Friend"), replied)
         compose.onNodeWithText("Passing this on").performTouchInput { swipeLeft() }
         assertEquals(listOf("Passing this on"), forwarded)
+    }
+
+    @Test fun theEmojiRowSitsNextToTheSelectedMessageOnItsSide() {
+        show()
+        compose.onNodeWithText("Yes please").performTouchInput { longClick() }
+        val bubble = compose.onNodeWithText("Yes please").fetchSemanticsNode().boundsInRoot
+        val row = compose.onNodeWithContentDescription("More emoji").fetchSemanticsNode().boundsInRoot
+        val near = 40f * density
+        val above = kotlin.math.abs(row.bottom - bubble.top) < near
+        val below = kotlin.math.abs(row.top - bubble.bottom) < near
+        org.junit.Assert.assertTrue("row $row should be right next to the bubble $bubble", above || below)
+        // Own messages are on the right, so the row ends where the bubble ends (or at the screen edge).
+        org.junit.Assert.assertTrue("row $row should end near the bubble's right side $bubble", kotlin.math.abs(row.right - bubble.right) < near * 2)
+    }
+
+    @Test fun theEmojiRowForTheirMessageStartsAtTheirSide() {
+        show()
+        compose.onNodeWithText("Passing this on").performTouchInput { longClick() }
+        val bubble = compose.onNodeWithText("Passing this on").fetchSemanticsNode().boundsInRoot
+        val first = compose.onNodeWithContentDescription("React ${QuickReactions[0]}").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("row should start near the bubble's left side", kotlin.math.abs(first.left - bubble.left) < 60f * density)
+    }
+
+    @Test fun answeringAMessageOpensTheMessageField() {
+        show()
+        compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { swipeRight() }
+        compose.waitUntil(3_000) { compose.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun replyAndForwardAreAlsoAccessibilityActions() {
