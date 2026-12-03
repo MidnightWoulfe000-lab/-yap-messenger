@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.hardware.wifi.aware" android:required="false" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -25,6 +26,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Tap to pair: the Add a friend page answers as an NFC card with the QR code's text, and reads another phone. Only while that page is open. -->
+    <uses-permission android:name="android.permission.NFC" />
     <!-- The attach sheet's grid of latest photos and videos. Asked for once, when the sheet first opens; nothing is read in the background.
          READ_MEDIA_VISUAL_USER_SELECTED is Android 14's "allow only some photos". Older phones use the storage permission. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -61,6 +64,12 @@
         </provider>
         <service android:name=".MeshService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <service android:name=".YapNfcService" android:exported="true" android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data android:name="android.nfc.cardemulation.host_apdu_service" android:resource="@xml/apdu_service" />
+        </service>
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

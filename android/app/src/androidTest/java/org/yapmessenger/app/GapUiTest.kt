@@ -60,26 +60,68 @@ class GapUiTest {
         compose.onNodeWithText("Network & connections").assertExists()
     }
 
-    @Test fun pullingTheSettingsSheetDownRevealsAddAFriend() {
-        var added = 0
-        compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", addFriend = { added++ }) } }
-        // No small QR icon on the header any more.
-        compose.onNodeWithContentDescription("Add a friend").assertDoesNotExist()
-        // A short pull springs back without doing anything.
-        compose.onNodeWithText("Tap to edit profile").performTouchInput { swipe(center, center.copy(y = center.y + 60f), 200) }
-        compose.waitForIdle()
-        assertEquals(0, added)
-        // A long pull and release opens Add a friend.
-        compose.onNodeWithText("Tap to edit profile").performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
-        compose.waitForIdle()
-        assertEquals(1, added)
+    private fun settings(added: MutableList<Int>, enabled: Boolean = true) {
+        compose.setContent {
+            YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", addFriend = if (enabled) ({ added.add(1) }) else null) }
+        }
     }
 
-    @Test fun addFriendStaysReachableWithoutPulling() {
-        var added = 0
-        compose.setContent { YapTheme { SettingsScreen(open = {}, back = {}, myName = "Sam", addFriend = { added++ }) } }
-        compose.onNodeWithText("Add a friend").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        assertEquals(1, added)
+    @Test fun pullingTheSettingsSheetPastTheTriggerOpensAddAFriend() {
+        val added = mutableListOf<Int>()
+        settings(added)
+        compose.onNodeWithText("Privacy & security", ignoreCase = true).performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
+        compose.waitForIdle()
+        assertEquals(1, added.size)
+        // The header and profile never moved, and the small QR icon is gone.
+        compose.onNodeWithText("Tap to edit profile").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Add a friend").assertDoesNotExist()
+    }
+
+    @Test fun aShortPullSpringsBackAndDoesNothing() {
+        val added = mutableListOf<Int>()
+        settings(added)
+        compose.onNodeWithText("Privacy & security", ignoreCase = true).performTouchInput { swipe(center, center.copy(y = center.y + 60f), 200) }
+        compose.waitForIdle()
+        assertEquals(0, added.size)
+        compose.onNodeWithText("Tap to edit profile").assertIsDisplayed()
+    }
+
+    @Test fun addFriendIsReachableFromAScreenReaderAction() {
+        val added = mutableListOf<Int>()
+        settings(added)
+        val actions = compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.CustomActions))
+            .fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+        compose.runOnUiThread { actions.first { it.label == "Add a friend" }.action() }
+        assertEquals(1, added.size)
+    }
+
+    @Test fun nothingToPullWithoutAddFriend() {
+        val added = mutableListOf<Int>()
+        settings(added, enabled = false)
+        compose.onNodeWithText("Privacy & security", ignoreCase = true).performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
+        compose.waitForIdle()
+        assertEquals(0, added.size)
+    }
+
+    @Test fun nfcHintShowsNothingWhenThereIsNoNfc() {
+        compose.setContent { YapTheme { NfcHint(NfcState.None, {}) } }
+        compose.onNodeWithText("Hold phones back to back").assertDoesNotExist()
+        compose.onNodeWithText("Turn on NFC to tap phones").assertDoesNotExist()
+    }
+
+    @Test fun nfcHintTellsYouToHoldPhonesTogetherWhenOn() {
+        compose.setContent { YapTheme { NfcHint(NfcState.On, {}) } }
+        compose.onNodeWithText("Hold phones back to back").assertIsDisplayed()
+        compose.onNodeWithText("Turn on NFC to tap phones").assertDoesNotExist()
+    }
+
+    @Test fun nfcHintOffersTheNfcSettingsWhenOff() {
+        var opened = 0
+        compose.setContent { YapTheme { NfcHint(NfcState.Off, { opened++ }) } }
+        compose.onNodeWithText("Turn on NFC to tap phones").assertIsDisplayed()
+        compose.onNodeWithText("Hold phones back to back").assertDoesNotExist()
+        compose.onNodeWithText("NFC settings").performClick()
+        assertEquals(1, opened)
     }
 
     @Test fun yourProfileChangesTheNameAndHasNoSettingsEntries() {

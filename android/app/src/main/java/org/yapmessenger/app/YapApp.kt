@@ -607,7 +607,8 @@ internal fun YapAppContent(
                     showText = host.showText,
                     onShowText = { host.showText = it },
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatarShape = host.myAvatarShape,
-                    openProfile = { screen = "profile" }, addFriend = { pair() }
+                    openProfile = { screen = "profile" },
+                    addFriend = if (preview) null else ({ pair() })
                 )
                 "preference" -> when {
                     !preview && settingsPage == "Privacy & identity" -> SecureIdentityContent(snapshot.identity, host.locked, host.status, host::reopen, back = { back() })

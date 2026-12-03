@@ -645,7 +645,7 @@ internal fun ConversationScreen(
 }
 
 @Composable
-private fun StageQuickButton(
+internal fun StageQuickButton(
     icon: ImageVector,
     label: String,
     tint: Color,
