@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
@@ -95,7 +97,11 @@ internal fun ConversationScreen(
     onDelete: ((ChatMessage) -> Unit)? = null,
     muted: Boolean = false,
     onToggleMute: (() -> Unit)? = null,
-    openNetwork: (() -> Unit)? = null
+    openNetwork: (() -> Unit)? = null,
+    replyTo: ReplyTarget? = null,
+    onReplyChange: (ReplyTarget?) -> Unit = {},
+    onReact: ((ChatMessage, String) -> Unit)? = null,
+    onForward: ((List<ChatMessage>) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -169,6 +175,12 @@ internal fun ConversationScreen(
                         chosen = emptySet()
                     }, enabled = copyText.isNotEmpty()) {
                         Icon(Icons.Outlined.ContentCopy, "Copy", tint = if (copyText.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                    if (onForward != null && !preview) {
+                        IconButton(onClick = {
+                            onForward(messages.filter { it.id in chosen && !it.notice && it.msgId != null })
+                            chosen = emptySet()
+                        }) { Icon(Icons.AutoMirrored.Outlined.Send, "Forward", tint = YapSheetPalette.StageText) }
                     }
                     if (onDelete != null && !preview) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete for me", tint = YapSheetPalette.StageText) }
@@ -477,7 +489,18 @@ internal fun ConversationScreen(
                                 chosen = message.id in chosen,
                                 toggle = { chosen = if (message.id in chosen) chosen - message.id else chosen + message.id },
                                 query = query,
-                                active = matches.getOrNull(matchAt) == index && query.isNotBlank()
+                                active = matches.getOrNull(matchAt) == index && query.isNotBlank(),
+                                peerName = chat.name,
+                                original = message.replyTo?.let { target -> messages.firstOrNull { it.msgId == target } },
+                                openOriginal = {
+                                    val at = messages.indexOfFirst { it.msgId == message.replyTo }
+                                    if (at >= 0) scope.launch { followBottom = false; listState.scrollToItem(at + 1) }
+                                },
+                                onReply = if (preview || message.msgId == null || onReact == null) null else ({
+                                    onReplyChange(ReplyTarget(message.msgId, quoteOf(message.body), if (message.mine) "You" else message.sender ?: chat.name))
+                                }),
+                                onReact = if (preview || message.msgId == null) null else onReact?.let { r -> { emoji: String -> r(message, emoji) } },
+                                onForward = if (preview || message.msgId == null) null else onForward?.let { f -> { f(listOf(message)) } }
                             )
                         }
                         if (!preview && (pending || messages.lastOrNull()?.failureReason != null || status.contains("permission", true))) item {
@@ -522,6 +545,7 @@ internal fun ConversationScreen(
                     Text(status, color = YapSheetPalette.SheetMuted, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
                 }
                 if (!preview) AttachmentNotice()
+                if (replyTo != null && !preview) ReplyBar(replyTo) { onReplyChange(null) }
                 Composer(
                     draft = if (preview) "" else draft,
                     onDraft = onDraft,
@@ -604,7 +628,13 @@ private fun MessageBubble(
     chosen: Boolean = false,
     toggle: () -> Unit = {},
     query: String = "",
-    active: Boolean = false
+    active: Boolean = false,
+    peerName: String = "",
+    original: ChatMessage? = null,
+    openOriginal: () -> Unit = {},
+    onReply: (() -> Unit)? = null,
+    onReact: ((String) -> Unit)? = null,
+    onForward: (() -> Unit)? = null
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -674,6 +704,12 @@ private fun MessageBubble(
                         )
                         .padding(horizontal = 15.dp, vertical = 10.dp)
                 ) {
+                    if (message.forwarded) Text(
+                        "Forwarded", color = if (message.mine) Ink.copy(alpha = 0.7f) else YapSheetPalette.SheetMuted,
+                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                    if (message.replyTo != null || message.replyQuote != null) QuoteBlock(message, original, peerName, { if (selecting) toggle() else openOriginal() }) { if (selecting) toggle() else menu = true }
                     if (photo != null) {
                         val frame = RoundedCornerShape(14.dp)
                         if (image != null) {
@@ -756,6 +792,22 @@ private fun MessageBubble(
                     tonalElevation = 0.dp,
                     shadowElevation = 12.dp
                 ) {
+                    if (onReact != null) Row(Modifier.padding(horizontal = 8.dp)) {
+                        val mine = message.reactions.firstOrNull { it.who == "me" }?.emoji
+                        QuickReactions.forEach { emoji ->
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape)
+                                    .background(if (emoji == mine) YapSheetPalette.PillActiveBg else Color.Transparent)
+                                    .clickable(role = Role.Button, onClickLabel = if (emoji == mine) "Remove reaction $emoji" else "React $emoji") {
+                                        menu = false; onReact(if (emoji == mine) "" else emoji)
+                                    }
+                                    .semantics { contentDescription = if (emoji == mine) "Remove reaction $emoji" else "React $emoji" },
+                                contentAlignment = Alignment.Center
+                            ) { Text(emoji, fontSize = 24.sp) }
+                        }
+                    }
+                    if (onReply != null) MessageMenuItem(Icons.AutoMirrored.Outlined.Reply, "Reply") { menu = false; onReply() }
+                    if (onForward != null) MessageMenuItem(Icons.AutoMirrored.Outlined.Send, "Forward") { menu = false; onForward() }
                     if (copyable != null) MessageMenuItem(Icons.Outlined.ContentCopy, "Copy") {
                         menu = false
                         clipboard.setText(AnnotatedString(copyable))
@@ -764,6 +816,23 @@ private fun MessageBubble(
                     MessageMenuItem(Icons.Outlined.CheckCircleOutline, "Select") { menu = false; toggle() }
                     MessageMenuItem(Icons.Outlined.Info, "Message details") { menu = false; details() }
                     if (delete != null) MessageMenuItem(Icons.Outlined.Delete, "Delete for me") { menu = false; confirmDelete = true }
+                }
+            }
+        }
+        if (message.reactions.isNotEmpty()) Row(Modifier.padding(top = 4.dp, start = 6.dp, end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            reactionChips(message.reactions).forEach { (emoji, count, mine) ->
+                val label = (if (count > 1) "$count people reacted" else if (mine) "You reacted" else "Reacted") + " $emoji" + if (onReact != null) ", tap to " + (if (mine) "remove" else "add yours") else ""
+                Row(
+                    Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (mine) YapSheetPalette.PillActiveBg else YapSheetPalette.SheetSurface)
+                        .border(1.dp, if (mine) Lime else YapSheetPalette.SheetBorder, RoundedCornerShape(14.dp))
+                        .then(if (onReact != null) Modifier.clickable(role = Role.Button, onClickLabel = if (mine) "Remove your reaction" else "React the same") { onReact(if (mine) "" else emoji) } else Modifier)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = label },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(emoji, fontSize = 14.sp)
+                    if (count > 1) Text(" $count", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -794,6 +863,49 @@ private fun MessageBubble(
                 }
             }
         }
+    }
+}
+
+/** The quoted message inside a reply bubble. Tapping it scrolls to the original when this phone has it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuoteBlock(message: ChatMessage, original: ChatMessage?, peerName: String, open: () -> Unit, longPress: () -> Unit) {
+    val text = original?.body?.let(::quoteOf) ?: message.replyQuote.orEmpty()
+    val author = when {
+        original == null -> "Earlier message"
+        original.mine -> "You"
+        else -> original.sender ?: peerName
+    }
+    val ink = if (message.mine) Ink else YapSheetPalette.SheetInk
+    Row(
+        Modifier.padding(bottom = 6.dp).fillMaxWidth().heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.08f))
+            .combinedClickable(role = Role.Button, onClickLabel = if (original != null) "Go to the original message" else null, onLongClickLabel = "Message options", onLongClick = longPress, onClick = { if (original != null) open() })
+            .semantics(mergeDescendants = true) { contentDescription = "Replying to $author: $text" },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(4.dp).heightIn(min = 36.dp).background(if (message.mine) Ink else Lime))
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(author, color = ink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text.ifEmpty { "Message" }, color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** "Replying to …" above the composer, with a way to cancel. */
+@Composable
+private fun ReplyBar(reply: ReplyTarget, cancel: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp).clip(RoundedCornerShape(14.dp))
+            .background(YapSheetPalette.SheetSurface).border(1.dp, YapSheetPalette.SheetBorder, RoundedCornerShape(14.dp)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(4.dp).height(44.dp).background(Lime))
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text("Replying to ${reply.author}", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(reply.quote.ifEmpty { "Message" }, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = cancel, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, "Cancel reply", tint = YapSheetPalette.SheetMuted) }
     }
 }
 

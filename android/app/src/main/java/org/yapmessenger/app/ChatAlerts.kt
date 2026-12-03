@@ -30,6 +30,18 @@ internal fun alertBody(count: Int, showText: Boolean, text: String?, sender: Str
     else -> text
 }
 
+/**
+ * Reactions other people left on this phone's own messages, one entry per person and message: "chat|message|who|emoji".
+ * A reaction on someone else's message, or this phone's own, never makes an alert.
+ */
+internal fun reactionKeys(chat: String, messages: List<ChatMessage>): Set<String> =
+    messages.filter { it.mine && it.msgId != null }.flatMap { m -> m.reactions.filter { it.who != "me" }.map { "$chat|${m.msgId}|${it.who}|${it.emoji}" } }.toSet()
+
+/** Chats with a reaction that was not there before. Nothing on the first look, in the foreground, when switched off, or in a muted chat. */
+internal fun chatsWithNewReactions(previous: Set<String>?, now: Set<String>, foreground: Boolean, enabled: Boolean, muted: (String) -> Boolean): List<String> =
+    if (previous == null || foreground || !enabled) emptyList()
+    else (now - previous).map { it.substringBefore('|') }.distinct().filter { !muted(it) }.sorted()
+
 /** What an attachment is called when it is the last message: its kind, never its file name. */
 internal fun attachmentLabel(kind: Int) = when (kind) { 1 -> "Photo"; 2 -> "Voice note"; else -> "File" }
 
@@ -46,6 +58,7 @@ internal object ChatAlerts {
     const val EXTRA_CHAT = "org.yapmessenger.app.CHAT"
     const val REPLY_KEY = "reply"
     private var last: Map<String, Int>? = null
+    private var lastReactions: Set<String>? = null
 
     private fun notificationId(chat: String) = 1000 + (chat.hashCode() and 0x3fffffff)
 
@@ -61,6 +74,26 @@ internal object ChatAlerts {
         val prefs = ChatPrefs.on(context)
         val due = chatsToAlert(previous, now, foreground, NotificationSettings.messages(context)) { prefs.isMuted(it) }
         due.forEach { show(context, snapshot, it, now.getValue(it)) }
+        val reactions = HashSet<String>()
+        snapshot.contacts.forEach { c -> reactions += reactionKeys("secure:${c.id}", snapshot.history.filter { it.contact == c.id }.map { it.message }) }
+        snapshot.groupChats.forEach { (g, list) -> reactions += reactionKeys("group:$g", list) }
+        val before = lastReactions
+        lastReactions = reactions
+        chatsWithNewReactions(before, reactions, foreground, NotificationSettings.messages(context)) { prefs.isMuted(it) }
+            .forEach { showReaction(context, snapshot, it, reactions.filter { k -> k.substringBefore('|') == it && k !in before.orEmpty() }) }
+    }
+
+    /** One quiet alert per chat for reactions to the person's own messages. The emoji is shown only if message text is shown. */
+    private fun showReaction(context: Context, snapshot: SecureSnapshot, chat: String, fresh: List<String>) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        channel(manager)
+        val text = if (NotificationSettings.showText(context)) "Reacted ${fresh.joinToString(" ") { it.substringAfterLast('|') }} to your message" else "New reaction"
+        val builder = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_yap_foreground)
+            .setContentTitle(title(snapshot, chat)).setContentText(text)
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setGroup(GROUP).setContentIntent(openChat(context, chat)).setAutoCancel(true)
+        runCatching { manager.notify(notificationId(chat) + 1, builder.build()) }
     }
 
     private fun lastIncoming(snapshot: SecureSnapshot, chat: String): Pair<String?, String?> {

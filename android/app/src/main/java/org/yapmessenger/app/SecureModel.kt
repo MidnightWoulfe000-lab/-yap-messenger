@@ -248,6 +248,8 @@ internal class SecureModel(private val application: Application) {
                 failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true,
                 attachment = attachment,
                 hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left"),
+                msgId = it.optString("id").ifEmpty { null }, replyTo = it.optString("reply_to").ifEmpty { null }, replyQuote = if (it.isNull("reply_quote")) null else it.optString("reply_quote"),
+                forwarded = it.optBoolean("forwarded"), reactions = parseReactions(it.optJSONArray("reactions")),
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { it.getString("body") } },
                 fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }))
         } } }
@@ -272,6 +274,8 @@ internal class SecureModel(private val application: Application) {
                 sender = if (m.getBoolean("mine")) null else m.optString("sender_name", "Former member"),
                 acknowledgedAt = if (m.isNull("acknowledged_at")) null else m.optLong("acknowledged_at"), group = true,
                 hopsLeft = if (m.isNull("hops_left")) null else m.optInt("hops_left"),
+                msgId = m.optString("id").ifEmpty { null }, replyTo = m.optString("reply_to").ifEmpty { null }, replyQuote = if (m.isNull("reply_quote")) null else m.optString("reply_quote"),
+                forwarded = m.optBoolean("forwarded"), reactions = parseReactions(m.optJSONArray("reactions")),
                 attachment = attachment,
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { m.getString("text") } },
                 fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }) } } } }.orEmpty()
@@ -537,8 +541,13 @@ internal class SecureModel(private val application: Application) {
     fun sendGroup(group: String) {
         if (busy) return
         val body = draft; busy = true
+        val reply = replyTo
         if (!submit {
-            try { MeshLog.group("ui: send group text (${body.length} chars)"); call("group_send", JSONObject().put("group", group).put("text", body)); main.post { if (draft == body) draft = "" }; say("Group message saved to the outgoing queue") }
+            try {
+                MeshLog.group("ui: send group text (${body.length} chars)")
+                if (reply == null) call("group_send", JSONObject().put("group", group).put("text", body))
+                else call("group_send_extras", JSONObject().put("group", group).put("text", body).put("reply_to", reply.msgId).put("quote", reply.quote))
+                main.post { if (draft == body) draft = ""; replyTo = null }; say("Group message saved to the outgoing queue") }
             finally { main.post { busy = false } }
         }) busy = false
     }
@@ -558,11 +567,45 @@ internal class SecureModel(private val application: Application) {
     fun send(contact: String) {
         if (busy) return
         val body = draft; busy = true
+        val reply = replyTo
         if (!submit {
-            try { call("send", JSONObject().put("contact", contact).put("text", body)); main.post { if (draft == body) draft = "" }; say("Encrypted message saved to the outgoing queue") }
+            try {
+                if (reply == null) call("send", JSONObject().put("contact", contact).put("text", body))
+                else call("send_extras", JSONObject().put("contact", contact).put("text", body).put("reply_to", reply.msgId).put("quote", reply.quote))
+                main.post { if (draft == body) draft = ""; replyTo = null }; say("Encrypted message saved to the outgoing queue") }
             finally { main.post { busy = false } }
         }) busy = false
     }
+    /** The message the next text answers (null: an ordinary message). Cleared when the text is sent or the chat is left. */
+    var replyTo by mutableStateOf<ReplyTarget?>(null)
+    /** Reacts to a message with [emoji] (empty takes this phone's reaction away). [chat] is "secure:id" or "group:id". */
+    fun react(chat: String, msgId: String, emoji: String) { submit {
+        if (chat.startsWith("group:")) call("group_react", JSONObject().put("group", chat.removePrefix("group:")).put("target", msgId).put("emoji", emoji))
+        else call("react", JSONObject().put("contact", chat.removePrefix("secure:")).put("target", msgId).put("emoji", emoji))
+    } }
+    /**
+     * Sends each of [items] to each chat in [targets] ("secure:id" or "group:id"). Text goes as "Forwarded" text.
+     * A photo, file or voice note is sent again as a new attachment under a new file key, with no label (the attachment format has no field for one).
+     */
+    fun forward(items: List<ChatMessage>, targets: List<String>) { submit {
+        var failed = 0
+        for (target in targets) {
+            val group = target.startsWith("group:")
+            val id = target.substringAfter(':')
+            for (m in items) try {
+                val a = m.attachment
+                if (a == null) {
+                    call(if (group) "group_send_extras" else "send_extras", JSONObject().put(if (group) "group" else "contact", id).put("text", m.body).put("forwarded", true))
+                } else {
+                    val data = repository.call("attachment_get", JSONObject().put("id", a.id)).getJSONObject("data")
+                    val args = JSONObject().put(if (group) "group" else "contact", id).put("kind", a.kind).put("name", a.name).put("mime", a.mime).put("data", data.getString("bytes"))
+                    if (a.voiceMs > 0) args.put("voice_ms", a.voiceMs)
+                    call(if (group) "group_send_attachment" else "send_attachment", args)
+                }
+            } catch (e: Exception) { if (repository.locked) throw e; failed++ }
+        }
+        say(if (failed == 0) "Forwarded" else "Some messages couldn't be forwarded")
+    } }
     fun retry() { submit { if (active) pump(force = true); else say("Open Yap to retry saved messages") } }
     fun retire(contact: String) { submit { call("retire", JSONObject().put("contact", contact)); say("Old session retired. Existing relay copies cannot be recalled.") } }
     fun clearHistory() { submit { call("clear_history"); say("Visible encrypted history cleared. Queued ciphertext and replay protection remain.") } }

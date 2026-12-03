@@ -53,6 +53,9 @@ pub struct State {
     /// Group governance logs, parked events and "Waiting to be let in" entries (stage 7).
     #[serde(default)]
     groups: GroupStore,
+    /// Reactions that arrived before the message they are about (kept up to 7 days).
+    #[serde(default)]
+    pending_reactions: Vec<crate::extras::Pending>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Offer {
@@ -149,6 +152,17 @@ pub struct StoredMessage {
     /// envelope's binding, so this is what the envelope reports, not something proven.
     #[serde(default)]
     pub hops_left: Option<u8>,
+    /// The ID of the message this one answers, and the sender's copy of what it said (`YEP1` kind 7).
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub reply_quote: Option<String>,
+    /// Marked "Forwarded" by the sender (`YEP1` kind 7).
+    #[serde(default)]
+    pub forwarded: bool,
+    /// One reaction per person (`YEP1` kind 8 applies them).
+    #[serde(default)]
+    pub reactions: Vec<crate::extras::Reacted>,
 }
 /// What a manifest says about an attachment, without its key.
 #[derive(Clone, Serialize, Deserialize)]
@@ -169,7 +183,7 @@ pub const AVATAR_NAME: &str = "yap-avatar";
 pub const GROUP_PHOTO_NAME: &str = "yap-group-photo";
 /// Message kinds that carry user content and are counted as such.
 fn is_data(kind: u8) -> bool {
-    matches!(kind, 1 | 5 | 6)
+    matches!(kind, 1 | 5 | 6 | 7 | 8)
 }
 
 impl State {
@@ -194,6 +208,7 @@ impl State {
             controls: BTreeMap::new(),
             retry_windows: BTreeMap::new(),
             groups: GroupStore::default(),
+            pending_reactions: Vec::new(),
         };
         result.make_offer(now).await?;
         Ok(result)
@@ -237,8 +252,13 @@ impl State {
         );
         Ok(())
     }
+    /// How many reactions are waiting for their message.
+    pub fn pending_reaction_count(&self) -> usize {
+        self.pending_reactions.len()
+    }
     fn prune(&mut self, now: u64) -> Result<()> {
         self.prune_attempts(now)?;
+        crate::extras::expire_pending(&mut self.pending_reactions, now);
         self.prune_group_keys(now);
         self.first_group_infos();
         self.author_member_names();
@@ -475,11 +495,152 @@ impl State {
             acknowledged_at: None,
             attachment: None,
             hops_left: None,
+            reply_to: None,
+            reply_quote: None,
+            forwarded: false,
+            reactions: Vec::new(),
         });
         self.next_ui += 1;
         self.queue(id, envelope, 1, now)?;
         Ok(json!({"message":message_id}))
     }
+    /// Sends text with a reply and/or the forwarded mark (`YEP1` kind 7).
+    async fn send_extras(
+        &mut self,
+        id: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        quote: &str,
+        forwarded: bool,
+        now: u64,
+    ) -> Result<Value> {
+        ensure!(
+            self.messages.len() < 512 && self.text_count() < 448,
+            "message storage is full; clear visible history or wait for receipts"
+        );
+        let contact = self
+            .contacts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("contact not found"))?;
+        ensure!(contact.ready, "mutual pairing is not complete");
+        let reply = match reply_to {
+            Some(t) => Some(crate::extras::Reply {
+                target: bytes::unhex(t)?
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("reply target"))?,
+                quote: quote.to_owned(),
+            }),
+            None => None,
+        };
+        let payload = crate::extras::encode_extras(&crate::extras::Extras {
+            forwarded,
+            reply,
+            text: text.to_owned(),
+        })?;
+        let envelope = self.encrypt(id, &contact, 7, &payload, now).await?;
+        let message_id = bytes::hex(&envelope.header().id);
+        self.messages.push(StoredMessage {
+            id: message_id.clone(),
+            ui_id: self.next_ui,
+            contact: id.to_owned(),
+            mine: true,
+            body: text.to_owned(),
+            created: now,
+            receipt_at: None,
+            status: "Queued".into(),
+            generation: Self::generation(&contact)?,
+            acknowledged_at: None,
+            attachment: None,
+            hops_left: None,
+            reply_to: reply_to.map(str::to_owned),
+            reply_quote: reply_to.map(|_| quote.to_owned()),
+            forwarded,
+            reactions: Vec::new(),
+        });
+        self.next_ui += 1;
+        self.queue(id, envelope, 7, now)?;
+        Ok(json!({"message":message_id}))
+    }
+
+    /// Sends a reaction (`YEP1` kind 8): an empty `emoji` takes mine away. It replaces my earlier one.
+    async fn send_reaction(
+        &mut self,
+        id: &str,
+        target: &str,
+        emoji: &str,
+        now: u64,
+    ) -> Result<Value> {
+        let target_bytes: [u8; 16] = bytes::unhex(target)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("reaction target"))?;
+        let payload = crate::extras::encode_reaction(&target_bytes, emoji)?;
+        ensure!(
+            self.text_count() < 448,
+            "outgoing storage full; retry later"
+        );
+        let contact = self
+            .contacts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("contact not found"))?;
+        ensure!(contact.ready, "mutual pairing is not complete");
+        ensure!(
+            self.messages
+                .iter()
+                .any(|m| m.contact == id && m.id == target),
+            "that message is not in this chat"
+        );
+        let envelope = self.encrypt(id, &contact, 8, &payload, now).await?;
+        let message_id = bytes::hex(&envelope.header().id);
+        if let Some(m) = self
+            .messages
+            .iter_mut()
+            .find(|m| m.contact == id && m.id == target)
+        {
+            crate::extras::apply_reaction(&mut m.reactions, "me", emoji, now);
+        }
+        self.queue(id, envelope, 8, now)?;
+        Ok(json!({"message":message_id}))
+    }
+
+    /// Applies a reaction that arrived from `id`, or keeps it until its message turns up.
+    /// Returns what the host needs to decide on a notification.
+    fn take_reaction(
+        &mut self,
+        id: &str,
+        r: &crate::extras::Reaction,
+        at: u64,
+        now: u64,
+    ) -> Value {
+        let target = bytes::hex(&r.target);
+        if let Some(m) = self
+            .messages
+            .iter_mut()
+            .find(|m| m.contact == id && m.id == target)
+        {
+            let before = m.reactions.iter().find(|x| x.who == "them").map(|x| x.emoji.clone());
+            crate::extras::apply_reaction(&mut m.reactions, "them", &r.emoji, at);
+            let after = m.reactions.iter().find(|x| x.who == "them").map(|x| x.emoji.clone());
+            let changed = before != after && after.is_some();
+            return json!({"type":"reaction","chat":id,"target":target,"emoji":r.emoji,
+                "applied":true,"notify":changed && m.mine});
+        }
+        crate::extras::hold_pending(
+            &mut self.pending_reactions,
+            crate::extras::Pending {
+                chat: id.to_owned(),
+                target: target.clone(),
+                who: "them".into(),
+                emoji: r.emoji.clone(),
+                at,
+                received: now,
+            },
+            now,
+        );
+        json!({"type":"reaction","chat":id,"target":target,"emoji":r.emoji,"applied":false,"notify":false})
+    }
+
     /// Queues an attachment: its manifest (kind 5) and every piece (kind 6), each as its own
     /// envelope. The host has already encrypted the file and holds the bytes in the store.
     async fn send_attachment(
@@ -532,6 +693,10 @@ impl State {
             acknowledged_at: None,
             attachment: Some(attachment_info(&m)),
             hops_left: None,
+            reply_to: None,
+            reply_quote: None,
+            forwarded: false,
+            reactions: Vec::new(),
         });
         self.next_ui += 1;
         self.queue(id, envelope, 5, now)?;
@@ -728,7 +893,7 @@ impl State {
         let payload = &plain[4 + BINDING_BYTES + 1..];
         let mut event = Value::Null;
         match kind {
-            1 | 5 | 6 => {
+            1 | 5 | 6 | 7 | 8 => {
                 ensure!(
                     contact.ready || contact.setup_id.is_some(),
                     "session bootstrap is required first"
@@ -736,7 +901,17 @@ impl State {
                 // What the message shows (nothing for a piece) and what the host must store.
                 let mut text = String::new();
                 let mut info = None;
+                let mut extras = None;
+                let mut reaction = None;
                 match kind {
+                    7 => {
+                        let e = crate::extras::decode_extras(payload)?;
+                        text = e.text.clone();
+                        extras = Some(e);
+                    }
+                    8 => {
+                        reaction = Some(crate::extras::decode_reaction(payload)?);
+                    }
                     1 => {
                         ensure!(payload.len() >= 4, "truncated text");
                         let length = u32::from_be_bytes(payload[..4].try_into()?) as usize;
@@ -781,9 +956,29 @@ impl State {
                     },
                 );
                 self.queue(&id, receipt, 2, now)?;
-                if kind != 6 {
+                if let Some(r) = reaction {
+                    event = self.take_reaction(&id, &r, header.created_ms, now);
+                } else if kind != 6 {
+                    let message_id = bytes::hex(&header.id);
+                    let (reply_to, reply_quote, forwarded) = match &extras {
+                        Some(e) => (
+                            e.reply.as_ref().map(|r| bytes::hex(&r.target)),
+                            e.reply.as_ref().map(|r| r.quote.clone()),
+                            e.forwarded,
+                        ),
+                        None => (None, None, false),
+                    };
+                    let mut reactions = Vec::new();
+                    for p in crate::extras::take_pending(
+                        &mut self.pending_reactions,
+                        &id,
+                        &message_id,
+                        now,
+                    ) {
+                        crate::extras::apply_reaction(&mut reactions, &p.who, &p.emoji, p.at);
+                    }
                     self.messages.push(StoredMessage {
-                        id: bytes::hex(&header.id),
+                        id: message_id,
                         ui_id: self.next_ui,
                         contact: id.clone(),
                         mine: false,
@@ -795,6 +990,10 @@ impl State {
                         acknowledged_at: None,
                         attachment: info,
                         hops_left: Some(header.hops),
+                        reply_to,
+                        reply_quote,
+                        forwarded,
+                        reactions,
                     });
                     self.next_ui += 1;
                 }
@@ -861,6 +1060,9 @@ impl State {
                 self.ready(&id)?;
             }
             _ => bail!("unsupported authenticated message kind"),
+        }
+        if event.get("type").and_then(Value::as_str) == Some("reaction") {
+            return Ok(json!({"custody":bytes::encode(&key),"duplicate":false,"attachment":Value::Null,"reaction":event}));
         }
         Ok(json!({"custody":bytes::encode(&key),"duplicate":false,"attachment":event}))
     }
@@ -1089,6 +1291,23 @@ pub async fn transact(
         "link_frame" => state.link_frame(args, now).await?,
         "link_lost" => state.link_lost(args, now)?,
         "send" => state.send(text("contact")?, text("text")?, now).await?,
+        "send_extras" => {
+            state
+                .send_extras(
+                    text("contact")?,
+                    text("text")?,
+                    args.get("reply_to").and_then(Value::as_str),
+                    args.get("quote").and_then(Value::as_str).unwrap_or(""),
+                    args.get("forwarded").and_then(Value::as_bool).unwrap_or(false),
+                    now,
+                )
+                .await?
+        }
+        "react" => {
+            state
+                .send_reaction(text("contact")?, text("target")?, text("emoji")?, now)
+                .await?
+        }
         "send_attachment" => {
             let pieces = args
                 .get("pieces")
@@ -1188,6 +1407,23 @@ pub async fn transact(
             state.group_key_install(text("sender")?, &raw, now).await?
         }
         "group_send" => state.group_send(text("group")?, text("text")?, now).await?,
+        "group_send_extras" => {
+            state
+                .group_send_extras(
+                    text("group")?,
+                    text("text")?,
+                    args.get("reply_to").and_then(Value::as_str),
+                    args.get("quote").and_then(Value::as_str).unwrap_or(""),
+                    args.get("forwarded").and_then(Value::as_bool).unwrap_or(false),
+                    now,
+                )
+                .await?
+        }
+        "group_react" => {
+            state
+                .group_react(text("group")?, text("target")?, text("emoji")?, now)
+                .await?
+        }
         "group_send_attachment" => {
             let pieces = args
                 .get("pieces")
