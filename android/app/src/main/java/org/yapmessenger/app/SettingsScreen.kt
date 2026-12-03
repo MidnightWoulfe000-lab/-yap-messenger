@@ -13,7 +13,27 @@ import androidx.compose.runtime.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -53,28 +73,81 @@ internal fun SettingsScreen(
     openProfile: () -> Unit = {},
     addFriend: () -> Unit = {}
 ) {
-    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
-        Column(Modifier.fillMaxSize()) {
-            YapSheetStageHeader("Settings", back)
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val maxPull = with(density) { 130.dp.toPx() }
+    val trigger = with(density) { 90.dp.toPx() }
+    var pull by remember { mutableFloatStateOf(0f) }
+    val addFriendNow by rememberUpdatedState(addFriend)
+    // Let go: past the trigger point it opens Add a friend, then the sheet springs back (same spring as the conversation sheet).
+    fun release() {
+        val fire = pull >= trigger
+        scope.launch {
+            animate(pull, 0f, animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> pull = v }
+        }
+        if (fire) addFriendNow()
+    }
+    val connection = remember(maxPull) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || pull <= 0f || available.y >= 0f) return Offset.Zero
+                val used = maxOf(available.y, -pull)
+                pull += used
+                return Offset(0f, used)
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                pull = minOf(maxPull, pull + available.y * 0.6f)
+                return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pull <= 0f) return Velocity.Zero
+                release()
+                return available
+            }
+        }
+    }
+    val reveal = (pull / trigger).coerceIn(0f, 1f)
+    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).nestedScroll(connection)) {
+        // Behind the sheet: shown as it is pulled down.
+        Box(Modifier.fillMaxWidth().padding(top = 28.dp), contentAlignment = Alignment.TopCenter) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, bottom = 16.dp),
+                Modifier.alpha(reveal).clip(RoundedCornerShape(50)).background(Lime)
+                    .clickable(role = Role.Button, onClick = addFriend)
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
-                        .clickable(onClickLabel = "Edit your profile", role = Role.Button, onClick = openProfile),
-                    verticalAlignment = Alignment.CenterVertically
+                Icon(Icons.Default.QrCode2, contentDescription = null, tint = Ink, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Add a friend", color = Ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column(Modifier.fillMaxSize().offset { IntOffset(0, pull.roundToInt()) }) {
+            Column(
+                Modifier.draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { d -> if (d > 0f || pull > 0f) pull = (pull + d * 0.6f).coerceIn(0f, maxPull) },
+                    onDragStopped = { release() }
+                )
+            ) {
+                YapSheetStageHeader("Settings", back)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp)
+                        .padding(bottom = 20.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClickLabel = "Edit your profile", role = Role.Button, onClick = openProfile)
+                        .semantics { customActions = listOf(CustomAccessibilityAction("Add a friend") { addFriendNow(); true }) }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    YapAvatar(myName, size = 56, tint = myColour, photo = myPhoto, avatarShape = myAvatarShape)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(myName.ifEmpty { "No name set" }, style = MaterialTheme.typography.titleLarge,
-                            color = if (myName.isEmpty()) YapSheetPalette.StageMuted else YapSheetPalette.StageText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Tap to edit profile", style = MaterialTheme.typography.bodyMedium, color = YapSheetPalette.StageMuted)
-                    }
-                }
-                IconButton(onClick = addFriend, modifier = Modifier.size(48.dp).semantics { contentDescription = "Add a friend" }) {
-                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = Lime)
+                    YapAvatar(myName, size = 112, tint = myColour, photo = myPhoto, avatarShape = myAvatarShape)
+                    Spacer(Modifier.height(14.dp))
+                    Text(myName.ifEmpty { "No name set" }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center,
+                        color = if (myName.isEmpty()) YapSheetPalette.StageMuted else YapSheetPalette.StageText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Tap to edit profile", style = MaterialTheme.typography.bodyMedium, color = YapSheetPalette.StageMuted)
                 }
             }
             YapSheetSurface {
