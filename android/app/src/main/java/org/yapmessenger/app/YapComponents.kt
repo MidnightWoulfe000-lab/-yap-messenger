@@ -698,3 +698,39 @@ internal fun YapSheetField(
         }
     }
 }
+
+
+/** Set by YapApp while a screen change animates; null when motion is reduced, so nothing below animates. */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+internal val LocalSharedTransition = androidx.compose.runtime.compositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
+internal val LocalScreenAnimation = androidx.compose.runtime.compositionLocalOf<androidx.compose.animation.AnimatedVisibilityScope?> { null }
+
+/** A chat's avatar: the same key in the chat list and the chat header makes it fly between them. */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun Modifier.sharedAvatar(chatId: String): Modifier {
+    val shared = LocalSharedTransition.current ?: return this
+    val screen = LocalScreenAnimation.current ?: return this
+    return with(shared) {
+        this@sharedAvatar.sharedElement(
+            rememberSharedContentState("avatar-$chatId"), screen,
+            boundsTransform = { _, _ -> androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow) }
+        )
+    }
+}
+
+/** A sheet that springs up from the bottom when its screen opens and drops away when it closes. */
+@Composable
+internal fun Modifier.riseFromBottom(): Modifier {
+    val screen = LocalScreenAnimation.current ?: return this
+    return with(screen) {
+        this@riseFromBottom.animateEnterExit(
+            enter = androidx.compose.animation.slideInVertically(
+                androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+            ) { it },
+            exit = androidx.compose.animation.slideOutVertically(
+                androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing)
+            ) { it }
+        )
+    }
+}

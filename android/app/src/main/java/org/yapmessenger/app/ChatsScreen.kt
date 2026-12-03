@@ -684,7 +684,7 @@ private fun ChatRow(
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
+        Box(Modifier.sharedAvatar(chat.id)) {
             YapAvatar(chat.name.takeIf { preview || chat.id.startsWith("secure:") } ?: "", chat.group, size = 48, shape = CircleShape, photo = chat.photo)
             if (chosen) Box(Modifier.align(Alignment.BottomEnd).size(20.dp).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Check, "Selected", tint = Ink, modifier = Modifier.size(14.dp))
