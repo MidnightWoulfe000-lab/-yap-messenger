@@ -520,9 +520,9 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
             }
         }
         Text(if (failed) "Error" else formatDuration(total), color = subColor, style = MaterialTheme.typography.labelMedium)
-        // Speed is always offered, as a small quiet pill that only stands out once it is changed.
+        // Speed shows once the note is playing (and stays while it is paused part-way), as a small quiet pill.
         val fast = player.speed != 1f
-        Box(
+        if (player.playing || (player.loaded && player.positionMs > 0)) Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Change playback speed", onClick = player::cycleSpeed)
                 .semantics { contentDescription = "Playback speed ${if (player.speed == 1f) "1" else player.speed.toString().removeSuffix(".0")} times" },
             contentAlignment = Alignment.Center
