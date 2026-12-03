@@ -334,10 +334,11 @@ internal fun YapAppContent(
     val scope = rememberCoroutineScope()
     val attachmentActions = host.rememberAttachments(secureId ?: groupId, inGroup = secureId == null && groupId != null)
     // A photo, GIF or sticker from the gallery or from the keyboard. A GIF is sent whole so it stays animated; anything else is a photo.
+    var preparingNote by remember { mutableStateOf<String?>(null) }
     suspend fun sendPictureNow(picture: PictureToSend?, fromKeyboard: Boolean = false) {
         val target = secureId ?: groupId ?: return
         val sendAs = secureId == null
-        deliverPicture(picture, attachmentActions, fromKeyboard) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
+        deliverPicture(picture, attachmentActions, fromKeyboard, preparing = { preparingNote = if (it) PreparingGifMessage else null }) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
     }
     fun sendPicture(picture: PictureToSend?, fromKeyboard: Boolean = false) { scope.launch { sendPictureNow(picture, fromKeyboard) } }
     // A caption goes as an ordinary message after the pictures. The attachment format has no caption field, and the typed draft is left as it was.
@@ -549,8 +550,12 @@ internal fun YapAppContent(
                     groupMembers = if (inGroup) snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
                     onPhoto = if (secureId != null || inGroup) ({ if (!inspecting) pickPhoto.launch("image/*") }) else null,
                     // The keyboard's permission to read a picture ends when this returns, so the bytes are read now.
-                    onPicture = if (secureId != null || inGroup) ({ uri, type -> if (!inspecting) sendPicture(readPicture(context, uri, type), fromKeyboard = true) }) else null,
+                    onPicture = if (secureId != null || inGroup) ({ uri, types ->
+                        // Read now: the keyboard's permission to read it ends when this returns. If it offers the GIF in other forms, the smallest that plays is sent.
+                        if (!inspecting) sendPicture(chooseRendition(readPictureOptions(context, uri, types)), fromKeyboard = true)
+                    }) else null,
                     attach = attach,
+                    busyNote = preparingNote,
                     onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,
