@@ -18,18 +18,25 @@ Old messages are **not** part of version 1.
 
 Yap's users differ a lot. Someone using it for nights out wants their friends back with no
 fuss. Someone using it at a protest may want nothing stored anywhere. So backup is a choice
-with three settings, not one fixed behaviour.
+of several settings, not one fixed behaviour. Some people also avoid Google altogether (for
+example on GrapheneOS), so Google must never be the only way.
 
-## The three settings
+## The settings
 
 | Setting | Who it suits | What happens |
 | --- | --- | --- |
 | **Off** | People who want nothing to leave the phone | No backup. A new phone means pairing again. |
 | **Easy** | Most people | Automatic backup, locked with the phone's screen lock (PIN, pattern or password). On a new phone: sign in to the same Google account and enter the old phone's screen lock. |
 | **Strict** | People who don't trust their Google account or screen lock to stay private | Like Easy, but the backup is locked with a recovery code that only the person holds. Losing the code means losing the backup. |
+| **A place you choose** | People without Google, or who prefer another cloud | The person picks any cloud app or folder once (Dropbox, OneDrive, Proton Drive, Nextcloud, Samsung's cloud, a USB stick and so on). Yap keeps one encrypted file there up to date. It's always locked with a recovery code, because Yap can't know how private that place is. |
 
-The person chooses during setup ("Back up your profile?" with the three choices and one line
-on each). They can change it later in Settings. Turning a backup off deletes the copy that
+**Phone to phone** is separate from these settings and works whatever the backup setting is.
+With both phones together, the new phone shows a QR code, the old phone scans it, and
+everything moves across nearby with no cloud involved. It only works while the person still
+has the old phone.
+
+The person chooses during setup ("Back up your profile?" with the choices and one line on
+each, plus "Moving from another phone? Scan to move across"). They can change it later in Settings. Turning a backup off deletes the copy that
 was stored, and the screen says plainly that Yap can't promise Google has erased every copy.
 
 ## Rules that hold in every setting
@@ -92,7 +99,26 @@ Both choices keep Yap from running any backup server.
   sign-in and registering the app with Google.
 
 Strict mode works with either choice: the backup is wrapped with the recovery code before
-being handed over. *Open:* the key-derivation and encryption details, which must be specified
+being handed over.
+
+**A place you choose** uses Android's own file picker (the Storage Access Framework), so any
+cloud app on the phone that offers storage works, and Yap needs no code for each provider and
+no new permission. Yap keeps permission to that one file and rewrites it after changes, at
+most about once a day and only when the phone is idle. If the place stops working (the app is
+removed or the person signs out), Settings shows "Backup hasn't worked since …" and never
+says it's fine. Restoring: on the new phone, choose the file and enter the recovery code.
+*Open:* the same encryption specification as Strict.
+
+**Phone to phone:**
+1. The new phone, during setup, shows a QR code holding a one-time key and how to reach it.
+2. The old phone scans it, confirms on screen ("Move dev's Yap to this new phone?"), and sends
+   the same contents a backup would hold, encrypted to that one-time key.
+3. The old phone then stops working as this person, as decided under "the old phone".
+
+*Open:* the transfer protocol, including how the QR key is used and how the two phones
+connect (nearby Wi-Fi or Bluetooth). The nearby messaging code is protected, so a transfer
+that reuses it needs its own approval. A simpler first version could use a direct local Wi-Fi
+connection that the transfer opens itself. *Open:* the key-derivation and encryption details, which must be specified
 and reviewed and must not be improvised.
 
 Planner's suggestion: start with (a). It's simpler, needs no sign-in, and fits "Easy" best.
@@ -110,7 +136,10 @@ Planner's suggestion: start with (a). It's simpler, needs no sign-in, and fits "
    working for them? Recommended: yes. Friends' and groups' phones stop sending to the old
    device once they hear about the new one.
 4. **Where it's kept.** (a) or (b) above. Recommended: (a).
-5. **Recovery code format.** Recommended: 64 characters shown in groups of four, with the
+5. **Which ways to build first.** Recommended: Off, Easy and Strict first; then "a place
+   you choose" (small once Strict exists, since it's the same file); then phone to phone (it
+   needs its own transfer protocol).
+6. **Recovery code format.** Recommended: 64 characters shown in groups of four, with the
    choice to save it as a file or write it down. Yap never stores it.
 
 ## What it touches
@@ -122,7 +151,8 @@ that builds it:
   sessions);
 - `groups/` (rejoining as a returning member);
 - `SecureModel.kt` and `EndpointRepository.kt`;
-- `AndroidManifest.xml` and the backup rules XML.
+- `AndroidManifest.xml` and the backup rules XML;
+- for phone to phone, the nearby messaging code if the transfer reuses it.
 
 The screens (setup question, Settings entry and restore screen) are open to UI work.
 
@@ -134,8 +164,10 @@ The screens (setup question, Settings entry and restore screen) are open to UI w
    through review like the group encryption documents.
 3. Engine: export, import and fresh sessions, with tests, including a restore that must not
    reuse any message key.
-4. Android: the three settings, setup question, restore screen and backup rules.
-5. Two-phone test (old phone, then a reset or different phone), plus a group test with three
+4. Android: Off, Easy and Strict, the setup question, the restore screen and backup rules.
+5. "A place you choose": file picker, scheduled rewrite, and the "hasn't worked since" warning.
+6. Phone to phone: its own short specification and review, then the QR code and transfer.
+7. Two-phone test (old phone, then a reset or different phone), plus a group test with three
    members where one comes back.
 
 ## Tests that must exist
@@ -144,5 +176,9 @@ The screens (setup question, Settings entry and restore screen) are open to UI w
 - Restoring twice, or restoring an older backup, never makes a message key repeat.
 - Strict mode can't be opened without the recovery code, and a wrong code is refused cleanly.
 - Off mode leaves nothing in the backup rules' output.
+- "A place you choose" can't be opened without the recovery code, and a missing or removed
+  place shows the warning rather than claiming success.
+- Phone to phone refuses a QR code that has already been used or has expired, and moves
+  nothing until the old phone confirms.
 - A returning group member gets the current group keys. A stranger with a copied group ID
   does not.
