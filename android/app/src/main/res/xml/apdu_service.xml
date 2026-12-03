@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/nfc_service_description"
+    android:requireDeviceUnlock="true">
+    <aid-group android:category="other" android:description="@string/nfc_service_description">
+        <!-- Yap pairing, AID F0 + "YAPPAIR" + version 01. See docs/nfc-tap-to-pair.md. -->
+        <aid-filter android:name="F05941505041495201" />
+    </aid-group>
+</host-apdu-service>

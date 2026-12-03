@@ -135,6 +135,8 @@ internal fun PairingCodeView(code: PairingCode, locked: Boolean, onDarkStage: Bo
 @Composable
 internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String) -> Unit, startNearby: () -> Unit, myName: String, back: () -> Unit) {
     val code = rememberPairingCode(model, startNearby)
+    // Tap to pair: answer as a card with this code, and read the other phone's card.
+    NfcPairingSession(serve = code.offer?.qr, onRead = { model.scannedQr = it })
     PairingContent(
         code = code,
         locked = model.locked,
@@ -184,6 +186,8 @@ internal fun PairingContent(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             PairingCodeView(code, locked, onDarkStage = true)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            NfcHint(rememberNfcState(), { openNfcSettings(context) })
         }
         Spacer(Modifier.height(10.dp))
         YapSheetSurface {
