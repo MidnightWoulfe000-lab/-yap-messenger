@@ -1092,6 +1092,29 @@ marked and are the ones the text above assumes unless it says otherwise.
 | **Q13** | Every item in section 5.4's "new" list needs an outside review before it is built. Which review route, and the order. | Review the container and notice first |
 | **Q14** | When the docs in section 15 are corrected: now, or when the feature ships. | When the first part ships |
 
+### Owner answers (3 December 2026)
+
+All recommended answers are accepted, Q1 to Q14. Specifically:
+
+- **Q1** include pair secrets;
+- **Q2** apply by itself, with a "This wasn't them" action;
+- **Q3** change keys at once;
+- **Q4** yes, accepting that events made just before the move may be lost;
+- **Q5** the authority is confirmed (any admin, or any member of a collective), with the
+  in-person route;
+- **Q6** lock and offer erase;
+- **Q7** two files;
+- **Q8** Easy is offered only if the plain body never rests on storage, otherwise not at all
+  (no standing file);
+- **Q9** rejoin record, 64 groups, refuse and say;
+- **Q10 and Q11** as written, subject to the outside review;
+- **Q12** same network first, keeping the six-digit code;
+- **Q13** review the container and notice first;
+- **Q14** correct the docs when the first part ships.
+
+The planner took Q7, Q9, Q10, Q11, Q13 and Q14 as recommended. The owner chose Q8 explicitly
+and accepted the rest.
+
 ## 17. Order of work
 
 1. **Answer Q1 to Q14.** Get the review of this specification (the review request is in
