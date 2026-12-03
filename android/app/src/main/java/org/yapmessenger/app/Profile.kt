@@ -872,7 +872,7 @@ private fun OnboardingPermissionTile(
 }
 
 @Composable
-internal fun ProfileScreen(store: ProfileStore, fingerprint: String, addFriend: () -> Unit, openSettings: () -> Unit, back: () -> Unit) {
+internal fun ProfileScreen(store: ProfileStore, fingerprint: String, back: () -> Unit) {
     var showAvatarSheet by rememberSaveable { mutableStateOf(false) }
     val pickPhoto = rememberPickProfilePhoto(store) { showAvatarSheet = false }
     ProfileContent(
@@ -887,8 +887,6 @@ internal fun ProfileScreen(store: ProfileStore, fingerprint: String, addFriend: 
         onSaveProfile = { newName, newColour, newShape -> store.save(newName, newColour, newShape) },
         onPickPhoto = pickPhoto,
         onRemovePhoto = store::removePhoto,
-        addFriend = addFriend,
-        openSettings = openSettings,
         back = back,
         showAvatarSheet = showAvatarSheet,
         onShowAvatarSheet = { showAvatarSheet = it }
@@ -908,8 +906,6 @@ internal fun ProfileContent(
     onSaveProfile: (name: String, colour: Int, avatarShape: Int) -> Unit,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
-    addFriend: () -> Unit,
-    openSettings: () -> Unit,
     back: () -> Unit,
     showAvatarSheet: Boolean = false,
     onShowAvatarSheet: (Boolean) -> Unit = {}
@@ -919,11 +915,7 @@ internal fun ProfileContent(
     var details by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         Column(Modifier.fillMaxSize()) {
-            YapSheetStageHeader(title = "Your profile", back = back) {
-                IconButton(onClick = openSettings, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = YapSheetPalette.StageText)
-                }
-            }
+            YapSheetStageHeader(title = "Your profile", back = back)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -953,25 +945,21 @@ internal fun ProfileContent(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    name.ifEmpty { "No name set" },
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (name.isEmpty()) YapSheetPalette.StageMuted else YapSheetPalette.StageText
-                )
+                Row(
+                    Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Change name", role = Role.Button) { draftName = name; editingName = true }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        name.ifEmpty { "No name set" },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (name.isEmpty()) YapSheetPalette.StageMuted else YapSheetPalette.StageText
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Outlined.Edit, contentDescription = "Change name", tint = Lime, modifier = Modifier.size(20.dp))
+                }
                 if (photoError.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(photoError, style = MaterialTheme.typography.bodySmall, color = Coral)
-                }
-                Spacer(Modifier.height(12.dp))
-                androidx.compose.material3.Button(
-                    onClick = addFriend,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink),
-                    modifier = Modifier.heightIn(min = 44.dp)
-                ) {
-                    Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add a friend", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -983,21 +971,6 @@ internal fun ProfileContent(
                         .padding(horizontal = 22.dp)
                         .padding(bottom = 24.dp)
                 ) {
-                    YapSheetActionRow(
-                        title = "Display name",
-                        subtitle = name.ifEmpty { "Set your name" },
-                        icon = Icons.Outlined.Person,
-                        onClick = { draftName = name; editingName = true },
-                        trailing = { Icon(Icons.Outlined.Edit, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp)) }
-                    )
-                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetActionRow(
-                        title = "Settings",
-                        subtitle = "Connections, privacy, notifications and more",
-                        icon = Icons.Outlined.Settings,
-                        onClick = openSettings
-                    )
-                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
                     YapSheetActionRow(
                         title = "Advanced details",
                         subtitle = "Your fingerprint",
@@ -1172,8 +1145,6 @@ fun ProfileScreenPreview() {
             onSaveProfile = { _, _, _ -> },
             onPickPhoto = {},
             onRemovePhoto = {},
-            addFriend = {},
-            openSettings = {},
             back = {}
         )
     }

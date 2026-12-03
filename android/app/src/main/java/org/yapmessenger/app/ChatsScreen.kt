@@ -234,8 +234,8 @@ internal fun ChatsScreen(
                     Spacer(Modifier.width(6.dp))
                     Box(
                         Modifier.size(48.dp)
-                            .semantics { contentDescription = "Your profile" }
-                            .clickable(onClickLabel = "Your profile", role = Role.Button, onClick = openProfile),
+                            .semantics { contentDescription = "Settings" }
+                            .clickable(onClickLabel = "Settings", role = Role.Button, onClick = openProfile),
                         contentAlignment = Alignment.CenterEnd
                     ) {
                         YapAvatar(myName, size = 38, tint = myColour, shape = CircleShape, photo = myPhoto, avatarShape = myAvatarShape)
