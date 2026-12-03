@@ -41,6 +41,10 @@ internal interface YapAppHost {
     val images: Map<String, ImageBitmap>
     val groupImages: Map<String, ImageBitmap>
     var draft: String
+    /** The message the next text answers (a reply), or null. */
+    var replyTo: ReplyTarget?
+    fun react(chat: String, msgId: String, emoji: String)
+    fun forward(items: List<ChatMessage>, targets: List<String>)
     val busy: Boolean
     val locked: Boolean
     val searching: Boolean
@@ -150,6 +154,11 @@ private fun rememberSecureAppHost(
             override var draft: String
                 get() = secure.draft
                 set(value) { secure.draft = value }
+            override var replyTo: ReplyTarget?
+                get() = secure.replyTo
+                set(value) { secure.replyTo = value }
+            override fun react(chat: String, msgId: String, emoji: String) = secure.react(chat, msgId, emoji)
+            override fun forward(items: List<ChatMessage>, targets: List<String>) = secure.forward(items, targets)
             override val busy get() = secure.busy
             override val locked get() = secure.locked
             override val searching get() = secure.searching
@@ -273,6 +282,7 @@ internal fun YapAppContent(
     val noSystemAnimations = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     val inspecting = LocalInspectionMode.current
     var previewDraft by rememberSaveable { mutableStateOf("") }
+    var forwarding by remember { mutableStateOf<List<ChatMessage>?>(null) }
     val livePrefs = host.livePrefs
     val previewPrefs = remember { ChatPrefs() }
     val focus = LocalFocusManager.current
@@ -306,7 +316,7 @@ internal fun YapAppContent(
     }
     fun back() {
         // Leaving a chat for the list: its draft is already kept per chat (see the effect below), so the shared box is emptied.
-        if (screen == "conversation") host.draft = ""
+        if (screen == "conversation") { host.draft = ""; host.replyTo = null }
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
             "pairing", "group_invite", "group_join" -> { host.endPairingFlows(); pairingBack }
@@ -452,7 +462,13 @@ internal fun YapAppContent(
                     onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,
-                    openNetwork = { screen = "network" }) }
+                    openNetwork = { screen = "network" },
+                    replyTo = host.replyTo, onReplyChange = { host.replyTo = it },
+                    onReact = if (secureId != null || inGroup) ({ m, emoji -> m.msgId?.let { host.react(selectedChat, it, emoji) } }) else null,
+                    onForward = if (secureId != null || inGroup) ({ items -> if (items.isNotEmpty()) forwarding = items }) else null) }
+                    forwarding?.let { items ->
+                        ForwardPicker(realChats.filter { !it.waiting && !it.removed }, items.size, { forwarding = null }) { targets -> host.forward(items, targets); forwarding = null }
+                    }
                 }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
@@ -770,6 +786,9 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override val images = mutableStateMapOf<String, ImageBitmap>()
     override val groupImages = mutableStateMapOf<String, ImageBitmap>()
     override var draft by mutableStateOf("")
+    override var replyTo by mutableStateOf<ReplyTarget?>(null)
+    override fun react(chat: String, msgId: String, emoji: String) {}
+    override fun forward(items: List<ChatMessage>, targets: List<String>) {}
     override val busy = false
     override val locked = false
     override val searching = false

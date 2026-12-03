@@ -24,8 +24,41 @@ internal data class ChatMessage(
     /** Hops left in the envelope when it arrived (received messages only; reported by the envelope, not proven). */
     val hopsLeft: Int? = null,
     /** In a group, the message's id in the endpoint (needed to delete it on this phone). */
-    val gid: String? = null
+    val gid: String? = null,
+    /** The message's id in the endpoint, the same on every phone. Replies and reactions name a message by it. */
+    val msgId: String? = null,
+    /** The id of the message this one answers and the sender's copy of what it said (up to 100 characters). */
+    val replyTo: String? = null,
+    val replyQuote: String? = null,
+    /** The sender marked it "Forwarded". */
+    val forwarded: Boolean = false,
+    /** One reaction per person. */
+    val reactions: List<ReactionRef> = emptyList()
 )
+
+/** One person's reaction: [who] is "me" for this phone's owner, otherwise the other person (a member key in a group). */
+internal data class ReactionRef(val who: String, val emoji: String)
+
+/** What the next message answers, shown above the composer. */
+internal data class ReplyTarget(val msgId: String, val quote: String, val author: String)
+
+/** The six reactions the long-press row offers. The format accepts any, so a later version can offer more. */
+internal val QuickReactions = listOf("\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDE22", "\uD83D\uDE4F")
+
+/** A copy of [text] short enough and clean enough to be sent as a quote: one line, 100 characters at most. */
+internal fun quoteOf(text: String): String {
+    val flat = text.map { if (it.isISOControl() || it == '\n') ' ' else it }.joinToString("").trim().replace(Regex(" {2,}"), " ")
+    val points = flat.codePoints().toArray()
+    return if (points.size <= 100) flat else String(points, 0, 99) + "\u2026"
+}
+
+/** The reactions a message JSON carries (empty when it has none). */
+internal fun parseReactions(items: org.json.JSONArray?): List<ReactionRef> =
+    if (items == null) emptyList() else (0 until items.length()).mapNotNull { i -> items.optJSONObject(i)?.let { ReactionRef(it.optString("who"), it.optString("emoji")) } }
+
+/** Reactions grouped by emoji, most used first: the chips under a bubble. The flag says one of them is mine. */
+internal fun reactionChips(reactions: List<ReactionRef>): List<Triple<String, Int, Boolean>> =
+    reactions.groupBy { it.emoji }.map { (e, l) -> Triple(e, l.size, l.any { it.who == "me" }) }.sortedByDescending { it.second }
 
 /** An attachment as the endpoint reports it. [state] is 0 when it is not in the store, 1 receiving, 3 ready. */
 internal data class AttachmentRef(

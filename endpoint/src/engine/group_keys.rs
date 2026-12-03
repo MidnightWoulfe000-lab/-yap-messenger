@@ -27,6 +27,8 @@ const KIND_HANDOVER_WEEKLY: u8 = 2;
 const KIND_TEXT: u8 = 1;
 const KIND_ATTACHMENT: u8 = 2;
 const KIND_EVENT: u8 = 3;
+const KIND_EXTRAS: u8 = 4;
+const KIND_REACTION: u8 = 5;
 const MAX_SKDM: usize = 256;
 pub(super) const MAX_HEADS: usize = 16;
 /// A piece older than 32 days, or more than 2 days ahead, is refused (group 3.4).
@@ -115,6 +117,17 @@ pub struct GroupMessage {
     /// Set for an attachment message (`YGM1` kind 2); the bytes live in the attachment store.
     #[serde(default)]
     pub attachment: Option<AttachmentInfo>,
+    /// The message this one answers and the sender's copy of what it said (`YGM1` kind 4).
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub reply_quote: Option<String>,
+    /// Marked "Forwarded" by the sender (`YGM1` kind 4).
+    #[serde(default)]
+    pub forwarded: bool,
+    /// One reaction per member (`YGM1` kind 5 applies them; "me" is this phone).
+    #[serde(default)]
+    pub reactions: Vec<crate::extras::Reacted>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -529,9 +542,107 @@ impl State {
                 hops_left: None,
                 unread: false,
                 attachment: None,
+                reply_to: None,
+                reply_quote: None,
+                forwarded: false,
+                reactions: Vec::new(),
             },
         );
         Ok(sent)
+    }
+
+    /// Sends group text with a reply and/or the forwarded mark (`YGM1` kind 4).
+    pub(in crate::engine) async fn group_send_extras(
+        &mut self,
+        group: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        quote: &str,
+        forwarded: bool,
+        now: u64,
+    ) -> Result<Value> {
+        let reply = match reply_to {
+            Some(t) => Some(crate::extras::Reply {
+                target: bytes::unhex(t)?
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("reply target"))?,
+                quote: quote.to_owned(),
+            }),
+            None => None,
+        };
+        let payload = crate::extras::encode_extras(&crate::extras::Extras {
+            forwarded,
+            reply,
+            text: text.to_owned(),
+        })?;
+        let sent = self
+            .group_send_kind(group, KIND_EXTRAS, payload, now)
+            .await?;
+        let (_, me) = self.group_me()?;
+        self.push_chat(
+            group,
+            GroupMessage {
+                id: sent["message"].as_str().unwrap_or_default().to_owned(),
+                mine: true,
+                sender: member_name(&me),
+                text: text.to_owned(),
+                created: now,
+                envelope: sent["envelope"].as_str().unwrap_or_default().to_owned(),
+                acknowledged_at: None,
+                hops_left: None,
+                unread: false,
+                attachment: None,
+                reply_to: reply_to.map(str::to_owned),
+                reply_quote: reply_to.map(|_| quote.to_owned()),
+                forwarded,
+                reactions: Vec::new(),
+            },
+        );
+        Ok(sent)
+    }
+
+    /// Sends a reaction to a group message (`YGM1` kind 5); an empty emoji takes mine away.
+    pub(in crate::engine) async fn group_react(
+        &mut self,
+        group: &str,
+        target: &str,
+        emoji: &str,
+        now: u64,
+    ) -> Result<Value> {
+        let t: [u8; 16] = bytes::unhex(target)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("reaction target"))?;
+        let payload = crate::extras::encode_reaction(&t, emoji)?;
+        ensure!(
+            self.groups
+                .keys
+                .chats
+                .get(group)
+                .is_some_and(|c| c.iter().any(|x| x.id == target)),
+            "that message is not in this group"
+        );
+        let sent = self
+            .group_send_kind(group, KIND_REACTION, payload, now)
+            .await?;
+        if let Some(m) = self
+            .groups
+            .keys
+            .chats
+            .get_mut(group)
+            .and_then(|c| c.iter_mut().find(|x| x.id == target))
+        {
+            crate::extras::apply_reaction(&mut m.reactions, "me", emoji, now);
+        }
+        Ok(sent)
+    }
+
+    /// Reactions that arrived before the group message `id`, for it to start with.
+    fn take_group_pending(&mut self, group: &str, id: &str, now: u64) -> Vec<crate::extras::Reacted> {
+        let mut out = Vec::new();
+        for p in crate::extras::take_pending(&mut self.pending_reactions, group, id, now) {
+            crate::extras::apply_reaction(&mut out, &p.who, &p.emoji, p.at);
+        }
+        out
     }
 
     /// Sends a group attachment: its manifest as `YGM1` kind 2 and each piece as its own class-2
@@ -584,6 +695,10 @@ impl State {
                 hops_left: None,
                 attachment: Some(attachment_info(&m)),
                 unread: false,
+                reply_to: None,
+                reply_quote: None,
+                forwarded: false,
+                reactions: Vec::new(),
             },
         );
         for raw in pieces {
@@ -1020,6 +1135,7 @@ impl State {
                     return Ok(json!({"duplicate": true}));
                 }
                 self.groups.keys.sender_keys = keys;
+                let attach_reactions = self.take_group_pending(&group, &id, now);
                 self.push_chat(
                     &group,
                     GroupMessage {
@@ -1033,6 +1149,10 @@ impl State {
                         hops_left: Some(header.hops),
                         attachment: Some(attachment_info(&y)),
                         unread: true,
+                        reply_to: None,
+                        reply_quote: None,
+                        forwarded: false,
+                        reactions: attach_reactions,
                     },
                 );
                 return Ok(json!({"group": group, "duplicate": false,
@@ -1041,11 +1161,50 @@ impl State {
                     "segments":y.segments,"manifest":bytes::encode(&m.payload),
                     "message":id,"created":m.creation}}));
             }
+            if m.kind == KIND_REACTION {
+                let r = crate::extras::decode_reaction(&m.payload)?;
+                self.groups.keys.sender_keys = keys;
+                let target = bytes::hex(&r.target);
+                let who = member_name(&sender);
+                let applied = self
+                    .groups
+                    .keys
+                    .chats
+                    .get_mut(&group)
+                    .and_then(|c| c.iter_mut().find(|x| x.id == target));
+                if let Some(msg) = applied {
+                    let before = msg.reactions.iter().find(|x| x.who == who).map(|x| x.emoji.clone());
+                    crate::extras::apply_reaction(&mut msg.reactions, &who, &r.emoji, m.creation);
+                    let after = msg.reactions.iter().find(|x| x.who == who).map(|x| x.emoji.clone());
+                    let notify = before != after && after.is_some() && msg.mine;
+                    return Ok(json!({"group": group, "duplicate": false, "reaction":
+                        {"type":"reaction","chat":group,"target":target,"emoji":r.emoji,"applied":true,"notify":notify}}));
+                }
+                crate::extras::hold_pending(
+                    &mut self.pending_reactions,
+                    crate::extras::Pending {
+                        chat: group.clone(),
+                        target: target.clone(),
+                        who,
+                        emoji: r.emoji.clone(),
+                        at: m.creation,
+                        received: now,
+                    },
+                    now,
+                );
+                return Ok(json!({"group": group, "duplicate": false, "reaction":
+                    {"type":"reaction","chat":group,"target":target,"emoji":r.emoji,"applied":false,"notify":false}}));
+            }
             ensure!(
-                m.kind == KIND_TEXT,
-                "only group text, attachments and events are handled"
+                m.kind == KIND_TEXT || m.kind == KIND_EXTRAS,
+                "only group text, attachments, reactions and events are handled"
             );
-            let text = read_text(&m.payload)?;
+            let (text, extras) = if m.kind == KIND_EXTRAS {
+                let e = crate::extras::decode_extras(&m.payload)?;
+                (e.text.clone(), Some(e))
+            } else {
+                (read_text(&m.payload)?, None)
+            };
             let id = bytes::hex(&m.id);
             if self
                 .groups
@@ -1057,6 +1216,7 @@ impl State {
                 return Ok(json!({"duplicate": true}));
             }
             self.groups.keys.sender_keys = keys;
+            let reactions = self.take_group_pending(&group, &id, now);
             self.push_chat(
                 &group,
                 GroupMessage {
@@ -1070,6 +1230,14 @@ impl State {
                     hops_left: Some(header.hops),
                     unread: true,
                     attachment: None,
+                    reply_to: extras
+                        .as_ref()
+                        .and_then(|e| e.reply.as_ref().map(|r| bytes::hex(&r.target))),
+                    reply_quote: extras
+                        .as_ref()
+                        .and_then(|e| e.reply.as_ref().map(|r| r.quote.clone())),
+                    forwarded: extras.as_ref().is_some_and(|e| e.forwarded),
+                    reactions,
                 },
             );
             return Ok(json!({"group": group, "duplicate": false}));

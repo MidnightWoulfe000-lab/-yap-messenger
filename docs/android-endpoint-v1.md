@@ -101,6 +101,19 @@ authenticated receipt or expiry. Retry the stored ciphertext, never re-encrypt
 the same logical message on a transport retry. Exact receipt bytes remain in the
 accepted-message cache so loss/crash can be recovered by retransmitting the text.
 
+### Replies, reactions and forwarding
+
+Phase 1 of the message extras adds four operations, with the byte formats in
+[the proposal](proposals/message-extras-v1.md#phase-1-formats): `send_extras` and
+`react` (one-to-one, `YEP1` kinds `07` and `08`), and `group_send_extras` and
+`group_react` (`YGM1` kinds 4 and 5). `send_extras` takes `contact`, `text`, and
+optionally `reply_to` (a message ID, hex), `quote` (up to 100 characters) and
+`forwarded`. `react` takes `contact`, `target` and `emoji` (empty removes it); the
+group versions take `group` instead of `contact`. Every message in the view carries
+`id`, `reply_to`, `reply_quote`, `forwarded` and `reactions` (`who` is `me` for this
+phone, `them` in a one-to-one chat, or the member key in a group). A one-to-one
+`receive` that applied or held a reaction also returns it under `reaction`.
+
 ## Transports and UI
 
 > **Superseded for local transports by [local mesh v2](proposals/local-mesh-v2.md).**
