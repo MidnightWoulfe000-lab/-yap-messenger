@@ -1,0 +1,163 @@
+# Proposal: replies, reactions, forwarding, edits, deleting for everyone, mentions and disappearing messages
+
+Status: **phase 1 decided, building** (3 December 2026). Phases 2 to 4 still wait for the
+owner's decisions. No byte formats are
+fixed here. Once the decisions below are made, each phase gets its exact formats written
+into this document and checked before any code is written.
+
+## Why this needs the engine
+
+Polish batch 1 only changes screens. These features are different: they make phones
+send each other new kinds of messages, so they change the encrypted message formats in
+`endpoint/` and the Android files that pass messages through (`SecureModel.kt`,
+`EndpointRepository.kt`, `NativeBridge.kt`). Those are protected, so every phase needs
+the owner's direct approval in the session that builds it, and a two-phone test before
+the next phase starts.
+
+## What we already have
+
+Every message already carries an ID that both sides know:
+
+- one-to-one: the 16-byte message ID that receipts (`YEP1` kind `02`) point back to;
+- groups: the 16-byte message ID in every `YGM1` header.
+
+So a reply, reaction, edit or deletion can name the message it is about. Both formats
+also have a kind byte with free values, so new message types slot in without touching
+encryption, keys, sessions or the mesh.
+
+Today text is strict: `YEP1` kind `01` and `YGM1` kind 1 are a length and the text, and
+nothing else is allowed after them. So we can't bolt extra fields onto ordinary text.
+
+## Proposed shape (same for one-to-one and groups)
+
+1. **Text with extras**: a new kind holding the text plus optional fields:
+   - **replying to** (message ID, plus a short copy of the quoted text);
+   - **mentions** (groups only);
+   - **forwarded** flag.
+
+   Plain text with none of these keeps using today's kind.
+2. **Reaction**: a new kind. It names the message and carries one emoji, or nothing to
+   take the reaction away.
+3. **Edit**: a new kind. It names the message and carries the new text.
+4. **Delete for everyone**: a new kind. It names the message.
+
+Each also arrives in the group version through `YGM1`, under the sender key, so in both
+cases the message comes from the sender it says it does. A phone only accepts an edit or
+deletion from the person who sent the original.
+
+**Things arrive out of order on the mesh.** A reaction or edit can turn up before the
+message it is about. Proposal: keep it for up to 7 days (bounded, like the outgoing store)
+and apply it if the message shows up, otherwise drop it.
+
+## Phases
+
+| Phase | What | Why this order |
+| --- | --- | --- |
+| 1 | Reply, reactions, forward | What people use most; all three are small |
+| 2 | Edit, delete for everyone | Both change a message that's already shown, so they share the same checks |
+| 3 | Mentions | Needs mute from polish batch 1, since a mention gets through a muted group |
+| 4 | Disappearing messages | A security feature, so it gets its own written spec and a SECURITY.md check |
+
+Each phase is one session: engine first, then screens, then unit, engine and connected
+tests, then a debug build for the two-phone test.
+
+## Decided for phase 1 (owner, 3 December 2026)
+
+- Reply: carries the original's ID plus a short copy of its text, up to 100 characters (1a).
+- Reactions: one per person per message, and a new one replaces it (2a).
+- Reaction notifications: yes for reactions to your own messages, never in a muted chat (3a).
+- Forwarded messages say "Forwarded" (4a).
+- Forwarding a photo or file sends it again under a new file key (5a, planner's call:
+  it is the same as attaching it fresh).
+
+## Decisions for the owner
+
+These are product and privacy choices, so the planner doesn't make them. The recommended
+option is listed first.
+
+**Reply**
+1. What does the reply carry?
+   - **(a)** The original's ID plus a short copy of its text (up to 100 characters), so
+     the quote still shows if the other phone deleted or never got the original.
+   - (b) The ID only. That's smaller, but the quote is blank when the original is missing.
+
+**Reactions**
+2. How many reactions per person on one message?
+   - **(a)** One, and a new one replaces it (WhatsApp).
+   - (b) Several.
+3. Does a reaction give a notification?
+   - **(a)** Yes for reactions to your own messages, and never in a muted chat.
+   - (b) Never.
+
+**Forward**
+4. Should a forwarded message say "Forwarded"?
+   - **(a)** Yes (WhatsApp).
+   - (b) No, it looks like a fresh message. Then forwarding needs no engine change at all
+     and can move into a screen-only batch.
+5. Forwarding a photo or file:
+   - **(a)** Send it again under a new file key (simple, and the same as attaching it
+     fresh).
+   - (b) Nothing else is planned.
+
+**Edit**
+6. How long after sending can you edit?
+   - **(a)** 15 minutes (WhatsApp).
+   - (b) Any time.
+   - (c) 1 hour.
+7. What do others see?
+   - **(a)** The new text with "Edited".
+   - (b) The same, plus a way to see the old text.
+
+**Delete for everyone**
+8. Time limit:
+   - **(a)** 2 days (WhatsApp).
+   - (b) Any time.
+   - (c) 1 hour.
+9. Who can delete someone else's message in a group? This is a governance question, so it
+   has no default:
+   - (a) Nobody: only the sender.
+   - (b) Admins, and in a collective, anyone.
+   - (c) Something else.
+10. What the sender sees afterwards:
+    - **(a)** "You asked the others' phones to delete this. Yap can't check that they did."
+    - It must never claim the message is gone from other phones.
+
+**Mentions**
+11. Can a mention get through a muted group?
+    - **(a)** Yes (WhatsApp).
+    - (b) No.
+12. Is there an @everyone?
+    - **(a)** No.
+    - (b) Admins only.
+    - (c) Anyone.
+
+**Disappearing messages** (phase 4; you can answer these later)
+13. Who can turn it on?
+    - **(a)** Either person in a one-to-one chat, and admins (anyone in a collective) in a
+      group.
+    - (b) Something else.
+14. Timer choices:
+    - **(a)** 24 hours, 7 days, 90 days (WhatsApp).
+    - (b) Other values.
+15. When does the timer start?
+    - **(a)** When the message is sent.
+    - (b) When it's first seen.
+    - Either way, the screen must say that someone can still screenshot or copy a message
+      first.
+
+## What stays out
+
+Group 3 (read receipts, typing, last seen, contact sync, online status) is not being
+built: owner decision, 2 December 2026.
+
+## Tests for every phase
+
+- **Engine tests:** encode and decode each new kind; refuse bad lengths, unknown kinds and
+  trailing bytes; refuse an edit or deletion from someone other than the sender; handle
+  out-of-order arrival (reaction before message) and the 7-day drop.
+- **Group end-to-end test:** with three members, check that a reply, reaction, edit and
+  deletion reach everyone, including a member who catches up later.
+- **Android tests:** UI tests for the long-press menu entries, and connected tests on
+  `yap_test`.
+- **Real phones:** both phones update and exchange each new kind in a one-to-one chat and
+  in a group, before the next phase begins.
