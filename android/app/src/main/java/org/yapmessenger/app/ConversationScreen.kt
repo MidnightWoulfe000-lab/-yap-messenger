@@ -221,7 +221,7 @@ internal fun ConversationScreen(
                     IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = YapSheetPalette.StageText)
                     }
-                    YapAvatar(if (preview || secure) chat.name else "", chat.group, 40, photo = chat.photo)
+                    Box(Modifier.sharedAvatar(chat.id)) { YapAvatar(if (preview || secure) chat.name else "", chat.group, 40, photo = chat.photo) }
                     Spacer(Modifier.width(12.dp))
                     Column(
                         Modifier.weight(1f)
@@ -380,6 +380,7 @@ internal fun ConversationScreen(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
+                .riseFromBottom()
                 .padding(top = sheetTopOffset),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = YapSheetPalette.SheetWhite,

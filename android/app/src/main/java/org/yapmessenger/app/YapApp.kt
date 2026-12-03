@@ -249,6 +249,7 @@ internal fun YapApp(
     )
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun YapAppContent(
     host: YapAppHost,
@@ -401,18 +402,23 @@ internal fun YapAppContent(
             }
         }
         Box(Modifier.weight(1f)) {
-            // Opening a chat slides it up from below; going back slides it down. Other screens fade.
+            // Opening a chat fades the list away while the chat's sheet rises from below (see riseFromBottom). Other screens fade.
             // Both stop when Reduce motion is on in Yap or animations are removed in Android.
+            SharedTransitionLayout(Modifier.fillMaxSize()) {
+            val sharedScope = this
             AnimatedContent(screen, Modifier.fillMaxSize(), transitionSpec = {
                 val open = initialState == "chats" && targetState == "conversation"
                 val close = initialState == "conversation" && targetState == "chats"
                 when {
                     reduceMotion || noSystemAnimations -> EnterTransition.None togetherWith ExitTransition.None
-                    open -> (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200))) togetherWith fadeOut(tween(300))
-                    close -> (fadeIn(tween(250))) togetherWith (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220))) using SizeTransform(clip = false)
+                    open -> fadeIn(tween(140)) togetherWith fadeOut(tween(180))
+                    close -> fadeIn(tween(260, delayMillis = 60)) togetherWith fadeOut(tween(200, delayMillis = 120))
                     else -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
                 }.apply { targetContentZIndex = if (close) -1f else 1f }
             }, label = "screen") { shown ->
+            // The avatar flies between the list and the chat header, and the chat's sheet rises from the bottom.
+            val still = reduceMotion || noSystemAnimations
+            CompositionLocalProvider(LocalSharedTransition provides if (still) null else sharedScope, LocalScreenAnimation provides if (still) null else this) {
             when (shown) {
                 "chats" -> ChatsScreen(
                     chats = if (preview) previewChats else realChats,
@@ -643,6 +649,8 @@ internal fun YapAppContent(
                         onLeaveGroupHere = { group?.let { host.leaveGroupHere(it.id) } }
                     )
                 } else GroupDetailsScreen(chat, back = { back() }, message = { screen = "conversation" })
+            }
+            }
             }
             }
         }
