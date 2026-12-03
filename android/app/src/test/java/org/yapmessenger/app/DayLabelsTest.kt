@@ -105,4 +105,37 @@ class DayLabelsTest {
         assertEquals("27 Nov 2025", chatListTime(at(2025, 11, 27, 8, 0), now, zone, uk))
         assertEquals("", chatListTime(0, now, zone, uk))
     }
+
+    // The owner's group on 27 November: seen at 3:51 pm, with messages from last night and from just after midnight.
+    @Test fun aGroupAcrossMidnightGetsYesterdayAndTodayAndOlderDaysGetTheirOwn() {
+        val rows = withDaySeparators(listOf(
+            ChatMessage(false, "old", id = 1, createdAt = at(2026, 11, 18, 10, 0), group = true),
+            ChatMessage(true, "week", id = 2, createdAt = at(2026, 11, 22, 9, 0), group = true),
+            ChatMessage(false, "night", id = 3, createdAt = at(2026, 11, 26, 20, 52), group = true),
+            ChatMessage(false, "late", id = 4, createdAt = at(2026, 11, 26, 23, 59, 59, 999_000_000), group = true),
+            ChatMessage(true, "after midnight", id = 5, createdAt = at(2026, 11, 27, 0, 22), group = true),
+            ChatMessage(false, "early", id = 6, createdAt = at(2026, 11, 27, 0, 23), group = true),
+            ChatMessage(true, "morning", id = 7, createdAt = at(2026, 11, 27, 0, 45), group = true)
+        ), today, zone, uk)
+        assertEquals(
+            listOf("[18 November]", "old", "[Sunday]", "week", "[Yesterday]", "night", "late", "[Today]", "after midnight", "early", "morning"),
+            labels(rows)
+        )
+    }
+
+    @Test fun theSameMessagesInAOneToOneChatGetTheSameSeparators() {
+        val rows = withDaySeparators(listOf(
+            ChatMessage(true, "a", id = 1, createdAt = at(2026, 11, 26, 20, 52), secure = true),
+            ChatMessage(false, "b", id = 2, createdAt = at(2026, 11, 27, 0, 22), secure = true)
+        ), today, zone, uk)
+        assertEquals(listOf("[Yesterday]", "a", "[Today]", "b"), labels(rows))
+    }
+
+    @Test fun theClockChangeNightStillSplitsAtLocalMidnight() {
+        // 29 March 2026: clocks go forward at 01:00 UTC. 00:30 and 02:30 local are the same day; 23:30 the day before is not.
+        val rows = withDaySeparators(listOf(
+            message(1, at(2026, 3, 28, 23, 30)), message(2, at(2026, 3, 29, 0, 30)), message(3, at(2026, 3, 29, 2, 30))
+        ), LocalDate.of(2026, 3, 29), zone, uk)
+        assertEquals(listOf("[Yesterday]", "m1", "[Today]", "m2", "m3"), labels(rows))
+    }
 }

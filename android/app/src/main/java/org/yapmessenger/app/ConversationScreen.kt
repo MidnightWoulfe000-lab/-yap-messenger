@@ -16,7 +16,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +42,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -117,9 +121,29 @@ internal fun ConversationScreen(
     var matchAt by remember { mutableIntStateOf(0) }
     var stageExpanded by rememberSaveable { mutableStateOf(false) }
     val matches = remember(messages, query) { searchMatches(messages, query) }
+    // Day separators come from each message's own time and the phone's local midnight, in one-to-one chats and groups alike.
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val today = java.time.LocalDate.now(zone)
+    val rows = remember(messages, today) { withDaySeparators(messages, today, zone, java.util.Locale.getDefault()) }
+    val messageIndex = remember(messages) { messages.withIndex().associate { it.value.id to it.index } }
+    val rowOf = remember(rows) { rows.withIndex().mapNotNull { (at, row) -> (row as? ConversationRow.Message)?.let { it.message.id to at } }.toMap() }
+    val dayOf = remember(messages) { messages.map { if (it.createdAt > 0) localDay(it.createdAt, zone) else null } }
     val selecting = chosen.isNotEmpty()
     val single = messages.firstOrNull { it.id in chosen && !it.notice }.takeIf { chosen.size == 1 }
     var pickerOpen by remember { mutableStateOf(false) }
+    // Where the selected message is on screen (window coordinates), so the emoji row can sit next to it.
+    var anchor by remember { mutableStateOf<Pair<Long, androidx.compose.ui.geometry.Rect>?>(null) }
+    var listOrigin by remember { mutableStateOf(Offset.Zero) }
+    val composerFocus = remember { FocusRequester() }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // Answering a message (a swipe, or Reply in the bar) puts the cursor in the message field with the keyboard up.
+    LaunchedEffect(replyTo?.msgId) {
+        if (replyTo != null && !preview) {
+            kotlinx.coroutines.delay(60)
+            runCatching { composerFocus.requestFocus() }
+            keyboardController?.show()
+        }
+    }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -135,16 +159,16 @@ internal fun ConversationScreen(
     LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.drop(1).collect { if (!it) followBottom = !listState.canScrollForward } }
     var seen by remember { mutableIntStateOf(messages.size) }
     LaunchedEffect(messages.size, pending) {
-        if (messages.isNotEmpty() && (followBottom || messages.last().mine)) { listState.scrollToItem(messages.size); followBottom = true }
+        if (messages.isNotEmpty() && (followBottom || messages.last().mine)) { listState.scrollToItem(rows.size); followBottom = true }
     }
     LaunchedEffect(messages.size, followBottom) { if (followBottom) seen = messages.size }
     val fresh = newSince(messages, seen)
     val awayFromBottom by remember { derivedStateOf { listState.canScrollForward } }
-    LaunchedEffect(matches) { matchAt = matches.lastIndex.coerceAtLeast(0); matches.getOrNull(matchAt)?.let { listState.scrollToItem(it + 1) } }
+    LaunchedEffect(matches) { matchAt = matches.lastIndex.coerceAtLeast(0); matches.getOrNull(matchAt)?.let { listState.scrollToItem(rowOf[messages[it].id] ?: 0) } }
     fun step(up: Boolean) {
         if (matches.isEmpty()) return
         matchAt = stepMatch(matchAt, matches.size, up)
-        scope.launch { listState.scrollToItem(matches[matchAt] + 1) }
+        scope.launch { listState.scrollToItem(rowOf[messages[matches[matchAt]].id] ?: 0) }
     }
 
     val online = chat.group || (preview && chat.id == "maya") || (secure && sendEnabled)
@@ -434,27 +458,12 @@ internal fun ConversationScreen(
                     )
                 }
 
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { listOrigin = it.positionInWindow() }) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                     ) {
-                        item {
-                            Row(
-                                Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                HorizontalDivider(Modifier.weight(1f), color = YapSheetPalette.SheetDivider)
-                                Text(
-                                    "TODAY",
-                                    color = YapSheetPalette.SheetMuted,
-                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
-                                )
-                                HorizontalDivider(Modifier.weight(1f), color = YapSheetPalette.SheetDivider)
-                            }
-                        }
                         if (messages.isEmpty()) item {
                             Column(
                                 Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 16.dp),
@@ -476,15 +485,33 @@ internal fun ConversationScreen(
                                 )
                             }
                         }
-                        itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                            val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine && messages[index - 1].sender == message.sender
-                            val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine && messages[index + 1].sender == message.sender
-                            if (index > 0) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 12.dp))
+                        items(rows, key = { it.key }) { row ->
+                            if (row is ConversationRow.Day) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp).semantics(mergeDescendants = true) { heading() },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    HorizontalDivider(Modifier.weight(1f), color = YapSheetPalette.SheetDivider)
+                                    Text(
+                                        row.label.uppercase(),
+                                        color = YapSheetPalette.SheetMuted,
+                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+                                    )
+                                    HorizontalDivider(Modifier.weight(1f), color = YapSheetPalette.SheetDivider)
+                                }
+                                return@items
+                            }
+                            val message = (row as ConversationRow.Message).message
+                            val index = messageIndex.getValue(message.id)
+                            val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine && messages[index - 1].sender == message.sender && dayOf[index - 1] == dayOf[index]
+                            val sameAsNext = index < messages.lastIndex && !messages[index + 1].notice && messages[index + 1].mine == message.mine && messages[index + 1].sender == message.sender && dayOf[index + 1] == dayOf[index]
+                            if (index > 0 && dayOf[index - 1] == dayOf[index]) Spacer(Modifier.height(if (sameAsPrev) 4.dp else 12.dp))
                             if (message.notice) {
                                 Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
                                     Text(message.body, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                                 }
-                                return@itemsIndexed
+                                return@items
                             }
                             MessageBubble(
                                 message = message,
@@ -498,11 +525,12 @@ internal fun ConversationScreen(
                                 toggle = { chosen = if (message.id in chosen) chosen - message.id else chosen + message.id },
                                 query = query,
                                 active = matches.getOrNull(matchAt) == index && query.isNotBlank(),
+                                onAnchor = { r -> if (r != null) anchor = message.id to r else if (anchor?.first == message.id) anchor = null },
                                 peerName = chat.name,
                                 original = message.replyTo?.let { target -> messages.firstOrNull { it.msgId == target } },
                                 openOriginal = {
                                     val at = messages.indexOfFirst { it.msgId == message.replyTo }
-                                    if (at >= 0) scope.launch { followBottom = false; listState.scrollToItem(at + 1) }
+                                    if (at >= 0) scope.launch { followBottom = false; listState.scrollToItem(rowOf[messages[at].id] ?: 0) }
                                 },
                                 onReply = if (preview || message.msgId == null || onReact == null) null else ({
                                     onReplyChange(ReplyTarget(message.msgId, quoteOf(message.body), if (message.mine) "You" else message.sender ?: chat.name))
@@ -523,7 +551,8 @@ internal fun ConversationScreen(
 
                     if (single != null && !preview && onReact != null && single.msgId != null) {
                         val mine = single.reactions.firstOrNull { it.who == "me" }?.emoji
-                        ReactionRow(mine, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), onPick = { emoji ->
+                        val at = anchor?.takeIf { it.first == single.id }?.second
+                        if (at != null) ReactionRow(mine, Modifier.anchoredTo(at.translate(-listOrigin.x, -listOrigin.y), single.mine), onPick = { emoji ->
                             onReact(single, if (emoji == mine) "" else emoji); chosen = emptySet()
                         }, more = { pickerOpen = true })
                     }
@@ -534,7 +563,7 @@ internal fun ConversationScreen(
                     if (awayFromBottom && !selecting) {
                         Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
                             SmallFloatingActionButton(
-                                onClick = { scope.launch { listState.scrollToItem(messages.size); followBottom = true; seen = messages.size } },
+                                onClick = { scope.launch { listState.scrollToItem(rows.size); followBottom = true; seen = messages.size } },
                                 containerColor = YapSheetPalette.SheetSurface,
                                 contentColor = YapSheetPalette.SheetInk,
                                 shape = CircleShape,
@@ -571,7 +600,8 @@ internal fun ConversationScreen(
                     enabled = !preview && sendEnabled,
                     send = send,
                     maxBytes = maxBytes,
-                    onPhoto = if (preview) null else onPhoto
+                    onPhoto = if (preview) null else onPhoto,
+                    focus = composerFocus
                 )
             }
         }
@@ -645,6 +675,7 @@ private fun MessageBubble(
     toggle: () -> Unit = {},
     query: String = "",
     active: Boolean = false,
+    onAnchor: (androidx.compose.ui.geometry.Rect?) -> Unit = {},
     peerName: String = "",
     original: ChatMessage? = null,
     openOriginal: () -> Unit = {},
@@ -660,6 +691,9 @@ private fun MessageBubble(
     val swipeScope = rememberCoroutineScope()
     val motion = systemMotionEnabled()
     val canSwipe = !selecting && (onReply != null || onForward != null)
+    val place = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    LaunchedEffect(chosen) { if (chosen) place[0]?.takeIf { it.isAttached }?.let { onAnchor(it.boundsInWindow()) } }
+    DisposableEffect(chosen) { onDispose { if (chosen) onAnchor(null) } }
     val actions = buildList {
         if (onReply != null) add(CustomAccessibilityAction("Reply") { onReply(); true })
         if (onForward != null) add(CustomAccessibilityAction("Forward") { onForward(); true })
@@ -752,6 +786,7 @@ private fun MessageBubble(
             Box {
                 Column(
                     Modifier.widthIn(max = if (message.mine) 268.dp else 286.dp)
+                        .onGloballyPositioned { place[0] = it; if (chosen) onAnchor(it.boundsInWindow()) }
                         .then(modifier)
                         .combinedClickable(
                             onClickLabel = if (photo != null && image != null) "Open photo" else null,
@@ -1010,7 +1045,8 @@ private fun Composer(
     enabled: Boolean,
     send: () -> Unit,
     maxBytes: Int,
-    onPhoto: (() -> Unit)? = null
+    onPhoto: (() -> Unit)? = null,
+    focus: FocusRequester = remember { FocusRequester() }
 ) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
     val canSend = enabled && bytes in 1..maxBytes && !pending
@@ -1063,7 +1099,7 @@ private fun Composer(
                         errorIndicatorColor = Color.Transparent,
                         cursorColor = YapSheetPalette.PillActiveText
                     ),
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 )
             }
             if (bytes == 0 && actions != null) VoiceHoldButton(voice, enabled && !pending)
@@ -1228,5 +1264,22 @@ private fun ReactionRow(mine: String?, modifier: Modifier, onPick: (String) -> U
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Default.Add, null, tint = YapSheetPalette.SheetInk) }
         }
+    }
+}
+
+/**
+ * Puts the emoji row next to the message it belongs to: just above it, or just below when there is no room above, lined up with
+ * the bubble's side (right for your own messages, left for theirs), and always inside the area it is placed in.
+ */
+private fun Modifier.anchoredTo(bubble: androidx.compose.ui.geometry.Rect, mine: Boolean): Modifier = layout { measurable, constraints ->
+    val gap = 8.dp.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    layout(width, height) {
+        val above = bubble.top - placeable.height - gap
+        val y = (if (above >= 0f) above else bubble.bottom + gap).toInt().coerceIn(0, (height - placeable.height).coerceAtLeast(0))
+        val x = (if (mine) bubble.right - placeable.width else bubble.left).toInt().coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+        placeable.placeRelative(x, y)
     }
 }

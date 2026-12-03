@@ -9,7 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The full-screen forward picker: search, choosing, the limit of five, and sending to two chats. */
+/** The forward bottom sheet: search, choosing, the limit of five, sending to two chats, and closing. */
 @RunWith(AndroidJUnit4::class)
 class ForwardScreenUiTest {
     @get:Rule val compose = createComposeRule()
@@ -35,38 +35,42 @@ class ForwardScreenUiTest {
         }
     }
 
-    @Test fun showsSectionsAndLeavesOutRemovedGroupsAndPendingRequests() {
+    private fun recent(name: String) = compose.onNodeWithContentDescription("Recent chat $name")
+
+    @Test fun showsRecentAvatarsThenGroupsAndFriendsAndLeavesOutRemovedAndPending() {
         show()
         compose.onNodeWithText("Forward to…").assertIsDisplayed()
-        compose.onNodeWithText("Recent chats").assertIsDisplayed()
+        recent("Ana").assertIsDisplayed()
+        compose.onNodeWithText("Groups").assertIsDisplayed()
+        compose.onNodeWithText("Friends").assertIsDisplayed()
         compose.onNodeWithText("Removed group").assertDoesNotExist()
         compose.onNodeWithText("Waiting to be let in").assertDoesNotExist()
-        compose.onNodeWithText("Ana").assertIsDisplayed()
     }
 
-    @Test fun searchFiltersAsYouTypeWithoutHeadings() {
+    @Test fun searchFiltersAsYouTypeWithoutHeadingsOrRecentRow() {
         show()
         compose.onNode(hasSetTextAction()).performTextInput("cl")
         compose.onNodeWithText("Climbing club").assertIsDisplayed()
         compose.onNodeWithText("Ana").assertDoesNotExist()
-        compose.onNodeWithText("Recent chats").assertDoesNotExist()
+        recent("Ana").assertDoesNotExist()
         compose.onNodeWithText("Groups").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextReplacement("zzz")
         compose.onNodeWithText("No chats found").assertIsDisplayed()
     }
 
-    @Test fun twoChatsCanBeChosenRemovedAndSent() {
+    @Test fun twoChatsCanBeChosenAndSent() {
         show()
-        compose.onNodeWithText("Ana").performClick()
-        compose.onNodeWithText("Ben").performClick()
+        recent("Ana").performClick()
+        recent("Ben").performClick()
         compose.onNodeWithContentDescription("Send to 2 chats").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send to 2 chats").performClick()
+        compose.waitUntil(3_000) { sent != null }
         assertEquals(listOf("secure:ana", "secure:ben"), sent)
     }
 
     @Test fun aChosenChatCanBeRemovedFromTheStrip() {
         show()
-        compose.onNodeWithText("Ana").performClick()
+        recent("Ana").performClick()
         compose.onNodeWithContentDescription("Send to 1 chat").assertIsDisplayed()
         compose.onAllNodesWithText("Ana").onLast().performClick()
         compose.onNodeWithContentDescription("Send to 1 chat").assertDoesNotExist()
@@ -74,23 +78,27 @@ class ForwardScreenUiTest {
 
     @Test fun theSixthChatIsRefusedWithAMessage() {
         show()
-        listOf("Ana", "Ben", "Climbing club", "Cat", "Dan").forEach { compose.onNodeWithText(it).performClick() }
+        listOf("Ana", "Ben", "Climbing club", "Cat", "Dan").forEach { recent(it).performClick() }
         compose.onNodeWithContentDescription("Send to 5 chats").assertIsDisplayed()
-        compose.onNodeWithText("Eve").performClick()
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Fay"))
+        compose.onNodeWithText("Fay").performClick()
         compose.onNodeWithText("You can forward to up to 5 chats at a time.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send to 5 chats").assertIsDisplayed()
     }
 
     @Test fun archivedChatsAreOfferedButComeLast() {
         show()
-        compose.onNodeWithText("Old pal").performScrollTo().assertIsDisplayed()
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Old pal"))
+        compose.onNodeWithText("Old pal").assertIsDisplayed()
         compose.onNodeWithText("Archived").assertIsDisplayed()
+        recent("Old pal").assertDoesNotExist()
     }
 
-    @Test fun backLeavesWithoutSending() {
+    @Test fun backClosesTheSheetWithoutSending() {
         show()
-        compose.onNodeWithContentDescription("Back").performClick()
-        assertEquals(true, left)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+            .performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        compose.waitUntil(3_000) { left }
         assertNull(sent)
     }
 }

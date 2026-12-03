@@ -16,17 +16,18 @@ class ForwardLogicTest {
         chat("old", 100), chat("gone", 1, group = true, removed = true), chat("waiting:w", 0, group = true, waiting = true)
     )
 
-    @Test fun recentChatsAreTheFiveMostRecentAndNeverArchived() {
-        val s = forwardSections(all, setOf("old"), "")
-        assertEquals(listOf("Recent chats", "Friends"), s.map { it.title })
-        assertEquals(listOf("b", "c", "d", "e", "g1"), s[0].chats.map { it.id })
-        assertEquals(5, s[0].chats.size)
-        assertTrue(s.flatMap { it.chats }.none { it.removed || it.waiting })
+    @Test fun recentAvatarsAreTheSixMostRecentAndNeverArchivedOrUnavailable() {
+        val r = forwardRecent(all, setOf("old"))
+        assertEquals(listOf("b", "c", "d", "e", "g1", "a"), r.map { it.id })
+        assertTrue(r.none { it.removed || it.waiting || it.id == "old" })
     }
 
-    @Test fun archivedChatsAreIncludedButLastInTheirSection() {
+    @Test fun theFullListHasGroupsAndFriendsWithArchivedLast() {
         val s = forwardSections(all, setOf("old"), "")
-        assertEquals(listOf("a", "f", "old"), s.first { it.title == "Friends" }.chats.map { it.id }.let { it })
+        assertEquals(listOf("Groups", "Friends"), s.map { it.title })
+        assertEquals(listOf("g1"), s[0].chats.map { it.id })
+        assertEquals(listOf("b", "c", "d", "e", "a", "f", "old"), s[1].chats.map { it.id })
+        assertTrue(s.flatMap { it.chats }.none { it.removed || it.waiting })
     }
 
     @Test fun searchGivesOneListWithoutHeadings() {
