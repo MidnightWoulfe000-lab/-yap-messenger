@@ -1,6 +1,6 @@
 # Proposal: backing up your profile, friends and groups
 
-Status: **plan for review** (3 December 2026). No cryptography, byte formats or group rules
+Status: **owner decisions made; specification next** (3 December 2026). No cryptography, byte formats or group rules
 are fixed here. Each point marked *open* needs a written specification and review before
 anyone builds it, as [SECURITY.md](../SECURITY.md) asks. Backup strategy is already listed
 there as an open question.
@@ -123,7 +123,19 @@ and reviewed and must not be improvised.
 
 Planner's suggestion: start with (a). It's simpler, needs no sign-in, and fits "Easy" best.
 
-## Decisions for the owner
+## Decided (owner, 3 December 2026)
+
+- What new users start on: Yap asks during setup, with nothing chosen in advance.
+- Groups can say "members can't back up this group". Following the existing pattern, admins
+  set it, and in a collective anyone can. (The owner answered "yes"; who sets it is the
+  planner's reading, to be confirmed in the specification review.)
+- Restoring on a new phone makes the old phone stop working for that person.
+- Easy mode uses Android's own encrypted backup, choice (a).
+- Recovery code: 64 characters in groups of four; Yap never stores it.
+- Build order: Off, Easy and Strict first, then "a place you choose", then phone to phone
+  (the planner's call, as recommended).
+
+## Decisions as they were asked
 
 1. **The setting new users start on.** Recommended: ask during setup, with nothing chosen in
    advance.
