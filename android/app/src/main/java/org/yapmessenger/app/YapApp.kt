@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import java.io.File
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -333,18 +334,100 @@ internal fun YapAppContent(
     val scope = rememberCoroutineScope()
     val attachmentActions = host.rememberAttachments(secureId ?: groupId, inGroup = secureId == null && groupId != null)
     // A photo, GIF or sticker from the gallery or from the keyboard. A GIF is sent whole so it stays animated; anything else is a photo.
-    fun sendPicture(picture: PictureToSend?, fromKeyboard: Boolean = false) {
+    suspend fun sendPictureNow(picture: PictureToSend?, fromKeyboard: Boolean = false) {
         val target = secureId ?: groupId ?: return
-        scope.launch {
-            val sendAs = secureId == null
-            deliverPicture(picture, attachmentActions, fromKeyboard) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
-        }
+        val sendAs = secureId == null
+        deliverPicture(picture, attachmentActions, fromKeyboard) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
+    }
+    fun sendPicture(picture: PictureToSend?, fromKeyboard: Boolean = false) { scope.launch { sendPictureNow(picture, fromKeyboard) } }
+    // A caption goes as an ordinary message after the pictures. The attachment format has no caption field, and the typed draft is left as it was.
+    fun sendCaption(text: String) {
+        val id = secureId ?: groupId ?: return
+        if (text.isBlank()) return
+        val typed = host.draft
+        host.draft = text
+        if (secureId != null) host.send(id) else host.sendGroup(id)
+        host.draft = typed
     }
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && (secureId != null || groupId != null)) scope.launch {
             sendPicture(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPicture(context, uri, null) })
         }
     }
+    val pickAudio = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && (secureId != null || groupId != null)) scope.launch {
+            val picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPickedFile(context, uri) }
+            when {
+                picked == null -> attachmentActions?.setNotice("That file could not be read.")
+                picked.tooBig -> attachmentActions?.setNotice(BigFilesMessage)
+                else -> attachmentActions?.sendFile(picked.name, picked.mime, picked.bytes)
+            }
+        }
+    }
+    // Photos and videos chosen in the attach sheet, then the caption. A video is sent as a file, so a big one is refused in plain words.
+    fun sendPicked(uris: List<android.net.Uri>, caption: String) {
+        if (secureId == null && groupId == null) return
+        scope.launch {
+            for (uri in uris) {
+                if (context.contentResolver.getType(uri).orEmpty().startsWith("video/")) {
+                    val picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPickedFile(context, uri) }
+                    when {
+                        picked == null -> attachmentActions?.setNotice("That video could not be read.")
+                        picked.tooBig -> attachmentActions?.setNotice(BigFilesMessage)
+                        else -> attachmentActions?.sendFile(picked.name, picked.mime, picked.bytes)
+                    }
+                } else sendPictureNow(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPicture(context, uri, null) })
+            }
+            sendCaption(caption)
+        }
+    }
+    // The camera button: the phone's own camera app writes the photo to a private cache file, and it is shown with a caption field before it is sent.
+    var shotPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePicture = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { done ->
+        val file = shotPath?.let(::File)
+        if (done && file != null && file.length() > 0) previewPath = file.absolutePath else file?.delete()
+        shotPath = null
+    }
+    fun launchCamera() {
+        val (file, uri) = newCaptureFile(context)
+        shotPath = file.absolutePath
+        takePicture.launch(uri)
+    }
+    val cameraPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else attachmentActions?.setNotice("Yap needs the camera permission to take a photo.")
+    }
+    fun openCamera() {
+        if (inspecting) return
+        if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCamera()
+        else cameraPermission.launch(android.Manifest.permission.CAMERA)
+    }
+    previewPath?.let { path ->
+        val file = File(path)
+        CapturePreview(
+            file,
+            onSend = { caption ->
+                previewPath = null
+                scope.launch {
+                    val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, android.net.Uri.fromFile(file)) }
+                    val target = secureId ?: groupId
+                    if (jpeg != null && target != null) { host.sendPhoto(target, jpeg, group = secureId == null); sendCaption(caption) }
+                    else attachmentActions?.setNotice(PictureNotReadMessage)
+                    file.delete()
+                }
+            },
+            onRetake = { file.delete(); previewPath = null; openCamera() },
+            onCancel = { file.delete(); previewPath = null }
+        )
+    }
+    val inChatForAttach = secureId != null || groupId != null
+    val attach = if (inChatForAttach && !inspecting) AttachChoices(
+        gallery = { pickPhoto.launch("image/*") },
+        camera = ::openCamera,
+        files = { attachmentActions?.pickFile?.invoke() },
+        audio = { pickAudio.launch(arrayOf("audio/*")) },
+        send = ::sendPicked
+    ) else null
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
     fun pair() { host.beginPairing(); pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { host.beginGroupInvite(group); inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
@@ -467,6 +550,7 @@ internal fun YapAppContent(
                     onPhoto = if (secureId != null || inGroup) ({ if (!inspecting) pickPhoto.launch("image/*") }) else null,
                     // The keyboard's permission to read a picture ends when this returns, so the bytes are read now.
                     onPicture = if (secureId != null || inGroup) ({ uri, type -> if (!inspecting) sendPicture(readPicture(context, uri, type), fromKeyboard = true) }) else null,
+                    attach = attach,
                     onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,
