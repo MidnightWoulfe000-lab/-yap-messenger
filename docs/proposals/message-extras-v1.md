@@ -1,9 +1,8 @@
 # Proposal: replies, reactions, forwarding, edits, deleting for everyone, mentions and disappearing messages
 
 Status: **phase 1 decided, building** (3 December 2026). Phases 2 to 4 still wait for the
-owner's decisions. No byte formats are
-fixed here. Once the decisions below are made, each phase gets its exact formats written
-into this document and checked before any code is written.
+owner's decisions. Phase 1 formats are below; later phases get theirs written here before any
+code is written.
 
 ## Why this needs the engine
 
@@ -69,6 +68,85 @@ tests, then a debug build for the two-phone test.
 - Forwarded messages say "Forwarded" (4a).
 - Forwarding a photo or file sends it again under a new file key (5a, planner's call:
   it is the same as attaching it fresh).
+
+## Phase 1 formats
+
+Written 3 December 2026, before any code. Nothing here adds cryptography: both new kinds sit
+inside the existing `YEP1` (one-to-one) and `YGM1` (group, sender key) encryption, and the
+`YEP1` metadata binding and the `YGM1` header are unchanged. All integers are big-endian.
+Plain text stays exactly as today (`YEP1` kind `01`, `YGM1` kind 1).
+
+### New kind numbers
+
+| Layer | Text with extras | Reaction | Already used |
+| --- | --- | --- | --- |
+| `YEP1` | `07` | `08` | `01` text, `02` receipt, `03`/`04` bootstrap, `05` manifest, `06` piece |
+| `YGM1` | `04` | `05` | 1 text, 2 attachment, 3 event, 7 forward, 8 scramble |
+
+### Text with extras (`YEP1` `07`, `YGM1` 4)
+
+The payload is:
+
+| Field | Size | Rule |
+| --- | --- | --- |
+| flags | 1 | bit 0 = forwarded, bit 1 = reply. Bits 2 to 7 must be 0. At least one of bits 0 and 1 must be set (otherwise it is plain text and must use the plain kind). |
+| reply target | 16, only if bit 1 | the ID of the message being answered: for `YEP1` the envelope header ID (the ID receipts use), for `YGM1` the 16-byte message ID in the header |
+| quote length | 2, only if bit 1 | length in bytes of the quote, 0 to 400 |
+| quote | that many bytes, only if bit 1 | UTF-8, at most 100 characters, no control characters. May be empty (for a reply to a photo the quote is empty and the screen shows the attachment type from the original, if it has it) |
+| text length | 4 | 1 to 4,096 |
+| text | that many bytes | UTF-8 |
+
+Nothing may follow the text. The quote is a copy made by the sender; it is shown as "what the sender
+said it was replying to" and is replaced by the real message if the original is on the phone.
+A reply may point at any message in the same chat; a target that is not there is shown
+as the quote alone.
+
+### Reaction (`YEP1` `08`, `YGM1` 5)
+
+| Field | Size | Rule |
+| --- | --- | --- |
+| target | 16 | the message ID being reacted to (same IDs as above) |
+| emoji length | 1 | 0 to 32 |
+| emoji | that many bytes | UTF-8, at most 8 characters, no control characters or spaces. Length 0 removes the sender's reaction |
+
+Nothing may follow. The reactor is the authenticated sender (the contact, or the group member who
+signed the sender-key message), so nobody can react as someone else. One reaction per person per
+message: the one with the newer creation time replaces the older, and an older one that arrives
+late is ignored. The screen offers six emoji; the format accepts any, so a later phone can offer more.
+
+### Refusals
+
+A phone refuses (and does not store, answer or relay as valid) any of these: unknown flags,
+flags with neither bit set, a quote or emoji longer than allowed, bad UTF-8, control characters,
+a length that does not match the bytes left, an empty text, trailing bytes, and a reaction or
+reply in a group from someone who is not an active member. A refused message is dropped like any
+other bad message.
+
+### Out of order, and expiry
+
+A reaction whose target is not on the phone yet is kept in a pending list for up to 7 days from
+the day it arrived, at most 256 in all and 32 per target. When the target arrives it is applied.
+After 7 days, or when the list is full (oldest goes first), it is dropped. Reactions from a
+person to a message that was deleted on this phone are dropped. Pending reactions are kept
+inside the encrypted store with everything else.
+
+### Receipts, storage and counts
+
+One-to-one kinds `07` and `08` get a delivery receipt (kind `02`) like text, and count as data
+messages for the outgoing store limits. Group messages carry no receipts. A reaction is not a chat
+row: it is stored on the message it belongs to. A reply and a forward are chat rows.
+
+### Forwarding
+
+A forwarded text is sent as text with extras with bit 0 set (and no reply). A forwarded photo or
+file is sent again as a fresh attachment with a new file key, as if attached. **Limit:**
+the attachment manifest (`YAM1`) has no spare field, and changing it touches `core/`, so a forwarded
+photo or file does not carry the "Forwarded" label in phase 1. The forwarded text does.
+
+### Reaction notifications
+
+The engine reports each applied reaction to the screen layer, saying whether it is on a message the
+user sent. The notification is raised only for the user's own messages, and never in a muted chat.
 
 ## Decisions for the owner
 
