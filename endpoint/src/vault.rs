@@ -41,6 +41,8 @@ const NOSPACE_PREFIX: &str = "nospace.";
 const NOSPACE_KEEP: i64 = 200;
 /// The largest plaintext that still fits the small-attachment limit (262,144 bytes encrypted).
 pub const SMALL_PLAINTEXT_MAX: usize = attachment::SMALL_MAX_ENCRYPTED - 4 * attachment::TAG;
+/// How long after a send of a group's picture it is sent again (three more times in all).
+const GROUP_PHOTO_GAPS_MS: [i64; 3] = [5 * 60_000, 60 * 60_000, 24 * 60 * 60_000];
 /// Pieces that arrive before their manifest are kept this long, and at most this many.
 const EARLY_KEEP_MS: i64 = 60 * 60 * 1000;
 const EARLY_MAX: i64 = 40;
@@ -548,10 +550,29 @@ impl Vault {
                 .collect();
             keys.sort_unstable();
             let members = bytes::hex(&Sha256::digest(keys.join(",").as_bytes())[..8]);
-            let marker = format!("gphoto.done.{id}.{hash}.{members}");
-            if self.meta_has(&marker) {
+            // Each send is marked with its number and time. The hand-over of the key may arrive
+            // after the picture (the picture is then dropped, and nothing tells the sender), so it
+            // is sent up to three more times, after the gaps in `GROUP_PHOTO_GAPS_MS`.
+            let base = format!("gphoto.{id}.{hash}.{members}");
+            let mut sent_before = 0usize;
+            let mut last = 0i64;
+            for n in 0..=GROUP_PHOTO_GAPS_MS.len() {
+                if let Ok(at) = self.store.conn.query_row(
+                    "SELECT ival FROM meta WHERE key = ?1",
+                    [format!("{base}.{n}")],
+                    |r| r.get::<_, i64>(0),
+                ) {
+                    sent_before = n + 1;
+                    last = at;
+                }
+            }
+            if sent_before > GROUP_PHOTO_GAPS_MS.len()
+                || (sent_before > 0
+                    && (now as i64) < last.saturating_add(GROUP_PHOTO_GAPS_MS[sent_before - 1]))
+            {
                 continue;
             }
+            let marker = format!("{base}.{sent_before}");
             let Ok(wanted) = bytes::decode(hash, 32) else {
                 continue;
             };
