@@ -1,5 +1,7 @@
 package org.yapmessenger.app
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -454,7 +456,7 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
     val status = statusLine(attachment)
     val subColor = if (mine) Ink.copy(alpha = 0.72f) else YapSheetPalette.SheetMuted
     val accentColor = if (mine) Ink else YapSheetPalette.SheetInk
-    val unplayed = if (mine) Ink.copy(alpha = 0.28f) else YapSheetPalette.SheetMuted.copy(alpha = 0.38f)
+    val unplayed = if (mine) Ink.copy(alpha = 0.42f) else YapSheetPalette.SheetMuted.copy(alpha = 0.75f)
     val total = attachment.voiceMs
     // The bars come from the recording, so a ready note is read once on this phone (see VoiceWaveforms).
     LaunchedEffect(attachment.id, attachment.ready) {
@@ -471,7 +473,7 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.widthIn(min = 240.dp).semantics(mergeDescendants = false) { contentDescription = "Voice note, ${formatDuration(total)}" }
+        modifier = Modifier.widthIn(min = 260.dp).semantics(mergeDescendants = false) { contentDescription = "Voice note, ${formatDuration(total)}" }
     ) {
         if (attachment.ready) IconButton(onClick = { start() }, enabled = actions != null, modifier = Modifier.size(40.dp)) {
             Icon(if (player.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (player.playing) "Pause voice note" else "Play voice note", tint = accentColor, modifier = Modifier.size(28.dp))
@@ -499,13 +501,14 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
                     ) { change, _ -> dragging = (change.position.x / size.width).coerceIn(0f, 1f) }
                 }
         ) {
-            val bars = VoiceBars
+            // Bars keep a fixed width, so a narrow bubble shows fewer of them rather than hairlines.
             val gap = 2.dp.toPx()
-            val barWidth = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(1f)
+            val barWidth = 3.dp.toPx()
+            val bars = ((size.width + gap) / (barWidth + gap)).toInt().coerceAtLeast(1)
             val minHeight = 3.dp.toPx()
             for (i in 0 until bars) {
                 // Until the recording has been read, every bar is the same low height rather than an invented shape.
-                val level = levels?.getOrNull(i) ?: 0f
+                val level = levels?.let { l -> l.getOrNull(i * l.size / bars) } ?: 0f
                 val h = (minHeight + level * (size.height - minHeight)).coerceAtMost(size.height)
                 val x = i * (barWidth + gap)
                 drawRoundRect(
@@ -517,18 +520,21 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
             }
         }
         Text(if (failed) "Error" else formatDuration(total), color = subColor, style = MaterialTheme.typography.labelMedium)
-        if (file != null && (player.loaded || player.speed != 1f)) TextButton(
-            onClick = player::cycleSpeed,
-            modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 44.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp)
+        // Speed is always offered, as a small quiet pill that only stands out once it is changed.
+        val fast = player.speed != 1f
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Change playback speed", onClick = player::cycleSpeed)
+                .semantics { contentDescription = "Playback speed ${if (player.speed == 1f) "1" else player.speed.toString().removeSuffix(".0")} times" },
+            contentAlignment = Alignment.Center
         ) {
             Text(
                 if (player.speed == 1f) "1×" else if (player.speed == 1.5f) "1.5×" else "2×",
-                color = accentColor,
+                color = if (fast) (if (mine) Lime else Ink) else accentColor,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics {
-                    contentDescription = "Playback speed ${if (player.speed == 1f) "1" else player.speed.toString().removeSuffix(".0")} times. Tap to change."
-                }
+                modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(if (fast) accentColor else unplayed.copy(alpha = 0.35f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             )
         }
     }

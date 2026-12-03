@@ -1,5 +1,16 @@
 package org.yapmessenger.app
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -74,7 +85,7 @@ internal data class ChatSummary(
     val removed: Boolean = false
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ChatsScreen(
     chats: List<ChatSummary>,
@@ -103,6 +114,10 @@ internal fun ChatsScreen(
     val searchFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var chooser by rememberSaveable { mutableStateOf(false) }
+    // The tab being made or edited: "" for a new one, a tab id to edit, null when the editor is closed.
+    var editingTab by rememberSaveable { mutableStateOf<String?>(null) }
+    val customTabs = prefs.customTabs()
+    LaunchedEffect(customTabs, filter) { if (filter.startsWith("tab:") && customTabs.none { "tab:${it.id}" == filter }) filter = "All" }
     val hasGroups = !preview && newGroup != null && joinGroup != null
     var showArchived by rememberSaveable(preview) { mutableStateOf(false) }
     var selectedRaw by rememberSaveable(preview) { mutableStateOf("") }
@@ -121,14 +136,15 @@ internal fun ChatsScreen(
             "Groups" -> it.group
             "Unread" -> flagged(it)
             "Favourites" -> prefs.isPinned(it.id)
-            else -> true
+            else -> if (filter.startsWith("tab:")) customTabs.firstOrNull { t -> "tab:${t.id}" == filter }?.chats?.contains(it.id) == true else true
         }
         filterOk && matches(it)
     }
     val selection = selectedRaw.split("\n").filter { id -> id.isNotEmpty() && chats.any { it.id == id && selectable(it) } }
     val selecting = selection.isNotEmpty()
     val picked = chats.filter { it.id in selection }
-    val tabs = listOf("All", "Unread", "Favourites", "Groups")
+    val tabs = listOf("All", "Unread", "Favourites", "Groups") + customTabs.map { "tab:${it.id}" }
+    fun tabLabel(key: String) = customTabs.firstOrNull { "tab:${it.id}" == key }?.name ?: key
     val totalUnread = chats.sumOf { it.unread }
     fun archive(ids: List<String>, on: Boolean) {
         prefs.setArchived(ids, on)
@@ -155,10 +171,6 @@ internal fun ChatsScreen(
     }
 
     Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
-        Box(
-            Modifier.fillMaxWidth().height(180.dp)
-                .background(Brush.verticalGradient(listOf(Lime.copy(alpha = 0.09f), Color.Transparent)))
-        )
 
         Column(Modifier.fillMaxSize()) {
             // Dark top stage: Wordmark, Mesh activity pill, Profile avatar on top right
@@ -340,11 +352,13 @@ internal fun ChatsScreen(
                             }
                         }
 
-                        // Pill filter row
+                        // Pill filter row. Choosing one of your own tabs (they sit at the end) scrolls it into view.
+                        val pillScroll = rememberScrollState()
+                        LaunchedEffect(filter) { if (filter.startsWith("tab:")) pillScroll.animateScrollTo(pillScroll.maxValue) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                                .horizontalScroll(pillScroll)
                                 .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -356,13 +370,19 @@ internal fun ChatsScreen(
                                         .heightIn(min = 38.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(if (on) YapSheetPalette.PillActiveBg else YapSheetPalette.PillIdleBg)
-                                        .selectable(on, role = Role.Tab, onClick = { filter = label })
+                                        .then(
+                                            if (label.startsWith("tab:")) Modifier.combinedClickable(
+                                                role = Role.Tab, onLongClickLabel = "Edit this tab",
+                                                onLongClick = { editingTab = label.removePrefix("tab:") }, onClick = { filter = label }
+                                            ).semantics { selected = on }
+                                            else Modifier.selectable(on, role = Role.Tab, onClick = { filter = label })
+                                        )
                                         .padding(horizontal = 16.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
-                                        text = label,
+                                        text = tabLabel(label),
                                         color = if (on) YapSheetPalette.PillActiveText else YapSheetPalette.PillIdleText,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium
@@ -382,12 +402,12 @@ internal fun ChatsScreen(
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .background(YapSheetPalette.PillIdleBg)
-                                    .clickable(role = Role.Button) { if (hasGroups) chooser = true else newChat() },
+                                    .clickable(role = Role.Button) { editingTab = "" },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Rounded.Add,
-                                    contentDescription = if (hasGroups) "More options" else "Add friend",
+                                    contentDescription = "Make a tab",
                                     tint = YapSheetPalette.PillIdleText,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -539,6 +559,7 @@ internal fun ChatsScreen(
                                     query.isNotBlank() -> "No chats found" to "Try different words."
                                     filter == "Unread" -> "You're all caught up" to "Chats with new messages show up here."
                                     filter == "Favourites" -> "No favourite chats" to "Long-press a chat and pin it to keep your favourites here."
+                                    filter.startsWith("tab:") -> "Nothing in ${tabLabel(filter)} yet" to "Long-press the tab to choose its chats."
                                     filter == "Groups" -> "No groups yet" to (if (hasGroups) "Start a group, or join one in person." else "Groups you start or join show up here.")
                                     else -> "No chats here yet" to "Try All or change your search."
                                 }
@@ -629,8 +650,50 @@ internal fun ChatsScreen(
         )
 
         if (!pairFirst) {
+            // The round + opens its choices right above it; the list dims behind them.
+            if (hasGroups) {
+                BackHandler(enabled = chooser) { chooser = false }
+                AnimatedVisibility(chooser, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
+                    Box(
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close") { chooser = false }
+                    )
+                }
+                Column(
+                    Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 22.dp + 58.dp + 14.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val choices = listOf(
+                        Triple("Join a group", Icons.Outlined.QrCodeScanner) { joinGroup?.invoke() },
+                        Triple("New group", Icons.Outlined.GroupAdd) { newGroup?.invoke() },
+                        Triple("Add a friend", Icons.Outlined.PersonAdd, newChat)
+                    )
+                    choices.forEachIndexed { i, (label, icon, go) ->
+                        // The nearest choice appears first, so they rise out of the button one after another.
+                        val order = choices.size - 1 - i
+                        AnimatedVisibility(
+                            chooser,
+                            enter = fadeIn(tween(160, delayMillis = order * 40)) + slideInVertically(tween(220, delayMillis = order * 40)) { it / 2 },
+                            exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 3 }
+                        ) {
+                            Row(
+                                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetWhite)
+                                    .clickable(role = Role.Button) { chooser = false; go() }
+                                    .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Icon(icon, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            val turn by animateFloatAsState(if (chooser) 45f else 0f, tween(200), label = "fabTurn")
             FloatingActionButton(
-                onClick = { if (hasGroups) chooser = true else newChat() },
+                onClick = { if (hasGroups) chooser = !chooser else newChat() },
                 shape = RoundedCornerShape(18.dp),
                 containerColor = Lime,
                 contentColor = Ink,
@@ -640,21 +703,23 @@ internal fun ChatsScreen(
                     .padding(end = 22.dp, bottom = 22.dp)
                     .size(58.dp)
             ) {
-                Icon(if (hasGroups) Icons.Default.Add else Icons.Outlined.PersonAdd, if (hasGroups) "New chat" else "Add a friend", modifier = Modifier.size(25.dp))
+                Icon(
+                    if (hasGroups) Icons.Default.Add else Icons.Outlined.PersonAdd,
+                    if (!hasGroups) "Add a friend" else if (chooser) "Close" else "New chat",
+                    modifier = Modifier.size(25.dp).graphicsLayer { rotationZ = turn }
+                )
             }
         }
 
-        if (chooser) ModalBottomSheet(
-            onDismissRequest = { chooser = false },
-            containerColor = YapSheetPalette.SheetWhite,
-            contentColor = YapSheetPalette.SheetInk,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
-        ) {
-            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
-                ChooserRow(Icons.Outlined.PersonAdd, "Add a friend", "Scan each other's codes to start a private chat.") { chooser = false; newChat() }
-                ChooserRow(Icons.Outlined.GroupAdd, "New group", "Make a group, then invite the second person.") { chooser = false; newGroup?.invoke() }
-                ChooserRow(Icons.Outlined.QrCodeScanner, "Join a group", "Show your code to a member, then scan the group code.") { chooser = false; joinGroup?.invoke() }
-            }
+        editingTab?.let { editing ->
+            val existing = customTabs.firstOrNull { it.id == editing }
+            TabEditor(
+                existing = existing,
+                chats = chats.filter { selectable(it) },
+                onSave = { name, ids -> val id = prefs.saveTab(existing?.id, name, ids); editingTab = null; filter = "tab:$id" },
+                onDelete = existing?.let { { prefs.deleteTab(it.id); editingTab = null; filter = "All" } },
+                onDismiss = { editingTab = null }
+            )
         }
     }
 }
@@ -757,6 +822,54 @@ private fun ChatRow(
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.size(12.dp).background(if (muted) YapSheetPalette.SheetMuted else Lime, CircleShape).semantics { contentDescription = "Marked unread" })
                 }
+            }
+        }
+    }
+}
+
+/** Making or editing one of the person's own tabs: a name and the chats in it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TabEditor(existing: ChatTab?, chats: List<ChatSummary>, onSave: (String, List<String>) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
+    var chosen by rememberSaveable { mutableStateOf(existing?.chats.orEmpty().joinToString(",")) }
+    val picked = chosen.split(",").filter { it.isNotEmpty() }.toSet()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = YapSheetPalette.SheetWhite,
+        contentColor = YapSheetPalette.SheetInk,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
+    ) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+            Text(if (existing == null) "New tab" else "Edit tab", style = MaterialTheme.typography.titleLarge, color = YapSheetPalette.SheetInk)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = name, onValueChange = { name = it.take(MaxTabName) }, singleLine = true,
+                label = { Text("Tab name") }, placeholder = { Text("Family, Work, Climbing…") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("Chats in this tab", style = MaterialTheme.typography.labelLarge, color = YapSheetPalette.SheetMuted)
+            LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                items(chats, key = { it.id }) { chat ->
+                    val on = chat.id in picked
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
+                            .toggleable(on, role = Role.Checkbox) { chosen = (if (it) picked + chat.id else picked - chat.id).joinToString(",") }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        YapAvatar(chat.name, chat.group, size = 38, shape = CircleShape, photo = chat.photo)
+                        Spacer(Modifier.width(12.dp))
+                        Text(chat.name, Modifier.weight(1f), color = YapSheetPalette.SheetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Checkbox(on, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = Lime, checkmarkColor = Ink))
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            YapSheetPrimaryButton(label = if (existing == null) "Make tab" else "Save", onClick = { if (name.isNotBlank()) onSave(name, picked.toList()) }, enabled = name.isNotBlank())
+            if (onDelete != null) TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Delete tab", color = YapSheetPalette.SheetDanger)
             }
         }
     }

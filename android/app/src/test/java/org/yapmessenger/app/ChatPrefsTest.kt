@@ -19,6 +19,19 @@ class ChatPrefsTest {
         assertTrue(store(backing).isArchived("group:b"))
     }
 
+    @Test fun tabsAreMadeEditedAndDeletedAndSurviveReopening() {
+        val backing = MemoryBacking()
+        val id = store(backing).saveTab(null, "  Family  ", listOf("secure:a", "group:b", "secure:a"))
+        val tab = store(backing).customTabs().single()
+        assertEquals(ChatTab(id, "Family", listOf("secure:a", "group:b")), tab)
+        store(backing).saveTab(id, "Home", listOf("group:b"))
+        assertEquals(listOf(ChatTab(id, "Home", listOf("group:b"))), store(backing).customTabs())
+        store(backing).saveTab(null, "Work", emptyList())
+        assertEquals(listOf("Home", "Work"), store(backing).customTabs().map { it.name })
+        store(backing).deleteTab(id)
+        assertEquals(listOf("Work"), store(backing).customTabs().map { it.name })
+    }
+
     @Test fun archivingUnpins() {
         val p = store()
         p.setPinned(listOf("a"), true)

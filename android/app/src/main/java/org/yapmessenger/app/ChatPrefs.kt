@@ -47,6 +47,7 @@ internal class ChatPrefs(private val backing: PrefsBacking = MemoryBacking(), pr
     }
     private val unread = LinkedHashSet(read("unread"))
     private val drafts = HashMap<String, String>().apply { read("draft_ids").forEach { id -> backing.get("draft:$id")?.let { put(id, it) } } }
+    private val tabs = ArrayList(read("tab_ids").map { id -> ChatTab(id, backing.get("tab:$id:name").orEmpty(), read("tab:$id:chats")) })
 
     private fun read(key: String): List<String> = backing.get(key)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
     private fun write(key: String, items: Collection<String>) = backing.put(key, items.takeIf { it.isNotEmpty() }?.joinToString("\n"))
@@ -60,6 +61,23 @@ internal class ChatPrefs(private val backing: PrefsBacking = MemoryBacking(), pr
     fun isMarkedUnread(id: String): Boolean { version; return id in unread }
     fun isMuted(id: String, now: Long = clock()): Boolean { version; return (muted[id] ?: return false) > now }
     fun draft(id: String): String { version; return drafts[id].orEmpty() }
+    /** The person's own tabs, in the order they were made. */
+    fun customTabs(): List<ChatTab> { version; return tabs.toList() }
+
+    /** Saves a tab of chats under [name]; a null [id] makes a new one. Returns its id. */
+    fun saveTab(id: String?, name: String, chats: Collection<String>): String {
+        val key = id ?: java.util.UUID.randomUUID().toString().take(8)
+        val tab = ChatTab(key, name.trim().take(MaxTabName), chats.distinct())
+        val at = tabs.indexOfFirst { it.id == key }
+        if (at >= 0) tabs[at] = tab else tabs.add(tab)
+        backing.put("tab:$key:name", tab.name); write("tab:$key:chats", tab.chats); write("tab_ids", tabs.map { it.id }); changed()
+        return key
+    }
+
+    fun deleteTab(id: String) {
+        if (!tabs.removeAll { it.id == id }) return
+        backing.put("tab:$id:name", null); backing.put("tab:$id:chats", null); write("tab_ids", tabs.map { it.id }); changed()
+    }
 
     fun setArchived(ids: Collection<String>, on: Boolean) {
         if (on) { archived.addAll(ids); pinned.removeAll(ids.toSet()); write("pinned", pinned) } else archived.removeAll(ids.toSet())
@@ -94,3 +112,8 @@ internal class ChatPrefs(private val backing: PrefsBacking = MemoryBacking(), pr
         fun on(context: Context) = ChatPrefs(SharedPrefsBacking(context.applicationContext))
     }
 }
+
+/** A tab the person made themselves, holding the chats they chose. Kept on this phone only. */
+internal data class ChatTab(val id: String, val name: String, val chats: List<String>)
+
+internal const val MaxTabName = 24

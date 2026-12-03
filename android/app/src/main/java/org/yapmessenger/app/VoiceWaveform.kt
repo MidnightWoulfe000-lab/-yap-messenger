@@ -87,7 +87,7 @@ internal object VoiceWaveforms {
     }
 }
 
-internal const val VoiceBars = 36
+internal const val VoiceBars = 28
 
 /** Groups loudness windows into [bars] levels from 0 to 1, scaled to the loudest bar. */
 internal fun levels(windows: List<Float>, bars: Int): FloatArray? {

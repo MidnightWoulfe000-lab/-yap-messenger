@@ -109,7 +109,7 @@ class AttachmentUiTest {
         val voice = ChatMessage(false, "Voice note", id = 2, createdAt = 1_760_000_000_000L, sender = "Sam", fileName = "voice-note.m4a", fileSize = "20 KB",
             attachment = AttachmentRef("v1", 2, "voice-note.m4a", "audio/mp4", 20_000, state = 3, encryptedSize = 20_016, voiceMs = 7_000))
         chat(listOf(voice), actions())
-        compose.onNodeWithText("Voice note").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Voice note, 0:07").assertExists()
         compose.onNodeWithText("0:07").assertIsDisplayed()
         compose.onNodeWithContentDescription("Play voice note").assertIsDisplayed()
     }

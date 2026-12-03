@@ -26,8 +26,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(13, 16, 24)),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.rgb(13, 16, 24))
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         appLock
         ChatOpenRequest.chat = intent?.getStringExtra(ChatAlerts.EXTRA_CHAT)
