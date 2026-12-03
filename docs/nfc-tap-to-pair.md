@@ -22,3 +22,12 @@ Anything else is refused: `69 85` (read before select), `6B 00` (offset past the
 ## Testing
 
 The card and reader logic have unit tests (`NfcPairingTest`). Emulators have no NFC, so the real tap needs two phones.
+
+## Guided steps
+
+Every tap screen says plainly what to do and what it is waiting for (`TapSteps.kt`).
+
+- **Add a friend** leads with one step: hold the phones back to back. The QR code sits below as "No NFC? Use a QR code instead". A phone with no NFC shows the QR code as the main view and says why. Both phones take turns reading and answering, because a phone cannot be a card while it is reading.
+- **Group invite** keeps the reviewed order, as two separate taps: (1) the admin's phone reads the newcomer's code; the admin then sees "<name> wants to join <group>. Add them?" and the admin's phone offers its own code only after Add; (2) the newcomer's phone reads the admin's code. Each tap carries exactly the text of the matching QR code.
+- Each finished step shows a tick and the person's name, and gives a short buzz (the view's haptic feedback, so no extra permission).
+- Problems are said in plain words with a fix: NFC off (button to the NFC settings), no NFC (use the QR code), phones pulled apart too soon, wrong phone or wrong step, and nothing tapped after 45 seconds. "Use the QR code instead" is always there.

@@ -136,8 +136,21 @@ internal fun PairingCodeView(code: PairingCode, locked: Boolean, onDarkStage: Bo
 internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String) -> Unit, startNearby: () -> Unit, myName: String, back: () -> Unit) {
     val code = rememberPairingCode(model, startNearby)
     // Tap to pair: answer as a card with this code, and read the other phone's card.
-    NfcPairingSession(serve = code.offer?.qr, onRead = { model.scannedQr = it })
+    // Friends read each other both ways, so the session takes turns reading and answering.
+    val androidContext = androidx.compose.ui.platform.LocalContext.current
+    val nfc = rememberNfcState()
+    var got by remember { mutableStateOf(false) }
+    val tracker = rememberTapTracker(code.added.isEmpty(), waiting = code.added.isEmpty())
+    NfcPairingSession(
+        serve = code.offer?.qr,
+        reading = !got,
+        onResult = { if (it is NfcRead.Got) { got = true; model.scannedQr = it.text } else tracker.onResult(it) }
+    )
+    StepBuzz(if (got) 1 else 0)
     PairingContent(
+        nfc = nfc,
+        tapProblem = currentTapProblem(nfc, tracker.read, tracker.timedOut),
+        openNfcSettings = { openNfcSettings(androidContext) },
         code = code,
         locked = model.locked,
         searching = model.searching,
@@ -151,6 +164,9 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
 
 @Composable
 internal fun PairingContent(
+    nfc: NfcState = NfcState.None,
+    tapProblem: TapProblem? = null,
+    openNfcSettings: () -> Unit = {},
     code: PairingCode,
     locked: Boolean,
     searching: Boolean,
@@ -181,13 +197,13 @@ internal fun PairingContent(
                 }
             }
         }
-        Column(
+        // With NFC, tapping leads and the code moves below as the backup. Without it, the code is the main view.
+        val tapMain = nfc != NfcState.None
+        if (!tapMain) Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             PairingCodeView(code, locked, onDarkStage = true)
-            val context = androidx.compose.ui.platform.LocalContext.current
-            NfcHint(rememberNfcState(), { openNfcSettings(context) })
         }
         Spacer(Modifier.height(10.dp))
         YapSheetSurface {
@@ -197,11 +213,31 @@ internal fun PairingContent(
                     .padding(horizontal = 22.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    "Both phones need to scan — let your friend scan your code, and scan theirs back.",
-                    color = YapSheetPalette.SheetInk,
-                    style = MaterialTheme.typography.bodyLarge
-                )
+                if (tapMain) {
+                    TapGuide(
+                        text = friendStepText(),
+                        done = added.map { if (it.ready) "${it.name} added ✓" else "Got ${tapName(it.name)}'s code ✓" },
+                        problem = tapProblem,
+                        otherMoves = false,
+                        openNfcSettings = openNfcSettings,
+                        qrLabel = null,
+                        onQr = null
+                    )
+                    Text("No NFC? Use a QR code instead", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Step 1: show your code and let your friend scan it. Step 2: scan theirs back. Both phones need to scan.",
+                        color = YapSheetPalette.SheetMuted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    PairingCodeView(code, locked, onDarkStage = false)
+                } else {
+                    YapSheetInfoBanner("This phone has no NFC, so you add friends with a QR code.")
+                    Text(
+                        "Step 1: show your code and let your friend scan it. Step 2: scan theirs back. Both phones need to scan.",
+                        color = YapSheetPalette.SheetInk,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
                 YapSheetPrimaryButton(
                     label = "Scan their code",
                     icon = Icons.Outlined.QrCodeScanner,

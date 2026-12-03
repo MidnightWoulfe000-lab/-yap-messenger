@@ -479,7 +479,7 @@ internal fun ChatsScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        "Meet in person, show your code and scan theirs. Then you can chat securely.",
+                                        "Meet in person and hold your phones back to back. No NFC? Show your code and scan theirs instead. Then you can chat securely.",
                                         color = YapSheetPalette.SheetMuted,
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,

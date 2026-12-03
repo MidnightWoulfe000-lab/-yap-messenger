@@ -205,7 +205,30 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
     val group = model.snapshot.groups.firstOrNull { it.id == id }
     val code = rememberPairingCode(model, startNearby, inviteGroup = id)
     val received = model.snapshot.joins.any { it.inviter && it.state == "request_received" }
+    // Two taps, in the reviewed order: read the newcomer's code, check who they are, then offer ours.
+    val nfc = rememberNfcState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var approved by remember { mutableStateOf(false) }
+    val newcomer = code.added.firstOrNull()
+    val phase = when {
+        received -> AdminPhase.Received
+        newcomer == null -> AdminPhase.First
+        !approved -> AdminPhase.Confirm
+        else -> AdminPhase.Second
+    }
+    val tracker = rememberTapTracker(phase, waiting = phase == AdminPhase.First || phase == AdminPhase.Second)
+    NfcPairingSession(
+        serve = if (phase == AdminPhase.Second) code.offer?.qr else null,
+        reading = phase == AdminPhase.First,
+        onResult = { if (it is NfcRead.Got) model.scannedQr = it.text else tracker.onResult(it) }
+    )
+    StepBuzz(phase.ordinal)
     GroupInviteContent(
+        phase = phase,
+        newcomerName = tapName(newcomer?.name),
+        problem = currentTapProblem(nfc, tracker.read, tracker.timedOut),
+        onAdd = { approved = true },
+        openNfcSettings = { openNfcSettings(context) },
         group = group,
         groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
         code = code,
@@ -219,6 +242,11 @@ internal fun GroupInviteScreen(model: SecureModel, scan: () -> Unit, startNearby
 
 @Composable
 internal fun GroupInviteContent(
+    phase: AdminPhase = AdminPhase.First,
+    newcomerName: String = "Someone",
+    problem: TapProblem? = null,
+    onAdd: () -> Unit = {},
+    openNfcSettings: () -> Unit = {},
     group: SecureGroup?,
     groupPhoto: ImageBitmap?,
     code: PairingCode,
@@ -272,6 +300,24 @@ internal fun GroupInviteContent(
                     .padding(horizontal = 22.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                val groupLabel = group?.let(::groupName) ?: "the group"
+                val gotCode = "Got $newcomerName's code ✓"
+                when (phase) {
+                    AdminPhase.Confirm -> {
+                        TapDoneCard(listOf(gotCode))
+                        TapAddGate(newcomerName, groupLabel, onAdd, back)
+                    }
+                    AdminPhase.Received -> TapDoneCard(listOf(gotCode, "$newcomerName's join request is in ✓"))
+                    else -> TapGuide(
+                        text = adminStepText(phase, newcomerName),
+                        done = if (phase == AdminPhase.Second) listOf(gotCode) else emptyList(),
+                        problem = problem,
+                        otherMoves = phase == AdminPhase.First,
+                        openNfcSettings = openNfcSettings,
+                        qrLabel = if (phase == AdminPhase.First) "Use the QR code instead" else null,
+                        onQr = if (phase == AdminPhase.First) scan else null
+                    )
+                }
                 Text(
                     "This code invites the person into this group, not just as a friend. Scan their code first, then let them scan yours.",
                     color = YapSheetPalette.SheetInk,
@@ -307,10 +353,24 @@ internal fun GroupInviteContent(
 internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: () -> Unit, back: () -> Unit) {
     val code = rememberPairingCode(model, startNearby, joinGroup = true)
     val join = model.snapshot.joins.firstOrNull { !it.inviter }
+    val nfc = rememberNfcState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val finished = join?.state == "request_sent" || join?.state == "invitation_received"
+    val phase = if (code.offer?.reserved == true) NewcomerPhase.Second else NewcomerPhase.First
+    val tracker = rememberTapTracker(phase, waiting = !finished)
+    NfcPairingSession(
+        serve = if (!finished && phase == NewcomerPhase.First) code.offer?.qr else null,
+        reading = !finished && phase == NewcomerPhase.Second,
+        onResult = { if (it is NfcRead.Got) model.scannedQr = it.text else tracker.onResult(it) }
+    )
+    StepBuzz(phase.ordinal + if (finished) 1 else 0)
     LaunchedEffect(model.snapshot.hideNames) {
         if (model.snapshot.hideNames && model.joinGroupName.isBlank()) model.joinGroupName = FriendlyName.make()
     }
     GroupJoinContent(
+        phase = phase,
+        problem = currentTapProblem(nfc, tracker.read, tracker.timedOut),
+        openNfcSettings = { openNfcSettings(context) },
         code = code,
         locked = model.locked,
         hideNames = model.snapshot.hideNames,
@@ -326,6 +386,9 @@ internal fun GroupJoinScreen(model: SecureModel, scan: () -> Unit, startNearby: 
 
 @Composable
 internal fun GroupJoinContent(
+    phase: NewcomerPhase = NewcomerPhase.First,
+    problem: TapProblem? = null,
+    openNfcSettings: () -> Unit = {},
     code: PairingCode,
     locked: Boolean,
     hideNames: Boolean,
@@ -355,6 +418,7 @@ internal fun GroupJoinContent(
                         YapSheetPrimaryButton("Done", back, icon = Icons.Default.Check)
                     }
                     invited -> {
+                        TapDoneCard(listOf("Got the invitation ✓"))
                         Text(
                             "You've been invited to a group.",
                             color = YapSheetPalette.SheetInk,
@@ -367,6 +431,15 @@ internal fun GroupJoinContent(
                             InfoField("Your name in this group", joinGroupName, onJoinGroupName, NameMax, singleLine = true)
                             YapSheetInfoBanner("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
                         }
+                        TapGuide(
+                            text = newcomerStepText(phase),
+                            done = if (phase == NewcomerPhase.Second) listOf("They have your code ✓") else emptyList(),
+                            problem = problem,
+                            otherMoves = phase == NewcomerPhase.Second,
+                            openNfcSettings = openNfcSettings,
+                            qrLabel = "Use the QR code instead",
+                            onQr = if (phase == NewcomerPhase.First) ({ showCode = true }) else scan
+                        )
                         Text(
                             "Meet someone who is already in the group in person. Have them scan your code first, then scan the group invite back.",
                             color = YapSheetPalette.SheetInk,
