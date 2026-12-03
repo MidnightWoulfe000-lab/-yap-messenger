@@ -133,8 +133,17 @@ internal fun PairingCodeView(code: PairingCode, locked: Boolean, onDarkStage: Bo
 }
 
 @Composable
-internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String) -> Unit, startNearby: () -> Unit, myName: String, back: () -> Unit) {
-    val code = rememberPairingCode(model, startNearby)
+internal fun PairingScreen(
+    code: PairingCode,
+    locked: Boolean,
+    searching: Boolean,
+    identity: String,
+    status: String,
+    scan: () -> Unit,
+    importPairing: (String, String) -> Unit,
+    tapRead: (String) -> Unit,
+    back: () -> Unit
+) {
     // Tap to pair: answer as a card with this code, and read the other phone's card.
     // Friends read each other both ways, so the session takes turns reading and answering.
     val androidContext = androidx.compose.ui.platform.LocalContext.current
@@ -144,7 +153,7 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
     NfcPairingSession(
         serve = code.offer?.qr,
         reading = !got,
-        onResult = { if (it is NfcRead.Got) { got = true; model.scannedQr = it.text } else tracker.onResult(it) }
+        onResult = { if (it is NfcRead.Got) { got = true; tapRead(it.text) } else tracker.onResult(it) }
     )
     StepBuzz(if (got) 1 else 0)
     PairingContent(
@@ -152,12 +161,12 @@ internal fun PairingScreen(model: SecureModel, scan: () -> Unit, share: (String)
         tapProblem = currentTapProblem(nfc, tracker.read, tracker.timedOut),
         openNfcSettings = { openNfcSettings(androidContext) },
         code = code,
-        locked = model.locked,
-        searching = model.searching,
-        identity = model.snapshot.identity,
-        status = model.status,
+        locked = locked,
+        searching = searching,
+        identity = identity,
+        status = status,
         scan = scan,
-        importPairing = model::importPairing,
+        importPairing = importPairing,
         back = back
     )
 }
