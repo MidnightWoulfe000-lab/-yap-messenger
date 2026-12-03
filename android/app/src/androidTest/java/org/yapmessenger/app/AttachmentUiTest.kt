@@ -58,29 +58,11 @@ class AttachmentUiTest {
         compose.onNodeWithContentDescription("Hold to record a voice note").assertIsDisplayed()
     }
 
-    @Test fun theAttachMenuOffersPhotoAndFile() {
-        var photos = 0
-        compose.setContent {
-            YapTheme {
-                CompositionLocalProvider(LocalAttachmentActions provides actions()) {
-                    ConversationScreen(ChatSummary("secure:c", "Sam", ""), emptyList(), false, "", {}, false, "", {}, {}, {}, {}, {}, secure = true, onPhoto = { photos++ })
-                }
-            }
-        }
-        compose.onNodeWithContentDescription("Attach").performClick()
-        compose.onNodeWithText("Photo").assertIsDisplayed()
-        compose.onNodeWithText("File").assertIsDisplayed()
-        compose.onNodeWithText("Photo").performClick()
-        assertEquals(1, photos)
-    }
-
     @Test fun theFileAndMicrophoneButtonsAreThere() {
         var picked = 0
         chat(emptyList(), actions(picked = { picked++ }))
         compose.onNodeWithContentDescription("Hold to record a voice note").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Attach").performClick()
-        compose.onNodeWithText("File").performClick()
-        assertEquals(1, picked)
+        // The paperclip's sheet (Gallery, Camera, Files, Audio) is tested in AttachSheetUiTest.
     }
 
     @Test fun aReceivedFileWarnsBeforeItIsOpened() {

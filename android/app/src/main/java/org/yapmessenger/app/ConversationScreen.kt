@@ -110,8 +110,11 @@ internal fun ConversationScreen(
     onReact: ((ChatMessage, String) -> Unit)? = null,
     onForward: ((List<ChatMessage>) -> Unit)? = null,
     /** A picture handed over by the keyboard (its GIF or sticker button): the address and the type it announced. Null where nothing can be sent. */
-    onPicture: ((android.net.Uri, String?) -> Unit)? = null
+    onPicture: ((android.net.Uri, String?) -> Unit)? = null,
+    /** What the paperclip and the camera button do. Null where nothing can be sent (and in the design preview). */
+    attach: AttachChoices? = null
 ) {
+    var attachOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
     viewing?.let { PhotoViewer(it) { viewing = null } }
@@ -604,10 +607,14 @@ internal fun ConversationScreen(
                     maxBytes = maxBytes,
                     onPhoto = if (preview) null else onPhoto,
                     onPicture = if (preview) null else onPicture,
+                    onAttach = if (preview || attach == null) null else ({ attachOpen = true }),
+                    onCamera = if (preview) null else attach?.camera,
                     focus = composerFocus
                 )
             }
         }
+
+        if (attachOpen && attach != null && !preview) AttachSheet(attach, onDismiss = { attachOpen = false })
 
         if (confirmDelete && onDelete != null) AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -1023,30 +1030,6 @@ private fun DeliveryGlyph(delivered: Boolean, sent: Boolean, failed: Boolean) {
     }
 }
 
-/** One paperclip that opens a small menu: Photo and File, each only where it can be sent. */
-@Composable
-private fun AttachMenu(actions: AttachmentActions?, onPhoto: (() -> Unit)?, enabled: Boolean) {
-    if (actions == null && onPhoto == null) return
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.AttachFile, "Attach", tint = if (enabled) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = YapSheetPalette.SheetWhite) {
-            if (onPhoto != null) DropdownMenuItem(
-                text = { Text("Photo", color = YapSheetPalette.SheetInk) },
-                leadingIcon = { Icon(Icons.Outlined.Image, null, tint = YapSheetPalette.PillActiveText) },
-                onClick = { open = false; onPhoto() }
-            )
-            if (actions != null) DropdownMenuItem(
-                text = { Text("File", color = YapSheetPalette.SheetInk) },
-                leadingIcon = { Icon(Icons.Outlined.Description, null, tint = YapSheetPalette.PillActiveText) },
-                onClick = { open = false; actions.pickFile() }
-            )
-        }
-    }
-}
-
 @Composable
 private fun Composer(
     draft: String,
@@ -1057,6 +1040,8 @@ private fun Composer(
     maxBytes: Int,
     onPhoto: (() -> Unit)? = null,
     onPicture: ((android.net.Uri, String?) -> Unit)? = null,
+    onAttach: (() -> Unit)? = null,
+    onCamera: (() -> Unit)? = null,
     focus: FocusRequester = remember { FocusRequester() }
 ) {
     val bytes = draft.toByteArray(Charsets.UTF_8).size
@@ -1084,7 +1069,6 @@ private fun Composer(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AttachMenu(actions, onPhoto, enabled && !pending && !voice.recording)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1093,6 +1077,7 @@ private fun Composer(
                     .border(1.dp, borderColour, shape)
                     .padding(horizontal = 4.dp)
             ) {
+                Row(verticalAlignment = Alignment.Bottom) {
                 androidx.compose.foundation.text.BasicTextField(
                     state = field,
                     enabled = enabled,
@@ -1102,14 +1087,23 @@ private fun Composer(
                     onKeyboardAction = { if (canSend) send() },
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(YapSheetPalette.PillActiveText),
                     decorator = { inner ->
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp)) {
                             if (field.text.isEmpty()) Text("Message…", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyLarge)
                             inner()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                    modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused }
                         .then(if (onPicture != null && enabled && !pending) Modifier.keyboardPictures(onPicture) else Modifier)
                 )
+                // The paperclip and the camera sit inside the end of the field. The camera goes while there is text and comes back when it is empty.
+                val tools = enabled && !pending && !voice.recording
+                if (onAttach != null) IconButton(onClick = onAttach, enabled = tools, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.AttachFile, "Attach", tint = if (tools) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted)
+                }
+                if (onCamera != null && draft.isEmpty()) IconButton(onClick = onCamera, enabled = tools, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.CameraAlt, "Take a photo", tint = if (tools) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted)
+                }
+                }
             }
             if (bytes == 0 && actions != null) VoiceHoldButton(voice, enabled && !pending)
             else FilledIconButton(
