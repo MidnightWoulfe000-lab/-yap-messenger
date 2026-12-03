@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
@@ -448,54 +450,77 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
     val player = rememberVoicePlayer()
     var file by remember(attachment.id) { mutableStateOf<File?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
+    var wave by remember(attachment.id) { mutableStateOf(VoiceWaveforms.cached(attachment.id)) }
     val status = statusLine(attachment)
-    val titleColor = if (mine) Ink else YapSheetPalette.SheetInk
     val subColor = if (mine) Ink.copy(alpha = 0.72f) else YapSheetPalette.SheetMuted
-    val accentColor = if (mine) Ink else YapSheetPalette.PillActiveText
-    val trackInactive = if (mine) Ink.copy(alpha = 0.22f) else YapSheetPalette.SheetHandle
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.widthIn(min = 200.dp)) {
-        if (attachment.ready && actions != null) PlayButton(player.playing, "voice note") {
-            val ready = file
-            if (ready != null) player.toggle(ready)
-            else actions.export(attachment) { made -> if (made != null) { file = made; player.toggle(made) } else failed = true }
+    val accentColor = if (mine) Ink else YapSheetPalette.SheetInk
+    val unplayed = if (mine) Ink.copy(alpha = 0.28f) else YapSheetPalette.SheetMuted.copy(alpha = 0.38f)
+    val total = attachment.voiceMs
+    // The bars come from the recording, so a ready note is read once on this phone (see VoiceWaveforms).
+    LaunchedEffect(attachment.id, attachment.ready) {
+        if (attachment.ready && actions != null && file == null && wave == null) actions.export(attachment) { made -> if (made != null) file = made }
+    }
+    LaunchedEffect(file) { val f = file; if (f != null && wave == null) wave = VoiceWaveforms.load(attachment.id, f) }
+    fun start(then: (() -> Unit)? = null) {
+        val ready = file
+        if (ready != null) { player.toggle(ready); then?.invoke() }
+        else actions?.export(attachment) { made -> if (made != null) { file = made; player.toggle(made); then?.invoke() } else failed = true }
+    }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val played = dragging ?: if (total > 0) (player.positionMs.toFloat() / total).coerceIn(0f, 1f) else 0f
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.widthIn(min = 240.dp).semantics(mergeDescendants = false) { contentDescription = "Voice note, ${formatDuration(total)}" }
+    ) {
+        if (attachment.ready) IconButton(onClick = { start() }, enabled = actions != null, modifier = Modifier.size(40.dp)) {
+            Icon(if (player.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (player.playing) "Pause voice note" else "Play voice note", tint = accentColor, modifier = Modifier.size(28.dp))
         }
-        Column(Modifier.weight(1f, fill = false)) {
-            Text("Voice note", color = titleColor, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            val total = attachment.voiceMs
-            if (status != null) Text(status, color = subColor, style = MaterialTheme.typography.labelMedium)
-            else {
-                if (total > 0) {
-                    var dragging by remember { mutableStateOf<Float?>(null) }
-                    val where = dragging ?: (player.positionMs.toFloat() / total).coerceIn(0f, 1f)
-                    Slider(
-                        value = where,
-                        onValueChange = { dragging = it },
-                        onValueChangeFinished = { dragging?.let { player.seekTo((it * total).toLong()) }; dragging = null },
-                        enabled = player.loaded,
-                        colors = SliderDefaults.colors(
-                            thumbColor = accentColor,
-                            activeTrackColor = accentColor,
-                            inactiveTrackColor = trackInactive,
-                            disabledThumbColor = subColor,
-                            disabledActiveTrackColor = subColor.copy(alpha = 0.5f),
-                            disabledInactiveTrackColor = trackInactive
-                        ),
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Voice note position" }
-                    )
+        if (status != null) {
+            Text(status, color = subColor, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            return@Row
+        }
+        Text(formatDuration(if (dragging != null) (played * total).toLong() else player.positionMs), color = accentColor, style = MaterialTheme.typography.labelMedium)
+        val levels = wave
+        androidx.compose.foundation.Canvas(
+            Modifier.weight(1f).height(34.dp)
+                .semantics { contentDescription = if (failed) "Could not be played" else "Voice note position. Tap or drag to move." }
+                .pointerInput(total, file) {
+                    detectTapGestures { at ->
+                        val to = (at.x / size.width).coerceIn(0f, 1f)
+                        if (player.loaded) player.seekTo((to * total).toLong()) else start { player.seekTo((to * total).toLong()) }
+                    }
                 }
-                Text(
-                    if (failed) "Could not be played"
-                    else if (player.playing || player.positionMs > 0) "${formatDuration(player.positionMs)} / ${formatDuration(total)}"
-                    else formatDuration(total),
-                    color = subColor,
-                    style = MaterialTheme.typography.labelMedium
+                .pointerInput(total, file) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { at -> dragging = (at.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = { dragging?.let { to -> if (player.loaded) player.seekTo((to * total).toLong()) else start { player.seekTo((to * total).toLong()) } }; dragging = null },
+                        onDragCancel = { dragging = null }
+                    ) { change, _ -> dragging = (change.position.x / size.width).coerceIn(0f, 1f) }
+                }
+        ) {
+            val bars = VoiceBars
+            val gap = 2.dp.toPx()
+            val barWidth = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(1f)
+            val minHeight = 3.dp.toPx()
+            for (i in 0 until bars) {
+                // Until the recording has been read, every bar is the same low height rather than an invented shape.
+                val level = levels?.getOrNull(i) ?: 0f
+                val h = (minHeight + level * (size.height - minHeight)).coerceAtMost(size.height)
+                val x = i * (barWidth + gap)
+                drawRoundRect(
+                    color = if ((i + 0.5f) / bars <= played) accentColor else unplayed,
+                    topLeft = androidx.compose.ui.geometry.Offset(x, (size.height - h) / 2),
+                    size = androidx.compose.ui.geometry.Size(barWidth, h),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2, barWidth / 2)
                 )
             }
         }
-        if (status == null && attachment.ready && file != null) TextButton(
+        Text(if (failed) "Error" else formatDuration(total), color = subColor, style = MaterialTheme.typography.labelMedium)
+        if (file != null && (player.loaded || player.speed != 1f)) TextButton(
             onClick = player::cycleSpeed,
-            modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp)
+            modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 44.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp)
         ) {
             Text(
                 if (player.speed == 1f) "1×" else if (player.speed == 1.5f) "1.5×" else "2×",
