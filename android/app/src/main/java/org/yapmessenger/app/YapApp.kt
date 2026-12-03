@@ -334,12 +334,19 @@ internal fun YapAppContent(
     val scope = rememberCoroutineScope()
     val attachmentActions = host.rememberAttachments(secureId ?: groupId, inGroup = secureId == null && groupId != null)
     // A photo, GIF or sticker from the gallery or from the keyboard. A GIF is sent whole so it stays animated; anything else is a photo.
+    var preparingNote by remember { mutableStateOf<String?>(null) }
     suspend fun sendPictureNow(picture: PictureToSend?, fromKeyboard: Boolean = false) {
         val target = secureId ?: groupId ?: return
         val sendAs = secureId == null
-        deliverPicture(picture, attachmentActions, fromKeyboard) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
+        deliverPicture(picture, attachmentActions, fromKeyboard, preparing = { preparingNote = if (it) PreparingGifMessage else null }) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
     }
     fun sendPicture(picture: PictureToSend?, fromKeyboard: Boolean = false) { scope.launch { sendPictureNow(picture, fromKeyboard) } }
+    // A picture chosen in the gallery or the attach sheet: a photo of any size is scaled and compressed from its address, a GIF is kept whole.
+    suspend fun sendChosenNow(uri: android.net.Uri) {
+        val target = secureId ?: groupId ?: return
+        val sendAs = secureId == null
+        deliverChosenPicture(context, uri, attachmentActions, preparing = { preparingNote = if (it) PreparingGifMessage else null }) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
+    }
     // A caption goes as an ordinary message after the pictures. The attachment format has no caption field, and the typed draft is left as it was.
     fun sendCaption(text: String) {
         val id = secureId ?: groupId ?: return
@@ -350,9 +357,7 @@ internal fun YapAppContent(
         host.draft = typed
     }
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && (secureId != null || groupId != null)) scope.launch {
-            sendPicture(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPicture(context, uri, null) })
-        }
+        if (uri != null && (secureId != null || groupId != null)) scope.launch { sendChosenNow(uri) }
     }
     val pickAudio = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && (secureId != null || groupId != null)) scope.launch {
@@ -376,7 +381,7 @@ internal fun YapAppContent(
                         picked.tooBig -> attachmentActions?.setNotice(BigFilesMessage)
                         else -> attachmentActions?.sendFile(picked.name, picked.mime, picked.bytes)
                     }
-                } else sendPictureNow(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPicture(context, uri, null) })
+                } else sendChosenNow(uri)
             }
             sendCaption(caption)
         }
@@ -402,23 +407,26 @@ internal fun YapAppContent(
         if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCamera()
         else cameraPermission.launch(android.Manifest.permission.CAMERA)
     }
-    previewPath?.let { path ->
-        val file = File(path)
-        CapturePreview(
-            file,
-            onSend = { caption ->
-                previewPath = null
-                scope.launch {
-                    val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, android.net.Uri.fromFile(file)) }
-                    val target = secureId ?: groupId
-                    if (jpeg != null && target != null) { host.sendPhoto(target, jpeg, group = secureId == null); sendCaption(caption) }
-                    else attachmentActions?.setNotice(PictureNotReadMessage)
-                    file.delete()
-                }
-            },
-            onRetake = { file.delete(); previewPath = null; openCamera() },
-            onCancel = { file.delete(); previewPath = null }
-        )
+    // The photo just taken, shown over the chat with a caption field and send button (see the overlay passed to ConversationScreen).
+    val cameraPreview: @Composable BoxScope.() -> Unit = {
+        previewPath?.let { path ->
+            val file = File(path)
+            CapturePreview(
+                file,
+                onSend = { caption ->
+                    previewPath = null
+                    scope.launch {
+                        val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, android.net.Uri.fromFile(file)) }
+                        val target = secureId ?: groupId
+                        if (jpeg != null && target != null) { host.sendPhoto(target, jpeg, group = secureId == null); sendCaption(caption) }
+                        else attachmentActions?.setNotice(PictureNotReadMessage)
+                        file.delete()
+                    }
+                },
+                onRetake = { file.delete(); previewPath = null; openCamera() },
+                onCancel = { file.delete(); previewPath = null }
+            )
+        }
     }
     val inChatForAttach = secureId != null || groupId != null
     val attach = if (inChatForAttach && !inspecting) AttachChoices(
@@ -549,8 +557,13 @@ internal fun YapAppContent(
                     groupMembers = if (inGroup) snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
                     onPhoto = if (secureId != null || inGroup) ({ if (!inspecting) pickPhoto.launch("image/*") }) else null,
                     // The keyboard's permission to read a picture ends when this returns, so the bytes are read now.
-                    onPicture = if (secureId != null || inGroup) ({ uri, type -> if (!inspecting) sendPicture(readPicture(context, uri, type), fromKeyboard = true) }) else null,
+                    onPicture = if (secureId != null || inGroup) ({ uri, types ->
+                        // Read now: the keyboard's permission to read it ends when this returns. If it offers the GIF in other forms, the smallest that plays is sent.
+                        if (!inspecting) sendPicture(chooseRendition(readPictureOptions(context, uri, types)), fromKeyboard = true)
+                    }) else null,
                     attach = attach,
+                    busyNote = preparingNote,
+                    overlay = cameraPreview,
                     onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,

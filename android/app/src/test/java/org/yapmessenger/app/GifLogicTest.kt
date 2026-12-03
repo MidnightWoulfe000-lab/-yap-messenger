@@ -50,9 +50,10 @@ class GifLogicTest {
 
     @Test fun aGifThatIsTooBigSaysSoAndSendsNothing() = runBlocking {
         val files = mutableListOf<Triple<String, String, ByteArray>>(); val notices = mutableListOf<String>()
+        // Too big, and not a real GIF that could be shrunk: nothing is sent and the size is told.
         deliverPicture(PictureToSend(header, "image/gif", tooBig = true), actions(files, notices)) { error("no photo") }
         assertTrue(files.isEmpty())
-        assertEquals(listOf(GifTooBigMessage), notices)
+        assertEquals(listOf(gifTooBigMessage(header.size.toLong())), notices)
     }
 
     @Test fun aPictureThatCannotBeReadSaysSoAndSendsNothing() = runBlocking {

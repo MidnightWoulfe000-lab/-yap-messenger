@@ -110,9 +110,13 @@ internal fun ConversationScreen(
     onReact: ((ChatMessage, String) -> Unit)? = null,
     onForward: ((List<ChatMessage>) -> Unit)? = null,
     /** A picture handed over by the keyboard (its GIF or sticker button): the address and the type it announced. Null where nothing can be sent. */
-    onPicture: ((android.net.Uri, String?) -> Unit)? = null,
+    onPicture: ((android.net.Uri, List<String>) -> Unit)? = null,
     /** What the paperclip and the camera button do. Null where nothing can be sent (and in the design preview). */
-    attach: AttachChoices? = null
+    attach: AttachChoices? = null,
+    /** Shown above the message field while something is being prepared for sending, such as "Preparing GIF…". */
+    busyNote: String? = null,
+    /** Drawn over the whole chat screen (the camera's photo preview). */
+    overlay: @Composable BoxScope.() -> Unit = {}
 ) {
     var attachOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -597,6 +601,8 @@ internal fun ConversationScreen(
                     Text(status, color = YapSheetPalette.SheetMuted, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
                 }
                 if (!preview) AttachmentNotice()
+                if (busyNote != null && !preview) Text(busyNote, color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
                 if (replyTo != null && !preview) ReplyBar(replyTo) { onReplyChange(null) }
                 Composer(
                     draft = if (preview) "" else draft,
@@ -615,6 +621,7 @@ internal fun ConversationScreen(
         }
 
         if (attachOpen && attach != null && !preview) AttachSheet(attach, onDismiss = { attachOpen = false })
+        overlay()
 
         if (confirmDelete && onDelete != null) AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -1039,7 +1046,7 @@ private fun Composer(
     send: () -> Unit,
     maxBytes: Int,
     onPhoto: (() -> Unit)? = null,
-    onPicture: ((android.net.Uri, String?) -> Unit)? = null,
+    onPicture: ((android.net.Uri, List<String>) -> Unit)? = null,
     onAttach: (() -> Unit)? = null,
     onCamera: (() -> Unit)? = null,
     focus: FocusRequester = remember { FocusRequester() }

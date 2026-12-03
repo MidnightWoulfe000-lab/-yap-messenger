@@ -48,7 +48,7 @@ class GifUiTest {
                 CompositionLocalProvider(LocalAttachmentActions provides actions) {
                     var draft by remember { mutableStateOf("") }
                     ConversationScreen(ChatSummary("secure:c", "Sam", ""), emptyList(), false, draft, { draft = it }, false, "", {}, {}, {}, {}, {}, secure = true,
-                        onPicture = { uri, type -> runBlocking { deliverPicture(readPicture(context, uri, type), actions) { error("a GIF is not a photo") } } })
+                        onPicture = { uri, types -> runBlocking { deliverPicture(chooseRendition(readPictureOptions(context, uri, types)), actions, fromKeyboard = true) { error("a GIF is not a photo") } } })
                 }
             }
         }
@@ -113,5 +113,71 @@ class GifUiTest {
         compose.onAllNodesWithTag("no-bubble").assertCountEquals(1)
         compose.onAllNodesWithTag("bubble").assertCountEquals(1) // only the text message has one
         compose.onNodeWithText("sticker.png").assertDoesNotExist()
+    }
+
+    private fun noisyGif(frames: Int): ByteArray {
+        val r = java.util.Random(7)
+        val pictures = (0 until frames).map { IntArray(320 * 240) { 0xFF000000.toInt() or r.nextInt(0xFFFFFF) } }
+        return writeGif(pictures, List(frames) { 6 }, 320, 240, 255)
+    }
+
+    @Test fun aGifThePhoneCanPlayIsDecodedAsAnAnimation() {
+        val file = File(context.cacheDir, "codec-test.gif").also { it.writeBytes(writeGif((0 until 4).map { t -> IntArray(40 * 30) { i -> if (i % 40 == t) -0xFF0100 else -0xDFBF80 } }, List(4) { 8 }, 40, 30, 16)) }
+        val picture = loadGif(file)!!
+        assertTrue("the phone's own decoder sees a looping animation in the GIF this app writes", picture.animated)
+        picture.release()
+    }
+
+    @Test fun aBigGifFromTheKeyboardIsShrunkAndSentUnderTheLimit() {
+        val big = noisyGif(20)
+        assertTrue("the test GIF starts over the limit: ${big.size}", big.size > SmallPhotoMaxBytes)
+        val file = File(File(context.cacheDir, SharedCacheFolder).apply { mkdirs() }, "big-keyboard-test.gif").also { it.writeBytes(big) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+        val actions = actions()
+        compose.setContent {
+            YapTheme {
+                CompositionLocalProvider(LocalAttachmentActions provides actions) {
+                    var draft by remember { mutableStateOf("") }
+                    ConversationScreen(ChatSummary("secure:c", "Sam", ""), emptyList(), false, draft, { draft = it }, false, "", {}, {}, {}, {}, {}, secure = true,
+                        onPicture = { u, types -> runBlocking { deliverPicture(chooseRendition(readPictureOptions(context, u, types)), actions, fromKeyboard = true) { error("a GIF is not a photo") } } })
+                }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val view = compose.activity.currentFocus!!
+            val info = EditorInfo()
+            val connection = view.onCreateInputConnection(info)!!
+            assertTrue(InputConnectionCompat.commitContent(connection, info, InputContentInfoCompat(uri, ClipDescription("a big gif", arrayOf("image/gif")), null), 0, null))
+        }
+        compose.waitForIdle()
+        assertEquals("one GIF sent: $notices", 1, sent.size)
+        assertEquals("image/gif", sent[0].second)
+        assertTrue("sent ${sent[0].third.size} bytes", sent[0].third.size <= SmallPhotoMaxBytes)
+        val shown = File(context.cacheDir, "shrunk-check.gif").also { it.writeBytes(sent[0].third) }
+        assertTrue("and the phone still plays it as an animation", loadGif(shown)!!.animated)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test fun aGifTheDecoderCannotReadShowsAMessageNotABlankOrACrash() {
+        val broken = File(File(context.cacheDir, SharedCacheFolder).apply { mkdirs() }, "broken.gif").also { it.writeBytes("GIF89a".toByteArray() + ByteArray(100)) }
+        val message = ChatMessage(false, "animation.gif", id = 1, createdAt = 1_760_000_000_000L, sender = "Sam", fileName = "animation.gif", fileSize = "1 KB",
+            attachment = AttachmentRef("g2", 3, "animation.gif", "image/gif", 106, state = 3, encryptedSize = 100))
+        compose.setContent {
+            YapTheme {
+                CompositionLocalProvider(LocalAttachmentActions provides actions(export = { _, done -> done(broken) })) {
+                    ConversationScreen(ChatSummary("secure:c", "Sam", ""), listOf(message), false, "", {}, false, "", {}, {}, {}, {}, {}, secure = true)
+                }
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("The GIF could not be opened").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun thePreparingNoteIsShownWhileAGifIsBeingMadeSmaller() {
+        compose.setContent {
+            YapTheme { ConversationScreen(ChatSummary("secure:c", "Sam", ""), emptyList(), false, "", {}, false, "", {}, {}, {}, {}, {}, secure = true, busyNote = PreparingGifMessage) }
+        }
+        compose.onNodeWithText("Preparing GIF…").assertIsDisplayed()
     }
 }

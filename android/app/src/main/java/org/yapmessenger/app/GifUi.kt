@@ -48,8 +48,12 @@ import java.io.File
  * through the same encrypted attachment path as any other file. It must fit the same size as a photo.
  */
 
-/** A GIF is an attachment of the file kind whose type says image/gif. */
-internal val AttachmentRef.isGif get() = kind == 3 && mime.equals("image/gif", ignoreCase = true)
+/**
+ * A GIF is an attachment of the file kind whose type says image/gif, or an animated WebP named "animation." (the smaller form some
+ * keyboards offer for the same GIF).
+ */
+internal val AttachmentRef.isGif get() = kind == 3 && (mime.equals("image/gif", ignoreCase = true) ||
+    (mime.equals("image/webp", ignoreCase = true) && name.startsWith("animation.", ignoreCase = true)))
 
 /**
  * A sticker is an attachment of the file kind, WebP or PNG, whose name starts "sticker." The attachment format has no field to say
@@ -114,36 +118,94 @@ internal fun shrinkSticker(bytes: ByteArray): ByteArray? = try {
     result
 } catch (_: Throwable) { null }
 
+/** The plain-words refusal for a GIF that could not be made small enough, with the size it had. */
+internal fun gifTooBigMessage(totalBytes: Long) =
+    "That GIF (${formatBytes(totalBytes)}) is too big to send, even after shrinking it. A GIF can be up to about 250 KB."
 internal const val GifTooBigMessage = "That GIF is too big to send. A GIF can be up to about 250 KB."
+internal const val PreparingGifMessage = "Preparing GIF…"
+/** The most of a GIF that is read to shrink it. Anything bigger is refused. */
+internal const val GifReadMax = 10 * 1024 * 1024
+
+/** A short note in the log: only types and sizes, never the picture itself. */
+internal fun logPicture(note: String) { try { android.util.Log.i("YapPicture", note) } catch (_: Throwable) {} }
 internal const val PictureNotReadMessage = "That picture could not be read."
 private const val PictureReadMax = 1_048_576
 private const val GifShowMax = 480
 
 /** What a keyboard or the gallery handed over, read once. */
-internal class PictureToSend(val bytes: ByteArray, val mime: String, val tooBig: Boolean) {
+internal class PictureToSend(
+    val bytes: ByteArray, val mime: String, val tooBig: Boolean,
+    /** The whole size of the picture, which can be more than [bytes] holds when it was too big to read all of. */
+    val totalBytes: Long = bytes.size.toLong(),
+    /** The keyboard offered this picture as a GIF (among its types), so an animated WebP of it is still a GIF, not a sticker. */
+    val gifLike: Boolean = false
+) {
     val isGif get() = mime.equals("image/gif", ignoreCase = true)
+    val isAnimatedWebp get() = isAnimatedWebp(bytes)
 }
 
 /** Reads the picture behind [uri] (at most 1 MB). [hint] is the type the keyboard announced; the file's own header decides GIFs. */
 internal fun readPicture(context: Context, uri: Uri, hint: String?): PictureToSend? = try {
     val resolver = context.contentResolver
-    val bytes = resolver.openInputStream(uri)?.use { input ->
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(16 * 1024)
-        while (out.size() <= PictureReadMax) {
-            val n = input.read(buffer, 0, minOf(buffer.size, PictureReadMax + 1 - out.size()))
-            if (n < 0) break
-            out.write(buffer, 0, n)
-        }
-        out.toByteArray()
-    }
+    var total = 0L
+    val bytes = resolver.openInputStream(uri)?.use { input -> readCounted(input) { total = it } }
     val declared = (hint ?: resolver.getType(uri)).orEmpty()
     when {
         bytes == null || bytes.isEmpty() -> null
-        looksLikeGif(bytes) -> PictureToSend(bytes, "image/gif", bytes.size > SmallPhotoMaxBytes)
-        else -> PictureToSend(bytes, declared.ifEmpty { "image/*" }, bytes.size > PictureReadMax)
+        looksLikeGif(bytes) -> PictureToSend(bytes, "image/gif", bytes.size > SmallPhotoMaxBytes, total, gifLike = true)
+        else -> PictureToSend(bytes, declared.ifEmpty { "image/*" }, bytes.size > PictureReadMax, total)
     }
 } catch (_: Throwable) { null }
+
+/** Reads a stream, keeping up to [GifReadMax] bytes and counting the rest (up to 64 MB) so the real size can be told. */
+private fun readCounted(input: java.io.InputStream, total: (Long) -> Unit): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(32 * 1024)
+    var count = 0L
+    while (true) {
+        val n = input.read(buffer)
+        if (n < 0) break
+        count += n
+        if (out.size() < GifReadMax) out.write(buffer, 0, minOf(n, GifReadMax - out.size()))
+        if (count > 64L * 1024 * 1024) break
+    }
+    total(count)
+    return out.toByteArray()
+}
+
+/** The types a keyboard may be asked for besides the one it announced: a smaller form of the same GIF. */
+private val OtherGifTypes = listOf("image/gif", "image/webp")
+
+/**
+ * Reads the picture the keyboard handed over and, where it lists other types for the same thing (a GIF also as WebP), asks for those too,
+ * so the smallest form that plays can be sent. A keyboard that cannot supply another type is simply not asked again.
+ */
+internal fun readPictureOptions(context: Context, uri: Uri, types: List<String>): List<PictureToSend> {
+    val first = readPicture(context, uri, types.firstOrNull { it.startsWith("image/") }) ?: return emptyList()
+    val found = arrayListOf(first)
+    val gifTypes = types.filter { it in OtherGifTypes }
+    if (gifTypes.isNotEmpty()) for (type in gifTypes) try {
+        context.contentResolver.openTypedAssetFileDescriptor(uri, type, null)?.use { afd ->
+            var total = 0L
+            val bytes = afd.createInputStream().use { readCounted(it, { t -> total = t }) }
+            val kind = when { looksLikeGif(bytes) -> "image/gif"; isWebp(bytes) -> "image/webp"; else -> null }
+            if (kind != null && found.none { it.mime == kind && it.totalBytes == total }) found += PictureToSend(bytes, kind, bytes.size > SmallPhotoMaxBytes, total, gifLike = true)
+        }
+    } catch (_: Throwable) { }
+    // Everything on offer was a GIF's rendition when the keyboard lists a GIF type.
+    return if (gifTypes.isEmpty()) found else found.map { if (it.gifLike) it else PictureToSend(it.bytes, it.mime, it.tooBig, it.totalBytes, gifLike = true) }
+}
+
+/**
+ * Picks what to send from the renditions on offer: the smallest animated one that already fits, else the smallest GIF (which can be
+ * shrunk), else whatever is there. Stills and stickers come back as the first one offered.
+ */
+internal fun chooseRendition(options: List<PictureToSend>): PictureToSend? {
+    val animated = options.filter { it.isGif || (it.gifLike && it.isAnimatedWebp) }
+    if (animated.isEmpty()) return options.firstOrNull()
+    animated.filter { it.bytes.size <= SmallPhotoMaxBytes && it.totalBytes <= SmallPhotoMaxBytes }.minByOrNull { it.bytes.size }?.let { return it }
+    return animated.filter { it.isGif }.minByOrNull { it.totalBytes } ?: animated.minByOrNull { it.totalBytes }
+}
 
 /** True for the GIF87a or GIF89a header. */
 internal fun looksLikeGif(bytes: ByteArray) = bytes.size > 6 && bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
@@ -169,16 +231,59 @@ internal fun prepareStillPicture(bytes: ByteArray): ByteArray? = try {
     }
 } catch (_: Throwable) { null }
 
+/** The first bytes of the picture behind [uri], enough to tell a GIF from a still without reading the whole file. */
+internal fun pictureHead(context: Context, uri: Uri): ByteArray = try {
+    context.contentResolver.openInputStream(uri)?.use { input -> val head = ByteArray(16); head.copyOf(maxOf(0, input.read(head))) } ?: ByteArray(0)
+} catch (_: Throwable) { ByteArray(0) }
+
+/**
+ * Sends a picture chosen in the gallery or the attach sheet. A GIF is read whole and goes through [deliverPicture] (so it stays
+ * animated and is shrunk if it is big). Anything else is a photo: it is decoded straight from the address, scaled and compressed to fit
+ * by [preparePhoto], whatever its size, so an ordinary 3 to 8 MB phone photo is never refused for being big.
+ */
+internal suspend fun deliverChosenPicture(
+    context: Context, uri: Uri, actions: AttachmentActions?,
+    preparing: (Boolean) -> Unit = {},
+    sendPhoto: (ByteArray) -> Unit
+) {
+    if (actions == null) return
+    if (looksLikeGif(withContext(Dispatchers.IO) { pictureHead(context, uri) })) {
+        deliverPicture(withContext(Dispatchers.IO) { readPicture(context, uri, null) }, actions, false, preparing, sendPhoto)
+        return
+    }
+    val jpeg = withContext(Dispatchers.IO) { preparePhoto(context, uri) }
+    logPicture("photo chosen: result=${jpeg?.size ?: -1}")
+    if (jpeg == null) actions.setNotice(PictureNotReadMessage) else sendPhoto(jpeg)
+}
+
 /**
  * Sends what [readPicture] found: a GIF whole, as an attachment (so it stays animated), and anything else as a photo.
  * Says so in plain words when it is too big or cannot be read. Nothing is sent in those cases.
  */
-internal suspend fun deliverPicture(picture: PictureToSend?, actions: AttachmentActions?, fromKeyboard: Boolean = false, sendPhoto: (ByteArray) -> Unit) {
-    val sticker = if (fromKeyboard && picture != null && !picture.isGif) stickerFormat(picture.bytes) else null
+internal suspend fun deliverPicture(
+    picture: PictureToSend?, actions: AttachmentActions?, fromKeyboard: Boolean = false,
+    /** Called with true while a big GIF is being made small enough, then false, so the screen can say "Preparing GIF…". */
+    preparing: (Boolean) -> Unit = {},
+    sendPhoto: (ByteArray) -> Unit
+) {
+    val gifWebp = picture != null && picture.gifLike && !picture.isGif && picture.isAnimatedWebp
+    val sticker = if (fromKeyboard && picture != null && !picture.isGif && !gifWebp) stickerFormat(picture.bytes) else null
+    if (picture != null) logPicture("picture from ${if (fromKeyboard) "keyboard" else "gallery"}: type=${picture.mime} size=${picture.totalBytes} gifLike=${picture.gifLike}")
     when {
         actions == null -> {}
-        picture == null -> actions.setNotice(PictureNotReadMessage)
-        picture.isGif -> if (picture.tooBig) actions.setNotice(GifTooBigMessage) else actions.sendFile("animation.gif", "image/gif", picture.bytes)
+        picture == null -> { logPicture("picture could not be read"); actions.setNotice(PictureNotReadMessage) }
+        picture.isGif && !picture.tooBig -> actions.sendFile("animation.gif", "image/gif", picture.bytes)
+        picture.isGif -> {
+            // Too big to send as it is: make it smaller, keeping the loop. Slow for a long GIF, so off the main thread.
+            val small = if (picture.totalBytes > GifReadMax) null else {
+                preparing(true)
+                try { withContext(Dispatchers.Default) { shrinkGif(picture.bytes, SmallPhotoMaxBytes) } } finally { preparing(false) }
+            }
+            logPicture("gif shrink: from=${picture.totalBytes} to=${small?.size ?: -1}")
+            if (small != null) actions.sendFile("animation.gif", "image/gif", small) else actions.setNotice(gifTooBigMessage(picture.totalBytes))
+        }
+        gifWebp -> if (picture.bytes.size <= SmallPhotoMaxBytes && picture.totalBytes <= SmallPhotoMaxBytes) actions.sendFile("animation.webp", "image/webp", picture.bytes)
+            else actions.setNotice(gifTooBigMessage(picture.totalBytes))
         sticker != null -> {
             // A sticker is sent whole, so a see-through background and any animation survive. A still one that is too big is shrunk.
             val fits = picture.bytes.size <= SmallPhotoMaxBytes
@@ -201,15 +306,15 @@ internal suspend fun deliverPicture(picture: PictureToSend?, actions: Attachment
  * so the caller reads the bytes straight away. Text and anything that is not a picture are left for the field.
  */
 @OptIn(ExperimentalFoundationApi::class)
-internal fun Modifier.keyboardPictures(onPicture: (Uri, String?) -> Unit): Modifier = contentReceiver(object : ReceiveContentListener {
+internal fun Modifier.keyboardPictures(onPicture: (Uri, List<String>) -> Unit): Modifier = contentReceiver(object : ReceiveContentListener {
     override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
         if (!transferableContent.hasMediaType(MediaType.Image)) return transferableContent
-        val types = transferableContent.clipMetadata.clipDescription
-        var index = 0
+        val description = transferableContent.clipMetadata.clipDescription
+        val types = (0 until description.mimeTypeCount).map { description.getMimeType(it) }
+        logPicture("keyboard offered types=$types")
         return transferableContent.consume { item ->
-            val type = types.getMimeType(minOf(index++, types.mimeTypeCount - 1))
             val uri = item.uri
-            if (uri != null && type.startsWith("image/")) { onPicture(uri, type); true } else false
+            if (uri != null && types.any { it.startsWith("image/") }) { onPicture(uri, types); true } else false
         }
     }
 })
@@ -273,6 +378,15 @@ internal fun loadGif(file: File): GifPicture? = try {
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > GifShowMax * 2) sample *= 2
         BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.let { GifPicture(BitmapDrawable(null, it)) }
     }
+} catch (_: Throwable) { logPicture("gif could not be decoded as an animation: size=${file.length()}"); stillOf(file) }
+
+/** The first picture of a file the animation decoder refused, so the chat shows a still instead of nothing. Null if even that fails. */
+private fun stillOf(file: File): GifPicture? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > GifShowMax * 2) sample *= 2
+    BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.let { GifPicture(BitmapDrawable(null, it)) }
 } catch (_: Throwable) { null }
 
 /**
