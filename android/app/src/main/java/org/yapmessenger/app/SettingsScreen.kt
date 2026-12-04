@@ -69,7 +69,7 @@ internal fun SettingsScreen(
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
-    myAvatarShape: Int = 0,
+    myAvatar: AvatarSpec? = null,
     openProfile: () -> Unit = {},
     /** Opens Add a friend: from the pull-down panel and a screen-reader action. Null means no pull-down. */
     addFriend: (() -> Unit)? = null
@@ -123,7 +123,7 @@ internal fun SettingsScreen(
                 .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            YapAvatar(myName, size = 112, tint = myColour, photo = myPhoto, avatarShape = myAvatarShape)
+            YapAvatar(myName, size = 112, tint = myColour, photo = myPhoto, avatar = myAvatar)
             Spacer(Modifier.height(14.dp))
             Text(myName.ifEmpty { "No name set" }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center,
                 color = if (myName.isEmpty()) YapSheetPalette.StageMuted else YapSheetPalette.StageText, maxLines = 2, overflow = TextOverflow.Ellipsis)

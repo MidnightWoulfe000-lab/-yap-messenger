@@ -49,9 +49,9 @@ internal fun previewConversation(chat: String): List<ChatMessage> = when (chat) 
 private fun previewTime(chat: String) = chatListTime(previewConversation(chat).last().createdAt)
 
 internal val previewChats = listOf(
-    ChatSummary("ravi", "Ravi", "You: Meeting at the café?", previewTime("ravi")),
+    ChatSummary("ravi", "Ravi", "You: Meeting at the café?", previewTime("ravi"), photo = sampleAvatarPhoto(3)),
     ChatSummary("anfield", "Anfield Crew", "Priya: See you there.", previewTime("anfield"), 3, true),
-    ChatSummary("maya", "Maya", "File: route_map.jpg", previewTime("maya")),
+    ChatSummary("maya", "Maya", "File: route_map.jpg", previewTime("maya"), photo = sampleAvatarPhoto(4)),
     ChatSummary("design", "Design Circle", "Arjun: New mockups are in", previewTime("design"), group = true),
     ChatSummary("updates", "Yap updates", "What's new in Yap", previewTime("updates"))
 )
@@ -84,7 +84,7 @@ internal fun GroupDetailsScreen(chat: ChatSummary, back: () -> Unit, message: ()
                     (if (all) members else members.take(4)).forEachIndexed { index, name ->
                         if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            YapAvatar(name, size = 40)
+                            YapAvatar(name, size = 40, avatar = SampleAvatars[listOf(3, 4, 10, 6, 14, 2)[index]])
                             Text(
                                 name,
                                 color = YapSheetPalette.SheetInk,

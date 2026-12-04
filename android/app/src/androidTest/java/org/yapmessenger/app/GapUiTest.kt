@@ -128,7 +128,7 @@ class GapUiTest {
         val saved = mutableListOf<String>()
         compose.setContent {
             YapTheme {
-                ProfileContent(name = "Sam", colour = 0, avatarShape = 0, reduceMotion = true, photo = null, photoSaving = false, photoError = "",
+                ProfileContent(name = "Sam", colour = 0, avatar = null, reduceMotion = true, photo = null, photoSaving = false, photoError = "",
                     fingerprint = "abcd1234", onSaveProfile = { n, _, _ -> saved += n }, onPickPhoto = {}, onRemovePhoto = {}, back = {})
             }
         }

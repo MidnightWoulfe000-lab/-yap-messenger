@@ -1,0 +1,95 @@
+package org.yapmessenger.app
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.RunWith
+
+/** The avatar maker, opened from Settings the way a person reaches it. */
+@RunWith(AndroidJUnit4::class)
+class AvatarMakerUiTest {
+    private val prefs get() = InstrumentationRegistry.getInstrumentation().targetContext.getSharedPreferences("yap_profile", 0)
+
+    private val seedProfile = object : ExternalResource() {
+        override fun before() {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            listOf("BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "BLUETOOTH_ADVERTISE", "NEARBY_WIFI_DEVICES", "POST_NOTIFICATIONS", "ACCESS_FINE_LOCATION")
+                .forEach { runCatching { instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName, "android.permission.$it") } }
+            // Initials, no stored avatar, so each test starts from the same place.
+            prefs.edit().putBoolean("onboarded", true).putString("name", "Test").putString("avatar_spec", "").putBoolean("reduce_motion", true).commit()
+        }
+    }
+    private val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rules: TestRule = RuleChain.outerRule(seedProfile).around(compose)
+
+    private val changeAvatar = SemanticsMatcher("clickable labelled Change avatar") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Change avatar"
+    }
+
+    private fun openMaker() {
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Tap to edit profile").performClick()
+        compose.onNode(changeAvatar).performClick()
+        compose.onNodeWithText("Make your avatar").performClick()
+        compose.onNodeWithTag("avatar-preview").assertIsDisplayed()
+    }
+
+    private fun previewDescription() = compose.onNodeWithTag("avatar-preview").fetchSemanticsNode().config
+        .getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
+
+    @Test fun makerOpensFromSettingsAndAnOptionChangesThePreview() {
+        openMaker()
+        val before = previewDescription()
+        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Quiff")
+        assertNotEquals(before, previewDescription())
+        // Another chip shows another set of options.
+        compose.onNodeWithText("Glasses").performClick()
+        compose.onNodeWithContentDescription("Glasses: Sunglasses").performClick()
+        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Sunglasses")
+    }
+
+    @Test fun doneSavesTheAvatar() {
+        openMaker()
+        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        compose.onNodeWithTag("avatar-done").performClick()
+        compose.waitForIdle()
+        val saved = AvatarSpec.decode(prefs.getString("avatar_spec", ""))
+        assertTrue("an avatar was stored", saved != null)
+        assertEquals(12, saved!!.hair)
+    }
+
+    @Test fun closeThrowsTheChangesAway() {
+        openMaker()
+        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.waitForIdle()
+        assertEquals("", prefs.getString("avatar_spec", ""))
+    }
+
+    @Test fun useInitialsGoesBackToInitials() {
+        openMaker()
+        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        compose.onNodeWithText("Use initials instead").performClick()
+        compose.waitForIdle()
+        assertEquals("", prefs.getString("avatar_spec", ""))
+    }
+}

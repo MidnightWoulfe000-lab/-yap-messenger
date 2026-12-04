@@ -94,7 +94,8 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
     private val photoFile by lazy { File(File(appContext.noBackupFilesDir, "messaging").apply { mkdirs() }, "profile-photo-v2.bin") }
     var name by mutableStateOf(prefs.getString("name", "").orEmpty()); private set
     var colour by mutableIntStateOf(prefs.getInt("colour", 0).coerceIn(0, AvatarColours.lastIndex)); private set
-    var avatarShape by mutableIntStateOf(prefs.getInt("avatar_shape", 1).coerceIn(0, AvatarShapeNames.lastIndex)); private set
+    /** What the person built in the avatar maker; null shows their initials. Anyone stored on an old style starts on initials. */
+    var avatar by mutableStateOf(AvatarSpec.decode(prefs.getString("avatar_spec", null))); private set
     var onboarded by mutableStateOf(prefs.getBoolean("onboarded", false)); private set
     private var photoCache: Pair<ByteArray, ImageBitmap?>? = null
     /** The profile photo, kept in the encrypted endpoint database; shown once the identity is open. */
@@ -141,16 +142,16 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
         prefs.edit().putBoolean("dark_mode", enabled).apply()
     }
 
-    fun save(newName: String, newColour: Int, newShape: Int = avatarShape) {
+    fun save(newName: String, newColour: Int, newAvatar: AvatarSpec? = avatar) {
         name = newName.trim().take(MaxProfileName)
         colour = newColour.coerceIn(0, AvatarColours.lastIndex)
-        avatarShape = newShape.coerceIn(0, AvatarShapeNames.lastIndex)
-        prefs.edit().putString("name", name).putInt("colour", colour).putInt("avatar_shape", avatarShape).apply()
+        avatar = newAvatar?.sanitised()
+        prefs.edit().putString("name", name).putInt("colour", colour).putString("avatar_spec", avatar?.encode().orEmpty()).apply()
         sendStylePictureIfNeeded()
     }
 
-    fun finishOnboarding(newName: String, newColour: Int, newShape: Int = avatarShape) {
-        save(newName, newColour, newShape)
+    fun finishOnboarding(newName: String, newColour: Int, newAvatar: AvatarSpec? = avatar) {
+        save(newName, newColour, newAvatar)
         onboarded = true
         prefs.edit().putBoolean("onboarded", true).apply()
         sendStylePictureIfNeeded()
@@ -172,15 +173,15 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
     fun sendStylePictureIfNeeded(afterPhotoRemoved: Boolean = false) {
         val model = secure ?: return
         if (!identityLoaded || !onboarded) return
-        val key = avatarStyleKey(name, colour, avatarShape)
+        val key = avatarStyleKey(name, colour, avatar)
         // The stored picture updates a moment after setProfilePhoto, so a just-removed photo is stated, not read.
         val sent = if (afterPhotoRemoved) SentPicture(false, false, "") else SentPicture(model.profileJpeg != null, photoFromStyle, sentStyleKey)
         if (!shouldSendStylePicture(sent, key)) return
-        val (drawnName, drawnColour, drawnShape) = Triple(name, colour, avatarShape)
+        val (drawnName, drawnColour, drawnAvatar) = Triple(name, colour, avatar)
         val generation = synchronized(styleLock) { ++styleGeneration }
         styleJob?.cancel()
         styleJob = styleScope.launch {
-            val jpeg = runCatching { renderAvatarStyleJpeg(drawnName, drawnColour, drawnShape) }.getOrNull() ?: return@launch
+            val jpeg = runCatching { renderAvatarStyleJpeg(drawnName, drawnColour, drawnAvatar) }.getOrNull() ?: return@launch
             synchronized(styleLock) {
                 // A real photo, or a newer style, arrived while this was being drawn.
                 if (generation != styleGeneration) return@launch
@@ -371,8 +372,6 @@ internal fun ArrowButton(label: String, onClick: () -> Unit, enabled: Boolean = 
     YapSheetPrimaryButton(label = label, onClick = onClick, enabled = enabled, icon = icon)
 }
 
-private val AvatarPickerOrder = listOf(1, 2, 3, 4, 5, 6, 7, 0)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AvatarPickerSheet(
@@ -382,14 +381,15 @@ private fun AvatarPickerSheet(
     photoError: String,
     name: String,
     colour: Int,
-    avatarShape: Int,
-    onSelectShape: (Int) -> Unit,
-    onSelectColour: (Int) -> Unit,
+    avatar: AvatarSpec?,
+    onAvatarMade: (AvatarSpec) -> Unit,
+    onUseInitials: (accent: Int) -> Unit,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var making by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -398,49 +398,58 @@ private fun AvatarPickerSheet(
         dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
     ) {
         AvatarPickerContent(
-            reduceMotion = reduceMotion,
             photo = photo,
             photoSaving = photoSaving,
             photoError = photoError,
             name = name,
             colour = colour,
-            avatarShape = avatarShape,
-            onSelectShape = onSelectShape,
-            onSelectColour = onSelectColour,
+            avatar = avatar,
+            onMakeAvatar = { making = true },
             onPickPhoto = onPickPhoto,
             onRemovePhoto = onRemovePhoto,
             onDismiss = onDismiss
+        )
+    }
+    if (making) {
+        AvatarMaker(
+            initial = avatar ?: AvatarSpec(accent = colour.coerceIn(0, AvatarColours.lastIndex)),
+            reduceMotion = reduceMotion,
+            onDone = {
+                // A real photo is replaced by the avatar, as it was by the old styles.
+                if (photo != null) onRemovePhoto()
+                onAvatarMade(it)
+                making = false
+                onDismiss()
+            },
+            onUseInitials = {
+                if (photo != null) onRemovePhoto()
+                onUseInitials(it)
+                making = false
+                onDismiss()
+            },
+            onClose = { making = false }
         )
     }
 }
 
 @Composable
 internal fun AvatarPickerContent(
-    reduceMotion: Boolean,
     photo: ImageBitmap?,
     photoSaving: Boolean,
     photoError: String,
     name: String,
     colour: Int,
-    avatarShape: Int,
-    onSelectShape: (Int) -> Unit,
-    onSelectColour: (Int) -> Unit,
+    avatar: AvatarSpec?,
+    onMakeAvatar: () -> Unit,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
-    onDismiss: () -> Unit,
-    initialShowColours: Boolean = false
+    onDismiss: () -> Unit
 ) {
-    var showColours by remember { mutableStateOf(initialShowColours) }
-    val animatedColour by animateColorAsState(
-        avatarColour(colour),
-        animationSpec = if (reduceMotion) snap() else tween(220),
-        label = "avatarColour"
-    )
     Column(
         Modifier.fillMaxWidth().padding(bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        YapAvatar(name, size = 88, tint = animatedColour, photo = photo, avatarShape = avatarShape)
+        YapAvatar(name, size = 88, tint = avatarColour(colour), photo = photo, avatar = avatar)
         Spacer(Modifier.height(14.dp))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp),
@@ -482,97 +491,24 @@ internal fun AvatarPickerContent(
             Spacer(Modifier.height(8.dp))
             Text(photoError, style = MaterialTheme.typography.bodySmall, color = YapSheetPalette.SheetDanger, modifier = Modifier.padding(horizontal = 24.dp))
         }
-        Spacer(Modifier.height(20.dp))
-        Text(
-            "Choose an avatar",
-            style = MaterialTheme.typography.titleMedium,
-            color = YapSheetPalette.SheetInk,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-        )
-        Spacer(Modifier.height(12.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(YapSheetPalette.SheetSurface)
+                .clickable(role = Role.Button, onClick = onMakeAvatar)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            items(AvatarPickerOrder, key = { it }) { index ->
-                val on = photo == null && avatarShape == index
-                val scale by animateFloatAsState(
-                    if (on) 1.08f else 1f,
-                    animationSpec = if (reduceMotion) snap() else spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
-                    label = "avatarScale"
-                )
-                Column(
-                    Modifier.widthIn(min = 58.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .selectable(on, role = Role.RadioButton) {
-                            if (photo != null) onRemovePhoto()
-                            onSelectShape(index)
-                            showColours = true
-                        }
-                        .semantics { contentDescription = AvatarShapeNames[index] }
-                        .padding(vertical = 4.dp, horizontal = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        Modifier.size(56.dp)
-                            .scale(scale)
-                            .border(if (on) 2.5.dp else 1.dp, if (on) YapSheetPalette.SheetInk else YapSheetPalette.SheetBorder, CircleShape)
-                            .padding(if (on) 3.dp else 1.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        YapAvatar(name = name, size = 50, tint = animatedColour, avatarShape = index)
-                    }
-                    Text(
-                        AvatarShapeNames[index],
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (on) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        AnimatedVisibility(
-            visible = showColours,
-            enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandVertically(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow)),
-            exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkVertically()
-        ) {
-            Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                Text(
-                    "Pick a colour",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = YapSheetPalette.SheetMuted,
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                    AvatarColours.forEachIndexed { index, swatch ->
-                        val on = index == colour
-                        val scale by animateFloatAsState(
-                            if (on) 1.12f else 1f,
-                            animationSpec = if (reduceMotion) snap() else spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
-                            label = "colourScale"
-                        )
-                        Box(
-                            Modifier.weight(1f)
-                                .height(48.dp)
-                                .selectable(on, role = Role.RadioButton, onClick = { onSelectColour(index) })
-                                .semantics { contentDescription = AvatarColourNames[index] },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                Modifier.size(38.dp)
-                                    .scale(scale)
-                                    .background(swatch, CircleShape)
-                                    .border(if (on) 3.dp else 0.dp, YapSheetPalette.SheetInk, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (on) Icon(Icons.Default.Check, null, tint = Ink, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
+            Icon(Icons.Outlined.Face, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (avatar != null) "Change your avatar" else "Make your avatar",
+                style = MaterialTheme.typography.titleSmall,
+                color = YapSheetPalette.SheetInk
+            )
         }
         Spacer(Modifier.height(22.dp))
         YapSheetPrimaryButton(
@@ -582,7 +518,6 @@ internal fun AvatarPickerContent(
         )
     }
 }
-
 @Composable
 internal fun OnboardingScreen(
     store: ProfileStore,
@@ -595,14 +530,14 @@ internal fun OnboardingScreen(
     OnboardingContent(
         initialName = store.name,
         initialColour = store.colour,
-        initialAvatarShape = store.avatarShape,
+        initialAvatar = store.avatar,
         reduceMotion = store.reduceMotion,
         photo = store.photo,
         photoSaving = store.photoSaving,
         photoError = store.photoError,
         onPickPhoto = pickPhoto,
         onRemovePhoto = store::removePhoto,
-        onFinish = { newName, newColour, newShape -> store.finishOnboarding(newName, newColour, newShape) },
+        onFinish = { newName, newColour, newAvatar -> store.finishOnboarding(newName, newColour, newAvatar) },
         enableNearby = enableNearby,
         initialStep = initialStep,
         showAvatarSheet = showAvatarSheet,
@@ -615,14 +550,14 @@ internal fun OnboardingScreen(
 internal fun OnboardingContent(
     initialName: String,
     initialColour: Int,
-    initialAvatarShape: Int,
+    initialAvatar: AvatarSpec?,
     reduceMotion: Boolean,
     photo: ImageBitmap?,
     photoSaving: Boolean,
     photoError: String,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
-    onFinish: (name: String, colour: Int, avatarShape: Int) -> Unit,
+    onFinish: (name: String, colour: Int, avatar: AvatarSpec?) -> Unit,
     enableNearby: () -> Unit,
     initialStep: Int = 0,
     showAvatarSheet: Boolean = false,
@@ -632,7 +567,8 @@ internal fun OnboardingContent(
     var step by rememberSaveable { mutableIntStateOf(initialStep) }
     var name by rememberSaveable { mutableStateOf(initialName) }
     var colour by rememberSaveable { mutableIntStateOf(initialColour) }
-    var avatarShape by rememberSaveable { mutableIntStateOf(initialAvatarShape) }
+    var avatarCode by rememberSaveable { mutableStateOf(initialAvatar?.encode().orEmpty()) }
+    val avatar = remember(avatarCode) { AvatarSpec.decode(avatarCode) }
     var allowNearby by rememberSaveable { mutableStateOf(true) }
     var allowNotifications by rememberSaveable { mutableStateOf(true) }
     var allowBackground by rememberSaveable { mutableStateOf(true) }
@@ -747,7 +683,7 @@ internal fun OnboardingContent(
                                         size = 98,
                                         tint = avatarColour(colour),
                                         photo = photo,
-                                        avatarShape = avatarShape
+                                        avatar = avatar
                                     )
                                     Box(
                                         Modifier
@@ -775,7 +711,7 @@ internal fun OnboardingContent(
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
                                     Text(
-                                        "Choose photo or style",
+                                        "Choose photo or make an avatar",
                                         color = YapSheetPalette.SheetInk,
                                         style = MaterialTheme.typography.labelMedium
                                     )
@@ -850,7 +786,7 @@ internal fun OnboardingContent(
                                         NotificationSettings.setMessages(context, allowNotifications)
                                         BatteryPrompt.markAsked(context)
                                     }
-                                    onFinish(name, colour, avatarShape)
+                                    onFinish(name, colour, avatar)
                                     if (allowBackground) onRequestBackground()
                                     if (allowNearby) enableNearby()
                                 }
@@ -860,7 +796,7 @@ internal fun OnboardingContent(
                                 label = "Not now",
                                 onClick = {
                                     if (!inspecting) BatteryPrompt.markAsked(context)
-                                    onFinish(name, colour, avatarShape)
+                                    onFinish(name, colour, avatar)
                                 }
                             )
                         }
@@ -877,9 +813,9 @@ internal fun OnboardingContent(
             photoError = photoError,
             name = name,
             colour = colour,
-            avatarShape = avatarShape,
-            onSelectShape = { avatarShape = it },
-            onSelectColour = { colour = it },
+            avatar = avatar,
+            onAvatarMade = { avatarCode = it.encode(); colour = it.accent },
+            onUseInitials = { avatarCode = ""; colour = it },
             onPickPhoto = onPickPhoto,
             onRemovePhoto = onRemovePhoto,
             onDismiss = { onShowAvatarSheet(false) }
@@ -971,13 +907,13 @@ internal fun ProfileScreen(store: ProfileStore, fingerprint: String, back: () ->
     ProfileContent(
         name = store.name,
         colour = store.colour,
-        avatarShape = store.avatarShape,
+        avatar = store.avatar,
         reduceMotion = store.reduceMotion,
         photo = store.photo,
         photoSaving = store.photoSaving,
         photoError = store.photoError,
         fingerprint = fingerprint,
-        onSaveProfile = { newName, newColour, newShape -> store.save(newName, newColour, newShape) },
+        onSaveProfile = { newName, newColour, newAvatar -> store.save(newName, newColour, newAvatar) },
         onPickPhoto = pickPhoto,
         onRemovePhoto = store::removePhoto,
         back = back,
@@ -990,13 +926,13 @@ internal fun ProfileScreen(store: ProfileStore, fingerprint: String, back: () ->
 internal fun ProfileContent(
     name: String,
     colour: Int,
-    avatarShape: Int,
+    avatar: AvatarSpec?,
     reduceMotion: Boolean,
     photo: ImageBitmap?,
     photoSaving: Boolean,
     photoError: String,
     fingerprint: String,
-    onSaveProfile: (name: String, colour: Int, avatarShape: Int) -> Unit,
+    onSaveProfile: (name: String, colour: Int, avatar: AvatarSpec?) -> Unit,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
     back: () -> Unit,
@@ -1019,7 +955,7 @@ internal fun ProfileContent(
                     Modifier.clickable(onClickLabel = "Change avatar", role = Role.Button, onClick = { onShowAvatarSheet(true) }),
                     contentAlignment = Alignment.BottomEnd
                 ) {
-                    YapAvatar(name, size = 94, tint = avatarColour(colour), photo = photo, avatarShape = avatarShape)
+                    YapAvatar(name, size = 94, tint = avatarColour(colour), photo = photo, avatar = avatar)
                     Box(
                         Modifier
                             .size(32.dp)
@@ -1105,7 +1041,7 @@ internal fun ProfileContent(
                     }
                     Spacer(Modifier.height(12.dp))
                     YapSheetInfoBanner(
-                        "Your name is shared only when someone scans your pairing code. Friends see your photo, or your avatar style if you haven't chosen one."
+                        "Your name is shared only when someone scans your pairing code. Friends see your photo, or your avatar if you have not chosen one."
                     )
                 }
             }
@@ -1119,9 +1055,9 @@ internal fun ProfileContent(
             photoError = photoError,
             name = name,
             colour = colour,
-            avatarShape = avatarShape,
-            onSelectShape = { onSaveProfile(name, colour, it) },
-            onSelectColour = { onSaveProfile(name, it, avatarShape) },
+            avatar = avatar,
+            onAvatarMade = { onSaveProfile(name, it.accent, it) },
+            onUseInitials = { onSaveProfile(name, it, null) },
             onPickPhoto = onPickPhoto,
             onRemovePhoto = onRemovePhoto,
             onDismiss = { onShowAvatarSheet(false) }
@@ -1154,7 +1090,7 @@ internal fun ProfileContent(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { onSaveProfile(trimmed, colour, avatarShape); editingName = false },
+                    onClick = { onSaveProfile(trimmed, colour, avatar); editingName = false },
                     enabled = canSave
                 ) { Text("Save name", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold) }
             },
@@ -1188,7 +1124,7 @@ fun OnboardingScreenPreview() {
         OnboardingContent(
             initialName = "",
             initialColour = 0,
-            initialAvatarShape = 1,
+            initialAvatar = null,
             reduceMotion = false,
             photo = null,
             photoSaving = false,
@@ -1208,7 +1144,7 @@ fun OnboardingStep2Preview() {
         OnboardingContent(
             initialName = "Alex",
             initialColour = 0,
-            initialAvatarShape = 5,
+            initialAvatar = SampleAvatars[2],
             reduceMotion = false,
             photo = null,
             photoSaving = false,
@@ -1229,7 +1165,7 @@ fun ProfileScreenPreview() {
         ProfileContent(
             name = "Alex",
             colour = 0,
-            avatarShape = 5,
+            avatar = SampleAvatars[2],
             reduceMotion = false,
             photo = null,
             photoSaving = false,
@@ -1249,19 +1185,16 @@ fun AvatarPickerSheetPreview() {
     YapTheme {
         Box(Modifier.background(Color(0xFF10141E)).padding(top = 16.dp)) {
             AvatarPickerContent(
-                reduceMotion = false,
                 photo = null,
                 photoSaving = false,
                 photoError = "",
                 name = "Alex",
                 colour = 0,
-                avatarShape = 5,
-                onSelectShape = {},
-                onSelectColour = {},
+                avatar = SampleAvatars[2],
+                onMakeAvatar = {},
                 onPickPhoto = {},
                 onRemovePhoto = {},
-                onDismiss = {},
-                initialShowColours = true
+                onDismiss = {}
             )
         }
     }

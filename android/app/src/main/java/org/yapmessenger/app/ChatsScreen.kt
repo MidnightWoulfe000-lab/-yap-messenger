@@ -100,7 +100,7 @@ internal fun ChatsScreen(
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: androidx.compose.ui.graphics.ImageBitmap? = null,
-    myAvatarShape: Int = 0,
+    myAvatar: AvatarSpec? = null,
     meshLine: String = "",
     meshActive: Boolean = false,
     openProfile: () -> Unit = {},
@@ -238,7 +238,7 @@ internal fun ChatsScreen(
                             .clickable(onClickLabel = "Settings", role = Role.Button, onClick = openProfile),
                         contentAlignment = Alignment.CenterEnd
                     ) {
-                        YapAvatar(myName, size = 38, tint = myColour, shape = CircleShape, photo = myPhoto, avatarShape = myAvatarShape)
+                        YapAvatar(myName, size = 38, tint = myColour, shape = CircleShape, photo = myPhoto, avatar = myAvatar)
                     }
                 }
             }
@@ -895,9 +895,9 @@ fun ChatsScreenPreview() {
     YapTheme {
         ChatsScreen(
             chats = listOf(
-                ChatSummary("secure:ravi", "Ravi", "Meeting at the café?", "2:28 pm"),
+                ChatSummary("secure:ravi", "Ravi", "Meeting at the café?", "2:28 pm", photo = sampleAvatarPhoto(3)),
                 ChatSummary("group:anfield", "Anfield Crew", "See you at 6.", "2:14 pm", unread = 3, group = true),
-                ChatSummary("secure:maya", "Maya", "route_map.pdf", "1:03 pm"),
+                ChatSummary("secure:maya", "Maya", "route_map.pdf", "1:03 pm", photo = sampleAvatarPhoto(4)),
                 ChatSummary("group:design", "Design Circle", "Updated the layout.", "Yesterday", group = true),
                 ChatSummary("waiting:cycling", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", "Tue", group = true, waiting = true)
             ),
@@ -908,7 +908,7 @@ fun ChatsScreenPreview() {
             joinGroup = {},
             myName = "Alex",
             myColour = Lime,
-            myAvatarShape = 5,
+            myAvatar = SampleAvatars[2],
             meshLine = "3 phones on mesh",
             meshActive = true
         )
@@ -929,7 +929,7 @@ fun ChatsScreenFirstRunPreview() {
             pairFirst = true,
             myName = "Alex",
             myColour = Lime,
-            myAvatarShape = 5,
+            myAvatar = SampleAvatars[2],
             meshLine = "Looking for mesh peers",
             meshActive = false
         )

@@ -19,11 +19,12 @@ import androidx.compose.ui.unit.LayoutDirection
 internal const val StylePictureSize = 512
 
 /**
- * What decides how an avatar style looks. A new picture is needed only when this changes: the style,
- * the colour and, for the "Initials" style, the letters. Other styles do not show the name.
+ * What decides how the avatar looks. A new picture is needed only when this changes: the made avatar
+ * (its string already holds every choice) and the colour or, for "Initials", the colour and the letters.
+ * A made avatar does not show the name.
  */
-internal fun avatarStyleKey(name: String, colour: Int, shape: Int): String =
-    "$shape:$colour:" + if (shape == 0) avatarInitials(name) else ""
+internal fun avatarStyleKey(name: String, colour: Int, avatar: AvatarSpec?): String =
+    if (avatar != null) "${avatar.sanitised().encode()}:$colour" else "i:$colour:${avatarInitials(name)}"
 
 /** What this phone knows about the picture friends currently get. */
 internal data class SentPicture(
@@ -45,15 +46,15 @@ internal fun shouldSendStylePicture(sent: SentPicture, currentKey: String): Bool
     else -> true
 }
 
-/** Draws the avatar style exactly as [YapAvatar] does for a person, filling the whole drawing area. */
-internal fun DrawScope.drawAvatarStyle(name: String, colour: Int, shape: Int) {
+/** Draws the avatar exactly as [YapAvatar] does for a person, filling the whole drawing area. */
+internal fun DrawScope.drawAvatarStyle(name: String, colour: Int, avatar: AvatarSpec?) {
+    if (avatar != null) {
+        drawAvatar(avatar)
+        return
+    }
     val accent = avatarColour(colour)
     val ink = avatarInk(accent)
     drawRect(avatarBrush(accent))
-    if (shape in 1 until AvatarShapeNames.size) {
-        drawAvatarHead(shape, accent, ink)
-        return
-    }
     val u = size.minDimension
     val initials = avatarInitials(name)
     if (initials.isEmpty()) {
@@ -73,13 +74,22 @@ internal fun DrawScope.drawAvatarStyle(name: String, colour: Int, shape: Int) {
 }
 
 /**
- * Draws the avatar style into a [StylePictureSize] square and compresses it as a JPEG within the
+ * Draws the avatar into a [StylePictureSize] square and compresses it as a JPEG within the
  * same size limit as a chosen photo. Pure drawing, so it is safe to call off the main thread.
  */
-internal fun renderAvatarStyleJpeg(name: String, colour: Int, shape: Int): ByteArray {
+internal fun renderAvatarStyleJpeg(name: String, colour: Int, avatar: AvatarSpec?): ByteArray {
     val image = ImageBitmap(StylePictureSize, StylePictureSize)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), Size(StylePictureSize.toFloat(), StylePictureSize.toFloat())) {
-        drawAvatarStyle(name, colour, shape)
+        drawAvatarStyle(name, colour, avatar)
     }
     return encodeUnderLimit(image.asAndroidBitmap())
+}
+
+/** A small picture of a sample avatar, for the made-up people in previews. */
+internal fun sampleAvatarPhoto(index: Int, side: Int = 160): ImageBitmap {
+    val image = ImageBitmap(side, side)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), Size(side.toFloat(), side.toFloat())) {
+        drawAvatar(SampleAvatars[index.mod(SampleAvatars.size)])
+    }
+    return image
 }

@@ -26,7 +26,7 @@ internal interface YapAppHost {
     val onboarded: Boolean
     val myName: String
     val myColour: Int
-    val myAvatarShape: Int
+    val myAvatar: AvatarSpec?
     val myPhoto: ImageBitmap?
     val myPhotoSaving: Boolean
     val myPhotoError: String
@@ -34,8 +34,8 @@ internal interface YapAppHost {
     fun updateReduceMotion(enabled: Boolean)
     val darkModeOverride: Boolean?
     fun updateDarkMode(enabled: Boolean)
-    fun saveProfile(name: String, colour: Int, avatarShape: Int)
-    fun finishOnboarding(name: String, colour: Int, avatarShape: Int)
+    fun saveProfile(name: String, colour: Int, avatar: AvatarSpec?)
+    fun finishOnboarding(name: String, colour: Int, avatar: AvatarSpec?)
     fun removeProfilePhoto()
 
     val snapshot: SecureSnapshot
@@ -143,7 +143,7 @@ private fun rememberSecureAppHost(
             override val onboarded get() = profile.onboarded
             override val myName get() = profile.name
             override val myColour get() = profile.colour
-            override val myAvatarShape get() = profile.avatarShape
+            override val myAvatar get() = profile.avatar
             override val myPhoto get() = profile.photo
             override val myPhotoSaving get() = profile.photoSaving
             override val myPhotoError get() = profile.photoError
@@ -151,8 +151,8 @@ private fun rememberSecureAppHost(
             override fun updateReduceMotion(enabled: Boolean) = profile.updateReduceMotion(enabled)
             override val darkModeOverride get() = profile.darkModeOverride
             override fun updateDarkMode(enabled: Boolean) = profile.updateDarkMode(enabled)
-            override fun saveProfile(name: String, colour: Int, avatarShape: Int) = profile.save(name, colour, avatarShape)
-            override fun finishOnboarding(name: String, colour: Int, avatarShape: Int) = profile.finishOnboarding(name, colour, avatarShape)
+            override fun saveProfile(name: String, colour: Int, avatar: AvatarSpec?) = profile.save(name, colour, avatar)
+            override fun finishOnboarding(name: String, colour: Int, avatar: AvatarSpec?) = profile.finishOnboarding(name, colour, avatar)
             override fun removeProfilePhoto() = profile.removePhoto()
 
             override val snapshot get() = secure.snapshot
@@ -496,7 +496,7 @@ internal fun YapAppContent(
                 OnboardingContent(
                     initialName = host.myName,
                     initialColour = host.myColour,
-                    initialAvatarShape = host.myAvatarShape,
+                    initialAvatar = host.myAvatar,
                     reduceMotion = host.reduceMotion,
                     photo = host.myPhoto,
                     photoSaving = host.myPhotoSaving,
@@ -574,7 +574,7 @@ internal fun YapAppContent(
                     newChat = { if (preview) { selectedChat = "ravi"; screen = "conversation" } else pair() },
                     pairFirst = !preview && snapshot.contacts.isEmpty() && snapshot.groups.isEmpty(),
                     newGroup = { screen = "group_create" }, joinGroup = { joinGroupFlow() },
-                    myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatarShape = host.myAvatarShape, meshLine = meshLine,
+                    myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar, meshLine = meshLine,
                     meshActive = host.internetConnected || host.localPeers > 0,
                     openProfile = { settingsScreen() }, openNetwork = { screen = "network" },
                     dismissWaiting = { host.removeWaiting(it) })
@@ -621,7 +621,7 @@ internal fun YapAppContent(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
                     meshPeers = host.localPeers, internet = host.internetConnected, meshVisible = host.meshDiscoverable,
                     meshLinks = host.localLinks, myName = host.myName, myColour = avatarColour(host.myColour),
-                    myPhoto = host.myPhoto, myAvatarShape = host.myAvatarShape
+                    myPhoto = host.myPhoto, myAvatar = host.myAvatar
                 )
                 "settings" -> SettingsScreen(
                     open = { settingsPage = it; screen = "preference" },
@@ -643,7 +643,7 @@ internal fun YapAppContent(
                     onJoinAlerts = { host.joinAlerts = it },
                     showText = host.showText,
                     onShowText = { host.showText = it },
-                    myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatarShape = host.myAvatarShape,
+                    myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar,
                     openProfile = { screen = "profile" },
                     addFriend = if (preview) null else ({ pair() })
                 )
@@ -745,7 +745,7 @@ internal fun YapAppContent(
                         ProfileContent(
                             name = host.myName,
                             colour = host.myColour,
-                            avatarShape = host.myAvatarShape,
+                            avatar = host.myAvatar,
                             reduceMotion = host.reduceMotion,
                             photo = host.myPhoto,
                             photoSaving = host.myPhotoSaving,
@@ -872,7 +872,7 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override var onboarded by mutableStateOf(initialOnboarded)
     override var myName by mutableStateOf(if (initialOnboarded) "Alex" else "")
     override var myColour by mutableIntStateOf(0)
-    override var myAvatarShape by mutableIntStateOf(5)
+    override var myAvatar by mutableStateOf<AvatarSpec?>(SampleAvatars[2])
     override val myPhoto: ImageBitmap? = null
     override val myPhotoSaving = false
     override val myPhotoError = ""
@@ -880,11 +880,11 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun updateReduceMotion(enabled: Boolean) { reduceMotion = enabled }
     override var darkModeOverride by mutableStateOf<Boolean?>(null)
     override fun updateDarkMode(enabled: Boolean) { darkModeOverride = enabled }
-    override fun saveProfile(name: String, colour: Int, avatarShape: Int) {
-        myName = name; myColour = colour; myAvatarShape = avatarShape
+    override fun saveProfile(name: String, colour: Int, avatar: AvatarSpec?) {
+        myName = name; myColour = colour; myAvatar = avatar
     }
-    override fun finishOnboarding(name: String, colour: Int, avatarShape: Int) {
-        saveProfile(name, colour, avatarShape); onboarded = true
+    override fun finishOnboarding(name: String, colour: Int, avatar: AvatarSpec?) {
+        saveProfile(name, colour, avatar); onboarded = true
     }
     override fun removeProfilePhoto() {}
 

@@ -58,7 +58,7 @@ internal fun NetworkScreen(
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
-    myAvatarShape: Int = 0
+    myAvatar: AvatarSpec? = null
 ) {
     val on = meshVisible
     val active = preview || meshPeers > 0 || internet
@@ -79,7 +79,7 @@ internal fun NetworkScreen(
                 myName = myName,
                 myColour = myColour,
                 myPhoto = myPhoto,
-                myAvatarShape = myAvatarShape
+                myAvatar = myAvatar
             )
 
             YapSheetSurface(modifier = Modifier.weight(1f)) {
@@ -384,7 +384,7 @@ internal fun NetworkVisualisation(
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
-    myAvatarShape: Int = 0
+    myAvatar: AvatarSpec? = null
 ) {
     fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
     val motion = systemMotionEnabled() && !reduceMotion
@@ -800,7 +800,7 @@ internal fun NetworkVisualisation(
                             tint = myColour,
                             shape = CircleShape,
                             photo = myPhoto,
-                            avatarShape = myAvatarShape
+                            avatar = myAvatar
                         )
                     }
                 } else {
@@ -879,7 +879,7 @@ fun NetworkScreenPreview() {
             meshLinks = listOf(MeshLink.BLUETOOTH, MeshLink.WIFI_AWARE),
             myName = "Alex",
             myColour = Lime,
-            myAvatarShape = 5
+            myAvatar = SampleAvatars[2]
         )
     }
 }
@@ -898,7 +898,7 @@ fun NetworkScreenEmptyPreview() {
             meshVisible = true,
             myName = "Alex",
             myColour = Lime,
-            myAvatarShape = 5
+            myAvatar = SampleAvatars[2]
         )
     }
 }

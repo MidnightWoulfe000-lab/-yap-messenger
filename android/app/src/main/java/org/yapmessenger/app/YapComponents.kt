@@ -85,8 +85,6 @@ internal fun Wordmark(height: Dp = 64.dp) {
         contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.CenterStart)
 }
 
-internal val AvatarShapeNames = listOf("Initials", "Fade", "Puff", "Beanie", "Bob", "Shades", "Tunes", "Cap")
-
 /** The avatar's background: a diagonal gradient from a lighter to a darker shade of the accent. */
 internal fun avatarBrush(accent: Color): Brush =
     Brush.linearGradient(listOf(lerp(accent, Color.White, .3f), accent, lerp(accent, Color.Black, .25f)))
@@ -106,7 +104,7 @@ internal fun YapAvatar(
     tint: Color? = null,
     shape: Shape = CircleShape,
     photo: androidx.compose.ui.graphics.ImageBitmap? = null,
-    avatarShape: Int = 0
+    avatar: AvatarSpec? = null
 ) {
     val accent = tint ?: if (group) Lime else if (name.startsWith("M") || name.startsWith("P")) Coral else Blue
     val onAccent = avatarInk(accent)
@@ -121,8 +119,8 @@ internal fun YapAvatar(
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().testTag("avatar-photo")
             )
-        } else if (!group && avatarShape in 1 until AvatarShapeNames.size) {
-            AvatarHeadShape(avatarShape, accent, onAccent, Modifier.fillMaxSize())
+        } else if (!group && avatar != null) {
+            AvatarPicture(avatar, Modifier.fillMaxSize())
         } else if (group || name.isEmpty()) Icon(
             if (group) Icons.Outlined.Groups else Icons.Outlined.PhoneAndroid,
             null,
@@ -137,123 +135,10 @@ internal fun YapAvatar(
     }
 }
 
+/** A made avatar, drawn with the same code as the picture sent to friends. Fills its box; the caller clips it. */
 @Composable
-private fun AvatarHeadShape(shapeIndex: Int, accent: Color, ink: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) { drawAvatarHead(shapeIndex, accent, ink) }
-}
-
-/** Draws one of the head-and-shoulders avatar styles (1 to 7) into the whole drawing area. Also used to make the picture friends see. */
-internal fun DrawScope.drawAvatarHead(shapeIndex: Int, accent: Color, ink: Color) {
-    run {
-        val u = size.minDimension
-        fun pt(x: Float, y: Float) = Offset(x * u, y * u)
-        fun sz(w: Float, h: Float) = Size(w * u, h * u)
-
-        // Bust / shoulders
-        drawRoundRect(ink, pt(0.20f, 0.77f), sz(0.60f, 0.34f), CornerRadius(0.26f * u, 0.26f * u))
-        // Neck
-        drawRoundRect(ink, pt(0.43f, 0.62f), sz(0.14f, 0.20f), CornerRadius(0.06f * u, 0.06f * u))
-
-        when (shapeIndex) {
-            1 -> { // Fade: crisp angular quiff + taper
-                drawOval(ink, pt(0.32f, 0.29f), sz(0.36f, 0.41f))
-                val hair = Path().apply {
-                    moveTo(0.31f * u, 0.42f * u)
-                    lineTo(0.30f * u, 0.24f * u)
-                    quadraticTo(0.46f * u, 0.14f * u, 0.70f * u, 0.21f * u)
-                    lineTo(0.69f * u, 0.42f * u)
-                    quadraticTo(0.65f * u, 0.31f * u, 0.50f * u, 0.32f * u)
-                    quadraticTo(0.36f * u, 0.31f * u, 0.31f * u, 0.42f * u)
-                    close()
-                }
-                drawPath(hair, ink)
-                drawArc(accent, 195f, 150f, false, pt(0.32f, 0.29f), sz(0.36f, 0.14f), style = Stroke(0.022f * u, cap = StrokeCap.Round))
-                drawMinimalFace(u, accent, smile = true)
-            }
-            2 -> { // Puff: curly voluminous crown
-                listOf(
-                    Offset(0.50f, 0.22f) to 0.14f,
-                    Offset(0.34f, 0.27f) to 0.12f,
-                    Offset(0.66f, 0.27f) to 0.12f,
-                    Offset(0.27f, 0.39f) to 0.10f,
-                    Offset(0.73f, 0.39f) to 0.10f
-                ).forEach { (c, r) -> drawCircle(ink, r * u, pt(c.x, c.y)) }
-                drawOval(ink, pt(0.33f, 0.31f), sz(0.34f, 0.39f))
-                drawMinimalFace(u, accent, smile = true)
-            }
-            3 -> { // Beanie: cuffed knit beanie + collar
-                drawOval(ink, pt(0.32f, 0.31f), sz(0.36f, 0.39f))
-                drawRoundRect(ink, pt(0.30f, 0.18f), sz(0.40f, 0.24f), CornerRadius(0.20f * u, 0.20f * u))
-                drawRoundRect(ink, pt(0.28f, 0.32f), sz(0.44f, 0.11f), CornerRadius(0.055f * u, 0.055f * u))
-                drawLine(accent, pt(0.30f, 0.33f), pt(0.70f, 0.33f), strokeWidth = 0.020f * u, cap = StrokeCap.Round)
-                drawLine(accent, pt(0.30f, 0.42f), pt(0.70f, 0.42f), strokeWidth = 0.018f * u, cap = StrokeCap.Round)
-                listOf(0.39f, 0.50f, 0.61f).forEach { x ->
-                    drawLine(accent, pt(x, 0.35f), pt(x, 0.40f), strokeWidth = 0.016f * u, cap = StrokeCap.Round)
-                }
-                drawMinimalFace(u, accent, smile = false)
-            }
-            4 -> { // Bob: parted curtain hair framing face
-                drawRoundRect(ink, pt(0.25f, 0.21f), sz(0.50f, 0.46f), CornerRadius(0.24f * u, 0.24f * u))
-                drawOval(ink, pt(0.33f, 0.31f), sz(0.34f, 0.39f))
-                val part = Path().apply {
-                    moveTo(0.27f * u, 0.46f * u)
-                    quadraticTo(0.34f * u, 0.31f * u, 0.50f * u, 0.34f * u)
-                    quadraticTo(0.66f * u, 0.31f * u, 0.73f * u, 0.46f * u)
-                }
-                drawPath(part, accent, style = Stroke(0.022f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawMinimalFace(u, accent, smile = true)
-            }
-            5 -> { // Shades: swept hair + bold geometric sunglasses
-                drawOval(ink, pt(0.32f, 0.30f), sz(0.36f, 0.40f))
-                val hair = Path().apply {
-                    moveTo(0.31f * u, 0.41f * u)
-                    quadraticTo(0.32f * u, 0.18f * u, 0.54f * u, 0.18f * u)
-                    quadraticTo(0.70f * u, 0.20f * u, 0.69f * u, 0.41f * u)
-                    quadraticTo(0.58f * u, 0.28f * u, 0.31f * u, 0.41f * u)
-                    close()
-                }
-                drawPath(hair, ink)
-                // Bold sunglasses cutout
-                drawRoundRect(accent, pt(0.33f, 0.42f), sz(0.15f, 0.095f), CornerRadius(0.025f * u, 0.025f * u))
-                drawRoundRect(accent, pt(0.52f, 0.42f), sz(0.15f, 0.095f), CornerRadius(0.025f * u, 0.025f * u))
-                drawLine(accent, pt(0.47f, 0.455f), pt(0.53f, 0.455f), strokeWidth = 0.026f * u, cap = StrokeCap.Round)
-                drawLine(ink, pt(0.36f, 0.45f), pt(0.41f, 0.49f), strokeWidth = 0.015f * u, cap = StrokeCap.Round)
-                drawLine(ink, pt(0.55f, 0.45f), pt(0.60f, 0.49f), strokeWidth = 0.015f * u, cap = StrokeCap.Round)
-                drawArc(accent, 25f, 120f, false, pt(0.43f, 0.54f), sz(0.14f, 0.07f), style = Stroke(0.024f * u, cap = StrokeCap.Round))
-            }
-            6 -> { // Tunes: over-ear headphones + fringe
-                drawOval(ink, pt(0.33f, 0.31f), sz(0.34f, 0.39f))
-                // Headband
-                drawArc(ink, 185f, 170f, false, pt(0.25f, 0.19f), sz(0.50f, 0.50f), style = Stroke(0.048f * u, cap = StrokeCap.Round))
-                // Earcups with crisp gap
-                drawRoundRect(accent, pt(0.23f, 0.38f), sz(0.11f, 0.20f), CornerRadius(0.055f * u, 0.055f * u))
-                drawRoundRect(ink, pt(0.24f, 0.40f), sz(0.085f, 0.16f), CornerRadius(0.042f * u, 0.042f * u))
-                drawRoundRect(accent, pt(0.66f, 0.38f), sz(0.11f, 0.20f), CornerRadius(0.055f * u, 0.055f * u))
-                drawRoundRect(ink, pt(0.675f, 0.40f), sz(0.085f, 0.16f), CornerRadius(0.042f * u, 0.042f * u))
-                // Fringe
-                drawArc(ink, 180f, 180f, true, pt(0.33f, 0.27f), sz(0.34f, 0.14f))
-                drawMinimalFace(u, accent, smile = true)
-            }
-            else -> { // Cap: baseball cap + visor
-                drawOval(ink, pt(0.32f, 0.31f), sz(0.36f, 0.39f))
-                drawRoundRect(ink, pt(0.30f, 0.20f), sz(0.40f, 0.21f), CornerRadius(0.19f * u, 0.19f * u))
-                // Brim
-                drawRoundRect(ink, pt(0.44f, 0.34f), sz(0.37f, 0.07f), CornerRadius(0.035f * u, 0.035f * u))
-                drawLine(accent, pt(0.32f, 0.35f), pt(0.74f, 0.35f), strokeWidth = 0.020f * u, cap = StrokeCap.Round)
-                drawMinimalFace(u, accent, smile = true)
-            }
-        }
-    }
-}
-
-private fun DrawScope.drawMinimalFace(u: Float, cutout: Color, smile: Boolean) {
-    drawCircle(cutout, 0.026f * u, Offset(0.42f * u, 0.48f * u))
-    drawCircle(cutout, 0.026f * u, Offset(0.58f * u, 0.48f * u))
-    if (smile) {
-        drawArc(cutout, 20f, 140f, false, Offset(0.43f * u, 0.53f * u), Size(0.14f * u, 0.08f * u), style = Stroke(0.024f * u, cap = StrokeCap.Round))
-    } else {
-        drawLine(cutout, Offset(0.45f * u, 0.58f * u), Offset(0.55f * u, 0.58f * u), strokeWidth = 0.024f * u, cap = StrokeCap.Round)
-    }
+internal fun AvatarPicture(avatar: AvatarSpec, modifier: Modifier = Modifier) {
+    Canvas(modifier) { drawAvatar(avatar) }
 }
 
 @Composable
