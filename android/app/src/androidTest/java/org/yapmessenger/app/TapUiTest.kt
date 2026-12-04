@@ -56,14 +56,14 @@ class TapUiTest {
     @Test fun aStuckTapCanStartAgain() {
         var restarts = 0
         invite(InvitePhase.Connecting, onRestart = { restarts++ })
-        compose.onNodeWithText("Got their code ✓").assertIsDisplayed()
+        compose.onNodeWithText("Got their code").assertIsDisplayed()
         compose.onNodeWithText("Start again").performScrollTo().performClick()
         assertEquals(1, restarts)
     }
 
     @Test fun adminSeesTheRequestArrive() {
         invite(InvitePhase.Received)
-        compose.onNodeWithText("Their join request is in ✓").assertIsDisplayed()
+        compose.onNodeWithText("Their join request is in").assertIsDisplayed()
     }
 
     @Test fun theLetInPopupAsksAndOnlyLetInLetsIn() {
@@ -169,7 +169,7 @@ class TapUiTest {
                     code = code, locked = false, status = "", scan = {}, back = {}, requester = "Ravi")
             }
         }
-        compose.onNodeWithText("Ravi's join request is in ✓").assertIsDisplayed()
+        compose.onNodeWithText("Ravi's join request is in").assertIsDisplayed()
     }
 
     @Test fun afterATapTheScreenSaysItIsLinkingUp() {
@@ -180,7 +180,7 @@ class TapUiTest {
             }
         }
         compose.onNodeWithText("Linking up…").assertIsDisplayed()
-        compose.onNodeWithText("Got their code ✓").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Got their code").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No NFC? Use a QR code").assertDoesNotExist()
     }
 

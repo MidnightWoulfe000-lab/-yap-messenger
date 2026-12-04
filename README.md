@@ -46,7 +46,18 @@ flowchart LR
     C --> D["Secure link set up<br/>automatically"]
 ```
 
-Joining a group works the same way, in one hold: the two phones read each other, your phone asks to join, and the admin is asked "Let them in?" before you are in.
+<p>
+  <img src="docs/screenshots/linking.png" width="240" alt="After the tap: Linking up, with a checklist showing Got their code done and Connecting to their phone in progress">
+  <img src="docs/screenshots/friends.png" width="240" alt="You and Ravi are friends, with a Say hello button (sample name)">
+  <img src="docs/screenshots/add-friend-light.png" width="240" alt="Add a friend in light mode: the phones on a white sheet, with back to back highlighted in lime">
+</p>
+
+Joining a group works the same way, in one hold: the two phones read each other, your phone asks to join, and the admin is asked whether to let you in. The popup shows the name your phone sent, and says plainly that anyone can type any name.
+
+<p>
+  <img src="docs/screenshots/let-in.png" width="300" alt="The admin's popup: Let Ravi into Anfield Crew? with Not now and Let in (sample names)">
+  <img src="docs/screenshots/request-sent.png" width="240" alt="The newcomer's screen: Request sent, with Got the invitation and Asked to join ticked and Waiting for them to let you in">
+</p>
 
 ### No internet? Messages hop between phones
 

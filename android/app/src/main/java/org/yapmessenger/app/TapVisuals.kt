@@ -335,7 +335,7 @@ private fun CheckRow(text: String, state: CheckState) {
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            if (state == CheckState.Done) "$text ✓" else text,
+            text,
             color = if (state == CheckState.Later) YapSheetPalette.SheetMuted else YapSheetPalette.SheetInk,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = if (state == CheckState.Later) FontWeight.Normal else FontWeight.SemiBold
