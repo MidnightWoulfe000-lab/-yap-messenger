@@ -127,6 +127,7 @@ internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (St
         locked = model.locked,
         createdGroup = model.createdGroup,
         onClearCreatedGroup = { model.createdGroup = null },
+        status = model.status,
         onCreateGroup = { name, description, photo, myName -> model.createGroup(false, name, description, photo, myName) },
         back = back,
         invite = invite
@@ -139,6 +140,7 @@ internal fun GroupCreateContent(
     locked: Boolean,
     createdGroup: String?,
     onClearCreatedGroup: () -> Unit,
+    status: String = "",
     onCreateGroup: (name: String, description: String, photo: ByteArray?, myName: String) -> Unit,
     back: () -> Unit,
     invite: (String) -> Unit
@@ -148,8 +150,16 @@ internal fun GroupCreateContent(
     var photo by remember { mutableStateOf<ByteArray?>(null) }
     val pick = rememberGroupPhotoPicker { photo = it }
     var myName by rememberSaveable { mutableStateOf(FriendlyName.make()) }
+    // The status line when Create was pressed; null until then.
+    var asked by remember { mutableStateOf<String?>(null) }
+    // If the same message comes back twice the status does not change, so after a few seconds
+    // the button comes back and the last message is shown anyway.
+    var waited by remember { mutableStateOf(false) }
+    var tries by remember { mutableStateOf(0) }
+    LaunchedEffect(tries) { if (tries > 0) { kotlinx.coroutines.delay(4000); waited = true } }
+    val creating = asked != null && status == asked && !waited
     // The group exists as soon as the engine says so; the next step is to invite the second founder.
-    LaunchedEffect(createdGroup) { createdGroup?.let { onClearCreatedGroup(); invite(it) } }
+    LaunchedEffect(createdGroup) { createdGroup?.let { asked = null; onClearCreatedGroup(); invite(it) } }
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         YapSheetStageHeader("New group", back)
         YapSheetSurface {
@@ -164,12 +174,20 @@ internal fun GroupCreateContent(
                     InfoField("Your name in this group", myName, { myName = it }, NameMax, singleLine = true)
                     YapSheetInfoBanner("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
                 }
-                YapSheetInfoBanner("A group needs two people to start. After you create it, the next step shows a code: scan the second person's code first, then let them scan yours.")
+                YapSheetInfoBanner("A group needs two people to start. After you create it, hold your phone against the second person's phone, or use a QR code if a phone has no NFC.")
+                // The engine's answer arrives as the status line; while waiting, a changed status is
+                // the reason the group was not made, so it is shown here rather than lost.
+                if (asked != null && !creating && status.isNotBlank()) Text(
+                    "Couldn't create the group: $status",
+                    color = YapSheetPalette.SheetInk,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Coral.copy(alpha = 0.16f)).padding(12.dp)
+                )
                 Spacer(Modifier.height(4.dp))
                 YapSheetPrimaryButton(
-                    label = "Create group",
-                    onClick = { onCreateGroup(name.trim(), description.trim(), photo, myName) },
-                    enabled = !locked && name.isNotBlank() && (!hideNames || myName.isNotBlank())
+                    label = if (creating) "Creating…" else "Create group",
+                    onClick = { asked = status; waited = false; tries++; onCreateGroup(name.trim(), description.trim(), photo, myName) },
+                    enabled = !locked && name.isNotBlank() && (!hideNames || myName.isNotBlank()) && !creating
                 )
                 Spacer(Modifier.height(24.dp))
             }

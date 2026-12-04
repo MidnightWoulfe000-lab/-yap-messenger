@@ -59,6 +59,14 @@ impl State {
             .trim();
         ensure!(!name.is_empty(), "a group needs a name");
         self.info_body(args)?;
+        // A group whose second founder never joined exists only on this phone. Starting a new one
+        // drops those, so failed attempts cannot pile up and block new groups (owner decision,
+        // 4 December 2026).
+        let unfinished: Vec<String> = self.groups.creating.keys().cloned().collect();
+        for old in unfinished {
+            self.group_leave_local(&old)?;
+            self.groups.pending_info.remove(&old);
+        }
         ensure!(self.groups.creating.len() < 4, "too many groups being made");
         let mut id = [0u8; 16];
         rand::Rng::fill(&mut OsRng.unwrap_err(), &mut id);

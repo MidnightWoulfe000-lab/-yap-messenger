@@ -30,6 +30,7 @@ These are **product decisions**, not a complete consensus, security or cryptogra
 **Owner decisions, 1 December 2026** (like WhatsApp):
 
 - **Creating a group:** a name is required. A description and a group photo are optional.
+- **Unfinished groups (owner, 4 December 2026):** a group whose second person never joined exists only on the creator's phone. Starting a new group drops any such unfinished groups, so failed attempts cannot pile up and block new groups.
 - **The group details screen:** tapping the group header in the chat opens a screen with the photo, name, description and the real member list, plus an **Edit** button.
 - **Who can edit:** in a normal group, any admin, including the SuperAdmin. In a collective (no admins), any member.
 - **Edits that clash across a split mesh:** the latest change wins. In a normal group, the SuperAdmin's change beats any other admin's.

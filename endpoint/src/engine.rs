@@ -1671,4 +1671,21 @@ mod offer_tests {
             assert_eq!(state.crypto.signed.0.len(), 1);
         });
     }
+
+    #[test]
+    fn failed_group_attempts_never_block_a_new_group() {
+        futures::executor::block_on(async {
+            let mut state = State::new(1_000_000).await.unwrap();
+            let mut last = String::new();
+            for n in 0..6 {
+                let made = state
+                    .group_create(&json!({ "name": format!("Try {n}") }), 1_000_000 + n)
+                    .unwrap();
+                last = made["group"].as_str().unwrap().to_owned();
+            }
+            assert_eq!(state.groups.creating.len(), 1);
+            assert!(state.groups.creating.contains_key(&last));
+            assert_eq!(state.groups.pending_info.len(), 1);
+        });
+    }
 }

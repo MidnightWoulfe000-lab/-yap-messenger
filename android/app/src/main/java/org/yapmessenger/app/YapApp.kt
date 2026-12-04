@@ -753,6 +753,7 @@ internal fun YapAppContent(
                     locked = host.locked,
                     createdGroup = host.createdGroup,
                     onClearCreatedGroup = host::clearCreatedGroup,
+                    status = host.status,
                     onCreateGroup = { name, description, photo, myName -> host.createGroup(false, name, description, photo, myName) },
                     back = { back() },
                     invite = { inviteTo(it) }
