@@ -57,7 +57,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.core.view.WindowCompat
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 
 /**
@@ -73,12 +85,33 @@ internal fun AvatarMaker(
     onUseInitials: (accent: Int) -> Unit,
     onClose: () -> Unit
 ) {
+    // The maker opens in a dialog window. Phones place that window differently (on Android 15 it
+    // sits below the status bar at full screen height, so its bottom hangs under the gesture bar)
+    // and report no bar sizes inside it. So measure where the window really is and pad the top
+    // and bottom by however much of it the status and navigation bars cover.
+    val activityView = LocalView.current.rootView
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        val density = LocalDensity.current
+        val dialogView = LocalView.current
+        var covered by remember { mutableStateOf(0.dp to 0.dp) }
+        val measure = Modifier.onGloballyPositioned { coordinates ->
+            val insets = ViewCompat.getRootWindowInsets(activityView)
+            val statusPx = insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+            val navigationPx = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+            val screen = IntArray(2).also { activityView.getLocationOnScreen(it) }
+            val mine = IntArray(2).also { dialogView.getLocationOnScreen(it) }
+            val top = mine[1] - screen[1] + coordinates.positionInWindow().y.toInt()
+            val bottom = top + coordinates.size.height
+            val topCovered = (statusPx - top).coerceAtLeast(0)
+            val bottomCovered = (bottom - (activityView.height - navigationPx)).coerceAtLeast(0)
+            val next = with(density) { topCovered.toDp() to bottomCovered.toDp() }
+            if (next != covered) covered = next
+        }
         RiseIn(reduceMotion) {
-            AvatarMakerContent(initial, onDone, onUseInitials, onClose)
+            Box(measure) { AvatarMakerContent(initial, onDone, onUseInitials, onClose, covered.first, covered.second) }
         }
     }
 }
@@ -101,14 +134,16 @@ internal fun AvatarMakerContent(
     initial: AvatarSpec,
     onDone: (AvatarSpec) -> Unit,
     onUseInitials: (accent: Int) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    statusBar: Dp = 0.dp,
+    navigationBar: Dp = 0.dp
 ) {
     var code by rememberSaveable { mutableStateOf(initial.encode()) }
     var tabIndex by rememberSaveable { mutableIntStateOf(AvatarCategory.Face.ordinal) }
     val spec = remember(code) { AvatarSpec.decode(code) ?: initial }
     val category = AvatarCategory.entries[tabIndex]
 
-    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).padding(top = statusBar)) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
@@ -178,7 +213,7 @@ internal fun AvatarMakerContent(
                             }
                         }
                     }
-                    Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp + navigationBar)) {
                         TextButton(
                             onClick = { onUseInitials(spec.accent) },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
