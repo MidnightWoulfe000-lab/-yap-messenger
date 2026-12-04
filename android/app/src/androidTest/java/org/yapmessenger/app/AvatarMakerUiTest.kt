@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasContentDescription
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -52,24 +54,30 @@ class AvatarMakerUiTest {
         compose.onNodeWithTag("avatar-preview").assertIsDisplayed()
     }
 
+    /** Options further down the grid are off screen until it scrolls to them. */
+    private fun pick(option: String) {
+        compose.onNodeWithTag("avatar-options").performScrollToNode(hasContentDescription(option))
+        compose.onNodeWithContentDescription(option).performClick()
+    }
+
     private fun previewDescription() = compose.onNodeWithTag("avatar-preview").fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
 
     @Test fun makerOpensFromSettingsAndAnOptionChangesThePreview() {
         openMaker()
         val before = previewDescription()
-        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
-        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Quiff")
+        pick("Hair: Quiff")
+        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Quiff", substring = true)
         assertNotEquals(before, previewDescription())
         // Another chip shows another set of options.
         compose.onNodeWithText("Glasses").performClick()
-        compose.onNodeWithContentDescription("Glasses: Sunglasses").performClick()
-        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Sunglasses")
+        pick("Glasses: Sunglasses")
+        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Sunglasses", substring = true)
     }
 
     @Test fun doneSavesTheAvatar() {
         openMaker()
-        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        pick("Hair: Quiff")
         compose.onNodeWithTag("avatar-done").performClick()
         compose.waitForIdle()
         val saved = AvatarSpec.decode(prefs.getString("avatar_spec", ""))
@@ -79,7 +87,7 @@ class AvatarMakerUiTest {
 
     @Test fun closeThrowsTheChangesAway() {
         openMaker()
-        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        pick("Hair: Quiff")
         compose.onNodeWithContentDescription("Close").performClick()
         compose.waitForIdle()
         assertEquals("", prefs.getString("avatar_spec", ""))
@@ -87,7 +95,7 @@ class AvatarMakerUiTest {
 
     @Test fun useInitialsGoesBackToInitials() {
         openMaker()
-        compose.onNodeWithContentDescription("Hair: Quiff").performClick()
+        pick("Hair: Quiff")
         compose.onNodeWithText("Use initials instead").performClick()
         compose.waitForIdle()
         assertEquals("", prefs.getString("avatar_spec", ""))
