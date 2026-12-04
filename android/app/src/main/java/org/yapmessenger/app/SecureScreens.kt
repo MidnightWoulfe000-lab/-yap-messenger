@@ -171,7 +171,8 @@ internal fun PairingScreen(
     scan: () -> Unit,
     importPairing: (String, String) -> Unit,
     tapRead: (String) -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    openChat: (String) -> Unit = {}
 ) {
     // Tap to pair: answer as a card with this code, and read the other phone's card.
     // Friends read each other both ways, so the session takes turns reading and answering.
@@ -201,7 +202,9 @@ internal fun PairingScreen(
         scan = scan,
         importPairing = importPairing,
         onRestart = if (stuck) ({ got = false; restarted = true; code.newCode() }) else null,
-        back = back
+        back = back,
+        tapped = got || (code.heldHere && !restarted),
+        openChat = openChat
     )
 }
 
@@ -218,7 +221,9 @@ internal fun PairingContent(
     scan: () -> Unit,
     importPairing: (String, String) -> Unit,
     onRestart: (() -> Unit)? = null,
-    back: () -> Unit
+    back: () -> Unit,
+    tapped: Boolean = false,
+    openChat: (String) -> Unit = {}
 ) {
     val added = code.added
     // With NFC the page is just the tap; the QR code waits in a sheet. Without NFC the QR code is the page.
@@ -240,22 +245,32 @@ internal fun PairingContent(
                     .padding(horizontal = 22.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (tapMain) {
-                    val step = friendStepText()
-                    Spacer(Modifier.height(12.dp))
-                    Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                        TapPhones(otherMoves = false, modifier = Modifier.scale(1.6f))
-                    }
-                    Text(step.title, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    Text(step.detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                // The newest friend made on this screen gets the "you're friends" moment.
+                val friend = added.lastOrNull { it.ready }
+                val pending = added.lastOrNull { !it.ready }
+                val linking = friend == null && (tapped || searching || pending != null)
+                if (friend != null) {
+                    FriendsDone(friend.name, onSayHello = { openChat(friend.id) }, onDone = back)
+                } else if (tapMain && linking) {
+                    LinkingStage("Them")
+                    TapTitle("Linking up…", "You can move the phones apart now. This can take a few seconds.")
+                    TapChecklist(listOf(
+                        "Got their code" to CheckState.Done,
+                        "Connecting to ${pending?.name?.takeIf { it.isNotBlank() } ?: "their phone"}" to CheckState.Now,
+                        "Friends" to CheckState.Later
+                    ))
+                } else if (tapMain) {
+                    TapStage("Them")
+                    TapHeadline()
+                    Text("Keep them together for a second. Both phones swap codes at once.", color = YapSheetPalette.SheetMuted,
+                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     if (tapProblem != null) TapProblemCard(tapProblem, openNfcSettings)
+                    else if (nfc == NfcState.On) TapReady()
                 } else {
                     YapSheetInfoBanner("This phone has no NFC, so you add friends with a QR code.")
                     QrSteps(code, locked, showCode = false, scan = scan)
                 }
-                if (searching) {
+                if (friend == null && !tapMain && searching) {
                     Row(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
@@ -271,8 +286,8 @@ internal fun PairingContent(
                         }
                     }
                 }
-                if (onRestart != null) StartAgain(onRestart)
-                added.forEach { contact ->
+                if (onRestart != null && friend == null) StartAgain(onRestart)
+                if (!tapMain && friend == null) added.forEach { contact ->
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (contact.ready) Icon(Icons.Outlined.CheckCircle, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
@@ -288,7 +303,7 @@ internal fun PairingContent(
                     }
                 }
                 if (added.isEmpty()) StatusNoteText(status, locked)
-                if (tapMain) TextButton(
+                if (tapMain && friend == null && !linking) TextButton(
                     onClick = { qrOpen = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {

@@ -239,35 +239,3 @@ private fun Phone(label: String, moving: Boolean, shift: androidx.compose.ui.uni
     }
 }
 
-/**
- * "Let them into Anfield Crew?" The admin's yes after a one-hold join. It presses the same "Let in" as the group's
- * details, so the group's own approval rules still decide; "Not now" leaves the request there.
- */
-@Composable
-internal fun LetInDialog(group: String, onLetIn: () -> Unit, onNotNow: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onNotNow,
-        containerColor = YapSheetPalette.SheetWhite,
-        title = { Text("Let them into $group?", color = YapSheetPalette.SheetInk) },
-        text = { Text("The person you just tapped phones with is asking to join. Only say yes if you know who they are.", color = YapSheetPalette.SheetMuted) },
-        confirmButton = { TextButton(onClick = onLetIn, modifier = Modifier.heightIn(min = 48.dp)) { Text("Let in", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold) } },
-        dismissButton = { TextButton(onClick = onNotNow, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now", color = YapSheetPalette.SheetMuted) } }
-    )
-}
-
-/** Steps already finished, each with its tick. */
-@Composable
-internal fun TapDoneCard(lines: List<String>, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(YapSheetPalette.PillActiveBg).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        lines.forEach { line ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CheckCircle, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(line, color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.titleMedium)
-            }
-        }
-    }
-}

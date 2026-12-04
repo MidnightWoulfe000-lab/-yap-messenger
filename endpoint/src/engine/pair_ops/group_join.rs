@@ -670,6 +670,9 @@ impl State {
                     "inviter": g.inviter,
                     "state": state,
                     "group": g.bound.as_ref().map(|b| bytes::encode(&b.0)),
+                    // The name the other phone sent during the tap (its group name when it hides its
+                    // real one): shown to the admin as "the name on their phone", never as proof.
+                    "name": a.name,
                     "deadline": a.deadline,
                 }))
             })
