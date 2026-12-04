@@ -56,7 +56,7 @@ class AvatarSpecTest {
             assertTrue("${c.label} default is in range", c.default in 0..last)
         }
         assertEquals(12, AvatarCategory.entries.size)
-        assertEquals(15, AvatarCategory.Hair.options.size)
+        assertEquals(25, AvatarCategory.Hair.options.size)
         assertEquals("Bald", AvatarCategory.Hair.options[HairBald])
     }
 
@@ -145,5 +145,59 @@ class AvatarSpecTest {
         assertTrue(AvatarSpec(hair = 12).describe().contains("Quiff"))
         assertTrue(AvatarSpec(glasses = 3).describe().contains("Sunglasses"))
         assertFalse(AvatarSpec(glasses = 3).describe().contains("Sunglasses glasses"))
+    }
+
+    @Test fun avatarsSavedBeforeTheNewHairstylesDecodeToTheSameHairstyles() {
+        // Strings written by the first fifteen-style version: each hair number must still mean the same style.
+        val oldNames = listOf(
+            "Big curls", "Afro puff", "Short afro", "Long straight", "Wavy", "Bob with fringe", "High bun", "Two braids",
+            "Locs", "Pixie", "Buzz cut", "Side-part short", "Quiff", "Messy spikes", "Bald"
+        )
+        oldNames.forEachIndexed { number, name ->
+            val saved = "a1:1.3.$number.2.0.0.0.0.1.0.0.4"
+            val decoded = AvatarSpec.decode(saved)!!
+            assertEquals(number, decoded.hair)
+            assertEquals(name, AvatarCategory.Hair.name(decoded))
+            assertEquals(saved, decoded.encode())
+        }
+        assertEquals(HairBald, 14)
+        assertEquals(listOf("Crew cut", "Fade", "High-top fade", "Undercut", "Slicked back", "Man bun", "Curly top", "Cornrows", "Waves", "Mohawk"), AvatarCategory.Hair.options.drop(15))
+    }
+
+    @Test fun theHairGridListsAllTwentyFiveOnceInTheAgreedOrder() {
+        val order = AvatarCategory.Hair.displayOrder
+        assertEquals(25, order.size)
+        assertEquals((0..24).toSet(), order.toSet())
+        val names = order.map { AvatarCategory.Hair.options[it] }
+        assertEquals(
+            listOf(
+                "Buzz cut", "Crew cut", "Fade", "Waves", "Side-part short", "Quiff", "Slicked back", "Undercut", "High-top fade", "Curly top",
+                "Messy spikes", "Mohawk", "Cornrows", "Man bun", "Pixie", "Short afro", "Afro puff", "Big curls", "Bob with fringe", "Wavy",
+                "Long straight", "High bun", "Two braids", "Locs", "Bald"
+            ),
+            names
+        )
+        for (c in AvatarCategory.entries) assertEquals(c.options.indices.toSet(), c.displayOrder.toSet())
+    }
+
+    @Test fun aNewAvatarStartsRandomButValidAndASavedOneIsKept() {
+        val starts = (0 until 40).map { startingAvatar(null, accent = 3, random = Random(it)) }
+        for (s in starts) {
+            assertEquals(s, s.sanitised())
+            assertEquals(3, s.accent)
+        }
+        assertTrue("starts vary", starts.map { it.encode() }.toSet().size > 20)
+        assertTrue("not always one hairstyle", starts.map { it.hair }.toSet().size > 5)
+        val saved = AvatarSpec(face = 2, hair = 16, accent = 1)
+        assertEquals(saved, startingAvatar(saved, accent = 3, random = Random(1)))
+    }
+
+    @Test fun newHairstylesFollowTheSameRules() {
+        for (hair in 15..24) {
+            val covered = AvatarSpec(hair = HairBald, headwear = HeadHijab)
+            assertEquals(HeadNone, covered.with(AvatarCategory.Hair, hair).headwear)
+            assertTrue(AvatarSpec(hair = hair, headwear = 6).plan().lowHair)
+            assertFalse(AvatarSpec(hair = hair, headwear = HeadTurban).plan().showHair)
+        }
     }
 }

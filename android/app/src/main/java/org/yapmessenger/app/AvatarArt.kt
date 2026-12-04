@@ -169,6 +169,24 @@ private val AfroBack = ring(listOf(50f to 86f, 50f to 66f, 58f to 48f, 72f to 34
 private val BunBack = listOf(circle(100f, 26f, 18f), Dome)
 private val BraidsBack = BraidShapes + Dome
 private val LocsBackDome = listOf(Dome)
+private val ManBunBack = listOf(circle(100f, 22f, 15f), ellipse(100f, 64f, 50f, 40f))
+private val CurlyTopBack = ring(listOf(60f to 54f, 68f to 40f, 82f to 30f), 14f) + circle(100f, 26f, 14f) + ellipse(100f, 56f, 44f, 32f)
+private val CurlyTopFront = ring(listOf(64f to 60f, 76f to 50f), 11f) + circle(100f, 46f, 11f) + ring(listOf(88f to 44f), 10f)
+
+/** Shaved or faded sides: the scalp as a soft, see-through cap with fine stubble. */
+private const val FadeCapD = "M54 92 C46 52 68 32 100 32 C132 32 154 52 146 92 C142 72 130 60 100 58 C70 60 58 72 54 92Z"
+private val FadeDots = listOf(
+    58f to 86f, 62f to 78f, 57f to 72f, 64f to 70f, 60f to 62f, 66f to 60f, 62f to 54f, 70f to 52f, 68f to 44f,
+    76f to 42f, 74f to 36f, 82f to 36f, 60f to 80f, 66f to 76f, 72f to 48f, 80f to 40f, 58f to 66f, 64f to 52f
+)
+
+private fun DrawScope.fadeCap(c: AvHair) {
+    drawPath(p(FadeCapD), c.fill.copy(alpha = .5f))
+    m { for ((x, y) in FadeDots) drawCircle(c.fill.copy(alpha = .8f), 1.3f, Offset(x, y)) }
+}
+
+/** The styles added after the first fifteen (numbers 15 to 24); all of them wear the short tuft under a hat. */
+private val NewShortStyles = (15..24).toSet()
 
 /** One separate, rounded loc: an outlined rounded bar from y to [bottom]. */
 private fun DrawScope.loc(x: Float, y: Float, w: Float, bottom: Float, fill: Color) {
@@ -207,13 +225,15 @@ private fun DrawScope.hairBack(style: Int, c: AvHair, low: Boolean) {
         6 -> { u(BunBack, c.fill); st("M90 22 C94 14 104 14 108 20", c.shine, 3f) }
         7 -> { u(BraidsBack, c.fill); m { sh(circle(50f, 178f, 6f), c.accent, 4f) } }
         8 -> { u(LocsBackDome, c.fill); locsBack(c) }
+        20 -> { u(ManBunBack, c.fill); st("M94 22 C98 14 106 14 109 21", c.shine, 3f) }
+        21 -> u(CurlyTopBack, c.fill)
     }
 }
 
 private fun DrawScope.hairFront(style: Int, c: AvHair, low: Boolean) {
     if (low) {
         // Under a hat only a short tuft shows, for every style that has hair in front.
-        if (style in listOf(6, 9, 10, 11, 12, 13)) u(LowTuft, c.fill)
+        if (style in listOf(6, 9, 10, 11, 12, 13) || style in NewShortStyles) u(LowTuft, c.fill)
         return
     }
     when (style) {
@@ -313,6 +333,66 @@ private fun DrawScope.hairFront(style: Int, c: AvHair, low: Boolean) {
                 c.fill
             )
             st("M84 36 L88 44", c.shine, 3f); st("M104 22 L106 34", c.shine, 3f); st("M122 36 L118 44", c.shine, 3f)
+        }
+        15 -> { // crew cut
+            u("M54 90 C48 50 56 28 76 27 L124 27 C144 28 152 50 146 90 C143 72 136 60 124 55 C112 52 88 52 76 55 C64 60 57 72 54 90Z", c.fill)
+            st("M72 42 L75 48", c.shine, 2.6f); st("M88 36 L90 43", c.shine, 2.6f); st("M104 36 L105 43", c.shine, 2.6f)
+            st("M120 40 L122 47", c.shine, 2.6f); st("M132 48 L134 54", c.shine, 2.6f); st("M66 54 L68 60", c.shine, 2.6f)
+        }
+        16 -> { // fade
+            fadeCap(c)
+            u("M64 68 C56 44 66 24 100 24 C134 24 144 44 136 68 C133 58 126 52 112 50 C100 48 84 50 76 53 C69 56 65 62 64 68Z", c.fill)
+            st("M78 38 L81 45", c.shine, 2.6f); st("M94 31 L96 40", c.shine, 2.6f); st("M112 32 L113 41", c.shine, 2.6f); st("M127 42 L128 49", c.shine, 2.6f)
+        }
+        17 -> { // high-top fade
+            fadeCap(c)
+            u("M64 70 C58 46 60 22 64 12 C82 6 118 6 136 12 C140 22 142 46 136 70 C132 60 126 55 112 53 C100 51 84 53 76 56 C69 59 65 64 64 70Z", c.fill)
+            st("M72 18 C92 13 108 13 128 18", c.shine, 3f); st("M80 30 L82 38", c.shine, 2.6f); st("M98 26 L99 36", c.shine, 2.6f)
+            st("M116 30 L118 38", c.shine, 2.6f); st("M70 46 L72 54", c.shine, 2.6f); st("M128 46 L130 54", c.shine, 2.6f)
+        }
+        18 -> { // undercut
+            fadeCap(c)
+            u("M62 70 C52 42 68 22 100 20 C132 18 154 32 150 58 C148 66 144 70 140 70 C136 58 126 52 114 51 C98 50 82 52 72 60 C68 63 65 66 62 70Z", c.fill)
+            st("M84 28 C102 22 126 25 142 40", c.shine, 3f); st("M76 40 C96 31 120 34 138 52", c.shine, 3f)
+            st("M74 52 C92 42 108 44 124 51", c.shine, 3f); st("M82 30 C86 40 86 46 82 52", AvInk, 3f)
+        }
+        19 -> { // slicked back
+            u("M52 92 C42 44 68 22 100 22 C132 22 158 44 148 92 C145 76 138 64 126 56 C116 50 84 50 74 56 C62 64 55 76 52 92Z", c.fill)
+            m {
+                st("M76 55 C70 42 77 31 92 25", c.shine, 3f); st("M88 52 C84 42 90 33 98 28", c.shine, 3f); st("M64 62 C58 50 62 38 72 30", c.shine, 3f)
+            }
+        }
+        20 -> { // man bun
+            fadeCap(c)
+            f(
+                "M56 80 C52 48 72 36 100 36 C128 36 148 48 144 80 C141 68 134 60 124 56 C112 52 88 52 76 56 C66 60 59 68 56 80Z", c.fill,
+                "M56 80 C59 68 66 60 76 56 C88 52 112 52 124 56 C134 60 141 68 144 80"
+            )
+            m { st("M78 54 C80 44 88 38 96 35", c.shine, 3f) }
+            sh(rrect(90f, 34f, 20f, 8f, 4f), c.accent, 4.5f)
+        }
+        21 -> { // curly top
+            fadeCap(c)
+            u(CurlyTopFront, c.fill)
+            st("M60 56 a3.5 3.5 0 1 1 3.5 3.5", c.shine, 2.6f); st("M74 46 a3.5 3.5 0 1 1 3.5 3.5", c.shine, 2.6f); st("M96 42 a3.5 3.5 0 1 1 3.5 3.5", c.shine, 2.6f)
+            st("M118 46 a3.5 3.5 0 1 0 -3.5 3.5", c.shine, 2.6f); st("M133 58 a3.5 3.5 0 1 0 -3.5 3.5", c.shine, 2.6f)
+        }
+        22 -> { // cornrows
+            u("M55 88 C48 48 70 30 100 30 C130 30 152 48 145 88 C142 70 130 58 100 57 C70 58 58 70 55 88Z", c.fill)
+            st("M100 57 L100 31", c.shine, 3.2f)
+            m { st("M86 57 C85 48 86 40 90 33", c.shine, 3.2f); st("M72 61 C68 52 70 42 78 35", c.shine, 3.2f); st("M62 70 C58 60 60 50 66 43", c.shine, 3.2f) }
+            m { st("M93 52 L90 48 M92 44 L89 40", AvInk, 2.2f); st("M79 52 L76 48 M78 44 L75 40", AvInk, 2.2f) }
+        }
+        23 -> { // waves
+            u("M55 86 C49 48 72 32 100 32 C128 32 151 48 145 86 C142 70 130 58 100 57 C70 58 58 70 55 86Z", c.fill)
+            st("M68 54 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0", c.shine, 2.6f)
+            st("M70 46 q6 -6 12 0 t12 0 t12 0 t12 0 t10 0", c.shine, 2.6f)
+            st("M78 38 q6 -6 12 0 t12 0 t12 0", c.shine, 2.6f)
+        }
+        24 -> { // mohawk
+            fadeCap(c)
+            u("M84 62 L80 36 L84 20 L91 26 L94 8 L100 20 L106 8 L109 26 L116 20 L120 36 L116 62 C108 56 92 56 84 62Z", c.fill)
+            st("M92 32 L93 52", c.shine, 2.8f); st("M100 26 L100 50", c.shine, 2.8f); st("M108 32 L107 52", c.shine, 2.8f)
         }
     }
 }

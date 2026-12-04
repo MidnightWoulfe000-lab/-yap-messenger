@@ -412,7 +412,7 @@ private fun AvatarPickerSheet(
     }
     if (making) {
         AvatarMaker(
-            initial = avatar ?: AvatarSpec(accent = colour.coerceIn(0, AvatarColours.lastIndex)),
+            initial = remember { startingAvatar(avatar, colour.coerceIn(0, AvatarColours.lastIndex)) },
             reduceMotion = reduceMotion,
             onDone = {
                 // A real photo is replaced by the avatar, as it was by the old styles.

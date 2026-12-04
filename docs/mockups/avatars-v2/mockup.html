@@ -65,6 +65,10 @@ h2{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--lime
 .donebar{padding:10px 16px 18px;flex:none}
 .done{width:100%;height:52px;border:0;border-radius:999px;background:var(--lime);color:#06080E;font:700 16px "Segoe UI",system-ui,sans-serif;cursor:pointer}
 body.solo main{padding:0;width:360px}
+body.hairs .hide-hairs{display:none}
+.hs{display:flex;flex-wrap:wrap;gap:12px 14px;align-items:flex-start}
+.hs div{text-align:center;font-size:11px;color:var(--soft)}
+.hs svg{display:block}
 body.solo .hide-solo{display:none}
 body.solo .phone{border:0;border-radius:0}
 </style>
@@ -75,12 +79,22 @@ body.solo .phone{border:0;border-radius:0}
 <h1>Yap avatars <span>v2</span></h1>
 <p class="lede">Line-art characters you build yourself. Even indigo-ink outlines, flat fills, one bright accent, and a light circle that works on dark and light screens. Everything below is drawn from the same layered parts, assembled by the small script in this file. Mockup only: nothing here is wired into the app.</p>
 
-<h2>Fifteen made with the maker (click one to open it in the maker)</h2>
-<div class="grid" id="examples"></div>
+<h2 class="hide-hairs">Fifteen made with the maker (click one to open it in the maker)</h2>
+<div class="grid hide-hairs" id="examples"></div>
 </div>
 
-<h2 class="hide-solo" style="margin-top:50px">The maker, as a working screen</h2>
-<div class="row">
+<div class="hide-solo" id="hairsec">
+<h2>All 25 hairstyles, in the order of the Hair tab</h2>
+<div class="grid" id="hairs"></div>
+<h2>Hairstyles at 88px and 40px</h2>
+<div class="hs" id="hairs88"></div>
+<div class="hs" id="hairs40" style="margin-top:14px"></div>
+<h2>Under a beanie and a cap</h2>
+<div class="hs" id="hairshat"></div>
+</div>
+
+<h2 class="hide-solo hide-hairs" style="margin-top:50px">The maker, as a working screen</h2>
+<div class="row hide-hairs">
   <div class="phone" id="phone">
     <div class="status"><span>9:41</span><span>Yap</span></div>
     <div class="topbar">
@@ -103,7 +117,7 @@ body.solo .phone{border:0;border-radius:0}
     <ul>
       <li>Face: round, oval, square, heart</li>
       <li>Skin: six flat tones, light to deep</li>
-      <li>Hair: 15 styles, 7 colours (including the accent)</li>
+      <li>Hair: 25 styles, 7 colours (including the accent)</li>
       <li>Beard: none, stubble, short, full, moustache</li>
       <li>Glasses: none, round, square, sunglasses</li>
       <li>Headwear: none, hijab, turban, beret, cap forwards, cap backwards, beanie, bucket hat</li>
@@ -116,7 +130,7 @@ body.solo .phone{border:0;border-radius:0}
   </div>
 </div>
 
-<div class="hide-solo">
+<div class="hide-solo hide-hairs">
 <h2>Small sizes: chat list at 40px, picker at 88px</h2>
 <div class="panels">
   <div class="panel dark"><h4>Dark, chats 40px</h4><div id="chats-dark"></div><h4 class="gap">Dark, 88px</h4><div class="big" id="big-dark"></div></div>
@@ -170,6 +184,9 @@ const NOSE=ST('M99 101 C96.5 106 97 108.5 101.5 108.5',INK,3.5);
 /* ---------- hair ---------- */
 const ring=(pts,r)=>pts.map(p=>C(p[0],p[1],r)).join('')+pts.map(p=>C(200-p[0],p[1],r)).join('');
 const dome=`<ellipse cx="100" cy="66" rx="52" ry="44"/>`;
+/* shaved or faded sides: the scalp as a soft, see-through cap with fine stubble */
+const FADEDOTS=[[58,86],[62,78],[57,72],[64,70],[60,62],[66,60],[62,54],[70,52],[68,44],[76,42],[74,36],[82,36],[60,80],[66,76],[72,48],[80,40],[58,66],[64,52]];
+const FADECAP=c=>`<path d="M54 92 C46 52 68 32 100 32 C132 32 154 52 146 92 C142 72 130 60 100 58 C70 60 58 72 54 92Z" fill="${c.f}" fill-opacity=".5"/>`+M(FADEDOTS.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="1.3" fill="${c.f}" fill-opacity=".8"/>`).join(''));
 const curtain=len=>M(`<path d="M52 72 C42 86 41 ${len-18} 43 ${len-6} C45 ${len+6} 63 ${len+6} 63 ${len-6} L68 96Z"/>`);
 const braid=x=>{let s='';for(let k=0;k<7;k++)s+=`<ellipse cx="${x+(k%2?3:-3)}" cy="${102+k*11}" rx="8.5" ry="7"/>`;return s;};
 const loc=(x,y,w,b)=>`<rect x="${x}" y="${y}" width="${w}" height="${b-y}" rx="${w/2}" fill="CF" stroke="${INK}" stroke-width="4.5"/>`;
@@ -240,7 +257,41 @@ const HAIR={
  spiky:{n:'Messy spikes',hat:'tufts',back:()=>'',
   front:c=>U('<path d="M54 98 C46 74 50 54 56 44 L50 24 L68 34 L74 12 L90 30 L102 8 L114 30 L130 12 L134 34 L152 24 L146 46 C152 58 154 78 146 98 C142 82 136 72 128 66 L116 74 L104 62 L92 72 L80 60 L70 70 C64 78 58 88 54 98Z"/>',c.f)
    +ST('M84 36 L88 44',c.s,3)+ST('M104 22 L106 34',c.s,3)+ST('M122 36 L118 44',c.s,3)},
+ crew:{n:'Crew cut',hat:'tufts',back:()=>'',
+  front:c=>U('<path d="M54 90 C48 50 56 28 76 27 L124 27 C144 28 152 50 146 90 C143 72 136 60 124 55 C112 52 88 52 76 55 C64 60 57 72 54 90Z"/>',c.f)
+   +ST('M72 42 L75 48',c.s,2.6)+ST('M88 36 L90 43',c.s,2.6)+ST('M104 36 L105 43',c.s,2.6)+ST('M120 40 L122 47',c.s,2.6)+ST('M132 48 L134 54',c.s,2.6)+ST('M66 54 L68 60',c.s,2.6)},
+ fade:{n:'Fade',hat:'tufts',back:()=>'',
+  front:c=>FADECAP(c)+U('<path d="M64 68 C56 44 66 24 100 24 C134 24 144 44 136 68 C133 58 126 52 112 50 C100 48 84 50 76 53 C69 56 65 62 64 68Z"/>',c.f)
+   +ST('M78 38 L81 45',c.s,2.6)+ST('M94 31 L96 40',c.s,2.6)+ST('M112 32 L113 41',c.s,2.6)+ST('M127 42 L128 49',c.s,2.6)},
+ hightop:{n:'High-top fade',hat:'tufts',back:()=>'',
+  front:c=>FADECAP(c)+U('<path d="M64 70 C58 46 60 22 64 12 C82 6 118 6 136 12 C140 22 142 46 136 70 C132 60 126 55 112 53 C100 51 84 53 76 56 C69 59 65 64 64 70Z"/>',c.f)
+   +ST('M72 18 C92 13 108 13 128 18',c.s,3)+ST('M80 30 L82 38',c.s,2.6)+ST('M98 26 L99 36',c.s,2.6)+ST('M116 30 L118 38',c.s,2.6)+ST('M70 46 L72 54',c.s,2.6)+ST('M128 46 L130 54',c.s,2.6)},
+ undercut:{n:'Undercut',hat:'tufts',back:()=>'',
+  front:c=>FADECAP(c)+U('<path d="M62 70 C52 42 68 22 100 20 C132 18 154 32 150 58 C148 66 144 70 140 70 C136 58 126 52 114 51 C98 50 82 52 72 60 C68 63 65 66 62 70Z"/>',c.f)
+   +ST('M84 28 C102 22 126 25 142 40',c.s,3)+ST('M76 40 C96 31 120 34 138 52',c.s,3)+ST('M74 52 C92 42 108 44 124 51',c.s,3)+ST('M82 30 C86 40 86 46 82 52',INK,3)},
+ slick:{n:'Slicked back',hat:'tufts',back:()=>'',
+  front:c=>U('<path d="M52 92 C42 44 68 22 100 22 C132 22 158 44 148 92 C145 76 138 64 126 56 C116 50 84 50 74 56 C62 64 55 76 52 92Z"/>',c.f)
+   +M(ST('M76 55 C70 42 77 31 92 25',c.s,3)+ST('M88 52 C84 42 90 33 98 28',c.s,3)+ST('M64 62 C58 50 62 38 72 30',c.s,3))},
+ manbun:{n:'Man bun',hat:'tufts',
+  back:c=>U(C(100,22,15)+'<ellipse cx="100" cy="64" rx="50" ry="40"/>',c.f)+ST('M94 22 C98 14 106 14 109 21',c.s,3),
+  front:c=>FADECAP(c)+F('M56 80 C52 48 72 36 100 36 C128 36 148 48 144 80 C141 68 134 60 124 56 C112 52 88 52 76 56 C66 60 59 68 56 80Z',c.f,'M56 80 C59 68 66 60 76 56 C88 52 112 52 124 56 C134 60 141 68 144 80')
+   +M(ST('M78 54 C80 44 88 38 96 35',c.s,3))+`<rect x="90" y="34" width="20" height="8" rx="4" fill="${c.a}" stroke="${INK}" stroke-width="4.5"/>`},
+ curlytop:{n:'Curly top',hat:'tufts',
+  back:c=>U(ring([[60,54],[68,40],[82,30]],14)+C(100,26,14)+'<ellipse cx="100" cy="56" rx="44" ry="32"/>',c.f),
+  front:c=>FADECAP(c)+U(ring([[64,60],[76,50]],11)+C(100,46,11)+ring([[88,44]],10),c.f)
+   +ST('M60 56 a3.5 3.5 0 1 1 3.5 3.5',c.s,2.6)+ST('M74 46 a3.5 3.5 0 1 1 3.5 3.5',c.s,2.6)+ST('M96 42 a3.5 3.5 0 1 1 3.5 3.5',c.s,2.6)+ST('M118 46 a3.5 3.5 0 1 0 -3.5 3.5',c.s,2.6)+ST('M133 58 a3.5 3.5 0 1 0 -3.5 3.5',c.s,2.6)},
+ cornrows:{n:'Cornrows',hat:'tufts',back:()=>'',
+  front:c=>U('<path d="M55 88 C48 48 70 30 100 30 C130 30 152 48 145 88 C142 70 130 58 100 57 C70 58 58 70 55 88Z"/>',c.f)
+   +ST('M100 57 L100 31',c.s,3.2)+M(ST('M86 57 C85 48 86 40 90 33',c.s,3.2)+ST('M72 61 C68 52 70 42 78 35',c.s,3.2)+ST('M62 70 C58 60 60 50 66 43',c.s,3.2))
+   +M(ST('M93 52 L90 48 M92 44 L89 40',INK,2.2)+ST('M79 52 L76 48 M78 44 L75 40',INK,2.2))},
+ waves:{n:'Waves',hat:'tufts',back:()=>'',
+  front:c=>U('<path d="M55 86 C49 48 72 32 100 32 C128 32 151 48 145 86 C142 70 130 58 100 57 C70 58 58 70 55 86Z"/>',c.f)
+   +ST('M68 54 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0',c.s,2.6)+ST('M70 46 q6 -6 12 0 t12 0 t12 0 t12 0 t10 0',c.s,2.6)+ST('M78 38 q6 -6 12 0 t12 0 t12 0',c.s,2.6)},
+ mohawk:{n:'Mohawk',hat:'tufts',back:()=>'',
+  front:c=>FADECAP(c)+U('<path d="M84 62 L80 36 L84 20 L91 26 L94 8 L100 20 L106 8 L109 26 L116 20 L120 36 L116 62 C108 56 92 56 84 62Z"/>',c.f)
+   +ST('M92 32 L93 52',c.s,2.8)+ST('M100 26 L100 50',c.s,2.8)+ST('M108 32 L107 52',c.s,2.8)},
  bald:{n:'Bald',hat:'none',back:()=>'',front:()=>''}};
+const HAIR_ORDER=['buzz','crew','fade','waves','side','quiff','slick','undercut','hightop','curlytop','spiky','mohawk','cornrows','manbun','pixie','afro','puff','curls','bob','wavy','long','bun','braids','locs','bald'];
 
 /* ---------- body / clothes ---------- */
 const BODY='M22 200 C22 166 52 152 84 148 L116 148 C148 152 178 166 178 200Z';
@@ -301,7 +352,7 @@ function headphones(a){
 const OPT_LISTS={
  face:{tab:'Face',items:Object.keys(FACES).map(k=>[k,FACES[k].n])},
  skin:{tab:'Skin',items:SKINS.map((s,i)=>[i,s.n])},
- hair:{tab:'Hair',items:Object.keys(HAIR).map(k=>[k,HAIR[k].n])},
+ hair:{tab:'Hair',items:HAIR_ORDER.map(k=>[k,HAIR[k].n])},
  hc:{tab:'Hair colour',items:HAIRC.map((s,i)=>[i,s.n])},
  beard:{tab:'Beard',items:[['none','None'],['stubble','Stubble'],['short','Short beard'],['full','Full beard'],['mous','Moustache']]},
  glasses:{tab:'Glasses',items:Object.keys(GLASSES).map(k=>[k,GLASSES[k].n])},
@@ -437,7 +488,21 @@ document.getElementById('shuffle').onclick=()=>{
   document.getElementById('big-'+m).innerHTML=idx.map((i,n)=>`<div class="${n===2?'sel':''}">${avatarSVG(EXAMPLES[i].cfg,88,{label:EXAMPLES[i].name})}</div>`).join('');
  });
 })();
+(function(){
+ const tones=[2,3,1,4,0,5];
+ const cfgFor=(k,i)=>mk({hair:k,hc:[0,1,2,0,3,1][i%6],skin:tones[i%6],face:['square','oval','round','square','heart','oval'][i%6],clothes:['tee','hoodie','shirt','tee','jumper','hoodie'][i%6],acc:i%6,mouth:i%2?'wide':'open',eyes:'dot'});
+ HAIR_ORDER.forEach((k,i)=>{const c=cfgFor(k,i);
+  document.getElementById('hairs').insertAdjacentHTML('beforeend',`<div class="cell">${avatarSVG(c,150,{label:HAIR[k].n})}<b>${HAIR[k].n}</b></div>`);
+  document.getElementById('hairs88').insertAdjacentHTML('beforeend',`<div>${avatarSVG(c,88,{label:HAIR[k].n})}${HAIR[k].n}</div>`);
+  document.getElementById('hairs40').insertAdjacentHTML('beforeend',avatarSVG(c,40,{label:HAIR[k].n}));
+ });
+ ['crew','fade','hightop','undercut','slick','manbun','curlytop','cornrows','waves','mohawk'].forEach((k,i)=>{
+  const h=['beanie','capf','capb','bucket','beret'][i%5];
+  document.getElementById('hairshat').insertAdjacentHTML('beforeend',`<div>${avatarSVG(Object.assign(cfgFor(k,i),{head:h}),88,{label:k})}${HAIR[k].n}</div>`);
+ });
+})();
 if(location.hash==='#maker'){document.body.classList.add('solo');}
+if(location.hash==='#hairs'){document.body.classList.add('hairs');}
 renderAll();
 </script>
 </body>

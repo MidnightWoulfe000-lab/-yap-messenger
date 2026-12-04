@@ -10,6 +10,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasContentDescription
@@ -63,11 +66,28 @@ class AvatarMakerUiTest {
     private fun previewDescription() = compose.onNodeWithTag("avatar-preview").fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
 
+    @Test fun makerOpensOnTheFaceTabAndDoneIsFullyOnScreen() {
+        openMaker()
+        // Face options are showing, not hair ones.
+        compose.onNodeWithContentDescription("Face: Round").assertIsDisplayed()
+        compose.onNodeWithText("Use initials instead").assertIsDisplayed()
+        compose.onNodeWithTag("avatar-done").assertIsDisplayed()
+        val done = compose.onNodeWithTag("avatar-done").getUnclippedBoundsInRoot()
+        val root = compose.onAllNodes(isRoot()).onFirst().getUnclippedBoundsInRoot()
+        val view = compose.activity.window.decorView
+        val bar = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        val barDp = with(androidx.compose.ui.unit.Density(view.context)) { bar.toDp() }
+        assertTrue("Done bottom ${done.bottom} is above ${root.bottom} minus the navigation bar $barDp", done.bottom <= root.bottom - barDp)
+    }
+
     @Test fun makerOpensFromSettingsAndAnOptionChangesThePreview() {
         openMaker()
-        val before = previewDescription()
+        compose.onNodeWithText("Hair").performClick()
         pick("Hair: Quiff")
-        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Quiff", substring = true)
+        val before = previewDescription()
+        pick("Hair: Fade")
+        compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Fade", substring = true)
         assertNotEquals(before, previewDescription())
         // Another chip shows another set of options.
         compose.onNodeWithText("Glasses").performClick()
@@ -77,6 +97,7 @@ class AvatarMakerUiTest {
 
     @Test fun doneSavesTheAvatar() {
         openMaker()
+        compose.onNodeWithText("Hair").performClick()
         pick("Hair: Quiff")
         compose.onNodeWithTag("avatar-done").performClick()
         compose.waitForIdle()
@@ -87,6 +108,7 @@ class AvatarMakerUiTest {
 
     @Test fun closeThrowsTheChangesAway() {
         openMaker()
+        compose.onNodeWithText("Hair").performClick()
         pick("Hair: Quiff")
         compose.onNodeWithContentDescription("Close").performClick()
         compose.waitForIdle()
@@ -95,6 +117,7 @@ class AvatarMakerUiTest {
 
     @Test fun useInitialsGoesBackToInitials() {
         openMaker()
+        compose.onNodeWithText("Hair").performClick()
         pick("Hair: Quiff")
         compose.onNodeWithText("Use initials instead").performClick()
         compose.waitForIdle()

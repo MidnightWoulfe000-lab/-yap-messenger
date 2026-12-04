@@ -55,7 +55,9 @@ internal enum class AvatarCategory(
     val options: List<String>,
     val default: Int,
     val read: (AvatarSpec) -> Int,
-    val write: (AvatarSpec, Int) -> AvatarSpec
+    val write: (AvatarSpec, Int) -> AvatarSpec,
+    /** The order options are shown in the grid, as option numbers. The numbers themselves never change, so saved avatars keep their look. */
+    val displayOrder: List<Int> = options.indices.toList()
 ) {
     Face("Face", listOf("Round", "Oval", "Square", "Heart"), 0, { it.face }, { s, v -> s.copy(face = v) }),
     Skin("Skin", listOf("Light", "Fair", "Tan", "Brown", "Deep", "Rich"), 2, { it.skin }, { s, v -> s.copy(skin = v) }),
@@ -63,9 +65,12 @@ internal enum class AvatarCategory(
         "Hair",
         listOf(
             "Big curls", "Afro puff", "Short afro", "Long straight", "Wavy", "Bob with fringe", "High bun", "Two braids",
-            "Locs", "Pixie", "Buzz cut", "Side-part short", "Quiff", "Messy spikes", "Bald"
+            "Locs", "Pixie", "Buzz cut", "Side-part short", "Quiff", "Messy spikes", "Bald",
+            // Added later: new numbers, so every avatar saved before keeps its hairstyle.
+            "Crew cut", "Fade", "High-top fade", "Undercut", "Slicked back", "Man bun", "Curly top", "Cornrows", "Waves", "Mohawk"
         ),
-        0, { it.hair }, { s, v -> s.copy(hair = v) }
+        0, { it.hair }, { s, v -> s.copy(hair = v) },
+        displayOrder = HairDisplayOrder
     ),
     HairColour(
         "Hair colour", listOf("Black", "Dark brown", "Brown", "Auburn", "Blonde", "Grey", "Accent"), 1,
@@ -89,6 +94,9 @@ internal enum class AvatarCategory(
 
     fun name(spec: AvatarSpec): String = options.getOrElse(read(spec)) { options[default] }
 }
+
+/** Hair grid order, by option number: Buzz cut, Crew cut, Fade, Waves, Side-part short, Quiff, Slicked back, Undercut, High-top fade, Curly top, Messy spikes, Mohawk, Cornrows, Man bun, Pixie, Short afro, Afro puff, Big curls, Bob with fringe, Wavy, Long straight, High bun, Two braids, Locs, Bald. */
+internal val HairDisplayOrder: List<Int> = listOf(10, 15, 16, 23, 11, 12, 19, 18, 17, 21, 13, 24, 22, 20, 9, 2, 1, 0, 5, 4, 3, 6, 7, 8, 14)
 
 // Named option numbers the rules and the drawing refer to.
 internal const val HairBald = 14
@@ -166,6 +174,13 @@ internal fun AvatarSpec.shuffled(random: Random = Random, keepAccent: Boolean = 
     }
     return next
 }
+
+/**
+ * What the maker opens with: the saved avatar as it was saved, or, for someone with none, a random
+ * one from the shuffle (so nobody starts as one particular person), in their profile [accent].
+ */
+internal fun startingAvatar(saved: AvatarSpec?, accent: Int, random: Random = Random): AvatarSpec =
+    saved ?: AvatarSpec(accent = accent).shuffled(random, keepAccent = true).sanitised()
 
 /** "Round face, Tan skin, Big curls hair, ..." for screen readers; only options that matter are named. */
 internal fun AvatarSpec.describe(): String {

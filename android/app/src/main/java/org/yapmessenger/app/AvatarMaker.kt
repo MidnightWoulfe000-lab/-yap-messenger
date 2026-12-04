@@ -18,7 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -103,11 +104,11 @@ internal fun AvatarMakerContent(
     onClose: () -> Unit
 ) {
     var code by rememberSaveable { mutableStateOf(initial.encode()) }
-    var tabIndex by rememberSaveable { mutableIntStateOf(AvatarCategory.Hair.ordinal) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(AvatarCategory.Face.ordinal) }
     val spec = remember(code) { AvatarSpec.decode(code) ?: initial }
     val category = AvatarCategory.entries[tabIndex]
 
-    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).systemBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
@@ -131,7 +132,7 @@ internal fun AvatarMakerContent(
             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                 AvatarPicture(
                     spec,
-                    Modifier.size(168.dp).clip(CircleShape).testTag("avatar-preview").semantics { contentDescription = spec.describe() }
+                    Modifier.size(144.dp).clip(CircleShape).testTag("avatar-preview").semantics { contentDescription = spec.describe() }
                 )
             }
             YapSheetSurface(showHandle = true, rise = true) {
@@ -168,14 +169,15 @@ internal fun AvatarMakerContent(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            itemsIndexed(category.options) { value, label ->
+                            itemsIndexed(category.displayOrder) { _, value ->
+                                val label = category.options[value]
                                 OptionCell(category, value, label, spec, selected = category.read(spec) == value) {
                                     code = spec.with(category, value).encode()
                                 }
                             }
                         }
                     }
-                    Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                         TextButton(
                             onClick = { onUseInitials(spec.accent) },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
