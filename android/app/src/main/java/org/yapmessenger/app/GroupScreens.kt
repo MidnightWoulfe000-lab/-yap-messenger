@@ -224,7 +224,7 @@ internal fun GroupInviteScreen(
     }
     val tracker = rememberTapTracker(phase, waiting = phase == AdminPhase.First || phase == AdminPhase.Second)
     NfcPairingSession(
-        serve = if (phase == AdminPhase.Second) code.offer?.qr else null,
+        serve = if (phase == AdminPhase.Second && !code.stale) code.offer?.qr else null,
         reading = phase == AdminPhase.First,
         onResult = { if (it is NfcRead.Got) tapRead(it.text) else tracker.onResult(it) }
     )
@@ -372,10 +372,10 @@ internal fun GroupJoinScreen(
     val nfc = rememberNfcState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val finished = join?.state == "request_sent" || join?.state == "invitation_received"
-    val phase = if (code.offer?.reserved == true) NewcomerPhase.Second else NewcomerPhase.First
+    val phase = if (code.heldHere) NewcomerPhase.Second else NewcomerPhase.First
     val tracker = rememberTapTracker(phase, waiting = !finished)
     NfcPairingSession(
-        serve = if (!finished && phase == NewcomerPhase.First) code.offer?.qr else null,
+        serve = if (!finished && phase == NewcomerPhase.First && !code.stale) code.offer?.qr else null,
         reading = !finished && phase == NewcomerPhase.Second,
         onResult = { if (it is NfcRead.Got) tapRead(it.text) else tracker.onResult(it) }
     )
