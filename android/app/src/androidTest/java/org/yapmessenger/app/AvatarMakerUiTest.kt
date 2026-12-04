@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -57,6 +58,12 @@ class AvatarMakerUiTest {
         compose.onNodeWithTag("avatar-preview").assertIsDisplayed()
     }
 
+    /** Tabs further right are off screen until the row scrolls to them. */
+    private fun tab(name: String) {
+        compose.onNodeWithTag("avatar-tabs").performScrollToNode(hasText(name))
+        compose.onNodeWithText(name).performClick()
+    }
+
     /** Options further down the grid are off screen until it scrolls to them. */
     private fun pick(option: String) {
         compose.onNodeWithTag("avatar-options").performScrollToNode(hasContentDescription(option))
@@ -83,21 +90,21 @@ class AvatarMakerUiTest {
 
     @Test fun makerOpensFromSettingsAndAnOptionChangesThePreview() {
         openMaker()
-        compose.onNodeWithText("Hair").performClick()
+        tab("Hair")
         pick("Hair: Quiff")
         val before = previewDescription()
         pick("Hair: Fade")
         compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Fade", substring = true)
         assertNotEquals(before, previewDescription())
         // Another chip shows another set of options.
-        compose.onNodeWithText("Glasses").performClick()
+        tab("Glasses")
         pick("Glasses: Sunglasses")
         compose.onNodeWithTag("avatar-preview").assertContentDescriptionContains("Sunglasses", substring = true)
     }
 
     @Test fun doneSavesTheAvatar() {
         openMaker()
-        compose.onNodeWithText("Hair").performClick()
+        tab("Hair")
         pick("Hair: Quiff")
         compose.onNodeWithTag("avatar-done").performClick()
         compose.waitForIdle()
@@ -108,7 +115,7 @@ class AvatarMakerUiTest {
 
     @Test fun closeThrowsTheChangesAway() {
         openMaker()
-        compose.onNodeWithText("Hair").performClick()
+        tab("Hair")
         pick("Hair: Quiff")
         compose.onNodeWithContentDescription("Close").performClick()
         compose.waitForIdle()
@@ -117,7 +124,7 @@ class AvatarMakerUiTest {
 
     @Test fun useInitialsGoesBackToInitials() {
         openMaker()
-        compose.onNodeWithText("Hair").performClick()
+        tab("Hair")
         pick("Hair: Quiff")
         compose.onNodeWithText("Use initials instead").performClick()
         compose.waitForIdle()

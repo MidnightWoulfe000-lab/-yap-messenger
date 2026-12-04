@@ -662,6 +662,7 @@ internal fun OnboardingContent(
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
                         .padding(horizontal = 22.dp, vertical = 22.dp)
                 ) {
                     when (step) {

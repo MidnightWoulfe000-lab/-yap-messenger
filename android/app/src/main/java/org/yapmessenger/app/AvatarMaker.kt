@@ -75,7 +75,7 @@ internal fun AvatarMaker(
 ) {
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)
     ) {
         RiseIn(reduceMotion) {
             AvatarMakerContent(initial, onDone, onUseInitials, onClose)
@@ -138,6 +138,7 @@ internal fun AvatarMakerContent(
             YapSheetSurface(showHandle = true, rise = true) {
                 Column(Modifier.fillMaxSize()) {
                     LazyRow(
+                        modifier = Modifier.testTag("avatar-tabs"),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
