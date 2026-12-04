@@ -137,6 +137,7 @@ private fun rememberSecureAppHost(
     var msgAlerts by remember { mutableStateOf(NotificationSettings.messages(context)) }
     var joinReqAlerts by remember { mutableStateOf(NotificationSettings.joinRequests(context)) }
     var showMsgText by remember { mutableStateOf(NotificationSettings.showText(context)) }
+    StylePictureSync(profile, secure)
     return remember(secure, profile, appLock, discoverMesh, scan, share) {
         object : YapAppHost {
             override val onboarded get() = profile.onboarded

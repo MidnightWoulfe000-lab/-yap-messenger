@@ -100,7 +100,7 @@ This is a debug build for development testing. The first release's limits are in
 
 **Adding people**
 - Add a friend in person by tapping phones together (NFC), or by scanning QR codes if a phone has no NFC.
-- Your name and profile photo are sent to a friend when you pair.
+- Your name and profile photo are sent to a friend when you pair. If you have not chosen a photo, your avatar style is drawn into a picture and sent instead, and updated when you change the style.
 - Add someone from a group you share with **Add as friend** in the member list. They see who is asking and which group it came through, and can accept, ignore or leave it for later. A request lasts 7 days.
 - If a tap goes wrong, **Start again** gives you a fresh code and lets you tap again.
 - The tap screens are animated: the phones swing together, the screen shows "Linking up…" with a checklist of the real steps while the phones connect, and a new friend pops in with **Say hello**. They stay still when animations are off on the phone or Reduce motion is on in Yap.
