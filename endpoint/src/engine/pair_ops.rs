@@ -1292,6 +1292,7 @@ impl State {
                 bootstrap: None,
                 through: None,
                 deadline: None,
+                secrets: BTreeMap::new(),
             },
         );
         self.crypto.identity.pin(

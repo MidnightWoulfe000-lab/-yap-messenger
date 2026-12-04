@@ -754,7 +754,9 @@ internal class SecureModel(private val application: Application) {
         if (!active || !initialized || bytes.size !in 76..65_536 || !EndpointAdmission.packet("internet-relay", bytes.size)) return
         submit(silent = true) {
             if (!active || !initialized) return@submit
-            if (!bytes.copyOfRange(22, 38).contentEquals(decodeToken(publicState.route))) return@submit
+            // Ours when its rotating label belongs to a contact (or one of this phone's groups).
+            val known = repository.call("group_label_known", JSONObject().put("bytes", encodeToken(bytes))).optJSONObject("data")?.optBoolean("known") == true
+            if (!known) return@submit
             val key = call("receive", JSONObject().put("bytes", encodeToken(bytes))).optString("custody")
             if (key.isNotEmpty() && (expectedKey == null || key == expectedKey)) ack()
         }

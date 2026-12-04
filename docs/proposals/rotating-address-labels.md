@@ -1,5 +1,7 @@
 # Proposal: rotating message address labels
 
+**Current status (4 December 2026): built and in the debug app, not independently audited. Differences are in the "As built" note below. The status line below is kept as the review history.**
+
 **Status: revised after two reviews, then touched again after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini, the eighteenth by Codex) of
 the v3.1 update (28 November 2026; the sixteenth added the content type byte to §5; the eighteenth changed the starting week in §1 and pointed §3 and §4 to the exact group label); do not implement yet and it needs another review.** Per `AGENTS.md` this changes
 how envelopes are addressed (a cryptographic protocol change), so it must be reviewed
@@ -9,6 +11,22 @@ revision answers the second review
 ([response](../audit/2026-11-27-local-mesh-v3.1-second-response.md)) and needs another
 review. It ships in the same update as mesh v3.1, [encrypted pairing](encrypted-pairing.md)
 and group encryption.
+
+**As built (4 December 2026).** The owner approved the build and the changes to the protected endpoint and `SecureModel.kt` code it needs. What exists:
+
+- Weekly pair secrets per contact (`Contact.secrets`), seeded from the signed pair secret and starting week, stepped forward in `prune` (every transaction), never backwards, at most 520 steps (more is logged as a clock error and left alone), and each week deleted 26 hours after it ends (never the newest).
+- Hourly labels (`HMAC-SHA256(labelKey, "dest" || direction || epoch)[0..16]`) with a random `sender_hint`, and the libsignal message wrapped in the kind `0x03` outer layer under that week's label key, bound to the header. Chat, receipts, extras, reactions and attachments use it. The session bootstrap (kinds 3 and 4) is unchanged: it still goes by route and hint on the pairing link, or inside group pieces for friends added through a group. A phone with no secret for the week refuses to send ("This friend needs pairing again").
+- Receiving: a label-addressed envelope must be created within 25 hours before to 1 hour after the receiver's hour, no more than 5 minutes ahead, and not expired. Each non-hidden contact with a secret for the creation week is tried; more than four matches counts as none. On this path kinds 3 and 4 are refused, and on the route path only kinds 3 and 4 are accepted. A matched envelope that fails to open or decrypt is dropped with no state change. `group_label_known` also reports such an envelope as ours; the Android host's mesh and internet paths both ask it.
+
+What differs from this proposal:
+
+- **No cached table.** The expected label is worked out per received envelope, from that envelope's own creation hour and week, instead of a cached 27-hour table. It costs one key derivation and one HMAC per contact per envelope, and nothing is stored or rebuilt.
+- **No clock-jump confirmation.** The 2-day confirmation before a forward time jump deletes secrets (local storage §8) is not built.
+- **The contact limit stays 64**, not 128.
+- **The internet relay stays off**; its receive path now asks the same label check instead of comparing the route.
+- Test vectors for the weekly step, `labelKey` and tag are in `endpoint/src/labels.rs` (computed independently with Python). The kind `0x03` outer layer vectors in `experiments/outer-layer-vectors/` were not extended.
+
+Code: `endpoint/src/labels.rs` (pure functions and unit tests), `endpoint/src/engine/labelled.rs` (secrets, matching, wrapping), and the changes in `encrypt`, `receive`, `receive_from` and `prune` in `endpoint/src/engine.rs`. Tests: `endpoint/tests/rotating_labels.rs`, plus a friends-through-group case in `endpoint/tests/friends_through_group.rs`.
 
 **Audience: maintainers, reviewers and coding agents.**
 

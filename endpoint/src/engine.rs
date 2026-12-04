@@ -23,6 +23,7 @@ mod friends;
 mod group_info;
 mod group_keys;
 mod groups;
+mod labelled;
 mod pair_ops;
 mod removals;
 pub use groups::{GroupStore, JoinRow, LogRow};
@@ -89,6 +90,10 @@ struct Contact {
     /// The pair secret and starting week agreed in the channel (for rotating labels).
     pair_secret: Bytes,
     week: u64,
+    /// The pair secret by week (rotating labels). Seeded from `pair_secret` by `prune`, which
+    /// then clears `pair_secret`, steps forward each week and deletes weeks 26 hours after they end.
+    #[serde(default)]
+    secrets: BTreeMap<u64, Bytes>,
     /// The exact cached bootstrap bytes (initiator: kind 03; responder: kind 04), resent only
     /// through the pairing queue.
     bootstrap: Option<Bytes>,
@@ -269,6 +274,7 @@ impl State {
     }
     fn prune(&mut self, now: u64) -> Result<()> {
         self.prune_attempts(now)?;
+        self.step_pair_secrets(now);
         crate::extras::expire_pending(&mut self.pending_reactions, now);
         self.prune_group_keys(now);
         self.first_group_infos();
@@ -406,12 +412,24 @@ impl State {
         now: u64,
     ) -> Result<Envelope> {
         let remote = PublicBundle::decode(&contact.remote.0)?;
+        // The session bootstrap travels on the pairing link by route and hint. Everything else is
+        // addressed by the hour's label with a random hint (rotating address labels).
+        let labelled = !matches!(kind, 3 | 4);
+        let label = if labelled {
+            Some(contact.outgoing_label(now)?)
+        } else {
+            None
+        };
         let header = Header {
             class: 1,
             copies: 96,
             id: pairing::random_token(),
-            destination: remote.route,
-            sender_hint: remote.hint,
+            destination: label.as_ref().map_or(remote.route, |l| l.0),
+            sender_hint: if labelled {
+                pairing::random_token()
+            } else {
+                remote.hint
+            },
             created_ms: now,
             expires_ms: now
                 .checked_add(MAX_LIFETIME_MS)
@@ -438,6 +456,9 @@ impl State {
         .await?;
         let mut cipher = vec![message.message_type() as u8];
         cipher.extend_from_slice(message.serialize());
+        if let Some((_, label_key)) = label {
+            cipher = contact.wrap(&label_key, &header, &cipher)?;
+        }
         Envelope::new(header, cipher)
             .map_err(|_| anyhow::anyhow!("encrypted message exceeds envelope bound"))
     }
@@ -812,6 +833,19 @@ impl State {
                 }
             });
         }
+        // A one-to-one message addressed by a rotating label (rotating address labels).
+        let found = self.incoming_matches(&header, now);
+        if !found.is_empty() {
+            let before = self.clone();
+            return Ok(match self.receive_labelled(&envelope, found, now).await {
+                Ok(v) => v,
+                Err(e) => {
+                    *self = before;
+                    self.gt(format!("labelled message refused: {e}"));
+                    json!({"dropped": e.to_string()})
+                }
+            });
+        }
         if header.destination != self.route {
             // Not for my contact route: maybe a group piece addressed by label.
             // The same for a piece: a refused one is dropped and everything is put back, except
@@ -830,7 +864,9 @@ impl State {
         }
         self.receive_contact(&envelope, now).await
     }
-    /// An envelope on this phone's contact route (also a contact bootstrap carried in a group piece).
+    /// An envelope on this phone's contact route: only the session bootstrap (kinds 3 and 4), which
+    /// travels on the pairing link or inside a group piece, is accepted here. Everything else is
+    /// addressed by label (`receive_labelled`).
     async fn receive_contact(&mut self, envelope: &Envelope, now: u64) -> Result<Value> {
         let header = envelope.header();
         ensure!(
@@ -849,6 +885,22 @@ impl State {
             })
             .map(|(id, c)| (id.clone(), c.clone()))
             .ok_or_else(|| anyhow::anyhow!("unknown sender hint"))?;
+        self.receive_from(envelope, id, contact, envelope.ciphertext(), false, now)
+            .await
+    }
+    /// The checks and effects shared by both paths, once the contact is known. `cipher` is the
+    /// libsignal message (type byte first). `labelled` is a label-addressed envelope, which may
+    /// carry anything but the session bootstrap; the route path carries only the bootstrap.
+    async fn receive_from(
+        &mut self,
+        envelope: &Envelope,
+        id: String,
+        contact: Contact,
+        cipher: &[u8],
+        labelled: bool,
+        now: u64,
+    ) -> Result<Value> {
+        let header = envelope.header();
         ensure!(
             contact.remote_confirmation.is_some(),
             "mutual verification is not complete"
@@ -886,7 +938,6 @@ impl State {
         {
             return Ok(json!({"custody":bytes::encode(&key),"duplicate":true}));
         }
-        let cipher = envelope.ciphertext();
         let message = match cipher.first() {
             Some(2) => CiphertextMessage::SignalMessage(SignalMessage::try_from(&cipher[1..])?),
             Some(3) => {
@@ -920,6 +971,10 @@ impl State {
             "authenticated message ID collision"
         );
         let kind = plain[4 + BINDING_BYTES];
+        ensure!(
+            labelled != matches!(kind, 3 | 4),
+            "this kind of message does not belong on this path"
+        );
         let payload = &plain[4 + BINDING_BYTES + 1..];
         let mut event = Value::Null;
         match kind {

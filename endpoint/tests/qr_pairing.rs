@@ -64,14 +64,24 @@ fn both_scan_orders_and_both_identity_orders_reach_ready() {
             pump(&mut a, &mut b).await;
             assert!(ready(&a) && ready(&b));
             assert_eq!(a.view()["contacts"][0]["name"], "Bob");
-            // The pair secret is saved with the contact; both phones hold the same one.
+            // The pair secret is saved with the contact (in its weekly table once the next
+            // transaction has run); both phones hold the same one.
+            a.call("view", json!({})).await.unwrap();
+            b.call("view", json!({})).await.unwrap();
             let sa = serde_json::to_value(&a.state).unwrap()["contacts"].clone();
             let sb = serde_json::to_value(&b.state).unwrap()["contacts"].clone();
             let secret = |v: &serde_json::Value| {
-                v.as_object().unwrap().values().next().unwrap()["pair_secret"].clone()
+                v.as_object().unwrap().values().next().unwrap()["secrets"].clone()
             };
             assert_eq!(secret(&sa), secret(&sb));
-            assert!(secret(&sa).as_str().unwrap().len() > 40);
+            assert_eq!(secret(&sa).as_object().unwrap().len(), 1);
+            assert!(
+                secret(&sa)
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .all(|s| s.as_str().unwrap().len() > 40)
+            );
             // The same session carries a message both ways.
             let id = a.view()["contacts"][0]["id"].clone();
             a.call("send", json!({"contact":id,"text":"hello"}))

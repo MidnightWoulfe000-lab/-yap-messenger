@@ -983,8 +983,10 @@ impl State {
         let header = envelope.header();
         if header.class == yap_core::envelope::CLASS_ONE {
             // A piece addressed by label to one of my groups' members (not my contact route).
-            let known = header.destination != self.route
-                && !self.piece_matches(&header.destination, now)?.is_empty();
+            // Or a message to one of my contacts, addressed by the hour's rotating label.
+            let known = !self.incoming_matches(&header, now).is_empty()
+                || (header.destination != self.route
+                    && !self.piece_matches(&header.destination, now)?.is_empty());
             return Ok(json!({"known": known}));
         }
         if header.class != yap_core::envelope::CLASS_MANY {

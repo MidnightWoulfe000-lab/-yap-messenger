@@ -4,7 +4,7 @@ Nobody gets to silence you.
 
 Yap is a free, open-source messenger for Android. It still works when there is no internet, because nearby phones can pass messages to each other directly. Every message is end-to-end encrypted, which means only the two phones in a conversation can read it.
 
-**Yap is an early development build (version 0.5, debug). It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
+**Yap is an early development build (version 0.6, debug). It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
 
 ## Screenshots
 
@@ -75,7 +75,7 @@ Each phone's label changes every so often (see the next section), so the labels 
 
 ### Nothing sent to nearby strangers is permanent or trackable
 
-Anything your phone says to strangers nearby is built to be forgettable. Your phone uses a random label that changes every time nearby messaging starts and every 10 to 20 minutes after that. Your real identity key is only ever given to someone who has scanned your QR code. Carried messages expire. This reduces tracking, but it does not make you invisible: someone scanning nearby can still see that a phone is running Yap.
+Anything your phone says to strangers nearby is built to be forgettable. Your phone uses a random label that changes every time nearby messaging starts and every 10 to 20 minutes after that. Your real identity key is only ever given to someone who has scanned your QR code. Carried messages expire. Messages between friends don't carry a fixed address either: the address on each one is worked out from a secret only the two of you share, and it changes every hour, so the phones carrying them can't tell that two messages are for the same person. This reduces tracking, but it does not make you invisible: someone scanning nearby can still see that a phone is running Yap.
 
 ### What about the internet?
 
@@ -124,6 +124,7 @@ This is a debug build for development testing. The first release's limits are in
 
 **Privacy and storage**
 - App lock (fingerprint, face or phone PIN).
+- Messages between friends are addressed with a label that changes every hour, so phones carrying them can't link them to you.
 - Keys and history are stored encrypted on the phone, with Android backup and transfer switched off.
 - A limit on how much space attachments may use.
 - Nearby messaging over Bluetooth and Wi-Fi, which needs Android 10 or newer. The old unencrypted Bluetooth chat has been removed.
@@ -131,7 +132,7 @@ This is a debug build for development testing. The first release's limits are in
 ### What is not proven yet
 
 - Nearby messaging has been tried on several real phones by the project owner (November 2026), including a message passed on through a middle phone, and it works, in the background as well as with the app open. These were the owner's own hands-on checks. Radio range, how many phone models it works on, and battery use haven't been measured yet.
-- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group with one tap is new (4 December 2026) and hasn't been tried on real phones yet. Adding a friend from a group is newer still (4 December 2026) and has only been tested in automated tests so far.
+- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group with one tap is new (4 December 2026) and hasn't been tried on real phones yet. Adding a friend from a group and the hourly message addresses are newer still (4 December 2026) and have only been tested in automated tests so far.
 - Most features are checked by automated tests and on an emulator; real-phone checks so far are the owner's own.
 - Android only. There is no iOS version.
 - There is no backup yet: if you lose your phone, your friends, groups and history are gone. A backup design is written and waiting for review (see below).

@@ -410,3 +410,58 @@ fn a_request_is_only_for_someone_in_the_group_and_once_at_a_time() {
         assert!(twice.is_err_and(|e| e.to_string().contains("already a friend request")));
     });
 }
+
+#[test]
+fn friends_added_through_a_group_exchange_texts_and_receipts_under_rotating_labels() {
+    run(async {
+        let (mut a, mut b, mut c, group) = three().await;
+        let hc = member_hex(&c);
+        b.call(
+            "friend_request",
+            json!({"group": group, "member": hc, "name": "Bella"}),
+        )
+        .await
+        .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        let id = requests(&c)[0]["id"].clone();
+        c.call("friend_accept", json!({"request": id, "name": "Cal"}))
+            .await
+            .unwrap();
+        settle(&mut [&mut a, &mut b, &mut c]).await;
+        let (cb, cc) = (friends(&b)[0]["id"].clone(), friends(&c)[0]["id"].clone());
+        b.call("send", json!({"contact": cb, "text": "hi Cal"}))
+            .await
+            .unwrap();
+        let sent = b.envelopes().await;
+        let route_of_c = bytes::decode(c.view()["route"].as_str().unwrap(), 16).unwrap();
+        let header = yap_core::envelope::Envelope::decode(
+            &bytes::decode(sent[0]["bytes"].as_str().unwrap(), 65_536).unwrap(),
+        )
+        .unwrap()
+        .header();
+        assert_ne!(
+            header.destination.to_vec(),
+            route_of_c,
+            "addressed by label"
+        );
+        carry(&mut b, &mut c).await;
+        carry(&mut c, &mut b).await;
+        c.call("send", json!({"contact": cc, "text": "hi Bella"}))
+            .await
+            .unwrap();
+        carry(&mut c, &mut b).await;
+        carry(&mut b, &mut c).await;
+        let status = |p: &Phone, body: &str, mine: bool| {
+            p.view()["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["body"] == body && m["mine"] == mine)
+                .map(|m| m["status"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(status(&b, "hi Cal", true).as_deref(), Some("Delivered"));
+        assert_eq!(status(&c, "hi Bella", true).as_deref(), Some("Delivered"));
+        assert!(status(&c, "hi Cal", false).is_some());
+        assert!(status(&b, "hi Bella", false).is_some());
+    });
+}

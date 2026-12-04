@@ -1,5 +1,7 @@
 # Proposal: photos, voice notes and files
 
+**Current status (4 December 2026): built and in the debug app, not independently audited. The status line below is kept as the review history.**
+
 **Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth and sixteenth by Gemini) of the
 v3.1 update (28 November 2026; the sixteenth added the manifest encoding and the piece content type) and needs another review. Per `AGENTS.md` this adds new encrypted
 content and new frames, so it must be reviewed before any code is written. It ships in

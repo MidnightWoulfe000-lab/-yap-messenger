@@ -806,6 +806,7 @@ impl State {
                 created: now,
                 through: Some(r.group.clone()),
                 deadline: Some(r.expires),
+                secrets: BTreeMap::new(),
             },
         );
         self.crypto.identity.pin(

@@ -1,5 +1,7 @@
 # Proposal: local storage for your own messages, keys and groups
 
+**Current status (4 December 2026): built and in the debug app, not independently audited. The 2-day confirmation before a forward clock jump (§8) is not built. The status line below is kept as the review history.**
+
 Units: 1 KB = 1,000 bytes, 1 MB = 1,000,000 bytes (owner decision, 29 November 2026).
 
 **Status: draft for review; do not implement.** Revised after Codex's fifth to seventeenth reviews of the

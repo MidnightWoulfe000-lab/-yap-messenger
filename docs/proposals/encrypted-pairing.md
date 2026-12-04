@@ -1,5 +1,7 @@
 # Proposal: encrypted pairing
 
+**Current status (4 December 2026): built and in the debug app, not independently audited. Differences are in the "As built" note in §5. The status line below is kept as the review history.**
+
 **Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini and the eighteenth by Codex; the sixteenth added the exact request, accept and route-binding layouts; the twenty-second added `PAIR_DATA` types `06` and `07` for a group join; the eighteenth added the `PAIR_DATA` message table, the `Yap pairing confirm v2` signed bytes, the starting-week rule and the session namespaces) of the
 v3.1 update (28 November 2026; the thirteenth aligned the bootstrap retention with local storage §5, and the eleventh and twelfth changed nothing here) and needs another review. Per `AGENTS.md` this is a
 cryptographic protocol change and must be reviewed before any code is written. It answers finding 5
