@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
 /** The objection window choices the SuperAdmin is offered, in minutes (the group allows 1 to 60). */
@@ -20,6 +21,18 @@ internal const val GroupRevokingText = "Members can vote to remove someone. With
 internal const val ScrambleText = "Group scramble: a member removed by a vote has this group wiped from their phone when it reaches them. Best effort only. Only a collective can have it, and the members vote on it."
 internal const val CollectiveText = "No admins. Newcomers can be turned away with a reason, and members vote on removals and changes."
 internal const val WindowText = "How long members have to answer a newcomer once the group is a collective."
+
+/** A time to answer in few words: "5 min", "1 hour". */
+internal fun windowLabel(minutes: Int) = when {
+    minutes == 60 -> "1 hour"
+    minutes % 60 == 0 && minutes > 60 -> "${minutes / 60} hours"
+    else -> "$minutes min"
+}
+
+/** One line for the Group settings row on the details page, from the real current values. */
+internal fun groupSettingsSummary(s: GroupSettings): String =
+    if (s.rejectionReview) "Collective · " + if (s.groupRevoking) "removals by vote" else "no removals by vote"
+    else "Admins · ${windowLabel(s.minutes)} to answer"
 
 /** The settings as plain words, for people who may only read them. */
 internal fun settingLines(s: GroupSettings): List<String> = listOf(
@@ -45,8 +58,8 @@ internal fun describeChange(now: GroupSettings, vote: GroupSettings): String {
 private fun SettingSwitch(label: String, sentence: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
-            Text(sentence, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+            Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontSize = 15.5.sp)
+            Text(sentence, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
         }
         Switch(
             checked = checked,
@@ -64,7 +77,7 @@ private fun SettingSwitch(label: String, sentence: String, checked: Boolean, onC
 }
 
 /**
- * The "Group settings" section of the group details screen. It shows only what this person may use:
+ * The content of the Group settings screen. It shows only what this person may use:
  * the SuperAdmin of a normal group gets the toolkit switches; members of a collective get the vote
  * to go back to a normal group and any open votes; everyone else reads the settings in plain words.
  * [change] sends the changed settings (SuperAdmin), [propose] starts a vote, [vote] backs one.
@@ -74,29 +87,18 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
     if (!group.member) return
     var confirmCollective by remember { mutableStateOf(false) }
     val s = group.settings
-    FormCard("Group settings") {
+    FormCard {
         if (group.canChangeSettings) {
             SettingSwitch("Removing people by vote", GroupRevokingText, s.groupRevoking) { change(JSONObject().put("group_revoking", it)) }
             SettingSwitch("Independent approval", IndependentApprovalText, s.independentApproval) { change(JSONObject().put("independent_approval", it)) }
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Text("Time to answer a newcomer", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
-                Text(WindowText, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (WindowChoices + s.minutes).distinct().sorted().forEach { m ->
-                        FilterChip(
-                            selected = m == s.minutes,
-                            onClick = { if (m != s.minutes) change(JSONObject().put("minutes", m)) },
-                            label = { Text("$m min") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = YapSheetPalette.SheetWhite,
-                                labelColor = YapSheetPalette.SheetInk,
-                                selectedContainerColor = YapSheetPalette.PillActiveBg,
-                                selectedLabelColor = YapSheetPalette.PillActiveText
-                            ),
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Time to answer a newcomer", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontSize = 15.5.sp)
+                Text(WindowText, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
+                val choices = (WindowChoices + s.minutes).distinct().sorted()
+                YapSegmented(
+                    options = choices.map { windowLabel(it) to (it == s.minutes) },
+                    modifier = Modifier.padding(top = 6.dp)
+                ) { i -> if (choices[i] != s.minutes) change(JSONObject().put("minutes", choices[i])) }
             }
             if (group.canTurnOnCollective) {
                 SettingSwitch("Collective (rejection review)", CollectiveText, false) { if (it) confirmCollective = true }

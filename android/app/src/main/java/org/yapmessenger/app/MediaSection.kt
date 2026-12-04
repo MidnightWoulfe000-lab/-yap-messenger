@@ -3,6 +3,10 @@ package org.yapmessenger.app
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +28,47 @@ internal fun sharedPhotos(messages: List<ChatMessage>): List<AttachmentRef> =
 internal fun sharedFiles(messages: List<ChatMessage>): List<ChatMessage> =
     messages.filter { m -> m.attachment?.let { it.kind != 1 && it.kind != 2 } == true }.reversed()
 
-/** "Media and files" for a contact or group: a grid of photos and a list of files, opening the same viewers as the chat. */
+/** One line for the row: how many photos and files, or that nothing has been shared yet. */
+internal fun mediaSummary(photos: Int, files: Int): String {
+    if (photos == 0 && files == 0) return "Nothing shared yet"
+    val parts = listOfNotNull(
+        if (photos > 0) "$photos photo" + if (photos == 1) "" else "s" else null,
+        if (files > 0) "$files file" + if (files == 1) "" else "s" else null
+    )
+    return parts.joinToString(" · ")
+}
+
+/**
+ * "Media and files" for a contact or group as a single row with a chevron. It opens a sheet with a grid of photos and a
+ * list of files, which open the same viewers as the chat. With nothing shared the row says so and does not open.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MediaAndFilesRow(messages: List<ChatMessage>, images: Map<String, ImageBitmap>) {
+    val photos = remember(messages, images) { sharedPhotos(messages).filter { images[it.id] != null }.size }
+    val files = remember(messages) { sharedFiles(messages).size }
+    var open by remember { mutableStateOf(false) }
+    val any = photos > 0 || files > 0
+    YapSheetActionRow(
+        title = "Media and files",
+        subtitle = mediaSummary(photos, files),
+        icon = Icons.Outlined.PhotoLibrary,
+        onClick = if (any) ({ open = true }) else null
+    )
+    if (open) ModalBottomSheet(
+        onDismissRequest = { open = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = YapSheetPalette.SheetWhite,
+        contentColor = YapSheetPalette.SheetInk,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 24.dp)) {
+            MediaAndFiles(messages, images)
+        }
+    }
+}
+
+/** The photos and files themselves: a grid of photos and a list of files. */
 @Composable
 internal fun MediaAndFiles(messages: List<ChatMessage>, images: Map<String, ImageBitmap>) {
     val photos = remember(messages) { sharedPhotos(messages).filter { images[it.id] != null } }

@@ -45,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.tooling.preview.Preview
@@ -238,7 +240,7 @@ internal fun PairingContent(
             PairingCodeView(code, locked, onDarkStage = true)
         }
         Spacer(Modifier.height(10.dp))
-        YapSheetSurface {
+        YapSheetSurface(rise = true) {
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -898,8 +900,9 @@ internal fun SecureContactContent(
 ) {
     var retire by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
+    var safetyCode by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
-        YapSheetStageHeader("Contact identity", back)
+        YapSheetStageHeader("Contact info", back)
         if (contact != null) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp),
@@ -920,7 +923,7 @@ internal fun SecureContactContent(
                 )
             }
         }
-        YapSheetSurface {
+        YapSheetSurface(rise = true) {
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -928,55 +931,35 @@ internal fun SecureContactContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (contact != null) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(YapSheetPalette.SheetSurface)
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Fingerprint, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting scan back",
-                                color = YapSheetPalette.SheetInk,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                        SelectionContainer {
-                            Text(
-                                contact.fingerprint.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") },
-                                color = YapSheetPalette.SheetInk,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Text(
-                            "Compare this with ${contact.name} if you ever want to double-check their key.",
-                            color = YapSheetPalette.SheetMuted,
-                            style = MaterialTheme.typography.bodySmall
+                    YapListCard {
+                        MediaAndFilesRow(media, images)
+                        YapCardDivider()
+                        YapSheetActionRow(
+                            title = "Safety code",
+                            subtitle = "Compare with ${contact.name} to double-check their key",
+                            icon = Icons.Outlined.Fingerprint,
+                            onClick = { safetyCode = true }
                         )
                     }
-                    MediaAndFiles(media, images)
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = { clear = true },
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                    ) { Text("Clear this chat", fontWeight = FontWeight.SemiBold) }
-                    YapSheetInfoBanner("Removes this chat's messages from this phone only. Nothing is sent, and ${contact.name} keeps their copy.")
-                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetActionRow(
-                        title = "Retire this session…",
-                        subtitle = "Cancel pending messages and remove this contact session",
-                        icon = Icons.Outlined.DeleteOutline,
-                        onClick = { retire = true },
-                        iconTint = YapSheetPalette.SheetDanger,
-                        titleColor = YapSheetPalette.SheetDanger
-                    )
-                    YapSheetInfoBanner("Retiring cancels this phone's old outgoing ciphertext and disables the old session. Already relayed copies cannot be recalled.")
+                    YapListCard {
+                        YapSheetActionRow(
+                            title = "Clear this chat",
+                            subtitle = "Removes this chat's messages from this phone only. Nothing is sent.",
+                            icon = Icons.Outlined.DeleteSweep,
+                            trailing = {},
+                            onClick = { clear = true }
+                        )
+                        YapCardDivider()
+                        YapSheetActionRow(
+                            title = "Remove friend",
+                            subtitle = "Cancels messages still waiting to go. Copies already passed on can't be called back.",
+                            icon = Icons.Outlined.PersonRemove,
+                            iconTint = YapSheetPalette.SheetDanger,
+                            titleColor = YapSheetPalette.SheetDanger,
+                            trailing = {},
+                            onClick = { retire = true }
+                        )
+                    }
                 } else {
                     Text("Contact session has been retired", color = YapSheetPalette.SheetMuted)
                 }
@@ -984,6 +967,28 @@ internal fun SecureContactContent(
             }
         }
     }
+    if (safetyCode && contact != null) AlertDialog(
+        onDismissRequest = { safetyCode = false },
+        containerColor = YapSheetPalette.SheetWhite,
+        titleContentColor = YapSheetPalette.SheetInk,
+        textContentColor = YapSheetPalette.SheetMuted,
+        title = { Text("Safety code") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (contact.ready) "Paired key fingerprint" else "Key fingerprint · awaiting scan back", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall)
+                SelectionContainer {
+                    Text(
+                        contact.fingerprint.chunked(8).chunked(2).joinToString("\n") { it.joinToString("  ") },
+                        color = YapSheetPalette.SheetInk,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Text("Compare this with ${contact.name} if you ever want to double-check their key.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { safetyCode = false }) { Text("Done", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold) } }
+    )
     if (clear && contact != null) AlertDialog(
         onDismissRequest = { clear = false },
         containerColor = YapSheetPalette.SheetWhite,
@@ -1003,11 +1008,11 @@ internal fun SecureContactContent(
         containerColor = YapSheetPalette.SheetWhite,
         titleContentColor = YapSheetPalette.SheetInk,
         textContentColor = YapSheetPalette.SheetMuted,
-        title = { Text("Retire this session?") },
-        text = { Text("Cancel pending ciphertext for ${contact.name} and remove the current session. Pair in person again before sending.") },
+        title = { Text("Remove friend?") },
+        text = { Text("Cancel pending messages for ${contact.name} and remove the current session. Pair in person again before sending.") },
         confirmButton = {
             TextButton(onClick = { retireContact(contact.id); retire = false; back() }) {
-                Text("Retire session", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
+                Text("Remove friend", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = { TextButton(onClick = { retire = false }) { Text("Cancel", color = YapSheetPalette.SheetMuted) } }
