@@ -13,7 +13,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -333,7 +336,7 @@ internal fun GroupInviteContent(
             }
         }
         Spacer(Modifier.height(10.dp))
-        YapSheetSurface {
+        YapSheetSurface(rise = true) {
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -467,7 +470,7 @@ internal fun GroupJoinContent(
     val invited = join?.state == "invitation_received"
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         YapSheetStageHeader("Join a group", back)
-        YapSheetSurface {
+        YapSheetSurface(rise = true) {
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -555,34 +558,6 @@ private fun QrLink(open: Boolean, toggle: () -> Unit) {
 }
 
 
-@Composable
-private fun GroupStagePill(
-    icon: ImageVector,
-    label: String,
-    highlight: Boolean = false,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .heightIn(min = 42.dp)
-            .clip(RoundedCornerShape(50))
-            .background(if (highlight) Lime else YapSheetPalette.StageCard)
-            .border(1.dp, if (highlight) Lime else YapSheetPalette.StageBorder, RoundedCornerShape(50))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = if (highlight) Ink else YapSheetPalette.StageText, modifier = Modifier.size(16.dp))
-        Text(
-            text = label,
-            color = if (highlight) Ink else YapSheetPalette.StageText,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
 /**
  * Group details from real data only. Members have no names in a group's records, so each is shown by a
  * short form of its member key; "You" marks this phone. Open removal votes and join requests are the
@@ -590,7 +565,7 @@ private fun GroupStagePill(
  */
 @Composable
 internal fun RealGroupDetailsScreen(
-    group: SecureGroup?, model: SecureModel, back: () -> Unit, message: () -> Unit, invite: (String) -> Unit, edit: () -> Unit = {}
+    group: SecureGroup?, model: SecureModel, back: () -> Unit, message: () -> Unit, invite: (String) -> Unit, edit: () -> Unit = {}, openSettings: () -> Unit = {}
 ) {
     RealGroupDetailsContent(
         group = group,
@@ -602,6 +577,7 @@ internal fun RealGroupDetailsScreen(
         message = message,
         invite = invite,
         edit = edit,
+        openSettings = openSettings,
         onApproveJoin = { proposal -> group?.let { model.approveJoin(it.id, proposal) } },
         onAdmitJoin = { proposal -> group?.let { model.admitJoin(it.id, proposal) } },
         onVoteRemoval = { proposal -> group?.let { model.voteRemoval(it.id, proposal) } },
@@ -631,6 +607,7 @@ internal fun RealGroupDetailsContent(
     message: () -> Unit,
     invite: (String) -> Unit,
     edit: () -> Unit = {},
+    openSettings: () -> Unit = {},
     onApproveJoin: (String) -> Unit = {},
     onAdmitJoin: (String) -> Unit = {},
     onVoteRemoval: (String) -> Unit = {},
@@ -653,7 +630,7 @@ internal fun RealGroupDetailsContent(
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         YapSheetStageHeader("Group details", back)
         if (group == null) {
-            YapSheetSurface {
+            YapSheetSurface(rise = true) {
                 Box(Modifier.padding(22.dp)) {
                     YapSheetInfoBanner("This group is not on this phone any more.")
                 }
@@ -677,20 +654,17 @@ internal fun RealGroupDetailsContent(
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GroupStagePill(Icons.Default.ChatBubbleOutline, "Message", highlight = true, onClick = message)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                YapRoundAction(Icons.Default.ChatBubbleOutline, "Message", primary = true, modifier = Modifier.width(92.dp), onClick = message)
                 if (group.member) {
-                    GroupStagePill(Icons.Default.PersonAdd, "Invite someone", onClick = { invite(group.id) })
+                    YapRoundAction(Icons.Default.PersonAdd, "Invite", modifier = Modifier.width(92.dp), onClick = { invite(group.id) })
                 }
                 if (group.member && group.canEditInfo) {
-                    GroupStagePill(Icons.Default.Edit, "Edit", onClick = edit)
+                    YapRoundAction(Icons.Default.Edit, "Edit", modifier = Modifier.width(92.dp), onClick = edit)
                 }
             }
         }
-        YapSheetSurface {
+        YapSheetSurface(rise = true) {
             Column(
                 Modifier.fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -746,8 +720,6 @@ internal fun RealGroupDetailsContent(
                         }
                     }
                 }
-                GroupSettingsSection(group, change = onChangeSettings, propose = onProposeSettings, vote = onVoteSettings)
-                MediaAndFiles(messages, images)
                 val people = group.people
                 FormCard(if (all) "All ${people.size} members" else "Members") {
                     (if (all) people else people.take(4)).forEachIndexed { index, person ->
@@ -783,16 +755,38 @@ internal fun RealGroupDetailsContent(
                         }
                     }
                 }
+                YapListCard {
+                    MediaAndFilesRow(messages, images)
+                    if (group.member) {
+                        YapCardDivider()
+                        YapSheetActionRow(
+                            title = "Group settings",
+                            subtitle = groupSettingsSummary(group.settings),
+                            icon = Icons.Outlined.Settings,
+                            onClick = openSettings
+                        )
+                    }
+                }
                 if (group.member) {
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = { confirmClear = true },
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                    ) { Text("Clear this chat", fontWeight = FontWeight.SemiBold) }
-                    YapSheetInfoBanner("Removes this group's messages from this phone only. Nothing is sent and the other members keep theirs.")
-                    YapSheetSecondaryButton("Leave group", danger = true, onClick = { confirmLeave = true })
+                    YapListCard {
+                        YapSheetActionRow(
+                            title = "Clear this chat",
+                            subtitle = "Removes this group's messages from this phone only. Nothing is sent and the other members keep theirs.",
+                            icon = Icons.Outlined.DeleteSweep,
+                            trailing = {},
+                            onClick = { confirmClear = true }
+                        )
+                        YapCardDivider()
+                        YapSheetActionRow(
+                            title = "Leave group",
+                            subtitle = "You stop receiving its messages.",
+                            icon = Icons.AutoMirrored.Outlined.ExitToApp,
+                            iconTint = YapSheetPalette.SheetDanger,
+                            titleColor = YapSheetPalette.SheetDanger,
+                            trailing = {},
+                            onClick = { confirmLeave = true }
+                        )
+                    }
                 } else {
                     YapSheetSecondaryButton("Remove from this phone", onClick = { onLeaveGroupHere(); back() })
                 }
@@ -827,6 +821,36 @@ internal fun RealGroupDetailsContent(
             },
             dismissButton = { TextButton({ confirmLeave = false }) { Text("Stay", color = YapSheetPalette.SheetMuted) } }
         )
+    }
+}
+
+/**
+ * The group's settings on a page of their own, reached from the Group settings row on the details page. What each person
+ * may change is decided by [GroupSettingsSection] and the group's engine, as before.
+ */
+@Composable
+internal fun GroupSettingsScreenContent(
+    group: SecureGroup?,
+    back: () -> Unit,
+    onChangeSettings: (org.json.JSONObject) -> Unit = {},
+    onProposeSettings: (org.json.JSONObject) -> Unit = {},
+    onVoteSettings: (String) -> Unit = {}
+) {
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
+        YapSheetStageHeader("Group settings", back)
+        Spacer(Modifier.height(10.dp))
+        YapSheetSurface(rise = true) {
+            Column(
+                Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (group == null || !group.member) YapSheetInfoBanner("These settings are not available on this phone.")
+                else GroupSettingsSection(group, change = onChangeSettings, propose = onProposeSettings, vote = onVoteSettings)
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
 }
 
@@ -1056,6 +1080,15 @@ fun RealGroupDetailsScreenPreview() {
             message = {},
             invite = {}
         )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF06080E)
+@Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun GroupSettingsScreenPreview() {
+    YapTheme {
+        GroupSettingsScreenContent(group = sampleSecureGroup(), back = {})
     }
 }
 

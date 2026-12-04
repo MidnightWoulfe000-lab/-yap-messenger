@@ -268,6 +268,17 @@ internal fun YapApp(
     )
 }
 
+/** Screens whose sheet rises from the bottom when they open, like a chat. Deeper screens sit on top of shallower ones. */
+private val RisingScreens = setOf("conversation", "pairing", "group_invite", "group_join", "group", "group_settings", "contact_identity")
+
+private fun screenDepth(screen: String) = when (screen) {
+    "chats" -> 0
+    "conversation" -> 1
+    "pairing", "group_invite", "group_join", "contact_identity", "group" -> 2
+    "group_settings" -> 3
+    else -> 0
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun YapAppContent(
@@ -328,6 +339,7 @@ internal fun YapAppContent(
         if (screen == "conversation") { host.draft = ""; host.replyTo = null }
         screen = when (screen) {
             "details", "group", "contact_identity" -> "conversation"
+            "group_settings" -> "group"
             "pairing", "group_invite", "group_join" -> { host.endPairingFlows(); pairingBack }
             "group_create" -> "chats"
             "group_edit" -> "group"
@@ -529,13 +541,17 @@ internal fun YapAppContent(
             )
         }
         Box(Modifier.weight(1f)) {
-            // Opening a chat fades the list away while the chat's sheet rises from below (see riseFromBottom). Other screens fade.
+            // Opening a chat, the add-a-friend screens, group details, group settings or contact info fades the screen below away
+            // while the new sheet rises from below (see riseFromBottom); going back drops it again. Other screens fade.
             // Both stop when Reduce motion is on in Yap or animations are removed in Android.
             SharedTransitionLayout(Modifier.fillMaxSize()) {
             val sharedScope = this
             AnimatedContent(screen, Modifier.fillMaxSize(), transitionSpec = {
-                val open = initialState == "chats" && targetState == "conversation"
-                val close = initialState == "conversation" && targetState == "chats"
+                val open = targetState in RisingScreens && (initialState == "chats" ||
+                    initialState in RisingScreens && screenDepth(targetState) > screenDepth(initialState)) ||
+                    initialState == "pairing" && targetState == "conversation"
+                val close = !open && initialState in RisingScreens && (targetState == "chats" ||
+                    targetState in RisingScreens && screenDepth(targetState) < screenDepth(initialState))
                 when {
                     reduceMotion || noSystemAnimations -> EnterTransition.None togetherWith ExitTransition.None
                     open -> fadeIn(tween(140)) togetherWith fadeOut(tween(180))
@@ -779,6 +795,16 @@ internal fun YapAppContent(
                     back = { back() },
                     invite = { inviteTo(it) }
                 )
+                "group_settings" -> {
+                    val group = snapshot.groups.firstOrNull { it.id == groupId }
+                    GroupSettingsScreenContent(
+                        group = group,
+                        back = { back() },
+                        onChangeSettings = { obj -> group?.let { host.changeSettings(it.id, obj) } },
+                        onProposeSettings = { obj -> group?.let { host.proposeSettings(it.id, obj) } },
+                        onVoteSettings = { proposal -> group?.let { host.voteSettings(it.id, proposal) } }
+                    )
+                }
                 "group" -> if (inGroup) CompositionLocalProvider(LocalAttachmentActions provides attachmentActions) {
                     val group = snapshot.groups.firstOrNull { it.id == groupId }
                     RealGroupDetailsContent(
@@ -791,6 +817,7 @@ internal fun YapAppContent(
                         message = { screen = "conversation" },
                         invite = { inviteTo(it) },
                         edit = { screen = "group_edit" },
+                        openSettings = { screen = "group_settings" },
                         onApproveJoin = { proposal -> group?.let { host.approveJoin(it.id, proposal) } },
                         onAdmitJoin = { proposal -> group?.let { host.admitJoin(it.id, proposal) } },
                         onVoteRemoval = { proposal -> group?.let { host.voteRemoval(it.id, proposal) } },
