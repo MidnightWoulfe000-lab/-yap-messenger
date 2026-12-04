@@ -19,7 +19,16 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val unread: Int = 0)
+internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val unread: Int = 0,
+    /** The group a friend request came through; null for a friend added in person. */
+    val through: String? = null)
+/**
+ * A friend request sent or received through a group. [peer] is the member key; [name] is the name their phone sent
+ * (empty until they answer one this phone sent). [state]: requested, waiting, accepted, done, ignored, failed, expired.
+ */
+internal data class FriendRequestView(val id: String, val peer: String, val name: String, val group: String, val incoming: Boolean, val state: String)
+internal fun parseFriendRequests(items: org.json.JSONArray?): List<FriendRequestView> = items?.let { list -> (0 until list.length()).map { i ->
+    list.getJSONObject(i).let { FriendRequestView(it.getString("id"), it.getString("peer"), it.optString("name"), it.optString("group"), it.optBoolean("incoming"), it.optString("state")) } } }.orEmpty()
 /** A group this person asked to join and has not been let into yet (the chat list shows "Waiting to be let in"). */
 internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
@@ -39,7 +48,7 @@ internal fun parseGroups(items: org.json.JSONArray?): List<SecureGroup> = items?
         parseGroupInfo(it.optJSONObject("info")), it.optBoolean("can_edit_info"),
         it.optJSONArray("people")?.let { p -> (0 until p.length()).map { j -> p.getJSONObject(j).let { x ->
             GroupPerson(x.getString("key"), x.optString("name", "Member"), x.optString("role", "member"), x.optBoolean("me"),
-                x.optBoolean("can_make_admin"), x.optBoolean("can_remove_admin")) } } }.orEmpty(),
+                x.optBoolean("can_make_admin"), x.optBoolean("can_remove_admin"), x.optBoolean("friend")) } } }.orEmpty(),
         parseSettings(it.optJSONObject("settings")), it.optString("my_role", "member"), it.optBoolean("can_change_settings"),
         it.optBoolean("can_turn_on_collective"), it.optBoolean("can_vote_settings"),
         it.optJSONArray("settings_votes")?.let { v -> (0 until v.length()).map { j -> v.getJSONObject(j).let { x ->
@@ -70,7 +79,9 @@ internal data class SecureGroup(val id: String, val members: Int, val member: Bo
 }
 /** A current member as the group shows them: the name, the role ("superadmin", "admin", "member") and whether it is this phone. */
 internal data class GroupPerson(val key: String, val name: String, val role: String, val me: Boolean,
-    val canMakeAdmin: Boolean = false, val canRemoveAdmin: Boolean = false)
+    val canMakeAdmin: Boolean = false, val canRemoveAdmin: Boolean = false,
+    /** Already a friend of this phone. */
+    val friend: Boolean = false)
 /** The toolkit settings a group has now (group mechanics §3). [rejectionReview] is what makes a group a collective. */
 internal data class GroupSettings(val independentApproval: Boolean = false, val groupRevoking: Boolean = false, val groupScramble: Boolean = false,
     val rejectionReview: Boolean = false, val minutes: Int = 5)
@@ -100,7 +111,9 @@ internal data class SecureSnapshot(val identity: String = "", val route: String 
     /** The attachment storage limit, what is charged against it, and how many incoming attachments were not kept for lack of room. */
     val attachmentLimit: Long = 0, val attachmentUsed: Long = 0, val attachmentRefused: Int = 0,
     /** Unread received messages per group (from the engine). */
-    val groupUnread: Map<String, Int> = emptyMap())
+    val groupUnread: Map<String, Int> = emptyMap(),
+    /** Friend requests sent and received through groups. */
+    val friendRequests: List<FriendRequestView> = emptyList())
 
 /** Admission happens BEFORE enqueueing potentially expensive JNI work. */
 internal class AdmissionGate(private val maximum: Int, private val maximumBytes: Int, private val elapsed: () -> Long = SystemClock::elapsedRealtime) {
@@ -225,7 +238,7 @@ internal class SecureModel(private val application: Application) {
     private fun publish(result: JSONObject) {
         val view = result.getJSONObject("view")
         val contacts = view.getJSONArray("contacts").let { items -> (0 until items.length()).map { i -> items.getJSONObject(i).let {
-            SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.optInt("unread"))
+            SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.optInt("unread"), it.text("through"))
         } } }
         val states = view.optJSONObject("attachments") ?: JSONObject()
         val avatars = HashMap<String, String>()
@@ -285,7 +298,8 @@ internal class SecureModel(private val application: Application) {
             attachmentLimit = view.optJSONObject("attachment_space")?.optLong("limit") ?: 0,
             attachmentUsed = view.optJSONObject("attachment_space")?.optLong("used") ?: 0,
             attachmentRefused = view.optJSONObject("attachment_space")?.optInt("refused") ?: 0,
-            groupUnread = groupUnread)
+            groupUnread = groupUnread,
+            friendRequests = parseFriendRequests(view.optJSONObject("groups")?.optJSONArray("friend_requests")))
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
@@ -523,7 +537,8 @@ internal class SecureModel(private val application: Application) {
             dead.values.toList()
         }
         gone.forEach { MeshLog.pair("link $it closed, unbound"); pairCall("link_lost", JSONObject().put("link", it)) }
-        val pairing = publicState.offer?.reserved == true || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }
+        // A friend being added through a group finishes over group pieces, not a nearby pairing link.
+        val pairing = publicState.offer?.reserved == true || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") && it.through == null }
         if (!pairing) return
         val links = radio.connections().map { pairLinkId(it) }
         // Two different messages after 30 seconds: no phone in range, or a phone that does not answer.
@@ -686,6 +701,13 @@ internal class SecureModel(private val application: Application) {
     private fun ageOf(proposal: String): Long = SystemClock.elapsedRealtime() - (firstSeen[proposal] ?: SystemClock.elapsedRealtime())
     /** Leaves a group: one signed event, no vote. The others change the group keys. */
     fun leaveGroup(group: String) { MeshLog.group("ui: leave group"); submit { call("group_leave", JSONObject().put("group", group)); groupTick() } }
+    /** "Add as friend" on a member of [group]: a signed friend request goes to them over the group's own connection. */
+    fun requestFriend(group: String, member: String) { MeshLog.group("ui: add as friend"); submit {
+        call("friend_request", JSONObject().put("group", group).put("member", member).put("name", myProfileName()))
+        say("Friend request sent"); groupTick() } }
+    fun acceptFriend(request: String) { MeshLog.group("ui: accept a friend request"); submit {
+        call("friend_accept", JSONObject().put("request", request).put("name", myProfileName())); groupTick() } }
+    fun ignoreFriend(request: String) { submit { call("friend_ignore", JSONObject().put("request", request)) } }
     /** Takes a group off this phone only. The other members still list this person: the rules have no leave event. */
     fun leaveGroupHere(group: String) { submit { call("group_leave_local", JSONObject().put("group", group)) } }
     /** Removes a "Waiting to be let in" entry. A real group chat is never removed this way. */

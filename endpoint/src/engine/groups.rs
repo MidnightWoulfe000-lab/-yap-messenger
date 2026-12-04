@@ -480,6 +480,7 @@ impl State {
             "chats": self.named_chats(&friends),
             "unread": self.group_unread_view(),
             "waiting": waiting,
+            "friend_requests": self.friend_requests_view(),
         }))
     }
 
@@ -810,7 +811,8 @@ fn people(
             let can_make_admin = ordinary && state.is_admin(me) && !state.is_admin(&m);
             let can_remove_admin = ordinary && state.is_super_admin(me) && state.is_admin(&m);
             json!({"key": bytes::hex(&m.0), "name": names.of_member(&m), "role": role_of(state, &m), "me": m == *me,
-                "can_make_admin": can_make_admin, "can_remove_admin": can_remove_admin})
+                "can_make_admin": can_make_admin, "can_remove_admin": can_remove_admin,
+                "friend": friends.contains_key(&m)})
         })
         .collect()
 }

@@ -607,6 +607,9 @@ internal fun RealGroupDetailsScreen(
         onVoteRemoval = { proposal -> group?.let { model.voteRemoval(it.id, proposal) } },
         onProposeRemoval = { key -> group?.let { model.proposeRemoval(it.id, key) } },
         onSetAdmin = { key, admin -> group?.let { model.setAdmin(it.id, key, admin) } },
+        friendRequests = model.snapshot.friendRequests,
+        onAddFriend = { key -> group?.let { model.requestFriend(it.id, key) } },
+        onAcceptFriend = model::acceptFriend,
         onChangeSettings = { obj -> group?.let { model.changeSettings(it.id, obj) } },
         onProposeSettings = { obj -> group?.let { model.proposeSettings(it.id, obj) } },
         onVoteSettings = { proposal -> group?.let { model.voteSettings(it.id, proposal) } },
@@ -633,6 +636,9 @@ internal fun RealGroupDetailsContent(
     onVoteRemoval: (String) -> Unit = {},
     onProposeRemoval: (String) -> Unit = {},
     onSetAdmin: (String, Boolean) -> Unit = { _, _ -> },
+    friendRequests: List<FriendRequestView> = emptyList(),
+    onAddFriend: (String) -> Unit = {},
+    onAcceptFriend: (String) -> Unit = {},
     onChangeSettings: (org.json.JSONObject) -> Unit = {},
     onProposeSettings: (org.json.JSONObject) -> Unit = {},
     onVoteSettings: (String) -> Unit = {},
@@ -761,6 +767,7 @@ internal fun RealGroupDetailsContent(
                                 if (group.member && person.canRemoveAdmin) TextButton({ onSetAdmin(key, false) }, Modifier.heightIn(min = 48.dp)) {
                                     Text("Remove admin", color = YapSheetPalette.SheetMuted)
                                 }
+                                if (!person.me && group.member) FriendLine(person, friendRequests, onAdd = { onAddFriend(key) }, onAccept = onAcceptFriend)
                             }
                             val open = group.removals.any { it.target == key }
                             if (group.member && key != group.me && !open) {
@@ -1063,5 +1070,25 @@ fun EditGroupScreenPreview() {
             onSave = { _, _, _, _ -> },
             back = {}
         )
+    }
+}
+
+/** Where this phone stands with a member: a friend, a request either way, or the button to ask. */
+@Composable
+private fun FriendLine(person: GroupPerson, requests: List<FriendRequestView>, onAdd: () -> Unit, onAccept: (String) -> Unit) {
+    val r = requests.lastOrNull { it.peer == person.key && it.state in setOf("requested", "waiting", "accepted", "failed") }
+    when {
+        person.friend -> Text("Friend", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
+        r?.state == "waiting" -> TextButton({ onAccept(r.id) }, Modifier.heightIn(min = 48.dp)) {
+            Text("Accept friend request", color = YapSheetPalette.PillActiveText)
+        }
+        r?.state == "requested" -> Text("Friend request sent", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
+        r?.state == "accepted" -> Text("Becoming friends…", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
+        else -> {
+            if (r?.state == "failed") Text("Friend request didn't finish", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
+            TextButton(onAdd, Modifier.heightIn(min = 48.dp)) {
+                Text(if (r?.state == "failed") "Try again" else "Add as friend", color = YapSheetPalette.PillActiveText)
+            }
+        }
     }
 }

@@ -1290,6 +1290,8 @@ impl State {
                 pair_secret: at.secret.clone().unwrap(),
                 week: at.week,
                 bootstrap: None,
+                through: None,
+                deadline: None,
             },
         );
         self.crypto.identity.pin(

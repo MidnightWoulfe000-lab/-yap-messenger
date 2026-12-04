@@ -39,6 +39,8 @@ Yap uses [libsignal](https://github.com/signalapp/libsignal), the open-source li
 
 To add a friend, you meet in person and hold your phones back to back. The phones swap a one-time code over NFC (the same short-range radio used for tap-to-pay) and use it to check each other automatically while they set up the conversation, so there's nothing for you to compare by hand. If a phone has no NFC, you scan each other's QR codes instead: the code holds exactly the same thing. It's like swapping house keys face to face: because you were both there, nobody can quietly slip in between and pretend to be your friend. How the tap works is in [tap to pair](docs/nfc-tap-to-pair.md).
 
+If you're already in a group with someone, you can also add them without meeting: tap **Add as friend** next to their name in the group's member list. They're asked first, and the request travels over the group's own encrypted connection. A friend added this way is marked as not checked in person, because you're trusting the group's record of who they are.
+
 ```mermaid
 flowchart LR
     A["Meet in person"] --> B["Tap phones together<br/>(or scan QR codes)"]
@@ -99,6 +101,7 @@ This is a debug build for development testing. The first release's limits are in
 **Adding people**
 - Add a friend in person by tapping phones together (NFC), or by scanning QR codes if a phone has no NFC.
 - Your name and profile photo are sent to a friend when you pair.
+- Add someone from a group you share with **Add as friend** in the member list. They see who is asking and which group it came through, and can accept, ignore or leave it for later. A request lasts 7 days.
 - If a tap goes wrong, **Start again** gives you a fresh code and lets you tap again.
 - The tap screens are animated: the phones swing together, the screen shows "Linking up…" with a checklist of the real steps while the phones connect, and a new friend pops in with **Say hello**. They stay still when animations are off on the phone or Reduce motion is on in Yap.
 
@@ -128,7 +131,7 @@ This is a debug build for development testing. The first release's limits are in
 ### What is not proven yet
 
 - Nearby messaging has been tried on several real phones by the project owner (November 2026), including a message passed on through a middle phone, and it works, in the background as well as with the app open. These were the owner's own hands-on checks. Radio range, how many phone models it works on, and battery use haven't been measured yet.
-- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group with one tap is new (4 December 2026) and hasn't been tried on real phones yet.
+- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group with one tap is new (4 December 2026) and hasn't been tried on real phones yet. Adding a friend from a group is newer still (4 December 2026) and has only been tested in automated tests so far.
 - Most features are checked by automated tests and on an emulator; real-phone checks so far are the owner's own.
 - Android only. There is no iOS version.
 - There is no backup yet: if you lose your phone, your friends, groups and history are gone. A backup design is written and waiting for review (see below).

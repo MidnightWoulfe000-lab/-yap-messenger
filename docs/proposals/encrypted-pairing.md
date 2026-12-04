@@ -329,6 +329,25 @@ share a group (§5).
 Decided (owner, 28 November 2026): two members of the same group can become friends
 without meeting, through the group's own encrypted connection between them.
 
+**As built (4 December 2026, owner go-ahead "yes, build it"; the differences below await
+the owner's confirmation).** The engine code is `endpoint/src/engine/friends.rs`, with
+tests in `endpoint/tests/friends_through_group.rs`. It follows this section except where
+today's contacts work differently from what it assumes:
+- Contacts are still addressed by the pairing bundle's destination token and sender hint,
+  not by rotating labels. So both the request and the accept carry the sender's own `YPB1`
+  pairing bundle (the record the QR pairing link carries, fresh for each request) in the
+  bundle field, instead of only the responder's `YGK1` group bundle. No group bundle is
+  pinned. The bundle's keys are kept until the request ends.
+- Kinds 03 and 04 are the ordinary contact envelopes, with their usual envelope binding,
+  carried whole inside `YGF1` kind 3 and kind 4 pieces (after the request ID). A kind 03
+  older than its 24-hour envelope lifetime is made again from the same session instead of
+  carrying the route binding.
+- The pair secret and starting week are signed, sent and kept, but nothing uses them yet
+  (contacts do not use rotating labels), so the secret is not stepped forward.
+- The contact limit is the endpoint's existing 64.
+- `YGF1` is written as the tag, one kind byte (1 request, 2 accept, 3 and 4 bootstrap),
+  then the body, like the other piece tags.
+
 1. A taps "Add as friend" on B in the group's member list. A's phone sends B a
    **friend request** as a group piece (group encryption §3.11), over their existing
    one-to-one group session: a random request ID, A's display name, a random 32-byte

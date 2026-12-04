@@ -197,4 +197,38 @@ class TapUiTest {
         compose.onNodeWithText("Say hello").performScrollTo().performClick()
         assertEquals("c1", opened)
     }
+
+    @Test fun aFriendRequestSaysItWasNotCheckedAndOnlyAcceptAccepts() {
+        val log = mutableListOf<String>()
+        compose.setContent { YapTheme { FriendRequestDialog("Ravi", "Anfield Crew", onAccept = { log += "accept" }, onIgnore = { log += "ignore" }, onNotNow = { log += "later" }) } }
+        compose.onNodeWithText("Ravi wants to be friends").assertIsDisplayed()
+        compose.onNodeWithText("haven't checked them in person", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Ignore").performClick()
+        compose.onNodeWithText("Accept").performClick()
+        assertEquals(listOf("later", "ignore", "accept"), log)
+    }
+
+    private val people = listOf(
+        GroupPerson("me", "You", "superadmin", me = true),
+        GroupPerson("k2", "Priya", "member", me = false),
+        GroupPerson("k3", "Ravi", "member", me = false, friend = true),
+        GroupPerson("k4", "Maya", "member", me = false),
+        GroupPerson("k5", "Sam", "member", me = false))
+
+    @Test fun membersShowAddAsFriendAndWhereEachRequestStands() {
+        val added = mutableListOf<String>(); val accepted = mutableListOf<String>()
+        val group = SecureGroup("g1", 5, true, me = "me", people = people)
+        val requests = listOf(FriendRequestView("r1", "k4", "Maya", "g1", incoming = false, state = "requested"),
+            FriendRequestView("r2", "k5", "Sam", "g1", incoming = true, state = "waiting"))
+        compose.setContent { YapTheme { RealGroupDetailsContent(group = group, groupPhoto = null, hideNames = false, messages = emptyList(), images = emptyMap(),
+            back = {}, message = {}, invite = {}, friendRequests = requests, onAddFriend = { added += it }, onAcceptFriend = { accepted += it }) } }
+        compose.onNodeWithText("View all 5").performScrollTo().performClick()
+        compose.onNodeWithText("Friend").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Friend request sent").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Accept friend request").performScrollTo().performClick()
+        compose.onNodeWithText("Add as friend").performScrollTo().performClick()
+        assertEquals(listOf("k2"), added)
+        assertEquals(listOf("r2"), accepted)
+    }
 }

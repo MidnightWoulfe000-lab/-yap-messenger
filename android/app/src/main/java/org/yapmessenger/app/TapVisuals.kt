@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -436,6 +437,49 @@ internal fun LetInDialog(group: String, name: String?, groupPhoto: androidx.comp
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
                 ) { Text("Let in", fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+/**
+ * "Ravi wants to be friends": a friend request that came through a group. [name] is only what their phone sent, and
+ * nobody checked it in person, so the words say so. "Not now" leaves it waiting in the group's member list.
+ */
+@Composable
+internal fun FriendRequestDialog(name: String, group: String, onAccept: () -> Unit, onIgnore: () -> Unit, onNotNow: () -> Unit) {
+    val who = name.trim().ifEmpty { "Someone" }
+    Dialog(onDismissRequest = onNotNow) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(YapSheetPalette.SheetWhite)
+                .border(1.dp, YapSheetPalette.SheetBorder, RoundedCornerShape(28.dp))
+                .padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            YapAvatar(name = who, size = 52)
+            Text("$who wants to be friends", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "They asked through $group. You haven't checked them in person, and anyone can type any name, so only say yes if you know who they are.",
+                color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onNotNow,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, YapSheetPalette.SheetHandle)
+                ) { Text("Not now", color = YapSheetPalette.SheetInk) }
+                Button(
+                    onClick = onAccept,
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
+                ) { Text("Accept", fontWeight = FontWeight.Bold) }
+            }
+            TextButton(onIgnore, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
+                Text("Ignore", color = YapSheetPalette.SheetMuted)
             }
         }
     }

@@ -19,6 +19,7 @@ use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token
 
 mod authoring;
 mod catchup;
+mod friends;
 mod group_info;
 mod group_keys;
 mod groups;
@@ -56,6 +57,9 @@ pub struct State {
     /// Reactions that arrived before the message they are about (kept up to 7 days).
     #[serde(default)]
     pending_reactions: Vec<crate::extras::Pending>,
+    /// Friend requests sent and received through groups, by request ID (encrypted pairing §5).
+    #[serde(default)]
+    friends: BTreeMap<String, friends::FriendRequest>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Offer {
@@ -90,6 +94,12 @@ struct Contact {
     bootstrap: Option<Bytes>,
     setup_id: Option<Token>,
     created: u64,
+    /// The group a friend request came through (None: paired in person).
+    #[serde(default)]
+    through: Option<String>,
+    /// For a contact added through a group: the request's signed expiry, its deadline to be Ready.
+    #[serde(default)]
+    deadline: Option<u64>,
 }
 /// One envelope for the vault to store (stage 5a).
 pub struct NewOutbox {
@@ -209,6 +219,7 @@ impl State {
             retry_windows: BTreeMap::new(),
             groups: GroupStore::default(),
             pending_reactions: Vec::new(),
+            friends: BTreeMap::new(),
         };
         result.make_offer(now, false).await?;
         Ok(result)
@@ -718,7 +729,12 @@ impl State {
             .ok_or_else(|| anyhow::anyhow!("contact missing"))?;
         if !contact.ready {
             contact.ready = true;
-            contact.phase = "Paired and verified".into();
+            contact.phase = if contact.through.is_some() {
+                friends::ADDED_THROUGH_GROUP
+            } else {
+                "Paired and verified"
+            }
+            .into();
             let local = PublicBundle::decode(&contact.local.0)?;
             pairing::retire_offer_keys(&mut self.crypto, &contact.local.0)?;
             let nonce = bytes::hex(&local.nonce);
@@ -812,6 +828,11 @@ impl State {
                 }
             });
         }
+        self.receive_contact(&envelope, now).await
+    }
+    /// An envelope on this phone's contact route (also a contact bootstrap carried in a group piece).
+    async fn receive_contact(&mut self, envelope: &Envelope, now: u64) -> Result<Value> {
+        let header = envelope.header();
         ensure!(
             header.destination == self.route,
             "envelope is for another device"
@@ -837,7 +858,11 @@ impl State {
             "pairing expired; retire and pair again"
         );
         ensure!(
-            contact.ready || contact.created.saturating_add(MAX_LIFETIME_MS) > now,
+            contact.ready
+                || contact
+                    .deadline
+                    .unwrap_or(contact.created.saturating_add(MAX_LIFETIME_MS))
+                    > now,
             "pairing expired; retire and pair again"
         );
         let cache_key = Self::dedup_key(&id, &contact, header.id)?;
@@ -1221,7 +1246,7 @@ impl State {
         let contacts=self.contacts.iter().filter(|(_,c)|!c.hidden).map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
             let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0) && m.attachment.as_ref().is_none_or(|a|a.name!=AVATAR_NAME)).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
-                "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint)}))}).collect::<Result<Vec<_>>>()?;
+                "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint),"through":c.through}))}).collect::<Result<Vec<_>>>()?;
         Ok(
             json!({"identity":fingerprint,"route":bytes::encode(&self.route),"route_bytes":self.route,"offer":offer,
             "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"groups":self.groups_view()?,"version":1}),
@@ -1526,6 +1551,7 @@ pub async fn transact(
             let welcomed = step!(group_welcome);
             let distributed = step!(group_distribute);
             let connected = step!(group_connect);
+            let friends = step!(friend_tick);
             let retried = {
                 let mut trial = state.clone();
                 match trial.group_catchup_tick(now) {
@@ -1558,8 +1584,28 @@ pub async fn transact(
                     announced["announced"]
                 ));
             }
-            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried})
+            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried, "friends": friends})
         }
+        "friend_request" => {
+            state
+                .friend_request(
+                    text("group")?,
+                    text("member")?,
+                    args.get("name").and_then(Value::as_str).unwrap_or(""),
+                    now,
+                )
+                .await?
+        }
+        "friend_accept" => {
+            state
+                .friend_accept(
+                    text("request")?,
+                    args.get("name").and_then(Value::as_str).unwrap_or(""),
+                    now,
+                )
+                .await?
+        }
+        "friend_ignore" => state.friend_ignore(text("request")?)?,
         "group_waiting_add" => state.group_waiting_add(text("group")?, now)?,
         "group_waiting_remove" => state.group_waiting_remove(text("group")?)?,
         "mark_read" => {

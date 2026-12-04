@@ -764,6 +764,10 @@ impl State {
             Body3::Log(Ygr1Reply::decode(&plain)?)
         } else if plain.starts_with(YGH1) {
             Body3::Handover(plain)
+        } else if plain.starts_with(b"YGF1") {
+            // A friend request, accept or contact bootstrap between the two of us.
+            self.groups.pieces.confirmed.insert(slot.clone());
+            return self.friend_piece(group, sender, &plain, now).await;
         } else {
             bail!("unknown piece body")
         };
@@ -1142,7 +1146,7 @@ impl State {
     }
 
     /// Encrypts `plain` over the session with `member` and queues it as a piece.
-    async fn queue_session_message(
+    pub(in crate::engine) async fn queue_session_message(
         &mut self,
         group: &str,
         member: &MemberKey,

@@ -111,6 +111,9 @@ internal interface YapAppHost {
     fun voteRemoval(groupId: String, proposal: String)
     fun proposeRemoval(groupId: String, key: String)
     fun setAdmin(groupId: String, key: String, admin: Boolean)
+    fun requestFriend(groupId: String, key: String)
+    fun acceptFriend(request: String)
+    fun ignoreFriend(request: String)
     fun changeSettings(groupId: String, obj: JSONObject)
     fun proposeSettings(groupId: String, obj: JSONObject)
     fun voteSettings(groupId: String, proposal: String)
@@ -240,6 +243,9 @@ private fun rememberSecureAppHost(
             override fun voteRemoval(groupId: String, proposal: String) = secure.voteRemoval(groupId, proposal)
             override fun proposeRemoval(groupId: String, key: String) = secure.proposeRemoval(groupId, key)
             override fun setAdmin(groupId: String, key: String, admin: Boolean) = secure.setAdmin(groupId, key, admin)
+            override fun requestFriend(groupId: String, key: String) = secure.requestFriend(groupId, key)
+            override fun acceptFriend(request: String) = secure.acceptFriend(request)
+            override fun ignoreFriend(request: String) = secure.ignoreFriend(request)
             override fun changeSettings(groupId: String, obj: JSONObject) = secure.changeSettings(groupId, obj)
             override fun proposeSettings(groupId: String, obj: JSONObject) = secure.proposeSettings(groupId, obj)
             override fun voteSettings(groupId: String, proposal: String) = secure.voteSettings(groupId, proposal)
@@ -511,6 +517,17 @@ internal fun YapAppContent(
                 TextButton(onClick = { preview = false; screen = "chats" }) { Text("Exit preview", color = Lime) }
             }
         }
+        // "Ravi from Anfield Crew wants to be friends": asked once per request; "Not now" leaves it in the group's details.
+        var laterFriends by rememberSaveable { mutableStateOf(listOf<String>()) }
+        if (!preview) snapshot.friendRequests.firstOrNull { it.incoming && it.state == "waiting" && it.id !in laterFriends }?.let { r ->
+            val g = snapshot.groups.firstOrNull { it.id == r.group }
+            FriendRequestDialog(
+                name = r.name, group = g?.let(::groupName) ?: "your group",
+                onAccept = { host.acceptFriend(r.id) },
+                onIgnore = { host.ignoreFriend(r.id) },
+                onNotNow = { laterFriends = laterFriends + r.id }
+            )
+        }
         Box(Modifier.weight(1f)) {
             // Opening a chat fades the list away while the chat's sheet rises from below (see riseFromBottom). Other screens fade.
             // Both stop when Reduce motion is on in Yap or animations are removed in Android.
@@ -700,7 +717,7 @@ internal fun YapAppContent(
                         tapRead = host::tapRead,
                         back = { back() },
                         openChat = { id ->
-                            host.endPairingFlows(); host.draft = livePrefs.draft(id); selectedChat = id; screen = "conversation"
+                            val chat = "secure:$id"; host.endPairingFlows(); host.draft = livePrefs.draft(chat); selectedChat = chat; screen = "conversation"
                         }
                     )
                 }
@@ -779,6 +796,9 @@ internal fun YapAppContent(
                         onVoteRemoval = { proposal -> group?.let { host.voteRemoval(it.id, proposal) } },
                         onProposeRemoval = { key -> group?.let { host.proposeRemoval(it.id, key) } },
                         onSetAdmin = { key, admin -> group?.let { host.setAdmin(it.id, key, admin) } },
+                        friendRequests = snapshot.friendRequests,
+                        onAddFriend = { key -> group?.let { host.requestFriend(it.id, key) } },
+                        onAcceptFriend = host::acceptFriend,
                         onChangeSettings = { obj -> group?.let { host.changeSettings(it.id, obj) } },
                         onProposeSettings = { obj -> group?.let { host.proposeSettings(it.id, obj) } },
                         onVoteSettings = { proposal -> group?.let { host.voteSettings(it.id, proposal) } },
@@ -1038,6 +1058,9 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun voteRemoval(groupId: String, proposal: String) {}
     override fun proposeRemoval(groupId: String, key: String) {}
     override fun setAdmin(groupId: String, key: String, admin: Boolean) {}
+    override fun requestFriend(groupId: String, key: String) {}
+    override fun acceptFriend(request: String) {}
+    override fun ignoreFriend(request: String) {}
     override fun changeSettings(groupId: String, obj: JSONObject) {}
     override fun proposeSettings(groupId: String, obj: JSONObject) {}
     override fun voteSettings(groupId: String, proposal: String) {}
