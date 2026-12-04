@@ -6,7 +6,7 @@
 //! smaller identity key sends the contact bootstrap (kind 03), the other answers (kind 04), each
 //! carried whole inside a group piece (`YGF1` kinds 3 and 4). After that they are ordinary friends.
 //!
-//! **Where this differs from §5, and why** (owner to confirm; recorded in the proposal):
+//! **Where this differs from §5, and why** (owner-approved, 4 December 2026; recorded in the proposal):
 //! - Today's contacts are addressed by the pairing bundle's destination token and sender hint, not
 //!   by rotating labels, so each side needs a `YPB1` pairing bundle from the other. The bundle field
 //!   of the request and the accept therefore always carries the sender's `YPB1` pairing bundle (the

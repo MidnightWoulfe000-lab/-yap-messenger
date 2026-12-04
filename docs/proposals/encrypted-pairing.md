@@ -329,8 +329,8 @@ share a group (§5).
 Decided (owner, 28 November 2026): two members of the same group can become friends
 without meeting, through the group's own encrypted connection between them.
 
-**As built (4 December 2026, owner go-ahead "yes, build it"; the differences below await
-the owner's confirmation).** The engine code is `endpoint/src/engine/friends.rs`, with
+**As built (4 December 2026, owner go-ahead "yes, build it"; the owner approved the
+differences below the same day).** The engine code is `endpoint/src/engine/friends.rs`, with
 tests in `endpoint/tests/friends_through_group.rs`. It follows this section except where
 today's contacts work differently from what it assumes:
 - Contacts are still addressed by the pairing bundle's destination token and sender hint,
