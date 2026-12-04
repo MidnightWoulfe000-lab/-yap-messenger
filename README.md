@@ -4,7 +4,22 @@ Nobody gets to silence you.
 
 Yap is a free, open-source messenger for Android. It still works when there is no internet, because nearby phones can pass messages to each other directly. Every message is end-to-end encrypted, which means only the two phones in a conversation can read it.
 
-**Yap is an early development build. It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
+**Yap is an early development build (version 0.5, debug). It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
+
+## Screenshots
+
+These are taken from the app's built-in preview, which uses made-up sample chats and people. They show the look of the app, not real devices or deliveries.
+
+<p>
+  <img src="docs/screenshots/chats.png" width="240" alt="The chat list: search, tabs (All, Unread, Favourites, Groups), two friends and two groups">
+  <img src="docs/screenshots/conversation.png" width="240" alt="A one-to-one chat marked end-to-end encrypted, with the message bar, attach, camera and voice buttons">
+  <img src="docs/screenshots/group.png" width="240" alt="A group chat with five members, showing each sender's name">
+</p>
+<p>
+  <img src="docs/screenshots/add-friend.png" width="240" alt="Add a friend: two phones back to back and the instruction to hold your phone against the back of your friend's phone">
+  <img src="docs/screenshots/settings.png" width="240" alt="Settings: a large profile photo and name, then privacy, notifications and other settings">
+  <img src="docs/screenshots/welcome.png" width="240" alt="The welcome screen: choose a photo or style and type your name">
+</p>
 
 ## How it works
 
@@ -20,16 +35,18 @@ flowchart LR
 
 Yap uses [libsignal](https://github.com/signalapp/libsignal), the open-source library family behind the Signal messenger, rather than home-made cryptography. It also uses a post-quantum key, which is an extra layer meant to hold up if computers ever become powerful enough to break today's locks.
 
-### Meeting someone by scanning a QR code
+### Meeting someone: tap phones, or scan a QR code
 
-To add a contact, you meet in person and scan each other's QR codes. The code carries a one-time secret, and the two phones use it to check each other automatically while they set up the conversation, so there's nothing for you to compare by hand. It's like swapping house keys face to face: because you were both there, nobody can quietly slip in between and pretend to be your friend.
+To add a friend, you meet in person and hold your phones back to back. The phones swap a one-time code over NFC (the same short-range radio used for tap-to-pay) and use it to check each other automatically while they set up the conversation, so there's nothing for you to compare by hand. If a phone has no NFC, you scan each other's QR codes instead: the code holds exactly the same thing. It's like swapping house keys face to face: because you were both there, nobody can quietly slip in between and pretend to be your friend. How the tap works is in [tap to pair](docs/nfc-tap-to-pair.md).
 
 ```mermaid
 flowchart LR
-    A["Meet in person"] --> B["Scan each other's<br/>QR codes"]
-    B --> C["Phones check each other<br/>with the one-time secret"]
+    A["Meet in person"] --> B["Tap phones together<br/>(or scan QR codes)"]
+    B --> C["Phones check each other<br/>with the one-time code"]
     C --> D["Secure link set up<br/>automatically"]
 ```
+
+Joining a group works the same way, in two taps: the admin's phone reads yours, the admin checks it's really you ("Add them?"), then your phone reads theirs.
 
 ### No internet? Messages hop between phones
 
@@ -66,27 +83,51 @@ flowchart LR
 
 ### What works today
 
-This comes from the [0.2.0 debug release notes](docs/debug-release-0.2.md). It is a debug build for development testing.
+This is a debug build for development testing. The first release's limits are in the [0.2.0 debug release notes](docs/debug-release-0.2.md); much has been added since.
 
-- One-to-one encrypted messages, up to 4,096 bytes.
-- Pairing with a contact in person, by QR code.
-- Queued messages survive an app restart. A message shows **Delivered** only when the other phone sends back an authenticated receipt.
-- Keys and history are stored encrypted on the phone, with backup and transfer switched off.
-- Nearby messaging over Bluetooth and Wi-Fi, which needs Android 10 or newer.
-- Old unencrypted Bluetooth chat has been removed.
-- Group chats (new, 30 November 2026). You can create a group and invite people in person with a QR code, and they join the same way. The group has one setting, group scramble, which you choose when you create it. Members send text to the group. A new member's request to join is shown to the group. Members can vote to remove someone, any member can propose a removal, and a member can leave on their own with no vote. After a removal or a leave the group changes its keys, so the person who went can't read later messages. Group hand-overs, messages and pieces expire 32 days after the group was created. Groups have been tested on an emulator, not yet on real phones.
+**Adding people**
+- Add a friend in person by tapping phones together (NFC), or by scanning QR codes if a phone has no NFC.
+- Your name and profile photo are sent to a friend when you pair.
+- If a pairing goes wrong, **New code** gives you a fresh code straight away.
+
+**Chats**
+- One-to-one and group chats, all end-to-end encrypted.
+- Photos (shrunk to send quickly), the camera, files and voice notes with a waveform you can tap or drag.
+- GIFs and stickers from your phone's keyboard.
+- Replies (swipe right), reactions with any emoji, and forwarding (swipe left) to several chats at once.
+- Delete for me, clear a chat, and search within a chat. Day separators (Today, Yesterday).
+- A message shows **Delivered** only when the other phone sends back an authenticated receipt. Queued messages survive an app restart.
+
+**The chat list**
+- Pin, archive, mute and mark as unread; search; drafts; your own tabs alongside All, Unread, Favourites and Groups.
+- Notifications per chat, with the message text hidden unless you turn it on.
+
+**Groups**
+- Create a group with a name, description and photo, and invite people in person (two taps, or QR codes).
+- Admins, a vote to remove someone, a vote to change settings, and leaving with no vote. After someone leaves or is removed, the group changes its keys so they can't read later messages.
+- "Hide my real name in groups" gives you a different name in each group.
+
+**Privacy and storage**
+- App lock (fingerprint, face or phone PIN).
+- Keys and history are stored encrypted on the phone, with Android backup and transfer switched off.
+- A limit on how much space attachments may use.
+- Nearby messaging over Bluetooth and Wi-Fi, which needs Android 10 or newer. The old unencrypted Bluetooth chat has been removed.
 
 ### What is not proven yet
 
 - Nearby messaging has been tried on several real phones by the project owner (November 2026), including a message passed on through a middle phone, and it works, in the background as well as with the app open. These were the owner's own hands-on checks. Radio range, how many phone models it works on, and battery use haven't been measured yet.
-- Group chats have only been tested on an emulator and in automated tests, not on real phones.
-- Android only. There is no iOS version, and no attachments or lost-phone recovery.
-- If you lose the phone's keys, your saved identity and history are gone.
+- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group by tapping has just been fixed and hasn't been re-checked on real phones yet.
+- Most features are checked by automated tests and on an emulator; real-phone checks so far are the owner's own.
+- Android only. There is no iOS version.
+- There is no backup yet: if you lose your phone, your friends, groups and history are gone. A backup design is written and waiting for review (see below).
+- Some phones show a Google Play Protect warning when you install the debug build, most likely because tap to pair uses NFC card emulation. It is not on the Play Store yet.
 - The [security audit notes](docs/audit/2026-11-25-security-audit.md) list open problems found in a manual review by the project's own team. That review is not independent.
 
 ### What is being built
 
-Group chats are now in the app (see above). The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is still being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them, for example how a new SuperAdmin is voted in after a removal.
+- **Backing up your profile, friends and groups**, so a new phone doesn't mean starting again. You choose Off, Easy (locked with your phone's screen lock), Strict (locked with a recovery code only you hold), or a place you choose (any cloud app or a USB stick), plus moving straight from an old phone to a new one. Messages are not included. The [plan](docs/proposals/profile-backup-v1.md) and [specification](docs/proposals/profile-backup-spec-v1.md) are waiting for an outside review before anything is built.
+- **More for messages**: editing, delete for everyone, mentions and disappearing messages. See [message extras](docs/proposals/message-extras-v1.md).
+- The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them.
 
 ### No independent audit
 
