@@ -490,6 +490,31 @@ impl Vault {
     /// first message to them. Whatever the outcome of having no photo, the contact is marked, so a
     /// photo chosen later is never pushed to existing contacts.
     fn send_avatars(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        // A friend who was removed loses their marker, so adding the same phone again sends the
+        // photo again (a contact's id comes from their identity, so it comes back unchanged).
+        let present: std::collections::HashSet<String> = view["contacts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| c["id"].as_str().map(|id| format!("avatar.done.{id}")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let stale: Vec<String> = {
+            let mut q = self
+                .store
+                .conn
+                .prepare("SELECT key FROM meta WHERE key LIKE 'avatar.done.%'")?;
+            q.query_map([], |r| r.get::<_, String>(0))?
+                .filter_map(|k| k.ok())
+                .filter(|k| !present.contains(k))
+                .collect()
+        };
+        for key in stale {
+            self.store
+                .conn
+                .execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        }
         let ready: Vec<String> = view["contacts"]
             .as_array()
             .map(|a| {
@@ -1004,4 +1029,32 @@ fn sync_join_requests(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod avatar_marker_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_removed_friend_loses_the_photo_marker_and_a_present_one_keeps_it() {
+        let dir = std::env::temp_dir().join(format!("yap-avatar-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut v = Vault::open(&dir.join("v.db"), &[7u8; 32]).unwrap();
+        for id in ["kept", "gone"] {
+            v.store
+                .conn
+                .execute(
+                    "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, 1)",
+                    [format!("avatar.done.{id}")],
+                )
+                .unwrap();
+        }
+        // "gone" was removed: only "kept" is still a contact. No photo is set, so nothing is sent.
+        let view = json!({"contacts":[{"id":"kept","ready":true}]});
+        v.send_avatars(&view, 1).unwrap();
+        assert!(v.meta_has("avatar.done.kept"));
+        assert!(!v.meta_has("avatar.done.gone"));
+    }
 }
