@@ -648,7 +648,7 @@ internal fun YapAppContent(
                     reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
                     removeRelay = host::removeRelay, back = { back() }
                 )
-                "group_invite" -> {
+                "group_invite" -> CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                     val id = inviteGroupId.ifEmpty { null }
                     val group = snapshot.groups.firstOrNull { it.id == id }
                     val code = host.rememberPairingCodeState(joinGroup = false, inviteGroup = id)
@@ -663,10 +663,11 @@ internal fun YapAppContent(
                         scan = host::scan,
                         tapRead = host::tapRead,
                         onLetIn = { proposal -> group?.let { host.admitJoin(it.id, proposal) } },
-                        back = { back() }
+                        back = { back() },
+                        requester = snapshot.joins.lastOrNull { it.inviter && it.state == "request_received" }?.name
                     )
                 }
-                "group_join" -> {
+                "group_join" -> CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                     val code = host.rememberPairingCodeState(joinGroup = true, inviteGroup = null)
                     val join = snapshot.joins.firstOrNull { !it.inviter }
                     LaunchedEffect(snapshot.hideNames) {
@@ -686,7 +687,7 @@ internal fun YapAppContent(
                         back = { back() }
                     )
                 }
-                "pairing" -> {
+                "pairing" -> CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                     val code = host.rememberPairingCodeState(joinGroup = false, inviteGroup = null)
                     PairingScreen(
                         code = code,
@@ -697,7 +698,10 @@ internal fun YapAppContent(
                         scan = host::scan,
                         importPairing = host::importPairing,
                         tapRead = host::tapRead,
-                        back = { back() }
+                        back = { back() },
+                        openChat = { id ->
+                            host.endPairingFlows(); host.draft = livePrefs.draft(id); selectedChat = id; screen = "conversation"
+                        }
                     )
                 }
                 "profile" -> {

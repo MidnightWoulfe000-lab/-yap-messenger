@@ -44,7 +44,8 @@ class TapUiTest {
     @Test fun adminSeesOneHoldAndTheQrBehindALink() {
         var scans = 0
         invite(InvitePhase.Tap, scan = { scans++ })
-        compose.onNodeWithText("Hold your phone against the back of the newcomer's phone.").assertIsDisplayed()
+        compose.onNodeWithText("Hold phones", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("You'll get to say yes before they're let in.", substring = true).assertIsDisplayed()
         compose.onNode(hasText("Step 2 of 2")).assertDoesNotExist()
         compose.onNodeWithText("Scan their code").assertDoesNotExist()
         compose.onNodeWithText("No NFC? Use a QR code").performScrollTo().performClick()
@@ -67,7 +68,7 @@ class TapUiTest {
 
     @Test fun theLetInPopupAsksAndOnlyLetInLetsIn() {
         val log = mutableListOf<String>()
-        compose.setContent { YapTheme { LetInDialog("Anfield Crew", onLetIn = { log += "in" }, onNotNow = { log += "not now" }) } }
+        compose.setContent { YapTheme { LetInDialog("Anfield Crew", name = null, groupPhoto = null, onLetIn = { log += "in" }, onNotNow = { log += "not now" }) } }
         compose.onNodeWithText("Let them into Anfield Crew?").assertIsDisplayed()
         compose.onNodeWithText("Not now").performClick()
         compose.onNodeWithText("Let in").performClick()
@@ -76,7 +77,7 @@ class TapUiTest {
 
     @Test fun newcomerSeesTheSameOneHold() {
         join(JoinPhase.Tap)
-        compose.onNodeWithText("Hold your phone against the back of the inviter's phone.").assertIsDisplayed()
+        compose.onNodeWithText("Your request goes to them by itself.", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Ask to join").assertDoesNotExist()
     }
 
@@ -121,8 +122,8 @@ class TapUiTest {
 
     @Test fun addAFriendLeadsWithTappingAndKeepsTheQrAsBackup() {
         friend(NfcState.On)
-        compose.onNodeWithText("Hold your phone against the back of your friend's phone.").assertIsDisplayed()
-        compose.onNodeWithText("Both of you need Yap open on this screen.").assertIsDisplayed()
+        compose.onNodeWithText("Hold phones", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Both phones swap codes at once.", substring = true).assertIsDisplayed()
         // The QR code is not on the page: it waits in a sheet behind one small link.
         compose.onNodeWithText("Scan their code").assertDoesNotExist()
         compose.onNodeWithText("No NFC? Use a QR code").performScrollTo().performClick()
@@ -152,6 +153,48 @@ class TapUiTest {
     @Test fun addAFriendWithoutNfcLeadsWithTheQrAndSaysWhy() {
         friend(NfcState.None)
         compose.onNodeWithText("This phone has no NFC, so you add friends with a QR code.").assertIsDisplayed()
-        compose.onNodeWithText("Hold your phone against the back of your friend's phone.").assertDoesNotExist()
+        compose.onNodeWithText("Hold phones", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun theLetInPopupNamesThePersonAsTheirPhoneDoes() {
+        compose.setContent { YapTheme { LetInDialog("Anfield Crew", name = "Ravi", groupPhoto = null, onLetIn = {}, onNotNow = {}) } }
+        compose.onNodeWithText("Let Ravi into Anfield Crew?").assertIsDisplayed()
+        compose.onNodeWithText("is the name on the phone you just tapped", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun adminSeesTheNameOnTheRequest() {
+        compose.setContent {
+            YapTheme {
+                GroupInviteContent(phase = InvitePhase.Received, nfc = NfcState.On, group = null, groupPhoto = null,
+                    code = code, locked = false, status = "", scan = {}, back = {}, requester = "Ravi")
+            }
+        }
+        compose.onNodeWithText("Ravi's join request is in ✓").assertIsDisplayed()
+    }
+
+    @Test fun afterATapTheScreenSaysItIsLinkingUp() {
+        compose.setContent {
+            YapTheme {
+                PairingContent(nfc = NfcState.On, code = code, locked = false, searching = false, identity = "", status = "",
+                    scan = {}, importPairing = { _, _ -> }, back = {}, tapped = true)
+            }
+        }
+        compose.onNodeWithText("Linking up…").assertIsDisplayed()
+        compose.onNodeWithText("Got their code ✓").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("No NFC? Use a QR code").assertDoesNotExist()
+    }
+
+    @Test fun aNewFriendGetsSayHello() {
+        val friend = SecureContact("c1", "Ravi", ready = true, phase = "", fingerprint = "", route = "")
+        var opened = ""
+        compose.setContent {
+            YapTheme {
+                PairingContent(nfc = NfcState.On, code = PairingCode(PairOffer("yap:v2:test", 0L, false), 30_000L, listOf(friend)), locked = false, searching = false, identity = "", status = "",
+                    scan = {}, importPairing = { _, _ -> }, back = {}, openChat = { opened = it })
+            }
+        }
+        compose.onNodeWithText("You and Ravi", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Say hello").performScrollTo().performClick()
+        assertEquals("c1", opened)
     }
 }

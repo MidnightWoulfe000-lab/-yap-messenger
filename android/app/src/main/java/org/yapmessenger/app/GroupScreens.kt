@@ -235,7 +235,8 @@ internal fun GroupInviteScreen(
     scan: () -> Unit,
     tapRead: (String) -> Unit,
     onLetIn: (String) -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    requester: String? = null
 ) {
     val nfc = rememberNfcState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -268,11 +269,14 @@ internal fun GroupInviteScreen(
         locked = locked,
         status = status,
         scan = scan,
-        back = back
+        back = back,
+        requester = requester
     )
     if (request != null && request.proposal !in answered) {
         LetInDialog(
             group = group?.let(::groupName) ?: "the group",
+            name = requester,
+            groupPhoto = groupPhoto,
             onLetIn = { answered = answered + request.proposal; onLetIn(request.proposal) },
             onNotNow = { answered = answered + request.proposal }
         )
@@ -292,7 +296,8 @@ internal fun GroupInviteContent(
     locked: Boolean,
     status: String,
     scan: () -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    requester: String? = null
 ) {
     // With NFC the page is the tap; the QR code waits behind one link. Without NFC the QR code is the page.
     val tapMain = nfc != NfcState.None
@@ -335,9 +340,10 @@ internal fun GroupInviteContent(
                     .padding(horizontal = 22.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                val who = requester?.trim()?.takeIf { it.isNotEmpty() }
                 when (phase) {
                     InvitePhase.Received -> {
-                        TapDoneCard(listOf("Got their code ✓", "Their join request is in ✓"))
+                        TapChecklist(listOf("Got their code" to CheckState.Done, "${who?.let { "$it's" } ?: "Their"} join request is in" to CheckState.Done))
                         Text(
                             "The group's rules decide when they are let in. You can see the request under the group's details.",
                             color = YapSheetPalette.SheetMuted,
@@ -345,11 +351,12 @@ internal fun GroupInviteContent(
                         )
                     }
                     InvitePhase.Connecting -> {
-                        TapDoneCard(listOf("Got their code ✓"))
-                        ConnectingNote("Waiting for their request. Keep the phones near each other.")
+                        LinkingStage("Them")
+                        TapTitle("Linking up…", "You can move the phones apart now. This can take a few seconds.")
+                        TapChecklist(listOf("Got their code" to CheckState.Done, "Waiting for their join request" to CheckState.Now))
                         StartAgain(onRestart)
                     }
-                    InvitePhase.Tap -> if (tapMain) TapHero(inviteStepText(), problem, openNfcSettings)
+                    InvitePhase.Tap -> if (tapMain) TapHero("Newcomer", "Their phone should be on Join a group. You'll get to say yes before they're let in.", problem, nfc, openNfcSettings)
                 }
                 if (!received && (!tapMain || showQr)) {
                     Text(
@@ -469,20 +476,29 @@ internal fun GroupJoinContent(
             ) {
                 when {
                     sent -> {
-                        TapDoneCard(listOf("Got the invitation ✓", "Asked to join ✓"))
-                        YapSheetInfoBanner("The person who invited you now lets you in. The group will appear in your chats once you're in.")
+                        RequestSentStage()
+                        TapTitle("Request sent", "The group shows up in your chats once they let you in. You can leave this screen.")
+                        TapChecklist(listOf(
+                            "Got the invitation" to CheckState.Done,
+                            "Asked to join" to CheckState.Done,
+                            "Waiting for them to let you in" to CheckState.Now
+                        ))
                         YapSheetPrimaryButton("Done", back, icon = Icons.Default.Check)
                     }
                     invited -> {
-                        TapDoneCard(listOf("Got the invitation ✓"))
                         if (hideNames && joinGroupName.isBlank()) {
+                            TapChecklist(listOf("Got the invitation" to CheckState.Done))
                             InfoField("Your name in this group", joinGroupName, onJoinGroupName, NameMax, singleLine = true)
                             YapSheetPrimaryButton("Ask to join", { onSendJoinRequest(join!!.attempt) })
-                        } else ConnectingNote("Asking to join…")
+                        } else {
+                            LinkingStage("Inviter")
+                            TapChecklist(listOf("Got the invitation" to CheckState.Done, "Asking to join…" to CheckState.Now))
+                        }
                     }
                     phase == JoinPhase.Connecting -> {
-                        TapDoneCard(listOf("Got their code ✓"))
-                        ConnectingNote("Waiting for the invitation. Keep the phones near each other.")
+                        LinkingStage("Inviter")
+                        TapTitle("Linking up…", "You can move the phones apart now. This can take a few seconds.")
+                        TapChecklist(listOf("Got their code" to CheckState.Done, "Waiting for the invitation" to CheckState.Now))
                         StartAgain(onRestart)
                     }
                     else -> {
@@ -490,7 +506,7 @@ internal fun GroupJoinContent(
                             InfoField("Your name in this group", joinGroupName, onJoinGroupName, NameMax, singleLine = true)
                             YapSheetInfoBanner("You are hiding your real name in groups, so this group gets its own name for you. Change it to anything you like.")
                         }
-                        if (tapMain) TapHero(joinStepText(), problem, openNfcSettings)
+                        if (tapMain) TapHero("Inviter", "Their phone should be on Invite to Group. Your request goes to them by itself.", problem, nfc, openNfcSettings)
                         if (!tapMain || showQr) {
                             Text(
                                 "Meet someone who is already in the group in person. They scan your code and you scan their group invite.",
@@ -515,18 +531,16 @@ internal fun GroupJoinContent(
     }
 }
 
-/** Two phones, the one instruction, and what went wrong if anything did. */
+/** The swinging phones, "Hold phones back to back", one line of help, and what went wrong if anything did. */
 @Composable
-internal fun TapHero(step: TapStepText, problem: TapProblem?, openNfcSettings: () -> Unit) {
+internal fun TapHero(otherLabel: String, detail: String, problem: TapProblem?, nfc: NfcState, openNfcSettings: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-            TapPhones(otherMoves = false, modifier = Modifier.scale(1.6f))
-        }
-        Text(step.title, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        Text(step.detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium,
+        TapStage(otherLabel)
+        TapHeadline()
+        Text(detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         if (problem != null) TapProblemCard(problem, openNfcSettings)
+        else if (nfc == NfcState.On) TapReady()
     }
 }
 
@@ -540,18 +554,6 @@ private fun QrLink(open: Boolean, toggle: () -> Unit) {
     }
 }
 
-/** A spinner with what is happening now. */
-@Composable
-private fun ConnectingNote(text: String) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(YapSheetPalette.PillActiveBg).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CircularProgressIndicator(Modifier.size(20.dp), color = YapSheetPalette.PillActiveText, strokeWidth = 2.dp)
-        Spacer(Modifier.width(12.dp))
-        Text(text, color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.bodyMedium)
-    }
-}
 
 @Composable
 private fun GroupStagePill(

@@ -23,7 +23,7 @@ internal data class SecureContact(val id: String, val name: String, val ready: B
 /** A group this person asked to join and has not been let into yet (the chat list shows "Waiting to be let in"). */
 internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
-internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?)
+internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?, val name: String? = null)
 /** A string field, or null when it is absent, JSON null or empty: `optString` would turn null into the text "null". */
 internal fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() && it != "null" }
 
@@ -259,7 +259,7 @@ internal class SecureModel(private val application: Application) {
         val waiting = view.optJSONObject("groups")?.optJSONArray("waiting")?.let { items -> (0 until items.length()).map { i ->
             items.getJSONObject(i).let { WaitingGroup(it.getString("group"), it.getLong("since")) } } }.orEmpty()
         val joins = view.optJSONObject("groups")?.optJSONArray("joins")?.let { items -> (0 until items.length()).map { i ->
-            items.getJSONObject(i).let { GroupJoinView(it.getString("attempt"), it.getBoolean("inviter"), it.getString("state"), it.optString("group").ifEmpty { null }) } } }.orEmpty()
+            items.getJSONObject(i).let { GroupJoinView(it.getString("attempt"), it.getBoolean("inviter"), it.getString("state"), it.optString("group").ifEmpty { null }, it.optString("name").ifEmpty { null }) } } }.orEmpty()
         val groups = parseGroups(view.optJSONObject("groups")?.optJSONArray("list"))
         val groupChats = view.optJSONObject("groups")?.optJSONObject("chats")?.let { chats -> chats.keys().asSequence().associateWith { group ->
             val items = chats.getJSONArray(group)

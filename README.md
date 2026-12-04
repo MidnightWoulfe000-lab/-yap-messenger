@@ -16,7 +16,7 @@ These are taken from the app's built-in preview, which uses made-up sample chats
   <img src="docs/screenshots/group.png" width="240" alt="A group chat with five members, showing each sender's name">
 </p>
 <p>
-  <img src="docs/screenshots/add-friend.png" width="240" alt="Add a friend: two phones back to back and the instruction to hold your phone against the back of your friend's phone">
+  <img src="docs/screenshots/add-friend.png" width="240" alt="Add a friend: two phones swinging back to back with rings where they meet, and Hold phones back to back">
   <img src="docs/screenshots/settings.png" width="240" alt="Settings: a large profile photo and name, then privacy, notifications and other settings">
   <img src="docs/screenshots/welcome.png" width="240" alt="The welcome screen: choose a photo or style and type your name">
 </p>
@@ -89,6 +89,7 @@ This is a debug build for development testing. The first release's limits are in
 - Add a friend in person by tapping phones together (NFC), or by scanning QR codes if a phone has no NFC.
 - Your name and profile photo are sent to a friend when you pair.
 - If a tap goes wrong, **Start again** gives you a fresh code and lets you tap again.
+- The tap screens are animated: the phones swing together, the screen shows "Linking up…" with a checklist of the real steps while the phones connect, and a new friend pops in with **Say hello**. They stay still when animations are off on the phone or Reduce motion is on in Yap.
 
 **Chats**
 - One-to-one and group chats, all end-to-end encrypted.
@@ -103,7 +104,7 @@ This is a debug build for development testing. The first release's limits are in
 - Notifications per chat, with the message text hidden unless you turn it on.
 
 **Groups**
-- Create a group with a name, description and photo, and invite people in person (one tap, or QR codes). The admin is asked "Let them in?" before anyone joins.
+- Create a group with a name, description and photo, and invite people in person (one tap, or QR codes). The admin is asked `Let <name> into <group>?` before anyone joins, showing the name the other phone sent (their group name if they hide their real one). Anyone can type any name, so the popup says so.
 - Admins, a vote to remove someone, a vote to change settings, and leaving with no vote. After someone leaves or is removed, the group changes its keys so they can't read later messages.
 - "Hide my real name in groups" gives you a different name in each group.
 
