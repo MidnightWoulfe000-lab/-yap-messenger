@@ -87,6 +87,17 @@ internal fun Wordmark(height: Dp = 64.dp) {
 
 internal val AvatarShapeNames = listOf("Initials", "Fade", "Puff", "Beanie", "Bob", "Shades", "Tunes", "Cap")
 
+/** The avatar's background: a diagonal gradient from a lighter to a darker shade of the accent. */
+internal fun avatarBrush(accent: Color): Brush =
+    Brush.linearGradient(listOf(lerp(accent, Color.White, .3f), accent, lerp(accent, Color.Black, .25f)))
+
+/** The colour drawn on top of the avatar background: dark on light accents, white on dark ones. */
+internal fun avatarInk(accent: Color): Color = if (accent.luminance() > .45f) Ink else White
+
+/** Up to two capital letters from a name, as shown in an "Initials" avatar. */
+internal fun avatarInitials(name: String): String =
+    name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase()
+
 @Composable
 internal fun YapAvatar(
     name: String = "",
@@ -98,9 +109,9 @@ internal fun YapAvatar(
     avatarShape: Int = 0
 ) {
     val accent = tint ?: if (group) Lime else if (name.startsWith("M") || name.startsWith("P")) Coral else Blue
-    val onAccent = if (accent.luminance() > .45f) Ink else White
+    val onAccent = avatarInk(accent)
     Box(
-        Modifier.size(size.dp).clip(shape).background(Brush.linearGradient(listOf(lerp(accent, Color.White, .3f), accent, lerp(accent, Color.Black, .25f))), shape),
+        Modifier.size(size.dp).clip(shape).background(avatarBrush(accent), shape),
         contentAlignment = Alignment.Center
     ) {
         if (photo != null) {
@@ -118,7 +129,7 @@ internal fun YapAvatar(
             tint = onAccent,
             modifier = Modifier.size((size * .5f).dp)
         ) else Text(
-            name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase(),
+            avatarInitials(name),
             fontSize = (size * .4f).sp,
             fontWeight = FontWeight.Bold,
             color = onAccent
@@ -128,7 +139,12 @@ internal fun YapAvatar(
 
 @Composable
 private fun AvatarHeadShape(shapeIndex: Int, accent: Color, ink: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
+    Canvas(modifier) { drawAvatarHead(shapeIndex, accent, ink) }
+}
+
+/** Draws one of the head-and-shoulders avatar styles (1 to 7) into the whole drawing area. Also used to make the picture friends see. */
+internal fun DrawScope.drawAvatarHead(shapeIndex: Int, accent: Color, ink: Color) {
+    run {
         val u = size.minDimension
         fun pt(x: Float, y: Float) = Offset(x * u, y * u)
         fun sz(w: Float, h: Float) = Size(w * u, h * u)

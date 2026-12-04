@@ -66,7 +66,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -80,7 +85,8 @@ internal fun avatarColour(index: Int): Color = AvatarColours[index.coerceIn(0, A
 /**
  * The user's own display name and avatar colour. The name is handed to a friend only when they
  * scan this phone's pairing code, so they see who you are. It is not signed and takes no part in
- * pairing or identity checks. The colour stays on this phone.
+ * pairing or identity checks. With no photo chosen, a picture drawn from the avatar style is sent to
+ * friends in the photo's place ([photoFromStyle]); this phone keeps showing the live style.
  */
 internal class ProfileStore(context: Context, private val secure: SecureModel? = null) {
     private val appContext = context.applicationContext ?: context
@@ -94,12 +100,22 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
     /** The profile photo, kept in the encrypted endpoint database; shown once the identity is open. */
     val photo: ImageBitmap?
         get() {
+            // A picture made from the style is not a photo: it is never shown here or offered for removal.
+            if (photoFromStyle) return null
             val jpeg = secure?.profileJpeg ?: return null
             photoCache?.let { if (it.first === jpeg) return it.second }
             val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap()
             photoCache = jpeg to bitmap
             return bitmap
         }
+    /** The picture friends currently get was drawn from the avatar style; it is not a real photo. */
+    var photoFromStyle by mutableStateOf(prefs.getBoolean("photo_from_style", false)); private set
+    private var sentStyleKey = prefs.getString("style_sent_key", "").orEmpty()
+    private val styleLock = Any()
+    private var styleGeneration = 0
+    private var styleJob: Job? = null
+    private var identityLoaded = false
+    private val styleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     var photoSaving by mutableStateOf(false); private set
     var photoError by mutableStateOf(""); private set
 
@@ -130,12 +146,51 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
         colour = newColour.coerceIn(0, AvatarColours.lastIndex)
         avatarShape = newShape.coerceIn(0, AvatarShapeNames.lastIndex)
         prefs.edit().putString("name", name).putInt("colour", colour).putInt("avatar_shape", avatarShape).apply()
+        sendStylePictureIfNeeded()
     }
 
     fun finishOnboarding(newName: String, newColour: Int, newShape: Int = avatarShape) {
         save(newName, newColour, newShape)
         onboarded = true
         prefs.edit().putBoolean("onboarded", true).apply()
+        sendStylePictureIfNeeded()
+    }
+
+    /** Called once the encrypted identity is open and the stored picture has been read. */
+    fun identityOpened() {
+        if (identityLoaded) return
+        identityLoaded = true
+        sendStylePictureIfNeeded()
+    }
+
+    /**
+     * With no real photo, draws the current avatar style, compresses it and sends it as the profile
+     * picture, so friends see the style. Does nothing until the person has finished the welcome
+     * screens and the identity is open, never replaces a real photo, and skips a picture friends
+     * already have. Drawing happens off the main thread; a newer call replaces an unfinished one.
+     */
+    fun sendStylePictureIfNeeded(afterPhotoRemoved: Boolean = false) {
+        val model = secure ?: return
+        if (!identityLoaded || !onboarded) return
+        val key = avatarStyleKey(name, colour, avatarShape)
+        // The stored picture updates a moment after setProfilePhoto, so a just-removed photo is stated, not read.
+        val sent = if (afterPhotoRemoved) SentPicture(false, false, "") else SentPicture(model.profileJpeg != null, photoFromStyle, sentStyleKey)
+        if (!shouldSendStylePicture(sent, key)) return
+        val (drawnName, drawnColour, drawnShape) = Triple(name, colour, avatarShape)
+        val generation = synchronized(styleLock) { ++styleGeneration }
+        styleJob?.cancel()
+        styleJob = styleScope.launch {
+            val jpeg = runCatching { renderAvatarStyleJpeg(drawnName, drawnColour, drawnShape) }.getOrNull() ?: return@launch
+            synchronized(styleLock) {
+                // A real photo, or a newer style, arrived while this was being drawn.
+                if (generation != styleGeneration) return@launch
+                // Mark it as generated first, so it is never shown as a real photo, even for a moment.
+                photoFromStyle = true
+                model.setProfilePhoto(jpeg)
+                sentStyleKey = key
+                prefs.edit().putBoolean("photo_from_style", true).putString("style_sent_key", key).apply()
+            }
+        }
     }
 
     suspend fun savePhotoFromUri(uri: Uri) {
@@ -143,12 +198,18 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
         photoError = ""
         val decoded = withContext(Dispatchers.IO) { decodeAndStoreAvatar(uri) }
         photoSaving = false
-        if (decoded == null) photoError = "Could not load that picture. Try another image."
+        if (decoded == null) photoError = "Could not load that picture. Try another image." else photoFromStyle = false
     }
 
+    /** Removes a real photo; friends then get the avatar style picture instead. */
     fun removePhoto() {
+        if (photoFromStyle) { photoError = ""; return }
+        synchronized(styleLock) { styleGeneration++ }
         secure?.setProfilePhoto(null)
+        sentStyleKey = ""
+        prefs.edit().putString("style_sent_key", "").apply()
         photoError = ""
+        sendStylePictureIfNeeded(afterPhotoRemoved = true)
     }
 
     private fun decodeAndStoreAvatar(uri: Uri): ImageBitmap? {
@@ -175,7 +236,15 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
             val target = minOf(512, side)
             val scaled = if (side > target) Bitmap.createScaledBitmap(square, target, target, true) else square
             if (scaled !== square) square.recycle()
-            secure?.setProfilePhoto(encodeUnderLimit(scaled))
+            val jpeg = encodeUnderLimit(scaled)
+            synchronized(styleLock) {
+                // A real photo wins: stop any style picture still being drawn, and clear the flag.
+                styleGeneration++
+                secure?.setProfilePhoto(jpeg)
+                sentStyleKey = ""
+                prefs.edit().putBoolean("photo_from_style", false).putString("style_sent_key", "").apply()
+            }
+            photoFromStyle = false
             scaled.asImageBitmap()
         } catch (_: Throwable) {
             null
@@ -201,6 +270,30 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
             else -> return bitmap
         }
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+}
+
+/**
+ * Starts the avatar style picture once the encrypted identity is open and the stored photo has been
+ * read, so an existing person's friends get it after an update. It waits for the "Identity ready"
+ * status, which SecureModel sets after the stored photo is loaded; if that status is overwritten
+ * before it is seen, it goes ahead four seconds after the identity appears. Without either, it
+ * sends nothing, so it can never replace a photo it has not seen.
+ */
+@Composable
+internal fun StylePictureSync(store: ProfileStore, secure: SecureModel) {
+    LaunchedEffect(store, secure) {
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                snapshotFlow { secure.snapshot.identity.isNotEmpty() && secure.status.startsWith("Identity ready") }.first { it }
+                store.identityOpened()
+            }
+            launch {
+                snapshotFlow { secure.snapshot.identity.isNotEmpty() }.first { it }
+                delay(4000)
+                store.identityOpened()
+            }
+        }
     }
 }
 
@@ -1012,7 +1105,7 @@ internal fun ProfileContent(
                     }
                     Spacer(Modifier.height(12.dp))
                     YapSheetInfoBanner(
-                        "Your name is shared only when someone scans your pairing code. Your avatar style stays on this phone."
+                        "Your name is shared only when someone scans your pairing code. Friends see your photo, or your avatar style if you haven't chosen one."
                     )
                 }
             }
