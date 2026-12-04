@@ -662,6 +662,7 @@ internal fun YapAppContent(
                         status = host.status,
                         scan = host::scan,
                         tapRead = host::tapRead,
+                        onLetIn = { proposal -> group?.let { host.admitJoin(it.id, proposal) } },
                         back = { back() }
                     )
                 }

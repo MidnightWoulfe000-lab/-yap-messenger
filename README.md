@@ -46,7 +46,7 @@ flowchart LR
     C --> D["Secure link set up<br/>automatically"]
 ```
 
-Joining a group works the same way, in two taps: the admin's phone reads yours, the admin checks it's really you ("Add them?"), then your phone reads theirs.
+Joining a group works the same way, in one hold: the two phones read each other, your phone asks to join, and the admin is asked "Let them in?" before you are in.
 
 ### No internet? Messages hop between phones
 
@@ -88,7 +88,7 @@ This is a debug build for development testing. The first release's limits are in
 **Adding people**
 - Add a friend in person by tapping phones together (NFC), or by scanning QR codes if a phone has no NFC.
 - Your name and profile photo are sent to a friend when you pair.
-- If a pairing goes wrong, **New code** gives you a fresh code straight away.
+- If a tap goes wrong, **Start again** gives you a fresh code and lets you tap again.
 
 **Chats**
 - One-to-one and group chats, all end-to-end encrypted.
@@ -103,7 +103,7 @@ This is a debug build for development testing. The first release's limits are in
 - Notifications per chat, with the message text hidden unless you turn it on.
 
 **Groups**
-- Create a group with a name, description and photo, and invite people in person (two taps, or QR codes).
+- Create a group with a name, description and photo, and invite people in person (one tap, or QR codes). The admin is asked "Let them in?" before anyone joins.
 - Admins, a vote to remove someone, a vote to change settings, and leaving with no vote. After someone leaves or is removed, the group changes its keys so they can't read later messages.
 - "Hide my real name in groups" gives you a different name in each group.
 
@@ -116,7 +116,7 @@ This is a debug build for development testing. The first release's limits are in
 ### What is not proven yet
 
 - Nearby messaging has been tried on several real phones by the project owner (November 2026), including a message passed on through a middle phone, and it works, in the background as well as with the app open. These were the owner's own hands-on checks. Radio range, how many phone models it works on, and battery use haven't been measured yet.
-- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group by tapping has just been fixed and hasn't been re-checked on real phones yet.
+- Tap to pair for friends works on the owner's own phones (December 2026). Joining a group with one tap is new (4 December 2026) and hasn't been tried on real phones yet.
 - Most features are checked by automated tests and on an emulator; real-phone checks so far are the owner's own.
 - Android only. There is no iOS version.
 - There is no backup yet: if you lose your phone, your friends, groups and history are gone. A backup design is written and waiting for review (see below).

@@ -73,7 +73,8 @@ class YapUiTest {
         compose.onNodeWithText("Ask to join").assertDoesNotExist()
         compose.onNode(hasText("Scan the group invite") and hasClickAction()).assertIsDisplayed()
         compose.waitUntil(15_000) { runCatching { compose.onNode(hasText("Scan the group invite") and hasClickAction()).assertIsEnabled() }.isSuccess }
-        compose.onNodeWithText("Show my code instead").performScrollTo().assertIsDisplayed()
+        // Without NFC the code is on the page itself, beside the scan button.
+        compose.onNodeWithContentDescription("Your Yap pairing code", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     /** A second phone's code, made by a separate endpoint on this device. */

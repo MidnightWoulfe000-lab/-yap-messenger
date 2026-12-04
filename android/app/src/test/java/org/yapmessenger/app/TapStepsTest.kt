@@ -47,24 +47,12 @@ class TapStepsTest {
         assertEquals("Use the QR code instead.", TapProblem.NoNfc.fix)
     }
 
-    @Test fun adminStepsKeepTheReviewedOrder() {
-        assertEquals("Hold the newcomer's phone against the back of yours.", adminStepText(AdminPhase.First, "Ravi").title)
-        assertEquals(1, adminStepText(AdminPhase.First, "Ravi").number)
-        // The newcomer's code is read first, and only after the admin says yes does step 2 begin.
-        assertEquals(1, adminStepText(AdminPhase.Confirm, "Ravi").number)
-        val second = adminStepText(AdminPhase.Second, "Ravi")
-        assertEquals(2, second.number)
-        assertEquals("Hold your phone against the back of Ravi's phone.", second.title)
-        assertTrue(second.still.contains("Ravi's phone is reading"))
-    }
-
-    @Test fun newcomerStepsAreTheMirror() {
-        val first = newcomerStepText(NewcomerPhase.First)
-        val second = newcomerStepText(NewcomerPhase.Second)
-        assertEquals("Hold your phone against the back of the inviter's phone.", first.title)
-        assertEquals(1 to 2, first.number to first.of)
-        assertEquals("Now hold the inviter's phone against the back of yours.", second.title)
-        assertEquals(2 to 2, second.number to second.of)
+    @Test fun groupJoinIsOneHoldOnBothPhones() {
+        // One hold (owner decision, 4 December 2026): each side has a single step that mirrors the other.
+        assertEquals("Hold your phone against the back of the newcomer's phone.", inviteStepText().title)
+        assertEquals("Hold your phone against the back of the inviter's phone.", joinStepText().title)
+        assertEquals(1 to 1, inviteStepText().number to inviteStepText().of)
+        assertEquals(1 to 1, joinStepText().number to joinStepText().of)
     }
 
     @Test fun aMissingNameIsSomeone() {
