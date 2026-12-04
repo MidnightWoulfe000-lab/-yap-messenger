@@ -108,40 +108,23 @@ internal fun StepBuzz(step: Int) {
 /** The words for one step. */
 internal data class TapStepText(val number: Int, val of: Int, val title: String, val detail: String, val still: String)
 
-internal enum class AdminPhase { First, Confirm, Second, Received }
+/** Inviting someone into a group: one hold, then their request arrives (owner decision, 4 December 2026). */
+internal enum class InvitePhase { Tap, Connecting, Received }
 
-internal fun adminStepText(phase: AdminPhase, newcomer: String): TapStepText = when (phase) {
-    AdminPhase.First -> TapStepText(
-        1, 2, "Hold the newcomer's phone against the back of yours.",
-        "Their phone should be on Join a group.",
-        "Your phone is reading: keep it still. They move their phone to yours."
-    )
-    AdminPhase.Confirm -> TapStepText(
-        1, 2, "Check who this is.",
-        "Step 2 starts once you add them.",
-        "Keep your phones apart until you have decided."
-    )
-    AdminPhase.Second, AdminPhase.Received -> TapStepText(
-        2, 2, "Hold your phone against the back of $newcomer's phone.",
-        "Their phone reads yours now.",
-        "$newcomer's phone is reading: they keep it still. You move your phone to theirs."
-    )
-}
+internal fun inviteStepText(): TapStepText = TapStepText(
+    1, 1, "Hold your phone against the back of the newcomer's phone.",
+    "Their phone should be on Join a group.",
+    "Both phones read each other. Keep them together until you feel a buzz."
+)
 
-internal enum class NewcomerPhase { First, Second }
+/** Joining a group: one hold, then the request goes by itself. */
+internal enum class JoinPhase { Tap, Connecting, Sent }
 
-internal fun newcomerStepText(phase: NewcomerPhase): TapStepText = when (phase) {
-    NewcomerPhase.First -> TapStepText(
-        1, 2, "Hold your phone against the back of the inviter's phone.",
-        "Their phone should be on Invite to Group.",
-        "Their phone is reading: they keep it still. You move your phone to theirs."
-    )
-    NewcomerPhase.Second -> TapStepText(
-        2, 2, "Now hold the inviter's phone against the back of yours.",
-        "Keep your phone on this screen.",
-        "Your phone is reading: keep it still. They move their phone to yours."
-    )
-}
+internal fun joinStepText(): TapStepText = TapStepText(
+    1, 1, "Hold your phone against the back of the inviter's phone.",
+    "Their phone should be on Invite to Group.",
+    "Both phones read each other. Keep them together until you feel a buzz."
+)
 
 internal fun friendStepText(): TapStepText = TapStepText(
     1, 1, "Hold your phone against the back of your friend's phone.",
@@ -256,21 +239,20 @@ private fun Phone(label: String, moving: Boolean, shift: androidx.compose.ui.uni
     }
 }
 
-/** "Ravi wants to join Anfield Crew. Add them?" The admin's phone does not offer step 2 until they say yes. */
+/**
+ * "Let them into Anfield Crew?" The admin's yes after a one-hold join. It presses the same "Let in" as the group's
+ * details, so the group's own approval rules still decide; "Not now" leaves the request there.
+ */
 @Composable
-internal fun TapAddGate(name: String, group: String, onAdd: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(YapSheetPalette.PillActiveBg).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("$name wants to join $group. Add them?", color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            YapSheetPrimaryButton("Add", onAdd, Modifier.weight(1f))
-            TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
-                Text("Cancel", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
+internal fun LetInDialog(group: String, onLetIn: () -> Unit, onNotNow: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onNotNow,
+        containerColor = YapSheetPalette.SheetWhite,
+        title = { Text("Let them into $group?", color = YapSheetPalette.SheetInk) },
+        text = { Text("The person you just tapped phones with is asking to join. Only say yes if you know who they are.", color = YapSheetPalette.SheetMuted) },
+        confirmButton = { TextButton(onClick = onLetIn, modifier = Modifier.heightIn(min = 48.dp)) { Text("Let in", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold) } },
+        dismissButton = { TextButton(onClick = onNotNow, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now", color = YapSheetPalette.SheetMuted) } }
+    )
 }
 
 /** Steps already finished, each with its tick. */

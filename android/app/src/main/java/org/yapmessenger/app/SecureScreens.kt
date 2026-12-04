@@ -178,12 +178,16 @@ internal fun PairingScreen(
     val androidContext = androidx.compose.ui.platform.LocalContext.current
     val nfc = rememberNfcState()
     var got by remember { mutableStateOf(false) }
+    var restarted by remember { mutableStateOf(false) }
     val tracker = rememberTapTracker(code.added.isEmpty(), waiting = code.added.isEmpty())
     NfcPairingSession(
         serve = code.offer?.qr,
         reading = !got,
-        onResult = { if (it is NfcRead.Got) { got = true; tapRead(it.text) } else tracker.onResult(it) }
+        onResult = { if (it is NfcRead.Got) { got = true; restarted = false; tapRead(it.text) } else tracker.onResult(it) }
     )
+    // A tap that went wrong leaves this phone waiting with a held code: "Start again" reads afresh with a new code.
+    val looking = searching && !restarted
+    val stuck = (got || looking || code.heldHere) && code.added.none { it.ready }
     StepBuzz(if (got) 1 else 0)
     PairingContent(
         nfc = nfc,
@@ -191,11 +195,12 @@ internal fun PairingScreen(
         openNfcSettings = { openNfcSettings(androidContext) },
         code = code,
         locked = locked,
-        searching = searching,
+        searching = looking,
         identity = identity,
         status = status,
         scan = scan,
         importPairing = importPairing,
+        onRestart = if (stuck) ({ got = false; restarted = true; code.newCode() }) else null,
         back = back
     )
 }
@@ -212,6 +217,7 @@ internal fun PairingContent(
     status: String,
     scan: () -> Unit,
     importPairing: (String, String) -> Unit,
+    onRestart: (() -> Unit)? = null,
     back: () -> Unit
 ) {
     val added = code.added
@@ -265,6 +271,7 @@ internal fun PairingContent(
                         }
                     }
                 }
+                if (onRestart != null) StartAgain(onRestart)
                 added.forEach { contact ->
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1214,5 +1221,19 @@ fun SecureContactScreenPreview() {
 fun AboutMessagingScreenPreview() {
     YapTheme(darkTheme = false) {
         AboutMessagingScreen(licences = {}, back = {})
+    }
+}
+
+/** After a tap that went wrong: forget it, get a fresh code, and let the phones tap again. */
+@Composable
+internal fun StartAgain(onRestart: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Stuck? Start again, then hold the phones together again.", color = YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        TextButton(onClick = onRestart, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Default.Refresh, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Start again", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+        }
     }
 }

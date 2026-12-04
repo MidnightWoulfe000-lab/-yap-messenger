@@ -16,79 +16,75 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The guided tap screens: the step text, the admin's Add / Cancel gate and the plain-words problems. */
+/** The guided tap screens: one hold for groups, the admin's Let in popup, Start again and the plain-words problems. */
 @RunWith(AndroidJUnit4::class)
 class TapUiTest {
     @get:Rule val compose = createComposeRule()
 
     private val code = PairingCode(PairOffer("yap:v2:test", 0L, false), 30_000L, emptyList())
 
-    private fun invite(phase: AdminPhase, problem: TapProblem? = null, onAdd: () -> Unit = {}, back: () -> Unit = {}, scan: () -> Unit = {}) {
+    private fun invite(phase: InvitePhase, nfc: NfcState = NfcState.On, onRestart: () -> Unit = {}, scan: () -> Unit = {}) {
         compose.setContent {
             YapTheme {
-                GroupInviteContent(phase = phase, newcomerName = "Ravi", problem = problem, onAdd = onAdd, group = null, groupPhoto = null,
-                    code = code, locked = false, received = phase == AdminPhase.Received, status = "", scan = scan, back = back)
+                GroupInviteContent(phase = phase, nfc = nfc, onRestart = onRestart, group = null, groupPhoto = null,
+                    code = code, locked = false, status = "", scan = scan, back = {})
             }
         }
     }
 
-    private fun join(phase: NewcomerPhase, problem: TapProblem? = null, scan: () -> Unit = {}) {
+    private fun join(phase: JoinPhase, nfc: NfcState = NfcState.On, onRestart: () -> Unit = {}, scan: () -> Unit = {}) {
         compose.setContent {
             YapTheme {
-                GroupJoinContent(phase = phase, problem = problem, code = code, locked = false, hideNames = false, joinGroupName = "",
+                GroupJoinContent(phase = phase, nfc = nfc, onRestart = onRestart, code = code, locked = false, hideNames = false, joinGroupName = "",
                     onJoinGroupName = {}, join = null, status = "", scan = scan, onSendJoinRequest = {}, back = {})
             }
         }
     }
 
-    @Test fun adminStepOneTellsThemWhatToDoAndAlwaysOffersTheQr() {
+    @Test fun adminSeesOneHoldAndTheQrBehindALink() {
         var scans = 0
-        invite(AdminPhase.First, scan = { scans++ })
-        compose.onNodeWithText("Step 1 of 2").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Hold the newcomer's phone against the back of yours.").assertIsDisplayed()
-        compose.onNodeWithText("Use the QR code instead").performScrollTo().performClick()
+        invite(InvitePhase.Tap, scan = { scans++ })
+        compose.onNodeWithText("Hold your phone against the back of the newcomer's phone.").assertIsDisplayed()
+        compose.onNode(hasText("Step 2 of 2")).assertDoesNotExist()
+        compose.onNodeWithText("Scan their code").assertDoesNotExist()
+        compose.onNodeWithText("No NFC? Use a QR code").performScrollTo().performClick()
+        compose.onNodeWithText("Scan their code").performScrollTo().performClick()
         assertEquals(1, scans)
     }
 
-    @Test fun adminGateAsksWhoItIsAndOnlyAddMovesOn() {
-        val log = mutableListOf<String>()
-        invite(AdminPhase.Confirm, onAdd = { log += "add" }, back = { log += "cancel" })
-        compose.onNodeWithText("Got Ravi's code ✓").assertIsDisplayed()
-        compose.onNodeWithText("Ravi wants to join the group. Add them?").assertIsDisplayed()
-        // Step 2 is not on offer yet.
-        compose.onNode(hasText("Step 2 of 2")).assertDoesNotExist()
-        compose.onNodeWithText("Cancel").performScrollTo().performClick()
-        assertEquals(listOf("cancel"), log)
-        compose.onNodeWithText("Add").performScrollTo().performClick()
-        assertEquals(listOf("cancel", "add"), log)
-    }
-
-    @Test fun adminStepTwoReversesTheDirection() {
-        invite(AdminPhase.Second)
-        compose.onNodeWithText("Got Ravi's code ✓").assertIsDisplayed()
-        compose.onNodeWithText("Step 2 of 2").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Hold your phone against the back of Ravi's phone.").assertIsDisplayed()
+    @Test fun aStuckTapCanStartAgain() {
+        var restarts = 0
+        invite(InvitePhase.Connecting, onRestart = { restarts++ })
+        compose.onNodeWithText("Got their code ✓").assertIsDisplayed()
+        compose.onNodeWithText("Start again").performScrollTo().performClick()
+        assertEquals(1, restarts)
     }
 
     @Test fun adminSeesTheRequestArrive() {
-        invite(AdminPhase.Received)
-        compose.onNodeWithText("Ravi's join request is in ✓").assertIsDisplayed()
+        invite(InvitePhase.Received)
+        compose.onNodeWithText("Their join request is in ✓").assertIsDisplayed()
     }
 
-    @Test fun newcomerStepsMirrorTheAdmin() {
-        join(NewcomerPhase.First)
-        compose.onNodeWithText("Step 1 of 2").assertIsDisplayed()
+    @Test fun theLetInPopupAsksAndOnlyLetInLetsIn() {
+        val log = mutableListOf<String>()
+        compose.setContent { YapTheme { LetInDialog("Anfield Crew", onLetIn = { log += "in" }, onNotNow = { log += "not now" }) } }
+        compose.onNodeWithText("Let them into Anfield Crew?").assertIsDisplayed()
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Let in").performClick()
+        assertEquals(listOf("not now", "in"), log)
+    }
+
+    @Test fun newcomerSeesTheSameOneHold() {
+        join(JoinPhase.Tap)
         compose.onNodeWithText("Hold your phone against the back of the inviter's phone.").assertIsDisplayed()
+        compose.onNodeWithText("Ask to join").assertDoesNotExist()
     }
 
-    @Test fun newcomerStepTwoReadsTheirCode() {
-        var scans = 0
-        join(NewcomerPhase.Second, scan = { scans++ })
-        compose.onNodeWithText("Step 2 of 2").assertIsDisplayed()
-        compose.onNodeWithText("Now hold the inviter's phone against the back of yours.").assertIsDisplayed()
-        compose.onNodeWithText("They have your code ✓").assertIsDisplayed()
-        compose.onNodeWithText("Use the QR code instead").performScrollTo().performClick()
-        assertEquals(1, scans)
+    @Test fun newcomerCanStartAgainWhileWaiting() {
+        var restarts = 0
+        join(JoinPhase.Connecting, onRestart = { restarts++ })
+        compose.onNodeWithText("Start again").performScrollTo().performClick()
+        assertEquals(1, restarts)
     }
 
     @Test fun eachProblemIsSaidInPlainWords() {
@@ -133,6 +129,18 @@ class TapUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Add with a QR code").assertIsDisplayed()
         compose.onNodeWithText("Scan their code").assertExists()
+    }
+
+    @Test fun addAFriendCanStartAgainAfterATapGoesWrong() {
+        var restarts = 0
+        compose.setContent {
+            YapTheme {
+                PairingContent(nfc = NfcState.On, code = code, locked = false, searching = true, identity = "", status = "",
+                    scan = {}, importPairing = { _, _ -> }, onRestart = { restarts++ }, back = {})
+            }
+        }
+        compose.onNodeWithText("Start again").performScrollTo().performClick()
+        assertEquals(1, restarts)
     }
 
     @Test fun addAFriendWithNfcOffExplainsAndOffersTheSwitch() {
