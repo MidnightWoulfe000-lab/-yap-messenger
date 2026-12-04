@@ -66,8 +66,13 @@ internal class PairingCode(
     val remainingMs: Long,
     val added: List<SecureContact>,
     /** Swap even a held code for a fresh one, for when a pairing went wrong. */
-    val newCode: () -> Unit = {}
-)
+    val newCode: () -> Unit = {},
+    /** The code is one left over from before this page opened, still held: never offer it to anyone. */
+    val stale: Boolean = false
+) {
+    /** The code was scanned during this visit (not left over from an earlier pairing). */
+    val heldHere: Boolean get() = offer?.reserved == true && !stale
+}
 
 /**
  * The logic every code screen shares: keep an offer alive, import what the scanner returns, rotate the
@@ -107,7 +112,7 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, jo
             delay(250)
         }
     }
-    return PairingCode(offer, remaining, added, newCode = model::newCode)
+    return PairingCode(offer, remaining, added, newCode = model::newCode, stale = heldAtEntry != null && offer?.qr == heldAtEntry)
 }
 
 /** The QR, its countdown and the "locked" placeholder: shared on pairing and group invite/join screens. */
