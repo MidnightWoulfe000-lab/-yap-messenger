@@ -113,9 +113,10 @@ The choice is in Settings:
 
 - A wake-up carries no message, only "check now". The phone then collects through Tor.
 - **Google push needs a sender.** Something must hold Yap's Google key to send the
-  wake-up, so this option needs one tiny service (perhaps on a free cloud tier). Who runs
-  it, and what it would learn (that a wake-up was asked for, and when), is open
-  question 4.
+  wake-up, so this option needs one tiny service. **The owner runs it on a free cloud tier**
+  (owner, 5 December 2026). It learns that a wake-up was asked for, and when, never the
+  message or who sent it. Which free tier, and how it avoids keeping logs or linking
+  wake-ups to the phones asking for them, is still open (question 4).
 - **Two builds (owner, 5 December 2026).** Google's push library is closed-source, and
   privacy app stores such as F-Droid will not carry an app that includes it. So Yap ships a
   **Play Store build** with Google push and a **fully open build** with only UnifiedPush and
@@ -162,8 +163,8 @@ The choice is in Settings:
    they belong together.
 3. Media over the held-for-later route: size limits, splitting into pieces, or only small
    media, with larger files going direct or over the mesh.
-4. Who runs the Google push sender, if the owner chooses to offer Google push, and what it
-   learns.
+4. ~~Who runs the Google push sender.~~ **Decided: the owner, on a free cloud tier** (§5).
+   Still open: which provider, and keeping it log-free and unable to link wake-ups.
 5. ~~One build or two.~~ **Decided: two builds** (§5).
 6. ~~Whether mesh phones may pass strangers' sealed messages on to the internet.~~
    **Decided: yes, a switch that is on by default** (§6). Still open: data and battery
@@ -187,9 +188,8 @@ The choice is in Settings:
 
 ## Needed before building
 
-1. The owner's answer to question 4 (who runs the Google push sender). The default
-   wake-up for Standard is decided: Google push. That makes the sender a requirement,
-   not an option.
+1. The owner's choices are made (5 December 2026). What remains open is for the
+   experiment and the review.
 2. A short experiment: Arti in the Android app (size, start time, battery), and posting
    and collecting a sealed envelope on public Nostr relays through Tor.
 3. An outside review of this design with those answers and results.
