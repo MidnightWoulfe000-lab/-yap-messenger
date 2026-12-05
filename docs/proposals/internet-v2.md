@@ -126,9 +126,14 @@ The choice is in Settings:
 
 - Nothing sent over the internet carries an identifier that is also used on the mesh,
   apart from the hourly labels both already share by design.
-- Whether a phone on the mesh may pass a stranger's sealed message on to the internet
-  (helpful at a festival where only some phones have signal) is open question 6. It is
-  off until decided.
+- **Passing nearby messages on to the internet (owner, 5 December 2026).** A phone on the
+  mesh that has signal may take strangers' sealed messages off the mesh and post them to
+  the held-for-later relays, which helps at a festival where only some phones have signal.
+  It is a switch in Settings, **on by default**. Enhanced switches it off, as it does the
+  other options that put a phone's traffic on show. The phone passing a message on cannot
+  open it and learns only its hourly label, which carriers see anyway. It costs that phone
+  some mobile data and battery; how much, and what limits apply, is for the review and the
+  real-phone measurements.
 
 ## 7. Optional extras in Settings
 
@@ -160,7 +165,9 @@ The choice is in Settings:
 4. Who runs the Google push sender, if the owner chooses to offer Google push, and what it
    learns.
 5. ~~One build or two.~~ **Decided: two builds** (§5).
-6. Whether mesh phones may pass strangers' sealed messages on to the internet.
+6. ~~Whether mesh phones may pass strangers' sealed messages on to the internet.~~
+   **Decided: yes, a switch that is on by default** (§6). Still open: data and battery
+   limits for the phone doing it.
 7. Which Nostr relays go in the built-in list, and what happens when one disappears or
    misbehaves (drops events, floods with junk).
 8. Abuse: someone filling relays or a friend's mailbox. Yap's existing effort stamp may be
@@ -180,9 +187,9 @@ The choice is in Settings:
 
 ## Needed before building
 
-1. The owner's answers to the open questions that are still choices (4 and 6). The default
-   wake-up for Standard is decided: Google push. That makes question 4 (who runs the push
-   sender) a requirement, not an option.
+1. The owner's answer to question 4 (who runs the Google push sender). The default
+   wake-up for Standard is decided: Google push. That makes the sender a requirement,
+   not an option.
 2. A short experiment: Arti in the Android app (size, start time, battery), and posting
    and collecting a sealed envelope on public Nostr relays through Tor.
 3. An outside review of this design with those answers and results.
