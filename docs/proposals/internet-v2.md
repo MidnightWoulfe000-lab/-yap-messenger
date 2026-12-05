@@ -116,9 +116,11 @@ The choice is in Settings:
   wake-up, so this option needs one tiny service (perhaps on a free cloud tier). Who runs
   it, and what it would learn (that a wake-up was asked for, and when), is open
   question 4.
-- **Two builds (open question 5).** Google's push library is closed-source; privacy app
-  stores such as F-Droid will not carry an app that includes it. The usual answer is a
-  Play Store build with Google push and a fully open build with UnifiedPush and Just Yap.
+- **Two builds (owner, 5 December 2026).** Google's push library is closed-source, and
+  privacy app stores such as F-Droid will not carry an app that includes it. So Yap ships a
+  **Play Store build** with Google push and a **fully open build** with only UnifiedPush and
+  Just Yap. In the open build, Standard defaults to UnifiedPush if a provider is installed,
+  otherwise Just Yap.
 
 ## 6. Keeping the internet and the mesh apart
 
@@ -157,7 +159,7 @@ The choice is in Settings:
    media, with larger files going direct or over the mesh.
 4. Who runs the Google push sender, if the owner chooses to offer Google push, and what it
    learns.
-5. One build or two (Play Store with Google push, and a fully open build).
+5. ~~One build or two.~~ **Decided: two builds** (§5).
 6. Whether mesh phones may pass strangers' sealed messages on to the internet.
 7. Which Nostr relays go in the built-in list, and what happens when one disappears or
    misbehaves (drops events, floods with junk).
@@ -178,7 +180,7 @@ The choice is in Settings:
 
 ## Needed before building
 
-1. The owner's answers to the open questions that are choices (4, 5 and 6). The default
+1. The owner's answers to the open questions that are still choices (4 and 6). The default
    wake-up for Standard is decided: Google push. That makes question 4 (who runs the push
    sender) a requirement, not an option.
 2. A short experiment: Arti in the Android app (size, start time, battery), and posting
