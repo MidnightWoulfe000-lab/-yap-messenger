@@ -32,11 +32,38 @@ The native implementation keeps the original Android type family and weights, wi
 - Live mode currently shows only local Bluetooth observations. Do not draw persistent connections after a write disconnects, or invent peers, relays or internet links. A received message does not establish an authenticated identity.
 - Message journey: show as an optional detail view. Display local events that were observed; show route information only when routing data exists.
 - Use the approved rounded, lime-framed vertical timeline. Live message details show observed local attempt and Bluetooth acknowledgement times, with recipient delivery explicitly unconfirmed. Do not call an attempt a queued message when no queue exists. The completed Queued/Sent to peer/Delivered journey belongs to the labelled future-state preview until its supporting protocol exists.
-- Prefer restrained pulses and transitions; honour reduced-motion settings.
+- Prefer restrained pulses and transitions; honour reduced-motion settings. The rules and numbers are in the Motion section below.
 - Use scalable text, adequate contrast and Android touch targets of at least 48dp.
 - Keep queued, relayed, acknowledged and delivered states distinct. A BLE write acknowledgement is not proof a person received or read a message.
 
 Primary screens use short product labels. Connection limits, identity checks and security details remain available in Connections and Privacy & identity, rather than repeated prototype banners, geometry explanations or planned-transport legends. Live status still distinguishes a connected phone from one seen recently. Preview sample labels and unconfirmed recipient receipts remain explicit.
+
+## Motion
+
+All the numbers live in `YapMotion` (`YapMotion.kt`). Nothing in a screen types its own duration, easing or spring.
+
+**One flag.** `yapMotionAllowed()` is true only when the in-app Reduce motion switch is off and Android's animation scale is above zero. It is provided once (`ProvideYapMotion`, in `MainActivity` and `YapApp`) and read live everywhere. With motion off there are no slides, springs or scales; changes are instant, and endless loops show a still frame.
+
+| Token | Value | Use |
+|---|---|---|
+| Quick | 120 ms | press, toggles, icon turns, small things leaving |
+| Standard | 200 ms | fades, scrims, expand and collapse, menus, list items, sibling fades in |
+| Page | 280 ms | the fade part of a page being pushed or taken off |
+| Sheet exit | 240 ms | a sheet or page dropping away |
+| Enter easing | FastOutSlowIn | things arriving |
+| Exit easing | FastOutLinearIn | things leaving |
+| Ambient | Linear, 3.6 s and up | loops only (network picture, tap stages) |
+| Spring | damping 0.85, MediumLow | sheets rising, the chat stage expanding, the Settings pull, the shared avatar, swipe return |
+
+**Screen levels.** Every screen has one fixed level (`screenLevel`), and a screen change is a push, a pop or a sibling switch according to the two levels, never according to where the person came from. So Back is always the exact reverse of Open.
+
+- Level 0: Chats, Network and Settings. Switching between them is a sibling fade (200 ms in, 120 ms out).
+- Level 1 and deeper: every other page (chat, pairing, profile, preference pages, group pages, contact details, message details and so on). A push makes the new sheet rise on the spring while the page behind dims to 60%. Back drops the sheet (240 ms, drawn on top) while the page behind returns. A page sitting under a push never moves its own sheet.
+- The same level swapping (pairing to the new chat) is a fade.
+
+**Sheets.** Attach, Forward, the tab editor, media and files, the avatar picker and the QR code all use one `YapBottomSheet`: scrim fades in 200 ms, the panel rises on the spring, and it leaves over 240 ms. Closing waits for the animation itself. The avatar maker and the photo viewer fade out as they close. Dialogs stay on Android's own animation.
+
+**Other rules.** Menus fade with a small slide and a 40 ms stagger in, and fade together out. Expand rows use expand plus fade (200 ms in, 120 ms out). Lists that change use `animateItem` (the chat list). Onboarding steps, the lock screen and the swap into the app use the sibling fade. Full-screen dialog windows measure their own bars (`rememberDialogBarCover`), because Android 15 reports no insets inside them.
 
 ## Live mode and design preview
 

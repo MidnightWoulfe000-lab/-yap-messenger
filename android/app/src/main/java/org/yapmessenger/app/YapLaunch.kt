@@ -28,7 +28,7 @@ private val TravelEase = CubicBezierEasing(.24f, .76f, .24f, 1f)
 @Composable
 internal fun YapLaunch(freshLaunch: Boolean, reduceMotion: Boolean, content: @Composable () -> Unit) {
     var pending by rememberSaveable { mutableStateOf(true) }
-    val playing = freshLaunch && pending && !reduceMotion && systemMotionEnabled()
+    val playing = freshLaunch && pending && !reduceMotion && yapMotionAllowed()
     val elapsed = remember { Animatable(0f) }
     var destination by remember { mutableStateOf<Rect?>(null) }
     val report = remember { { bounds: Rect -> destination = bounds } }

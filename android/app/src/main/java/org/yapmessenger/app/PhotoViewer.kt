@@ -1,6 +1,14 @@
 package org.yapmessenger.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.Image
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -42,16 +50,38 @@ internal const val PHOTO_MAX_ZOOM = 6f
  */
 @Composable
 internal fun PhotoViewer(image: ImageBitmap, close: () -> Unit) {
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        PhotoViewerContent(image, close)
+    // Measured from the activity: a dialog window reports no bar sizes of its own (see rememberDialogBarCover).
+    val activityView = LocalView.current.rootView
+    val motion = yapMotionAllowed()
+    val visible = remember { MutableTransitionState(!motion).apply { targetState = true } }
+    val scope = rememberCoroutineScope()
+    // Closing fades the photo out first, then tells the caller (which removes the dialog).
+    fun finish() {
+        if (!motion) { close(); return }
+        if (!visible.targetState) return
+        visible.targetState = false
+        scope.launch {
+            snapshotFlow { visible.currentState }.first { !it }
+            close()
+        }
+    }
+    Dialog(onDismissRequest = ::finish, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val (measure, covered) = rememberDialogBarCover(activityView)
+        AnimatedVisibility(
+            visibleState = visible,
+            enter = YapMotion.enterOr(motion) { YapMotion.scrimIn() },
+            exit = YapMotion.exitOr(motion) { YapMotion.scrimOut() }
+        ) {
+            PhotoViewerContent(image, ::finish, measure, statusBar = covered.first)
+        }
     }
 }
 
 @Composable
-internal fun PhotoViewerContent(image: ImageBitmap, close: () -> Unit) {
+internal fun PhotoViewerContent(image: ImageBitmap, close: () -> Unit, modifier: Modifier = Modifier, statusBar: Dp = 0.dp) {
     var zoom by remember { mutableFloatStateOf(PHOTO_MIN_ZOOM) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    Box(Modifier.fillMaxSize().background(Color.Black).testTag("photo-viewer")) {
+    Box(modifier.fillMaxSize().background(Color.Black).testTag("photo-viewer")) {
         Image(
             image, "Photo, full screen",
             Modifier.fillMaxSize()
@@ -64,7 +94,8 @@ internal fun PhotoViewerContent(image: ImageBitmap, close: () -> Unit) {
                 .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
             contentScale = ContentScale.Fit
         )
-        IconButton(onClick = close, modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) {
+        // Where the dialog window starts under the status bar, the close button is pushed down by the measured amount.
+        IconButton(onClick = close, modifier = Modifier.align(Alignment.TopStart).padding(top = statusBar).padding(12.dp)) {
             Icon(Icons.Default.Close, "Close photo", tint = Color.White)
         }
     }

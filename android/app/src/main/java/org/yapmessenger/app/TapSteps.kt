@@ -202,11 +202,9 @@ internal fun TapProblemCard(problem: TapProblem, openNfcSettings: () -> Unit) {
  */
 @Composable
 internal fun TapPhones(otherMoves: Boolean, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val still = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    val nudge = if (still) 0f else {
+    val nudge = if (!yapMotionAllowed()) 0f else {
         val t = rememberInfiniteTransition(label = "tap nudge")
-        val v by t.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "nudge")
+        val v by t.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = YapMotion.Ambient), RepeatMode.Reverse), label = "nudge")
         v
     }
     Row(

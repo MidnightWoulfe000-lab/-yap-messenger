@@ -9,6 +9,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,12 +39,18 @@ class MainActivity : FragmentActivity() {
         ChatOpenRequest.chat = intent?.getStringExtra(ChatAlerts.EXTRA_CHAT)
         setContent {
             YapTheme {
-                if (appLock.locked) LockScreen(appLock.message, unlock = { appLock.unlock() }) else
+              // One motion flag for the whole app (the in-app switch and Android's animation scale), and a fade between lock screen and app.
+              ProvideYapMotion(profile.reduceMotion) {
+                val motion = yapMotionAllowed()
+                AnimatedContent(appLock.locked, Modifier.fillMaxSize(), transitionSpec = {
+                    if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
+                }, label = "lock") { locked ->
+                if (locked) LockScreen(appLock.message, unlock = { appLock.unlock() }) else
                 YapLaunch(savedInstanceState == null, profile.reduceMotion) {
                     YapApp(
                         secure = secure,
                         // Wi-Fi works without Bluetooth permission, so nearby messaging turns on either way.
-                        discoverMesh = { withBluetoothPermissions(optional = true) { secure.enableMesh(); if (BatteryPrompt.shouldAsk(this)) batteryPrompt = true } },
+                        discoverMesh = { withBluetoothPermissions(optional = true) { secure.enableMesh(); if (BatteryPrompt.shouldAsk(this@MainActivity)) batteryPrompt = true } },
                         scan = { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
                             // Yap codes are light on dark, so accept inverted codes as well as normal ones.
                             .addExtra(com.google.zxing.client.android.Intents.Scan.SCAN_TYPE, com.google.zxing.client.android.Intents.Scan.MIXED_SCAN)
@@ -46,9 +58,11 @@ class MainActivity : FragmentActivity() {
                         share = { text -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share public pairing package")) },
                         profile = profile, appLock = appLock)
                     if (batteryPrompt) BatteryPromptDialog(
-                        dismiss = { batteryPrompt = false; BatteryPrompt.markAsked(this) },
-                        allow = { batteryPrompt = false; BatteryPrompt.request(this) })
+                        dismiss = { batteryPrompt = false; BatteryPrompt.markAsked(this@MainActivity) },
+                        allow = { batteryPrompt = false; BatteryPrompt.request(this@MainActivity) })
                 }
+                }
+              }
             }
         }
     }

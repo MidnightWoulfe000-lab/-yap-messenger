@@ -6,6 +6,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -269,17 +270,6 @@ internal fun YapApp(
     )
 }
 
-/** Screens whose sheet rises from the bottom when they open, like a chat. Deeper screens sit on top of shallower ones. */
-private val RisingScreens = setOf("conversation", "pairing", "group_invite", "group_join", "group", "group_settings", "contact_identity")
-
-private fun screenDepth(screen: String) = when (screen) {
-    "chats" -> 0
-    "conversation" -> 1
-    "pairing", "group_invite", "group_join", "contact_identity", "group" -> 2
-    "group_settings" -> 3
-    else -> 0
-}
-
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun YapAppContent(
@@ -300,7 +290,8 @@ internal fun YapAppContent(
     var showProfileAvatarSheet by rememberSaveable { mutableStateOf(false) }
     val reduceMotion = host.reduceMotion
     val context = LocalContext.current
-    val noSystemAnimations = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    // One flag for every animation: the in-app Reduce motion switch and Android's animator scale (see YapMotion).
+    val motion = yapMotionAllowed() && !reduceMotion
     val inspecting = LocalInspectionMode.current
     var previewDraft by rememberSaveable { mutableStateOf("") }
     var forwarding by remember { mutableStateOf<List<ChatMessage>?>(null) }
@@ -430,8 +421,15 @@ internal fun YapAppContent(
         else cameraPermission.launch(android.Manifest.permission.CAMERA)
     }
     // The photo just taken, shown over the chat with a caption field and send button (see the overlay passed to ConversationScreen).
+    // The last photo is kept for the length of the exit fade, so the preview does not vanish at once.
+    var lastPreviewPath by remember { mutableStateOf<String?>(null) }
+    if (previewPath != null) lastPreviewPath = previewPath
     val cameraPreview: @Composable BoxScope.() -> Unit = {
-        previewPath?.let { path ->
+        AnimatedVisibility(
+            previewPath != null,
+            enter = YapMotion.enterOr(motion) { YapMotion.scrimIn() },
+            exit = YapMotion.exitOr(motion) { YapMotion.scrimOut() }
+        ) { (previewPath ?: lastPreviewPath)?.let { path ->
             val file = File(path)
             CapturePreview(
                 file,
@@ -448,7 +446,7 @@ internal fun YapAppContent(
                 onRetake = { file.delete(); previewPath = null; openCamera() },
                 onCancel = { file.delete(); previewPath = null }
             )
-        }
+        } }
     }
     val inChatForAttach = secureId != null || groupId != null
     val attach = if (inChatForAttach && !inspecting) AttachChoices(
@@ -488,7 +486,12 @@ internal fun YapAppContent(
     }
     val darkTheme = host.darkModeOverride ?: isSystemInDarkTheme()
     YapTheme(darkTheme = darkTheme) {
-    if (!host.onboarded) {
+    ProvideYapMotion(reduceMotion) {
+    // Onboarding and the app swap with the sibling fade.
+    AnimatedContent(host.onboarded, Modifier.fillMaxSize(), transitionSpec = {
+        if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
+    }, label = "onboarded") { onboarded ->
+    if (!onboarded) {
         Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()) {
             if (profileStoreForLive != null) {
                 OnboardingScreen(profileStoreForLive, host::discoverMesh, onRequestBackground = { BatteryPrompt.request(context) })
@@ -512,8 +515,7 @@ internal fun YapAppContent(
             }
             Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
-        return@YapTheme
-    }
+    } else {
     val meshLine = if (host.internetConnected) "Internet relay connected"
         else if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
         else "Mesh is off"
@@ -542,27 +544,28 @@ internal fun YapAppContent(
             )
         }
         Box(Modifier.weight(1f)) {
-            // Opening a chat, the add-a-friend screens, group details, group settings or contact info fades the screen below away
-            // while the new sheet rises from below (see riseFromBottom); going back drops it again. Other screens fade.
-            // Both stop when Reduce motion is on in Yap or animations are removed in Android.
+            // Every screen has one fixed level (see screenLevel). A higher level is pushed on: its sheet rises while the page behind dims,
+            // and going back is the exact reverse (the sheet drops, drawn on top, as the page behind returns). Chats, Network and Settings
+            // are siblings and fade. All of it stops when Reduce motion is on in Yap or animations are removed in Android.
             SharedTransitionLayout(Modifier.fillMaxSize()) {
             val sharedScope = this
-            AnimatedContent(screen, Modifier.fillMaxSize(), transitionSpec = {
-                val open = targetState in RisingScreens && (initialState == "chats" ||
-                    initialState in RisingScreens && screenDepth(targetState) > screenDepth(initialState)) ||
-                    initialState == "pairing" && targetState == "conversation"
-                val close = !open && initialState in RisingScreens && (targetState == "chats" ||
-                    targetState in RisingScreens && screenDepth(targetState) < screenDepth(initialState))
+            val screens = updateTransition(screen, label = "screen")
+            screens.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
+                val move = screenMove(initialState, targetState)
                 when {
-                    reduceMotion || noSystemAnimations -> EnterTransition.None togetherWith ExitTransition.None
-                    open -> fadeIn(tween(140)) togetherWith fadeOut(tween(180))
-                    close -> fadeIn(tween(260, delayMillis = 60)) togetherWith fadeOut(tween(200, delayMillis = 120))
-                    else -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
-                }.apply { targetContentZIndex = if (close) -1f else 1f }
-            }, label = "screen") { shown ->
-            // The avatar flies between the list and the chat header, and the chat's sheet rises from the bottom.
-            val still = reduceMotion || noSystemAnimations
-            CompositionLocalProvider(LocalSharedTransition provides if (still) null else sharedScope, LocalScreenAnimation provides if (still) null else this) {
+                    !motion -> EnterTransition.None togetherWith ExitTransition.None
+                    move == ScreenMove.Push -> YapMotion.pushIn() togetherWith YapMotion.pageBehind()
+                    move == ScreenMove.Pop -> YapMotion.pageReturn() togetherWith YapMotion.popOut()
+                    else -> YapMotion.siblingIn() togetherWith YapMotion.siblingOut()
+                }.apply { targetContentZIndex = if (move == ScreenMove.Pop) -1f else 1f }
+            }) { shown ->
+            // The avatar flies between the list and the chat header, and a pushed page's sheet rises from the bottom.
+            val sheet = if (motion) sheetMotion(shown, screens.currentState, screens.targetState) else SheetMotion(rises = false, drops = false)
+            CompositionLocalProvider(
+                LocalSharedTransition provides if (motion) sharedScope else null,
+                LocalScreenAnimation provides if (motion) this else null,
+                LocalSheetMotion provides sheet
+            ) {
             when (shown) {
                 "chats" -> ChatsScreen(
                     chats = if (preview) previewChats else realChats,
@@ -682,7 +685,7 @@ internal fun YapAppContent(
                     reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
                     removeRelay = host::removeRelay, back = { back() }
                 )
-                "group_invite" -> CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                "group_invite" -> run {
                     val id = inviteGroupId.ifEmpty { null }
                     val group = snapshot.groups.firstOrNull { it.id == id }
                     val code = host.rememberPairingCodeState(joinGroup = false, inviteGroup = id)
@@ -701,7 +704,7 @@ internal fun YapAppContent(
                         requester = snapshot.joins.lastOrNull { it.inviter && it.state == "request_received" }?.name
                     )
                 }
-                "group_join" -> CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                "group_join" -> run {
                     val code = host.rememberPairingCodeState(joinGroup = true, inviteGroup = null)
                     val join = snapshot.joins.firstOrNull { !it.inviter }
                     LaunchedEffect(snapshot.hideNames) {
@@ -721,7 +724,7 @@ internal fun YapAppContent(
                         back = { back() }
                     )
                 }
-                "pairing" -> CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                "pairing" -> run {
                     val code = host.rememberPairingCodeState(joinGroup = false, inviteGroup = null)
                     PairingScreen(
                         code = code,
@@ -843,6 +846,9 @@ internal fun YapAppContent(
         }
         // The sheet carries on behind the gesture bar instead of stopping above it.
         Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
+    }
+    }
     }
     }
 }

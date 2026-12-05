@@ -84,9 +84,6 @@ internal fun forwardSections(chats: List<ChatSummary>, archived: Set<String>, qu
     ).filter { it.chats.isNotEmpty() }
 }
 
-private val SheetRest = 0.6f
-private val SheetFull = 1f
-
 /**
  * Where a message goes, as a bottom sheet like the system share sheet: it springs up over a dimmed chat to about 60% of the screen,
  * can be dragged up to full height or down to close, and keeps the chosen chats and the send button docked at the bottom.
@@ -97,61 +94,15 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
     var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var overLimit by remember { mutableStateOf(false) }
-    val motion = systemMotionEnabled()
-    var shown by remember { mutableStateOf(!motion) }
-    val scope = rememberCoroutineScope()
-    val fraction = remember { Animatable(SheetRest) }
     val recent = remember(chats, archived) { forwardRecent(chats, archived) }
     val sections = remember(chats, archived, query) { forwardSections(chats, archived, query) }
     val byId = remember(chats) { chats.associateBy { it.id } }
-    LaunchedEffect(Unit) { shown = true }
-    fun leave(then: () -> Unit) { scope.launch { shown = false; if (motion) delay(260); then() } }
-    BackHandler { leave(back) }
     fun toggle(id: String) {
         if (id in chosen) { chosen = chosen - id; overLimit = false }
         else if (chosen.size >= MaxForwardTargets) overLimit = true
         else chosen = chosen + id
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val fullPx = with(LocalDensity.current) { maxHeight.toPx() }
-        AnimatedVisibility(shown, enter = if (motion) fadeIn(tween(200)) else EnterTransition.None, exit = if (motion) fadeOut(tween(200)) else ExitTransition.None) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close") { leave(back) }
-            )
-        }
-        AnimatedVisibility(
-            shown, Modifier.align(Alignment.BottomCenter),
-            enter = if (motion) slideInVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) { it } else EnterTransition.None,
-            exit = if (motion) slideOutVertically(tween(240, easing = FastOutLinearInEasing)) { it } else ExitTransition.None
-        ) {
-            Surface(
-                Modifier.fillMaxWidth().height(maxHeight * fraction.value).imePadding(),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = YapSheetPalette.SheetWhite, shadowElevation = 16.dp
-            ) {
-                Column(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.fillMaxWidth().height(28.dp)
-                            .semantics { contentDescription = "Drag to resize or close" }
-                            .pointerInput(fullPx) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        val v = fraction.value
-                                        scope.launch {
-                                            when {
-                                                v < 0.45f -> leave(back)
-                                                v > 0.8f -> fraction.animateTo(SheetFull)
-                                                else -> fraction.animateTo(SheetRest)
-                                            }
-                                        }
-                                    }
-                                ) { change, dy ->
-                                    change.consume()
-                                    scope.launch { fraction.snapTo((fraction.value - dy / fullPx).coerceIn(0.3f, SheetFull)) }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) { Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetHandle)) }
+    YapBottomSheet("Forward", back) { close ->
                     Text(
                         "Forward to…", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(horizontal = 22.dp).semantics { heading() }
@@ -268,7 +219,7 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                         Box(contentAlignment = Alignment.TopEnd) {
                             Box(
                                 Modifier.size(56.dp).background(Lime, CircleShape).clip(CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = "Forward") { leave { send(chosen) } }
+                                    .clickable(role = Role.Button, onClickLabel = "Forward") { close { send(chosen) } }
                                     .semantics { contentDescription = if (chosen.size == 1) "Send to 1 chat" else "Send to ${chosen.size} chats" },
                                 contentAlignment = Alignment.Center
                             ) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Ink) }
@@ -278,9 +229,6 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                             ) { Text("${chosen.size}", color = Lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
                         }
                     }
-                }
-            }
-        }
     }
 }
 

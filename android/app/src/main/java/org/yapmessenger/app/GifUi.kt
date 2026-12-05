@@ -321,10 +321,6 @@ internal fun Modifier.keyboardPictures(onPicture: (Uri, List<String>) -> Unit): 
 
 // ---------------------------------------------------------------- showing a GIF
 
-/** True when the person has turned system animations off (Remove animations, or the animator scale set to zero). */
-internal fun animationsOff(context: Context): Boolean =
-    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-
 /** A decoded GIF. From Android 9 it animates; before that it is its first frame. */
 internal class GifPicture(val drawable: Drawable) : Drawable.Callback {
     var frame by mutableIntStateOf(0)
@@ -401,7 +397,7 @@ internal fun GifContent(attachment: AttachmentRef, mine: Boolean, selecting: Boo
     val scope = rememberCoroutineScope()
     val sticker = attachment.isSticker
     val noun = if (sticker) "sticker" else "GIF"
-    val reduced = remember { animationsOff(context) }
+    val reduced = !yapMotionAllowed()
     var picture by remember(attachment.id) { mutableStateOf<GifPicture?>(null) }
     var failed by remember(attachment.id) { mutableStateOf(false) }
     LaunchedEffect(attachment.id, attachment.ready) {

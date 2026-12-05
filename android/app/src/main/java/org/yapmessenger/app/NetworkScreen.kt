@@ -387,14 +387,15 @@ internal fun NetworkVisualisation(
     myAvatar: AvatarSpec? = null
 ) {
     fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
-    val motion = systemMotionEnabled() && !reduceMotion
+    // One motion flag, and the loops also stop while the app is not on screen (the fabric is the costliest draw in the app).
+    val motion = yapMotionAllowed() && !reduceMotion && rememberAppVisible()
     val phase = if (motion) {
         val transition = rememberInfiniteTransition(label = "Network fabric")
-        transition.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "Fabric phase").value
+        transition.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(24000, easing = YapMotion.Ambient)), label = "Fabric phase").value
     } else 0f
     val pulse = if (motion) {
         val transition = rememberInfiniteTransition(label = "Radar pulse")
-        transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "Radar phase").value
+        transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = YapMotion.Ambient)), label = "Radar phase").value
     } else -1f
     val violet = Color(0xFFA06CF5)
     val nodes = if (preview) listOf(
@@ -848,19 +849,17 @@ private fun DrawScope.connectionLine(colour: Color, start: Offset, end: Offset, 
     }
 }
 
+/** True while the activity is at least started, so endless loops can stop when Yap is in the background. */
 @Composable
-internal fun systemMotionEnabled(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    fun enabled() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-    var enabled by remember(resolver) { mutableStateOf(enabled()) }
-    DisposableEffect(resolver) {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { enabled = enabled() }
-        }
-        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
-        onDispose { resolver.unregisterContentObserver(observer) }
+private fun rememberAppVisible(): Boolean {
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    var visible by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> visible = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
-    return enabled
+    return visible
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)

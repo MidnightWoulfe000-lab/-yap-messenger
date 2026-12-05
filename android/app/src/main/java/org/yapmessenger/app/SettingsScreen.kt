@@ -81,10 +81,11 @@ internal fun SettingsScreen(
     val trigger = with(density) { 84.dp.toPx() }
     var pull by remember { mutableFloatStateOf(0f) }
     val addNow by rememberUpdatedState(addFriend)
-    // Let go: the sheet springs back (the same spring as the chat sheet); past the trigger point it opens Add a friend.
+    val motion = yapMotionAllowed()
+    // Let go: the sheet springs back (the app's one spring); past the trigger point it opens Add a friend.
     fun release() {
         val fire = pull >= trigger
-        scope.launch { animate(pull, 0f, animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { v, _ -> pull = v } }
+        scope.launch { if (motion) animate(pull, 0f, animationSpec = YapMotion.sheetSpring()) { v, _ -> pull = v } else pull = 0f }
         if (fire) addNow?.invoke()
     }
     val connection = remember(maxPull) {

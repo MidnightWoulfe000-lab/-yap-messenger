@@ -3,6 +3,11 @@ package org.yapmessenger.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,42 +95,44 @@ internal fun AvatarMaker(
     // and report no bar sizes inside it. So measure where the window really is and pad the top
     // and bottom by however much of it the status and navigation bars cover.
     val activityView = LocalView.current.rootView
+    // Closing waits for the sheet to drop and the screen to fade, then tells the caller (which removes this dialog).
+    val motion = yapMotionAllowed() && !reduceMotion
+    val visible = remember { MutableTransitionState(!motion).apply { targetState = true } }
+    val scope = rememberCoroutineScope()
+    fun finish(then: () -> Unit) {
+        if (!motion) { then(); return }
+        if (!visible.targetState) return
+        visible.targetState = false
+        scope.launch {
+            snapshotFlow { visible.currentState }.first { !it }
+            then()
+        }
+    }
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { finish(onClose) },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        val density = LocalDensity.current
-        val dialogView = LocalView.current
-        var covered by remember { mutableStateOf(0.dp to 0.dp) }
-        val measure = Modifier.onGloballyPositioned { coordinates ->
-            val insets = ViewCompat.getRootWindowInsets(activityView)
-            val statusPx = insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
-            val navigationPx = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-            val screen = IntArray(2).also { activityView.getLocationOnScreen(it) }
-            val mine = IntArray(2).also { dialogView.getLocationOnScreen(it) }
-            val top = mine[1] - screen[1] + coordinates.positionInWindow().y.toInt()
-            val bottom = top + coordinates.size.height
-            val topCovered = (statusPx - top).coerceAtLeast(0)
-            val bottomCovered = (bottom - (activityView.height - navigationPx)).coerceAtLeast(0)
-            val next = with(density) { topCovered.toDp() to bottomCovered.toDp() }
-            if (next != covered) covered = next
-        }
-        RiseIn(reduceMotion) {
-            Box(measure) { AvatarMakerContent(initial, onDone, onUseInitials, onClose, covered.first, covered.second) }
+        val (measure, covered) = rememberDialogBarCover(activityView)
+        RiseIn(visible, motion) {
+            Box(measure) {
+                AvatarMakerContent(
+                    initial, onDone = { spec -> finish { onDone(spec) } }, onUseInitials = { accent -> finish { onUseInitials(accent) } },
+                    onClose = { finish(onClose) }, covered.first, covered.second
+                )
+            }
         }
     }
 }
 
-/** Lets the sheet inside spring up from the bottom like the app's other screens; nothing moves when Reduce motion is on. */
+/** The sheet springs up from the bottom like the app's other pushed pages, and drops away with a fade on the way out. Nothing moves with motion off. */
 @Composable
-private fun RiseIn(reduceMotion: Boolean, content: @Composable () -> Unit) {
-    if (reduceMotion) {
+private fun RiseIn(visible: MutableTransitionState<Boolean>, motion: Boolean, content: @Composable () -> Unit) {
+    if (!motion) {
         content()
         return
     }
-    val visible = remember { MutableTransitionState(false).apply { targetState = true } }
-    AnimatedVisibility(visibleState = visible, enter = EnterTransition.None, exit = ExitTransition.None) {
-        CompositionLocalProvider(LocalScreenAnimation provides this) { content() }
+    AnimatedVisibility(visibleState = visible, enter = EnterTransition.None, exit = fadeOut(YapMotion.exitTween(YapMotion.SheetExit))) {
+        CompositionLocalProvider(LocalScreenAnimation provides this, LocalSheetMotion provides SheetMotion(rises = true, drops = true)) { content() }
     }
 }
 

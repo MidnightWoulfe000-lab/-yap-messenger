@@ -192,7 +192,7 @@ internal fun ConversationScreen(
 
     val sheetTopOffset by animateDpAsState(
         targetValue = if (stageExpanded && !selecting && !searching) 444.dp else 78.dp,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (yapMotionAllowed()) YapMotion.sheetSpring<androidx.compose.ui.unit.Dp>() else androidx.compose.animation.core.snap<androidx.compose.ui.unit.Dp>(),
         label = "conversationSheetTopOffset"
     )
 
@@ -569,8 +569,11 @@ internal fun ConversationScreen(
                         dismiss = { pickerOpen = false },
                         pick = { emoji -> pickerOpen = false; onReact(single, emoji); chosen = emptySet() }
                     )
-                    if (awayFromBottom && !selecting) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        awayFromBottom && !selecting, Modifier.align(Alignment.BottomEnd),
+                        enter = YapMotion.enterOr(yapMotionAllowed()) { YapMotion.itemIn() }, exit = YapMotion.exitOr(yapMotionAllowed()) { YapMotion.itemOut() }
+                    ) {
+                        Box(Modifier.padding(end = 16.dp, bottom = 12.dp)) {
                             SmallFloatingActionButton(
                                 onClick = { scope.launch { listState.scrollToItem(rows.size); followBottom = true; seen = messages.size } },
                                 containerColor = YapSheetPalette.SheetSurface,
@@ -706,7 +709,7 @@ private fun MessageBubble(
     val reach = with(density) { SwipeReach.toPx() }
     val shift = remember { androidx.compose.animation.core.Animatable(0f) }
     val swipeScope = rememberCoroutineScope()
-    val motion = systemMotionEnabled()
+    val motion = yapMotionAllowed()
     val canSwipe = !selecting && (onReply != null || onForward != null)
     val place = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     LaunchedEffect(chosen) { if (chosen) place[0]?.takeIf { it.isAttached }?.let { onAnchor(it.boundsInWindow()) } }
@@ -724,9 +727,9 @@ private fun MessageBubble(
                 onDragEnd = {
                     val at = shift.value
                     if (at >= limit && onReply != null) onReply() else if (at <= -limit && onForward != null) onForward()
-                    swipeScope.launch { if (motion) shift.animateTo(0f) else shift.snapTo(0f) }
+                    swipeScope.launch { if (motion) shift.animateTo(0f, YapMotion.sheetSpring()) else shift.snapTo(0f) }
                 },
-                onDragCancel = { swipeScope.launch { shift.snapTo(0f) } },
+                onDragCancel = { swipeScope.launch { if (motion) shift.animateTo(0f, YapMotion.sheetSpring()) else shift.snapTo(0f) } },
                 onHorizontalDrag = { change, amount ->
                     change.consume()
                     val next = (shift.value + amount * 0.6f).coerceIn(if (onForward != null) -reach else 0f, if (onReply != null) reach else 0f)
