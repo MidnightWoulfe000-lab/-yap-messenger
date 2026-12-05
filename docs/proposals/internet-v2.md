@@ -155,6 +155,28 @@ The choice is in Settings:
   sealing. Compression before encryption can leak information through sizes, so this
   needs the review's agreement first.
 
+## First experiment (5 December 2026)
+
+[experiments/arti-nostr](../../experiments/arti-nostr/) measured Arti and public Nostr
+relays on Windows and the x86_64 emulator. These are single runs on a home connection, not
+real phones or mobile networks, and battery was not measured.
+
+- **Starting Tor:** about 2.5 s from nothing on Windows and 3.8 s on the emulator; about 1 s
+  when reused on Windows. One emulator restart took 13.6 s, which is not explained.
+- **Size:** about 6 MB for a stripped standalone program with Arti, which is an upper
+  bound. Inside Yap's own library it would share code, so it is likely smaller.
+- **Relays through Tor were the weak point.** Of six well-known free relays, only
+  relay.primal.net worked every time (6 of 6). Posting took 0.2 to 0.4 s and collecting
+  0.2 to 0.3 s over a separate Tor circuit. relay.damus.io accepted posts but often
+  answered "busy" (503). The other four failed to connect through Tor at all; they may
+  block or throttle Tor. No relay refused an event because of its content.
+- **Size limits:** a 60 KB event was accepted by both relays that worked.
+
+**What this means:** the "three relays" in §3 can't simply be picked from a list of
+popular relays. The built-in list needs relays that are known to accept Tor (open
+question 7), checked regularly. A relay run by Yap's community, or the existing
+`relay-server` speaking the same interface, may be needed sooner than planned.
+
 ## Open questions
 
 1. How friends learn each other's onion address, how often it changes, and how it is kept
@@ -190,7 +212,8 @@ The choice is in Settings:
 
 1. The owner's choices are made (5 December 2026). What remains open is for the
    experiment and the review.
-2. A short experiment: Arti in the Android app (size, start time, battery), and posting
-   and collecting a sealed envelope on public Nostr relays through Tor.
+2. ~~A short experiment~~ **Done on desktop and the emulator** (see "First experiment").
+   Still to do: battery and start time on a real phone over mobile data, and finding
+   relays that reliably accept Tor.
 3. An outside review of this design with those answers and results.
 4. A real-phone test of each route, per the project's rules.
