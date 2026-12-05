@@ -46,11 +46,13 @@ A flare is posted in one of two modes:
   and avatar, and **only over the internet** (the relay), never over the mesh to
   strangers. It waits for the internet relay, which is switched off for now.
 
-Still to settle for "Your friends", in writing and with its own review before any code:
+A flare can go to either mode or to both. Still to settle for "Your friends", in writing
+and with its own review before any code:
 
-1. **Whether one flare can be posted in both modes at once.** If it can, a friend at the
-   same event sees the same clip under your throwaway name and under your real name, and
-   so learns which throwaway name is yours. The app would have to say so.
+1. **Posting in both modes at once is allowed** (owner, 5 December 2026). A friend at the
+   same event then sees the same clip under your throwaway name and your real name, and
+   learns which throwaway name is yours. That is the poster's choice and responsibility;
+   Yap adds no extra warning or protection for it.
 2. **How it reaches many friends.** A 30-second clip is about 380 KB, so encrypting it
    separately for each friend does not scale. The likely way is the one attachments use:
    encrypt the media once and send each friend only the small key to open it, over their
