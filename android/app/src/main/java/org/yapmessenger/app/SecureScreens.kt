@@ -343,13 +343,7 @@ private fun QrSteps(code: PairingCode, locked: Boolean, showCode: Boolean, scan:
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QrSheet(code: PairingCode, locked: Boolean, scan: () -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = YapSheetPalette.SheetWhite,
-        contentColor = YapSheetPalette.SheetInk,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
-    ) {
+    YapBottomSheet("Add with a QR code", onDismiss, resizable = false) { _ ->
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -374,7 +368,7 @@ private fun PairingQr(value: String) {
         Array(m.height) { y -> BooleanArray(m.width) { x -> m[x, y] } }
     }
     val ink = Lime
-    Crossfade(grid, animationSpec = tween(250), label = "code") { g ->
+    Crossfade(grid, animationSpec = if (yapMotionAllowed()) YapMotion.enterTween(YapMotion.Standard) else androidx.compose.animation.core.snap(), label = "code") { g ->
         Canvas(
             Modifier.sizeIn(maxWidth = 216.dp, maxHeight = 216.dp)
                 .fillMaxWidth()

@@ -22,18 +22,18 @@ import androidx.compose.ui.util.lerp
 // Only the visible destination wordmark reports its position during a fresh launch.
 internal val LocalLaunchTarget = compositionLocalOf<((Rect) -> Unit)?> { null }
 
-private val EntranceEase = CubicBezierEasing(.22f, .66f, .33f, 1f)
-private val TravelEase = CubicBezierEasing(.24f, .76f, .24f, 1f)
+private val EntranceEase = YapMotion.LaunchEntrance
+private val TravelEase = YapMotion.LaunchTravel
 
 @Composable
 internal fun YapLaunch(freshLaunch: Boolean, reduceMotion: Boolean, content: @Composable () -> Unit) {
     var pending by rememberSaveable { mutableStateOf(true) }
-    val playing = freshLaunch && pending && !reduceMotion && systemMotionEnabled()
+    val playing = freshLaunch && pending && !reduceMotion && yapMotionAllowed()
     val elapsed = remember { Animatable(0f) }
     var destination by remember { mutableStateOf<Rect?>(null) }
     val report = remember { { bounds: Rect -> destination = bounds } }
     LaunchedEffect(playing) {
-        if (playing) elapsed.animateTo(660f, tween(660, easing = LinearEasing))
+        if (playing) elapsed.animateTo(660f, tween(660, easing = YapMotion.Ambient))
         pending = false
     }
     Box(Modifier.fillMaxSize()) {

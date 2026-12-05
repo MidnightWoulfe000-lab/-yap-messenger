@@ -76,11 +76,8 @@ import kotlin.math.sin
  * Still when Android's animations are off or the in-app Reduce motion is on.
  */
 
-/** The in-app Reduce motion switch, provided by the app around the tap screens. */
-internal val LocalReduceMotion = staticCompositionLocalOf { false }
-
 @Composable
-private fun tapMotion(): Boolean = systemMotionEnabled() && !LocalReduceMotion.current
+private fun tapMotion(): Boolean = yapMotionAllowed()
 
 /** Lime is too pale on white, so light mode uses a deeper green for lines and dots. */
 private val DeepLime = Color(0xFF4E9300)

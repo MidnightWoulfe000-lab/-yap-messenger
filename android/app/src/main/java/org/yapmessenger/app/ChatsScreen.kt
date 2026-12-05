@@ -11,6 +11,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -127,6 +132,7 @@ internal fun ChatsScreen(
     var muteMenu by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val motion = yapMotionAllowed()
     val archivedIds = prefs.archivedIds()
     val pinnedIds = prefs.pinnedIds()
     val archivedChats = archivedList(chats, archivedIds)
@@ -246,7 +252,10 @@ internal fun ChatsScreen(
             // Rounded sheet below
             YapSheetSurface(showHandle = false, modifier = Modifier.weight(1f)) {
                 Column(Modifier.fillMaxSize()) {
-                    if (showArchived) {
+                    AnimatedContent(showArchived, transitionSpec = {
+                        if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
+                    }, label = "archived header") { archivedShown -> Column {
+                    if (archivedShown) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -371,7 +380,7 @@ internal fun ChatsScreen(
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (on) YapSheetPalette.PillActiveBg else YapSheetPalette.PillIdleBg)
+                                        .background(animateColorAsState(if (on) YapSheetPalette.PillActiveBg else YapSheetPalette.PillIdleBg, if (motion) YapMotion.press() else androidx.compose.animation.core.snap(), label = "pill").value)
                                         .then(
                                             if (label.startsWith("tab:")) Modifier.combinedClickable(
                                                 role = Role.Tab, onLongClickLabel = "Edit this tab",
@@ -415,7 +424,7 @@ internal fun ChatsScreen(
                                 )
                             }
                         }
-                    }
+                    } } }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().then(swipe),
@@ -525,7 +534,7 @@ internal fun ChatsScreen(
                                 val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = {
                                     if (it == SwipeToDismissBoxValue.EndToStart) { archive(listOf(chat.id), !showArchived); true } else false
                                 })
-                                SwipeToDismissBox(dismiss, enableDismissFromStartToEnd = false, backgroundContent = {
+                                SwipeToDismissBox(dismiss, modifier = yapAnimateItem(), enableDismissFromStartToEnd = false, backgroundContent = {
                                     Box(
                                         Modifier.fillMaxSize().background(YapSheetPalette.CobaltSoft).padding(end = 24.dp),
                                         contentAlignment = Alignment.CenterEnd
@@ -545,7 +554,7 @@ internal fun ChatsScreen(
                                         }
                                     }
                                 }) { Box(Modifier.background(YapSheetPalette.SheetWhite)) { row() } }
-                            } else row()
+                            } else Box(yapAnimateItem()) { row() }
                         }
 
                         if (visible.isEmpty() && (!pairFirst || filter != "All" || query.isNotBlank() || showArchived)) {
@@ -649,9 +658,9 @@ internal fun ChatsScreen(
             // The round + opens its choices right above it; the list dims behind them.
             if (hasGroups) {
                 BackHandler(enabled = chooser) { chooser = false }
-                AnimatedVisibility(chooser, enter = fadeIn(tween(160)), exit = fadeOut(tween(140))) {
+                AnimatedVisibility(chooser, enter = YapMotion.enterOr(motion) { YapMotion.scrimIn() }, exit = YapMotion.exitOr(motion) { YapMotion.scrimOut() }) {
                     Box(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = YapMotion.ScrimAlpha))
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close") { chooser = false }
                     )
                 }
@@ -670,8 +679,8 @@ internal fun ChatsScreen(
                         val order = choices.size - 1 - i
                         AnimatedVisibility(
                             chooser,
-                            enter = fadeIn(tween(160, delayMillis = order * 40)) + slideInVertically(tween(220, delayMillis = order * 40)) { it / 2 },
-                            exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 3 }
+                            enter = YapMotion.enterOr(motion) { YapMotion.menuIn(order) },
+                            exit = YapMotion.exitOr(motion) { YapMotion.menuOut() }
                         ) {
                             Row(
                                 Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetWhite)
@@ -687,7 +696,7 @@ internal fun ChatsScreen(
                     }
                 }
             }
-            val turn by animateFloatAsState(if (chooser) 45f else 0f, tween(200), label = "fabTurn")
+            val turn by animateFloatAsState(if (chooser) 45f else 0f, if (motion) YapMotion.press() else androidx.compose.animation.core.snap(), label = "fabTurn")
             FloatingActionButton(
                 onClick = { if (hasGroups) chooser = !chooser else newChat() },
                 shape = RoundedCornerShape(18.dp),
@@ -830,12 +839,7 @@ private fun TabEditor(existing: ChatTab?, chats: List<ChatSummary>, onSave: (Str
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var chosen by rememberSaveable { mutableStateOf(existing?.chats.orEmpty().joinToString(",")) }
     val picked = chosen.split(",").filter { it.isNotEmpty() }.toSet()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = YapSheetPalette.SheetWhite,
-        contentColor = YapSheetPalette.SheetInk,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
-    ) {
+    YapBottomSheet(if (existing == null) "New tab" else "Edit tab", onDismiss, resizable = false) { close ->
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(if (existing == null) "New tab" else "Edit tab", style = MaterialTheme.typography.titleLarge, color = YapSheetPalette.SheetInk)
             Spacer(Modifier.height(12.dp))
@@ -863,8 +867,8 @@ private fun TabEditor(existing: ChatTab?, chats: List<ChatSummary>, onSave: (Str
                 }
             }
             Spacer(Modifier.height(16.dp))
-            YapSheetPrimaryButton(label = if (existing == null) "Make tab" else "Save", onClick = { if (name.isNotBlank()) onSave(name, picked.toList()) }, enabled = name.isNotBlank())
-            if (onDelete != null) TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            YapSheetPrimaryButton(label = if (existing == null) "Make tab" else "Save", onClick = { if (name.isNotBlank()) close { onSave(name, picked.toList()) } }, enabled = name.isNotBlank())
+            if (onDelete != null) TextButton(onClick = { close(onDelete) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Delete tab", color = YapSheetPalette.SheetDanger)
             }
         }

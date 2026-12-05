@@ -97,7 +97,7 @@ internal fun KeepsStoppingHelp() {
         icon = Icons.Outlined.BatteryChargingFull,
         onClick = { open = !open }
     )
-    AnimatedVisibility(visible = open) {
+    AnimatedVisibility(visible = open, enter = YapMotion.enterOr(yapMotionAllowed()) { YapMotion.expandIn() }, exit = YapMotion.exitOr(yapMotionAllowed()) { YapMotion.expandOut() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

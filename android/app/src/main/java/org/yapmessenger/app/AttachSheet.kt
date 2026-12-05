@@ -156,68 +156,6 @@ private const val AskedKey = "asked_media"
 
 // ---------------------------------------------------------------- the sheet itself
 
-private val RestHeight = 0.6f
-
-/**
- * A bottom sheet in the same style as the forward sheet: it rises over a dimmed screen to about 60% of the height, can be dragged up to
- * full height or down to close, and is closed by the dim area or the back button. With system animations off it appears at once.
- */
-@Composable
-internal fun YapSheet(label: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val motion = systemMotionEnabled()
-    var shown by remember { mutableStateOf(!motion) }
-    val scope = rememberCoroutineScope()
-    val fraction = remember { Animatable(RestHeight) }
-    LaunchedEffect(Unit) { shown = true }
-    fun leave() { scope.launch { shown = false; if (motion) delay(260); onDismiss() } }
-    BackHandler { leave() }
-    BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = label }) {
-        val fullPx = with(LocalDensity.current) { maxHeight.toPx() }
-        AnimatedVisibility(shown, enter = if (motion) fadeIn(tween(200)) else EnterTransition.None, exit = if (motion) fadeOut(tween(200)) else ExitTransition.None) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close") { leave() }
-            )
-        }
-        AnimatedVisibility(
-            shown, Modifier.align(Alignment.BottomCenter),
-            enter = if (motion) slideInVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) { it } else EnterTransition.None,
-            exit = if (motion) slideOutVertically(tween(240, easing = FastOutLinearInEasing)) { it } else ExitTransition.None
-        ) {
-            Surface(
-                Modifier.fillMaxWidth().height(maxHeight * fraction.value).imePadding(),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = YapSheetPalette.SheetWhite, shadowElevation = 16.dp
-            ) {
-                Column(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.fillMaxWidth().height(28.dp)
-                            .semantics { contentDescription = "Drag to resize or close" }
-                            .pointerInput(fullPx) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        val v = fraction.value
-                                        scope.launch {
-                                            when {
-                                                v < 0.45f -> leave()
-                                                v > 0.8f -> fraction.animateTo(1f)
-                                                else -> fraction.animateTo(RestHeight)
-                                            }
-                                        }
-                                    }
-                                ) { change, dy ->
-                                    change.consume()
-                                    scope.launch { fraction.snapTo((fraction.value - dy / fullPx).coerceIn(0.3f, 1f)) }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) { Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetHandle)) }
-                    content()
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SheetButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
@@ -262,7 +200,7 @@ internal fun AttachSheet(
         if (access != MediaAccess.Full && !prefs.getBoolean(AskedKey, false)) { prefs.edit().putBoolean(AskedKey, true).apply(); ask() }
     }
     LaunchedEffect(access) { items = if (access == MediaAccess.None) emptyList() else withContext(Dispatchers.IO) { loadMedia(context) } }
-    YapSheet("Attach", onDismiss) {
+    YapBottomSheet("Attach", onDismiss) { close ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             SheetButton(Icons.Outlined.Image, "Gallery", Modifier.weight(1f)) { onDismiss(); choices.gallery() }
             SheetButton(Icons.Outlined.CameraAlt, "Camera", Modifier.weight(1f)) { onDismiss(); choices.camera() }
@@ -317,7 +255,7 @@ internal fun AttachSheet(
                 }
             }
             FilledIconButton(
-                onClick = { choices.send(chosen, caption.trim()); onDismiss() },
+                onClick = { choices.send(chosen, caption.trim()); close(onDismiss) },
                 modifier = Modifier.size(48.dp), shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Lime, contentColor = Ink)
             ) { Icon(Icons.AutoMirrored.Filled.Send, if (chosen.size == 1) "Send 1 selected" else "Send ${chosen.size} selected", Modifier.size(22.dp)) }

@@ -55,13 +55,7 @@ internal fun MediaAndFilesRow(messages: List<ChatMessage>, images: Map<String, I
         icon = Icons.Outlined.PhotoLibrary,
         onClick = if (any) ({ open = true }) else null
     )
-    if (open) ModalBottomSheet(
-        onDismissRequest = { open = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = YapSheetPalette.SheetWhite,
-        contentColor = YapSheetPalette.SheetInk,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
-    ) {
+    if (open) YapBottomSheet("Media and files", { open = false }, resizable = false) { _ ->
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 24.dp)) {
             MediaAndFiles(messages, images)
         }

@@ -11,7 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -389,15 +391,8 @@ private fun AvatarPickerSheet(
     onRemovePhoto: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var making by rememberSaveable { mutableStateOf(false) }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = YapSheetPalette.SheetWhite,
-        contentColor = YapSheetPalette.SheetInk,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = YapSheetPalette.SheetHandle) }
-    ) {
+    YapBottomSheet("Your avatar", onDismiss, resizable = false) { _ ->
         AvatarPickerContent(
             photo = photo,
             photoSaving = photoSaving,
@@ -566,6 +561,7 @@ internal fun OnboardingContent(
     onRequestBackground: () -> Unit = {}
 ) {
     var step by rememberSaveable { mutableIntStateOf(initialStep) }
+    val motion = yapMotionAllowed() && !reduceMotion
     var name by rememberSaveable { mutableStateOf(initialName) }
     var colour by rememberSaveable { mutableIntStateOf(initialColour) }
     var avatarCode by rememberSaveable { mutableStateOf(initialAvatar?.encode().orEmpty()) }
@@ -610,7 +606,7 @@ internal fun OnboardingContent(
                                 .weight(1f)
                                 .height(4.dp)
                                 .clip(CircleShape)
-                                .background(if (i <= step) Lime else YapSheetPalette.StageBorder)
+                                .background(animateColorAsState(if (i <= step) Lime else YapSheetPalette.StageBorder, if (motion) YapMotion.press() else androidx.compose.animation.core.snap(), label = "step bar").value)
                         )
                     }
                     Text(
@@ -666,7 +662,10 @@ internal fun OnboardingContent(
                         .navigationBarsPadding()
                         .padding(horizontal = 22.dp, vertical = 22.dp)
                 ) {
-                    when (step) {
+                    AnimatedContent(step, transitionSpec = {
+                        if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
+                    }, label = "onboarding step") { stepShown ->
+                    when (stepShown) {
                         0 -> {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -802,6 +801,7 @@ internal fun OnboardingContent(
                                 }
                             )
                         }
+                    }
                     }
                 }
             }
@@ -1016,7 +1016,7 @@ internal fun ProfileContent(
                             )
                         }
                     )
-                    AnimatedVisibility(visible = details) {
+                    AnimatedVisibility(visible = details, enter = YapMotion.enterOr(yapMotionAllowed()) { YapMotion.expandIn() }, exit = YapMotion.exitOr(yapMotionAllowed()) { YapMotion.expandOut() }) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -192,136 +192,16 @@ internal fun ConversationScreen(
 
     val sheetTopOffset by animateDpAsState(
         targetValue = if (stageExpanded && !selecting && !searching) 444.dp else 78.dp,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (yapMotionAllowed()) YapMotion.sheetSpring<androidx.compose.ui.unit.Dp>() else androidx.compose.animation.core.snap<androidx.compose.ui.unit.Dp>(),
         label = "conversationSheetTopOffset"
     )
 
     Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
-        // Dark top stage (compact bar, selection bar, search bar, or expanded quick stage)
-        when {
-            selecting -> {
-                Row(
-                    Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { chosen = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection", tint = YapSheetPalette.StageText) }
-                    Text("${chosen.size} selected", color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    val single = messages.firstOrNull { it.id in chosen && !it.notice }.takeIf { chosen.size == 1 }
-                    if (single != null && onReact != null && single.msgId != null && !preview) IconButton(onClick = {
-                        onReplyChange(ReplyTarget(single.msgId, quoteOf(single.body), if (single.mine) "You" else single.sender ?: chat.name)); chosen = emptySet()
-                    }) { Icon(Icons.AutoMirrored.Outlined.Reply, "Reply", tint = YapSheetPalette.StageText) }
-                    if (single != null) IconButton(onClick = { details(single.id) }) { Icon(Icons.Outlined.Info, "Message details", tint = YapSheetPalette.StageText) }
-                    val copyText = selectionCopyText(messages, chosen)
-                    IconButton(onClick = {
-                        clipboard.setText(AnnotatedString(copyText))
-                        android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
-                        chosen = emptySet()
-                    }, enabled = copyText.isNotEmpty()) {
-                        Icon(Icons.Outlined.ContentCopy, "Copy", tint = if (copyText.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
-                    }
-                    if (onForward != null && !preview) {
-                        IconButton(onClick = {
-                            onForward(messages.filter { it.id in chosen && !it.notice && it.msgId != null })
-                            chosen = emptySet()
-                        }) { Icon(Icons.AutoMirrored.Outlined.Send, "Forward", tint = YapSheetPalette.StageText) }
-                    }
-                    if (onDelete != null && !preview) {
-                        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete for me", tint = YapSheetPalette.StageText) }
-                    }
-                }
-            }
-            searching -> {
-                Row(
-                    Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search", tint = YapSheetPalette.StageText) }
-                    val focus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-                    TextField(
-                        query, { query = it }, singleLine = true,
-                        placeholder = { Text("Search this chat", color = YapSheetPalette.StageMuted.copy(alpha = 0.7f)) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { step(true) }),
-                        colors = TextFieldDefaults.colors(
-                            focusedTextColor = YapSheetPalette.StageText,
-                            unfocusedTextColor = YapSheetPalette.StageText,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Lime,
-                            unfocusedIndicatorColor = YapSheetPalette.StageBorder,
-                            cursorColor = Lime
-                        ),
-                        modifier = Modifier.weight(1f).focusRequester(focus)
-                    )
-                    Text(
-                        if (query.isBlank()) "" else if (matches.isEmpty()) "None" else "${matchAt + 1}/${matches.size}",
-                        color = YapSheetPalette.StageMuted,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
-                    )
-                    IconButton(onClick = { step(true) }, enabled = matches.isNotEmpty()) {
-                        Icon(Icons.Default.KeyboardArrowUp, "Previous match", tint = if (matches.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
-                    }
-                    IconButton(onClick = { step(false) }, enabled = matches.isNotEmpty()) {
-                        Icon(Icons.Default.KeyboardArrowDown, "Next match", tint = if (matches.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
-                    }
-                }
-            }
-            !stageExpanded -> {
-                Row(
-                    Modifier.fillMaxWidth().height(78.dp).padding(start = 6.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = YapSheetPalette.StageText)
-                    }
-                    Box(Modifier.sharedAvatar(chat.id)) { YapAvatar(if (preview || secure) chat.name else "", chat.group, 40, photo = chat.photo) }
-                    Spacer(Modifier.width(12.dp))
-                    Column(
-                        Modifier.weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClickLabel = if (chat.group) "Group details" else "Expand chat actions") {
-                                if (chat.group) group() else stageExpanded = true
-                            }
-                            .padding(vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            chat.name,
-                            color = YapSheetPalette.StageText,
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            if (online) {
-                                Box(Modifier.size(6.dp).background(Lime, CircleShape))
-                            }
-                            if (secure && sendEnabled) {
-                                Icon(Icons.Outlined.Lock, null, tint = Lime, modifier = Modifier.size(12.dp))
-                            }
-                            Text(
-                                buildString {
-                                    append(subtitle)
-                                    if (muted) append(" · Muted")
-                                },
-                                color = if (muted) YapSheetPalette.StageMuted else if (online) Lime else YapSheetPalette.StageMuted,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    IconButton(onClick = { searching = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Search, "Search this chat", tint = YapSheetPalette.StageText)
-                    }
-                    IconButton(onClick = controls, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = YapSheetPalette.StageText)
-                    }
-                }
-            }
-            else -> {
+        // Dark top stage. The compact bar or the expanded stage is the base; the selection bar and the search bar fade in over it.
+        val barsMotion = yapMotionAllowed()
+        val countShown = remember { mutableIntStateOf(0) }
+        if (chosen.isNotEmpty()) countShown.intValue = chosen.size
+        if (stageExpanded && !selecting && !searching) {
                 // Solid Ink expanded stage behind the sheet
                 Box(
                     modifier = Modifier
@@ -428,8 +308,139 @@ internal fun ConversationScreen(
                         }
                     }
                 }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().height(78.dp).padding(start = 6.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = back, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = YapSheetPalette.StageText)
+                    }
+                    Box(Modifier.sharedAvatar(chat.id)) { YapAvatar(if (preview || secure) chat.name else "", chat.group, 40, photo = chat.photo) }
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        Modifier.weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClickLabel = if (chat.group) "Group details" else "Expand chat actions") {
+                                if (chat.group) group() else stageExpanded = true
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            chat.name,
+                            color = YapSheetPalette.StageText,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (online) {
+                                Box(Modifier.size(6.dp).background(Lime, CircleShape))
+                            }
+                            if (secure && sendEnabled) {
+                                Icon(Icons.Outlined.Lock, null, tint = Lime, modifier = Modifier.size(12.dp))
+                            }
+                            Text(
+                                buildString {
+                                    append(subtitle)
+                                    if (muted) append(" · Muted")
+                                },
+                                color = if (muted) YapSheetPalette.StageMuted else if (online) Lime else YapSheetPalette.StageMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(onClick = { searching = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Search, "Search this chat", tint = YapSheetPalette.StageText)
+                    }
+                    IconButton(onClick = controls, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.MoreVert, if (secure) "Contact details" else "Connection controls", tint = YapSheetPalette.StageText)
+                    }
+                }
+            }
+        androidx.compose.animation.AnimatedVisibility(
+            selecting,
+            enter = YapMotion.enterOr(barsMotion) { YapMotion.itemIn() }, exit = YapMotion.exitOr(barsMotion) { YapMotion.itemOut() }
+        ) {
+            Box(Modifier.fillMaxWidth().background(YapSheetPalette.StageInk)) {
+                Row(
+                    Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { chosen = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection", tint = YapSheetPalette.StageText) }
+                    Text("${countShown.intValue} selected", color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    val single = messages.firstOrNull { it.id in chosen && !it.notice }.takeIf { chosen.size == 1 }
+                    if (single != null && onReact != null && single.msgId != null && !preview) IconButton(onClick = {
+                        onReplyChange(ReplyTarget(single.msgId, quoteOf(single.body), if (single.mine) "You" else single.sender ?: chat.name)); chosen = emptySet()
+                    }) { Icon(Icons.AutoMirrored.Outlined.Reply, "Reply", tint = YapSheetPalette.StageText) }
+                    if (single != null) IconButton(onClick = { details(single.id) }) { Icon(Icons.Outlined.Info, "Message details", tint = YapSheetPalette.StageText) }
+                    val copyText = selectionCopyText(messages, chosen)
+                    IconButton(onClick = {
+                        clipboard.setText(AnnotatedString(copyText))
+                        android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                        chosen = emptySet()
+                    }, enabled = copyText.isNotEmpty()) {
+                        Icon(Icons.Outlined.ContentCopy, "Copy", tint = if (copyText.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                    if (onForward != null && !preview) {
+                        IconButton(onClick = {
+                            onForward(messages.filter { it.id in chosen && !it.notice && it.msgId != null })
+                            chosen = emptySet()
+                        }) { Icon(Icons.AutoMirrored.Outlined.Send, "Forward", tint = YapSheetPalette.StageText) }
+                    }
+                    if (onDelete != null && !preview) {
+                        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete for me", tint = YapSheetPalette.StageText) }
+                    }
+                }
             }
         }
+        androidx.compose.animation.AnimatedVisibility(
+            searching && !selecting,
+            enter = YapMotion.enterOr(barsMotion) { YapMotion.itemIn() }, exit = YapMotion.exitOr(barsMotion) { YapMotion.itemOut() }
+        ) {
+            Box(Modifier.fillMaxWidth().background(YapSheetPalette.StageInk)) {
+                Row(
+                    Modifier.fillMaxWidth().height(78.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search", tint = YapSheetPalette.StageText) }
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                    TextField(
+                        query, { query = it }, singleLine = true,
+                        placeholder = { Text("Search this chat", color = YapSheetPalette.StageMuted.copy(alpha = 0.7f)) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { step(true) }),
+                        colors = TextFieldDefaults.colors(
+                            focusedTextColor = YapSheetPalette.StageText,
+                            unfocusedTextColor = YapSheetPalette.StageText,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Lime,
+                            unfocusedIndicatorColor = YapSheetPalette.StageBorder,
+                            cursorColor = Lime
+                        ),
+                        modifier = Modifier.weight(1f).focusRequester(focus)
+                    )
+                    Text(
+                        if (query.isBlank()) "" else if (matches.isEmpty()) "None" else "${matchAt + 1}/${matches.size}",
+                        color = YapSheetPalette.StageMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                    IconButton(onClick = { step(true) }, enabled = matches.isNotEmpty()) {
+                        Icon(Icons.Default.KeyboardArrowUp, "Previous match", tint = if (matches.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                    IconButton(onClick = { step(false) }, enabled = matches.isNotEmpty()) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Next match", tint = if (matches.isNotEmpty()) YapSheetPalette.StageText else YapSheetPalette.StageMuted)
+                    }
+                }
+            }
+        }
+
 
         // Foreground conversation sheet
         Surface(
@@ -495,6 +506,7 @@ internal fun ConversationScreen(
                             }
                         }
                         items(rows, key = { it.key }) { row ->
+                            Column(yapAnimateItem(placement = false)) {
                             if (row is ConversationRow.Day) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp).semantics(mergeDescendants = true) { heading() },
@@ -511,6 +523,7 @@ internal fun ConversationScreen(
                                 }
                                 return@items
                             }
+                        }
                             val message = (row as ConversationRow.Message).message
                             val index = messageIndex.getValue(message.id)
                             val sameAsPrev = index > 0 && !messages[index - 1].notice && messages[index - 1].mine == message.mine && messages[index - 1].sender == message.sender && dayOf[index - 1] == dayOf[index]
@@ -569,8 +582,11 @@ internal fun ConversationScreen(
                         dismiss = { pickerOpen = false },
                         pick = { emoji -> pickerOpen = false; onReact(single, emoji); chosen = emptySet() }
                     )
-                    if (awayFromBottom && !selecting) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        awayFromBottom && !selecting, Modifier.align(Alignment.BottomEnd),
+                        enter = YapMotion.enterOr(yapMotionAllowed()) { YapMotion.itemIn() }, exit = YapMotion.exitOr(yapMotionAllowed()) { YapMotion.itemOut() }
+                    ) {
+                        Box(Modifier.padding(end = 16.dp, bottom = 12.dp)) {
                             SmallFloatingActionButton(
                                 onClick = { scope.launch { listState.scrollToItem(rows.size); followBottom = true; seen = messages.size } },
                                 containerColor = YapSheetPalette.SheetSurface,
@@ -603,7 +619,12 @@ internal fun ConversationScreen(
                 if (!preview) AttachmentNotice()
                 if (busyNote != null && !preview) Text(busyNote, color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
-                if (replyTo != null && !preview) ReplyBar(replyTo) { onReplyChange(null) }
+                var lastReply by remember { mutableStateOf(replyTo) }
+                if (replyTo != null) lastReply = replyTo
+                androidx.compose.animation.AnimatedVisibility(
+                    replyTo != null && !preview,
+                    enter = YapMotion.enterOr(barsMotion) { YapMotion.expandIn() }, exit = YapMotion.exitOr(barsMotion) { YapMotion.expandOut() }
+                ) { lastReply?.let { ReplyBar(it) { onReplyChange(null) } } }
                 Composer(
                     draft = if (preview) "" else draft,
                     onDraft = onDraft,
@@ -706,7 +727,7 @@ private fun MessageBubble(
     val reach = with(density) { SwipeReach.toPx() }
     val shift = remember { androidx.compose.animation.core.Animatable(0f) }
     val swipeScope = rememberCoroutineScope()
-    val motion = systemMotionEnabled()
+    val motion = yapMotionAllowed()
     val canSwipe = !selecting && (onReply != null || onForward != null)
     val place = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     LaunchedEffect(chosen) { if (chosen) place[0]?.takeIf { it.isAttached }?.let { onAnchor(it.boundsInWindow()) } }
@@ -724,9 +745,9 @@ private fun MessageBubble(
                 onDragEnd = {
                     val at = shift.value
                     if (at >= limit && onReply != null) onReply() else if (at <= -limit && onForward != null) onForward()
-                    swipeScope.launch { if (motion) shift.animateTo(0f) else shift.snapTo(0f) }
+                    swipeScope.launch { if (motion) shift.animateTo(0f, YapMotion.sheetSpring()) else shift.snapTo(0f) }
                 },
-                onDragCancel = { swipeScope.launch { shift.snapTo(0f) } },
+                onDragCancel = { swipeScope.launch { if (motion) shift.animateTo(0f, YapMotion.sheetSpring()) else shift.snapTo(0f) } },
                 onHorizontalDrag = { change, amount ->
                     change.consume()
                     val next = (shift.value + amount * 0.6f).coerceIn(if (onForward != null) -reach else 0f, if (onReply != null) reach else 0f)
