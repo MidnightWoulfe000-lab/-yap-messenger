@@ -143,6 +143,7 @@ This is a debug build for development testing. The first release's limits are in
 ### What is being built
 
 - **Backing up your profile, friends and groups**, so a new phone doesn't mean starting again. You choose Off, Easy (locked with your phone's screen lock), Strict (locked with a recovery code only you hold), or a place you choose (any cloud app or a USB stick), plus moving straight from an old phone to a new one. Messages are not included. The [plan](docs/proposals/profile-backup-v1.md) and [specification](docs/proposals/profile-backup-spec-v1.md) are waiting for an outside review before anything is built.
+- **Messages over the internet, with nothing to set up**: straight between phones when both are online, held for later when one is offline, and the mesh when there's no internet, without showing anyone your internet address. The [plan](docs/proposals/internet-v2.md) is a draft waiting for decisions and a review.
 - **More for messages**: editing, delete for everyone, mentions and disappearing messages. See [message extras](docs/proposals/message-extras-v1.md).
 - The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them.
 

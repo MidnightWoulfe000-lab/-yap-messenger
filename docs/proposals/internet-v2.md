@@ -1,0 +1,185 @@
+# Proposal: Yap over the internet, with nothing to set up
+
+**Status: draft for the owner's decisions and an outside review; do not implement.**
+Written 5 December 2026 from a conversation with the owner. Nothing here is built,
+tested or measured. Per `AGENTS.md` it changes routing, adds new transports and touches
+what relays and other services can learn, so it needs its own written review before any
+code is written. It invents no cryptography: every part below is an existing, published
+design (libsignal, Yap's outer layer and hourly labels, Tor through Arti, Nostr), and how
+they are combined is what the review must check.
+
+**Audience: the owner and reviewers.**
+
+## Why
+
+Yap works nearby today. Over the internet it does nothing: the old relay
+([relay-server/](../../relay-server/)) is switched off because it files every message
+under one fixed mailbox, which would link the [hourly addresses](rotating-address-labels.md)
+back together, it cannot deliver to groups, and a fixed mailbox must never reach nearby
+traffic ([local mesh v3.1](local-mesh-v3.1-group-envelopes.md), "Not covered"). Flare's
+"Your friends" mode ([Flare](flare-v1.md)) also needs the internet.
+
+## What the owner has decided (5 December 2026)
+
+1. **Three ways a message travels:** directly when both phones are online, held for
+   later when one of them is offline, and over the mesh when there is no internet.
+   **Yap chooses the route**, not the user, the same way there is one "nearby messaging"
+   switch.
+2. **Nothing to set up.** A normal person installs Yap, adds a friend and it works, like
+   WhatsApp. No mailboxes, servers, accounts or Tor apps. Choices live in Settings for
+   people who want them.
+3. **Security is a level people choose** (Standard, Private, Enhanced). Each option below
+   says which levels allow it.
+4. **The owner pays for no servers**, apart from possibly one tiny wake-up service (§5).
+5. **How the phone wakes up for new messages is the user's choice:** Google push,
+   UnifiedPush, or Just Yap (§5).
+6. **Compression:** no general compression of messages. Sealed data cannot be compressed,
+   text messages are too short to gain and photos and voice notes are already compressed.
+   Documents may be compressed on the sender's phone before sealing, once reviewed (§8).
+7. Set aside for now: a shared pool of volunteer relays with a contribution share, and
+   storage allotments through anonymous tokens (Privacy Pass). Both are recorded at the
+   end as later ideas.
+
+## 1. The routes
+
+Every message is the same end-to-end encrypted libsignal message, wrapped in the same
+outer layer and addressed by the same hourly label as on the mesh. Only the way it
+travels differs. A message may go by more than one route at once: each has its own ID,
+duplicates are already dropped, and the first copy to arrive wins.
+
+| Route | When | How |
+| --- | --- | --- |
+| Mesh | No internet, or the friend is nearby | As today |
+| Direct | Both phones online | Phone to phone through Tor (§2) |
+| Held for later | The friend is offline | Left sealed on three free public Nostr relays, reached through Tor (§3) |
+
+## 2. Direct, through built-in Tor
+
+- Yap includes Tor through **Arti**, the Tor Project's Rust implementation, alongside
+  Yap's own Rust code. The user never sees it.
+- While Yap is active, a phone can be reached at its own **onion address**, so neither
+  phone learns the other's internet address and no home router or mobile network needs
+  any setup.
+- How a friend learns your current onion address, how often it changes, and how it is
+  kept from linking to your hourly labels is open question 1. It would be sent only to
+  friends, inside the existing end-to-end encrypted session.
+- **Cost:** Arti makes the app larger (roughly 10 to 20 MB, to be measured), the first
+  connection takes a few seconds, and keeping an onion address reachable all day costs
+  battery. The default is to keep it reachable only while Yap is open or has just woken
+  (§5), and to rely on the held-for-later route otherwise.
+
+## 3. Held for later, on free Nostr relays
+
+- **Nostr** is an open network of thousands of independently run relays that store small
+  signed events for anyone, for free. Yap would store each sealed envelope as one Nostr
+  event, tagged with its hourly label, on **three relays** picked from a built-in list, so
+  one relay going down loses nothing.
+- **No new identity:** Nostr requires each event to be signed. Yap signs each event with a
+  fresh random key used once, so events cannot be linked by their signer.
+- **Always through Tor**, so a relay does not see the internet address of whoever posts
+  or collects.
+- **Collecting:** the friend's Yap asks the relays for events tagged with the labels it
+  expects for the last 25 hours ([rotating labels](rotating-address-labels.md) §3 and §4),
+  opens what is for it, and ignores anything it cannot open.
+- **The linking problem (open question 2).** Asking one relay for several labels at once
+  tells that relay those labels belong together, which undoes the hourly addresses. Ways
+  to avoid it: ask for each label over a separate Tor circuit, spread the questions over
+  time and relays, or mix in labels that are not yours. The review must pick one.
+- **Expiry:** events carry an expiry time (Nostr's published expiration tag) matching the
+  envelope's own lifetime. Relays that ignore it may keep sealed data longer; it stays
+  sealed.
+- **Limits:** each relay sets its own size and rate limits. Text fits easily. Photos and
+  voice notes may not; open question 3.
+- The built-in relay list is updated with the app. Settings lets anyone add their own or a
+  community's relay by QR code, and the existing `relay-server` could later speak the same
+  interface for people who want to run one.
+
+## 4. Groups
+
+Group messages already have their own labels on the mesh. The held-for-later route would
+store them the same way under the group label. How a group's members collect without
+each request linking them together is part of open question 2.
+
+## 5. Waking up for new messages
+
+The choice is in Settings:
+
+| Option | Speed | Battery | Who learns what | Levels |
+| --- | --- | --- | --- | --- |
+| Google push | Instant | Lowest | Google sees when your Yap gets a wake-up, never the message or who sent it | Standard |
+| UnifiedPush | Instant | Low | The push provider you choose (for example ntfy) sees when; Google sees nothing. Needs a small extra app | Standard, Private |
+| Just Yap | Within a few minutes, or instant while a connection is kept open | A little more | No one beyond the relays | All, and the only one under Enhanced |
+
+- A wake-up carries no message, only "check now". The phone then collects through Tor.
+- **Google push needs a sender.** Something must hold Yap's Google key to send the
+  wake-up, so this option needs one tiny service (perhaps on a free cloud tier). Who runs
+  it, and what it would learn (that a wake-up was asked for, and when), is open
+  question 4.
+- **Two builds (open question 5).** Google's push library is closed-source; privacy app
+  stores such as F-Droid will not carry an app that includes it. The usual answer is a
+  Play Store build with Google push and a fully open build with UnifiedPush and Just Yap.
+
+## 6. Keeping the internet and the mesh apart
+
+- Nothing sent over the internet carries an identifier that is also used on the mesh,
+  apart from the hourly labels both already share by design.
+- Whether a phone on the mesh may pass a stranger's sealed message on to the internet
+  (helpful at a festival where only some phones have signal) is open question 6. It is
+  off until decided.
+
+## 7. Optional extras in Settings
+
+- **"Use this phone as a mailbox":** one switch on an old phone left plugged in at home,
+  reachable through Tor, holding its owner's and their friends' messages. Briar's
+  "Briar Mailbox" does the same and is a useful reference.
+- **Friends holding messages for each other:** an online friend's phone could hold a
+  sealed text for another friend. It costs that friend a little data and battery and
+  needs care not to reveal who is friends with whom; later, if at all.
+
+## 8. Storage and size
+
+- Relays hold only sealed envelopes, only until they expire, and the collecting phone
+  never asks for anything to be kept.
+- A sealed text message is roughly half a kilobyte (to be measured), so space is not the
+  limit; media and relay rate limits are.
+- Documents may be compressed (for example with zstd) on the sender's phone before
+  sealing. Compression before encryption can leak information through sizes, so this
+  needs the review's agreement first.
+
+## Open questions
+
+1. How friends learn each other's onion address, how often it changes, and how it is kept
+   unlinkable to the hourly labels.
+2. How to collect several labels (your own, and your groups') without telling a relay
+   they belong together.
+3. Media over the held-for-later route: size limits, splitting into pieces, or only small
+   media, with larger files going direct or over the mesh.
+4. Who runs the Google push sender, if the owner chooses to offer Google push, and what it
+   learns.
+5. One build or two (Play Store with Google push, and a fully open build).
+6. Whether mesh phones may pass strangers' sealed messages on to the internet.
+7. Which Nostr relays go in the built-in list, and what happens when one disappears or
+   misbehaves (drops events, floods with junk).
+8. Abuse: someone filling relays or a friend's mailbox. Yap's existing effort stamp may be
+   reusable; relays also apply their own limits.
+9. Measurement on real phones: battery with Arti, time to first connection, delivery
+   delay with each wake-up option.
+
+## Later ideas, set aside (5 December 2026)
+
+- **A shared pool of volunteer relays:** anyone running a relay chooses how much of it to
+  share with every Yap user, like Tor's volunteer network. Needs a way to find relays
+  without a central list, defences against spies joining, and abuse limits.
+- **Storage allotments through anonymous tokens** (Privacy Pass): a relay gives each person
+  a fixed amount of space without learning who they are.
+- **Funding:** grants such as NLnet / NGI Zero, and donations, if Yap ever runs its own
+  relays.
+
+## Needed before building
+
+1. The owner's answers to the open questions that are choices (4, 5, 6, and the default
+   wake-up for Standard).
+2. A short experiment: Arti in the Android app (size, start time, battery), and posting
+   and collecting a sealed envelope on public Nostr relays through Tor.
+3. An outside review of this design with those answers and results.
+4. A real-phone test of each route, per the project's rules.
