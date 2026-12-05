@@ -36,6 +36,33 @@ not need the internet, an account or a server.
   on. It sits alongside "Hide me now". There is no default-off setting and no
   blur-until-tapped (the owner decided against both).
 
+## Two modes (owner, 5 December 2026)
+
+A flare is posted in one of two modes:
+
+- **Everyone nearby.** Everything above: a throwaway name, passed from phone to phone over
+  the mesh, deleted after 20 minutes, no internet.
+- **Your friends.** Like a story. It goes **only to your friends**, under your real name
+  and avatar, and **only over the internet** (the relay), never over the mesh to
+  strangers. It waits for the internet relay, which is switched off for now.
+
+Still to settle for "Your friends", in writing and with its own review before any code:
+
+1. **Whether one flare can be posted in both modes at once.** If it can, a friend at the
+   same event sees the same clip under your throwaway name and under your real name, and
+   so learns which throwaway name is yours. The app would have to say so.
+2. **How it reaches many friends.** A 30-second clip is about 380 KB, so encrypting it
+   separately for each friend does not scale. The likely way is the one attachments use:
+   encrypt the media once and send each friend only the small key to open it, over their
+   existing end-to-end encrypted session. That reuses an existing design, but it still needs
+   writing down and reviewing; nothing here is new cryptography until it is reviewed.
+3. **Who sees it:** all friends, chosen friends, or a group.
+4. **How long it lasts** for friends (the nearby mode's 20 minutes, or longer, such as 24
+   hours).
+5. **Whether friends can reply**, which would open the chat with you.
+6. What the relay can see: when you post and roughly how big it is, though not what it is
+   or who it is for beyond what relay delivery already reveals.
+
 ## Media
 
 Existing open-source codecs only, and no new codec work.
@@ -134,7 +161,8 @@ closeness or distance.
 
 ## Needed before building
 
-1. **v3.1 shipped.** Flare is for a later update.
+1. **v3.1 shipped.** Flare is for a later update. The "Your friends" mode also needs the
+   internet relay switched on.
 2. **A codec experiment:** encode and play the clips and photos on real phones, and settle
    sizes, quality, encode time and battery.
 3. **A spread simulation** at different crowd sizes (50, 500, 5,000), to set the
