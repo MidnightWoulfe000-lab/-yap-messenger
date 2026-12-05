@@ -945,6 +945,23 @@ impl State {
         }
     }
 
+    /// A friend told us their name has changed. It is cleaned like a pairing name, an empty name
+    /// changes nothing, and a contact that is not ready (or not there) is left alone. Contacts
+    /// cannot be renamed locally yet; when they can, a local nickname must win over this.
+    pub(super) fn set_contact_name(&mut self, id: &str, name: &str) {
+        let cleaned: String = name.chars().filter(|c| !c.is_control()).collect();
+        let name = truncate_name(cleaned.trim());
+        if name.is_empty() {
+            return;
+        }
+        if let Some(c) = self.contacts.get_mut(id)
+            && c.ready
+            && !c.hidden
+        {
+            c.name = name;
+        }
+    }
+
     fn take_profile(&mut self, args: &Value) {
         if let Some(n) = args.get("my_name").and_then(Value::as_str) {
             self.profile =

@@ -400,8 +400,11 @@ internal class SecureModel(private val application: Application) {
             repository.call("profile_photo_set", args)
         }
     }
+    /** Tells the encrypted database the profile name, so friends are sent it when it changes. */
+    fun setProfileName(name: String) { submit { repository.call("profile_name_set", JSONObject().put("name", name.trim())) } }
     private fun openIdentity() {
         val result = repository.open(); initialized = true; publish(result)
+        runCatching { repository.call("profile_name_set", JSONObject().put("name", myProfileName())) }
         val photoData = repository.call("profile_photo_get").getJSONObject("data")
         val photo = if (photoData.isNull("photo")) "" else photoData.getString("photo")
         main.post { profileJpeg = if (photo.isEmpty()) null else android.util.Base64.decode(photo, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING) }

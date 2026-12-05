@@ -161,7 +161,8 @@ fn the_profile_photo_goes_first_after_pairing_and_a_photo_round_trips() {
     assert_eq!(view_b["view"]["attachments"][id]["state"], 3);
     assert_eq!(fetch(&mut b, id), photo);
 
-    // B had no photo: nothing was sent the other way, and a photo chosen later is not pushed.
+    // B had no photo: nothing was sent the other way. A photo chosen later is pushed to the
+    // friend (see profile_updates.rs), so B now has the received one and its own queued one.
     assert_eq!(deliver(&mut b, &mut a, false), 5); // receipts only
     call(
         &mut b,
@@ -171,8 +172,8 @@ fn the_profile_photo_goes_first_after_pairing_and_a_photo_round_trips() {
     let after = call(&mut b, "view", json!({}));
     assert_eq!(
         attachment_messages(&after).len(),
-        1,
-        "only the received one"
+        2,
+        "the received one and the new one sent"
     );
 }
 

@@ -10,7 +10,9 @@
 //! contact as soon as pairing is complete.
 use crate::attachments::{Err as AttachErr, PUBLISHED, Store};
 use crate::bytes;
-use crate::engine::{self, AVATAR_NAME, GROUP_PHOTO_NAME, State};
+use crate::engine::{
+    self, AVATAR_CLEAR_NAME, AVATAR_NAME, GROUP_PHOTO_NAME, PROFILE_NAME_NAME, State,
+};
 use anyhow::{Result, anyhow, ensure};
 use rand::{TryRngCore, rngs::OsRng};
 use serde::Deserialize;
@@ -30,6 +32,9 @@ use yap_sqlcipher::{
 const STATE_KEY: &str = "endpoint.state.v1";
 const SETTINGS_KEY: &str = "host.settings.v1";
 const PHOTO_KEY: &str = "profile.photo.v1";
+const PROFILE_NAME_KEY: &str = "profile.name.v1";
+/// The photo version recorded for a friend who was last told there is no photo.
+const NO_PHOTO: &[u8] = b"none";
 const SETTINGS_MAX: usize = 64 * 1024;
 /// Space for attachments, in bytes: the starting value of the owner's setting (5 GB).
 pub const ATTACHMENT_SPACE: u64 = 5 * 1024 * 1024 * 1024;
@@ -249,6 +254,30 @@ impl Vault {
                 }
                 return Ok(json!({"ok":true,"data":{}}));
             }
+            "profile_name_set" => {
+                // The name friends are told about when it changes; the engine's own copy (for
+                // pairing) still comes with each pairing call.
+                let name: String = request
+                    .args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect();
+                let name: String = name.trim().chars().take(32).collect();
+                if name.is_empty() {
+                    self.store
+                        .conn
+                        .execute("DELETE FROM meta WHERE key = ?1", [PROFILE_NAME_KEY])?;
+                } else {
+                    self.store.conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                        params![PROFILE_NAME_KEY, name.as_bytes()],
+                    )?;
+                }
+                return Ok(json!({"ok":true,"data":{}}));
+            }
             "attachment_limit_set" => {
                 let limit = request
                     .args
@@ -297,7 +326,13 @@ impl Vault {
             let _ = self.store.delete(&id, None);
         }
         let (data, mut view) = result?;
+        if let Some(v) = self.send_names(&view, now)? {
+            view = v;
+        }
         if let Some(v) = self.send_avatars(&view, now)? {
+            view = v;
+        }
+        if let Some(v) = self.tidy_profile_files(&view, now)? {
             view = v;
         }
         if let Some(v) = self.send_group_photos(&view, now)? {
@@ -307,6 +342,7 @@ impl Vault {
             view = v;
         }
         self.add_attachments(&mut view);
+        Self::hide_profile_files(&mut view);
         Ok(json!({"ok":true,"view":view,"data":data}))
     }
 
@@ -524,15 +560,40 @@ impl Vault {
                     .collect()
             })
             .unwrap_or_default();
+        // The marker records which photo (by hash, or "none") the friend was last sent, so a
+        // photo that is changed or removed later is sent again. A marker from before versions
+        // were recorded counts as up to date.
+        let photo = self.meta_get(PHOTO_KEY);
+        let version: Vec<u8> = match &photo {
+            Some(p) => Sha256::digest(p).to_vec(),
+            None => NO_PHOTO.to_vec(),
+        };
         let mut latest = None;
         for contact in ready {
             let marker = format!("avatar.done.{contact}");
-            if self.meta_has(&marker) {
-                continue;
-            }
-            if let Some(photo) = self.meta_get(PHOTO_KEY) {
-                let args = json!({"contact":contact,"kind":1,"name":AVATAR_NAME,
-                    "mime":"image/jpeg","data":bytes::encode(&photo)});
+            let sent_before = if self.meta_has(&marker) {
+                match self.meta_get(&marker) {
+                    Some(v) if v == version => continue,
+                    Some(v) => Some(v),
+                    None => {
+                        self.mark_version(&marker, &version, now)?;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let args = if let Some(photo) = &photo {
+                Some(json!({"contact":contact,"kind":1,"name":AVATAR_NAME,
+                    "mime":"image/jpeg","data":bytes::encode(photo)}))
+            } else if sent_before.is_some_and(|v| v != NO_PHOTO) {
+                // The photo was removed: tell the friend to stop showing the old one.
+                Some(json!({"contact":contact,"kind":3,"name":AVATAR_CLEAR_NAME,
+                    "mime":"application/octet-stream","data":bytes::encode(&[0u8])}))
+            } else {
+                None
+            };
+            if let Some(args) = args {
                 let sent = self
                     .prepare_attachment(&args, now)
                     .and_then(|prepared| self.step("send_attachment", &prepared, now));
@@ -542,12 +603,200 @@ impl Vault {
                     Err(_) => continue,
                 }
             }
-            self.store.conn.execute(
-                "INSERT OR REPLACE INTO meta(key, ival) VALUES (?1, ?2)",
-                params![marker, now as i64],
-            )?;
+            self.mark_version(&marker, &version, now)?;
         }
         Ok(latest)
+    }
+
+    fn mark_version(&self, marker: &str, version: &[u8], now: u64) -> Result<()> {
+        self.store.conn.execute(
+            "INSERT OR REPLACE INTO meta(key, ival, bval) VALUES (?1, ?2, ?3)",
+            params![marker, now as i64, version],
+        )?;
+        Ok(())
+    }
+
+    /// Sends the profile name again to friends who met the real name, when it has changed. Only
+    /// contacts paired in person qualify (`through` is empty): someone added through a group may
+    /// only know the name chosen for that group, and real names can be hidden there, so they never
+    /// get the real name from here. A contact new since the last request is marked, not sent to,
+    /// as the pairing gave them the name already. Must run before `send_avatars`, whose marker
+    /// tells a new contact from an old one.
+    fn send_names(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        let present: std::collections::HashSet<String> = view["contacts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| c["id"].as_str().map(|id| format!("name.done.{id}")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let stale: Vec<String> = {
+            let mut q = self
+                .store
+                .conn
+                .prepare("SELECT key FROM meta WHERE key LIKE 'name.done.%'")?;
+            q.query_map([], |r| r.get::<_, String>(0))?
+                .filter_map(|k| k.ok())
+                .filter(|k| !present.contains(k))
+                .collect()
+        };
+        for key in stale {
+            self.store
+                .conn
+                .execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        }
+        let Some(name) = self.meta_get(PROFILE_NAME_KEY).filter(|n| !n.is_empty()) else {
+            return Ok(None);
+        };
+        let version = Sha256::digest(&name).to_vec();
+        let ready: Vec<String> = view["contacts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|c| c["ready"] == true && c["through"].is_null())
+                    .filter_map(|c| c["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut latest = None;
+        for contact in ready {
+            let marker = format!("name.done.{contact}");
+            if self.meta_get(&marker).is_some_and(|v| v == version) {
+                continue;
+            }
+            let is_new = !self.meta_has(&format!("avatar.done.{contact}"));
+            if !is_new {
+                let args = json!({"contact":contact,"kind":3,"name":PROFILE_NAME_NAME,
+                    "mime":"text/plain","data":bytes::encode(&name)});
+                let sent = self
+                    .prepare_attachment(&args, now)
+                    .and_then(|prepared| self.step("send_attachment", &prepared, now));
+                match sent {
+                    Ok((_, v)) => latest = Some(v),
+                    Err(_) => continue,
+                }
+            }
+            self.mark_version(&marker, &version, now)?;
+        }
+        Ok(latest)
+    }
+
+    /// Looks after the hidden profile files in the chats. A received name is applied, then its
+    /// message removed. Of the received photos only the newest stays (a "no photo" one removes
+    /// them all and itself), so a new photo replaces the old and the chat never fills up. Sent
+    /// profile files go once the friend's phone has confirmed them. Files still arriving are left.
+    fn tidy_profile_files(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        struct M {
+            contact: String,
+            ui_id: u64,
+            name: String,
+            mine: bool,
+            confirmed: bool,
+            file: String,
+        }
+        let published: std::collections::HashSet<String> = self
+            .store
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, _, state, _)| *state == PUBLISHED)
+            .map(|(id, ..)| bytes::hex(&id))
+            .collect();
+        let mut all: Vec<M> = view["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let a = m["attachment"].as_object()?;
+                let name = a.get("name")?.as_str()?;
+                if !engine::is_profile_file(name) {
+                    return None;
+                }
+                Some(M {
+                    contact: m["contact"].as_str()?.to_owned(),
+                    ui_id: m["ui_id"].as_u64()?,
+                    name: name.to_owned(),
+                    mine: m["mine"] == true,
+                    confirmed: !m["receipt_at"].is_null() || !m["acknowledged_at"].is_null(),
+                    file: a.get("id")?.as_str()?.to_owned(),
+                })
+            })
+            .collect();
+        all.sort_by_key(|m| m.ui_id);
+        let mut to_apply: Vec<(String, String, String)> = Vec::new();
+        let mut to_delete: Vec<(String, u64)> = Vec::new();
+        let contacts: std::collections::BTreeSet<String> =
+            all.iter().map(|m| m.contact.clone()).collect();
+        for contact in contacts {
+            let mine_of = |m: &&M| m.contact == contact;
+            for m in all.iter().filter(mine_of).filter(|m| m.mine && m.confirmed) {
+                to_delete.push((contact.clone(), m.ui_id));
+            }
+            let got: Vec<&M> = all.iter().filter(mine_of).filter(|m| !m.mine).collect();
+            for m in got.iter().filter(|m| m.name == PROFILE_NAME_NAME) {
+                if published.contains(&m.file) {
+                    to_apply.push((contact.clone(), m.file.clone(), String::new()));
+                    to_delete.push((contact.clone(), m.ui_id));
+                }
+            }
+            let photos: Vec<&&M> = got.iter().filter(|m| m.name != PROFILE_NAME_NAME).collect();
+            if let Some(newest) = photos.iter().rfind(|m| published.contains(&m.file)) {
+                for m in &photos {
+                    if m.ui_id < newest.ui_id
+                        || (m.ui_id == newest.ui_id && m.name == AVATAR_CLEAR_NAME)
+                    {
+                        to_delete.push((contact.clone(), m.ui_id));
+                    }
+                }
+            }
+        }
+        let mut latest = None;
+        for (contact, file, _) in to_apply {
+            let Ok(id) = id_of(&file) else { continue };
+            if let Ok((plain, _)) = self.open_attachment(&id)
+                && plain.len() <= 256
+                && let Ok(name) = String::from_utf8(plain)
+                && let Ok((_, v)) = self.step(
+                    "contact_name_set",
+                    &json!({"contact":contact,"name":name}),
+                    now,
+                )
+            {
+                latest = Some(v);
+            }
+        }
+        for (contact, ui_id) in to_delete {
+            if let Ok((data, v)) = self.step(
+                "delete_message",
+                &json!({"contact":contact,"ui_id":ui_id}),
+                now,
+            ) {
+                for id in data["removed_attachments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().and_then(|s| id_of(s).ok()))
+                {
+                    let _ = self.store.delete(&id, None);
+                }
+                latest = Some(v);
+            }
+        }
+        Ok(latest)
+    }
+
+    /// Takes the hidden name and "no photo" files out of what the host is shown, even while they
+    /// are still arriving.
+    fn hide_profile_files(view: &mut Value) {
+        if let Some(list) = view["messages"].as_array_mut() {
+            list.retain(|m| {
+                !matches!(
+                    m["attachment"]["name"].as_str(),
+                    Some(AVATAR_CLEAR_NAME | PROFILE_NAME_NAME)
+                )
+            });
+        }
     }
 
     /// Sends a group's picture to its members as a hidden attachment. Only the phone that made the
@@ -1056,5 +1305,37 @@ mod avatar_marker_tests {
         v.send_avatars(&view, 1).unwrap();
         assert!(v.meta_has("avatar.done.kept"));
         assert!(!v.meta_has("avatar.done.gone"));
+    }
+
+    #[test]
+    fn the_real_name_is_never_sent_to_a_contact_added_through_a_group() {
+        let dir = std::env::temp_dir().join(format!("yap-name-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut v = Vault::open(&dir.join("v.db"), &[7u8; 32]).unwrap();
+        v.store
+            .conn
+            .execute(
+                "INSERT OR REPLACE INTO meta(key, bval) VALUES ('profile.name.v1', ?1)",
+                [b"Real Name".to_vec()],
+            )
+            .unwrap();
+        // A new contact in person is marked (the pairing gave them the name); one through a group
+        // is not even marked, and is never sent anything, whether it is new or old.
+        let view = json!({"contacts":[
+            {"id":"inperson","ready":true,"through":null},
+            {"id":"viagroup","ready":true,"through":"g1"},
+            {"id":"oldviagroup","ready":true,"through":"g1"}]});
+        v.store
+            .conn
+            .execute(
+                "INSERT OR REPLACE INTO meta(key, ival) VALUES ('avatar.done.oldviagroup', 1)",
+                [],
+            )
+            .unwrap();
+        assert!(v.send_names(&view, 1).unwrap().is_none());
+        assert!(v.meta_has("name.done.inperson"));
+        assert!(!v.meta_has("name.done.viagroup"));
+        assert!(!v.meta_has("name.done.oldviagroup"));
     }
 }

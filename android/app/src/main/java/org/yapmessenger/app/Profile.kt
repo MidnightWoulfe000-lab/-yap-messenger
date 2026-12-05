@@ -147,6 +147,7 @@ internal class ProfileStore(context: Context, private val secure: SecureModel? =
         colour = newColour.coerceIn(0, AvatarColours.lastIndex)
         avatar = newAvatar?.sanitised()
         prefs.edit().putString("name", name).putInt("colour", colour).putString("avatar_spec", avatar?.encode().orEmpty()).apply()
+        secure?.setProfileName(name)
         sendStylePictureIfNeeded()
     }
 

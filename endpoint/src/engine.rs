@@ -193,6 +193,15 @@ pub struct AttachmentInfo {
 /// The file name that marks a profile photo sent automatically after pairing (a local convention:
 /// the manifest has no field for it, see `stage4.md`).
 pub const AVATAR_NAME: &str = "yap-avatar";
+/// Sent in place of a new profile photo when the photo was removed: friends then show no photo.
+pub const AVATAR_CLEAR_NAME: &str = "yap-avatar-clear";
+/// A changed profile name, sent as a tiny hidden file (its bytes are the name in UTF-8).
+pub const PROFILE_NAME_NAME: &str = "yap-profile-name";
+/// True for the hidden files that carry a friend's profile: they are never chat messages and
+/// never count as unread.
+pub fn is_profile_file(name: &str) -> bool {
+    matches!(name, AVATAR_NAME | AVATAR_CLEAR_NAME | PROFILE_NAME_NAME)
+}
 /// The file name that marks a group's picture sent to its members. Like the avatar it is not a chat
 /// message: it is left out of the group chat view and adopted only if it matches the group's signed info.
 pub const GROUP_PHOTO_NAME: &str = "yap-group-photo";
@@ -1299,7 +1308,7 @@ impl State {
             })
             .transpose()?;
         let contacts=self.contacts.iter().filter(|(_,c)|!c.hidden).map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
-            let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0) && m.attachment.as_ref().is_none_or(|a|a.name!=AVATAR_NAME)).count();
+            let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0) && m.attachment.as_ref().is_none_or(|a|!is_profile_file(&a.name))).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
                 "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint),"through":c.through}))}).collect::<Result<Vec<_>>>()?;
         Ok(
@@ -1398,6 +1407,10 @@ pub async fn transact(
                 .send_reaction(text("contact")?, text("target")?, text("emoji")?, now)
                 .await?
         }
+        "contact_name_set" => {
+            state.set_contact_name(text("contact")?, text("name")?);
+            json!({})
+        }
         "send_attachment" => {
             let pieces = args
                 .get("pieces")
@@ -1453,7 +1466,7 @@ pub async fn transact(
             // A contact's profile photo is not a chat message: it stays.
             let mut removed = Vec::new();
             state.messages.retain(|m| {
-                let a = m.attachment.as_ref().filter(|a| a.name != AVATAR_NAME);
+                let a = m.attachment.as_ref().filter(|a| !is_profile_file(&a.name));
                 let gone = m.contact == contact && (a.is_some() || m.attachment.is_none());
                 if gone && let Some(a) = a {
                     removed.push(a.id.clone());
