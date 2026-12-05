@@ -177,6 +177,29 @@ popular relays. The built-in list needs relays that are known to accept Tor (ope
 question 7), checked regularly. A relay run by Yap's community, or the existing
 `relay-server` speaking the same interface, may be needed sooner than planned.
 
+## Relay survey (5 December 2026)
+
+A second run tested 60 public relays through Tor, three round trips each (post, then
+collect over a separate circuit), on one home connection from Windows. Full table in
+[experiments/arti-nostr/README.md](../../experiments/arti-nostr/README.md).
+
+- **Reliable (3 of 3): 13 relays**, most posting in 0.2 to 0.7 s and collecting in 0.1 to
+  0.5 s, for example relay.nostr.net, nostr.21crypto.ch, relay.angor.io,
+  nostr.bitcoiner.social and the two yakihonne relays. Two more were slow.
+- **Mostly (2 of 3): 3 relays**, including relay.primal.net and relay.damus.io.
+- **60 KB:** 15 of the 16 relays tried accepted it. One refused it as "not in our web of
+  trust".
+- **Why the rest failed:** the relay's own rules (identity checks, allow-lists, payment,
+  the test event kind not allowed), hosts that look dead, timeouts at the Tor exit
+  (nos.lol, relay.nostr.band and others, which fits Tor blocking but is not proven), and
+  HTTP and certificate errors.
+- **Not tested:** .onion relays, other days and locations, real phones.
+
+**What this means:** enough free relays accept Yap's traffic through Tor to pick three
+with spares, so §3 can work without the owner running a server. The built-in list must be
+checked regularly (relays change rules and disappear), and the event kind Yap uses must
+be one relays accept. Choosing the kind is part of open question 7.
+
 ## Open questions
 
 1. How friends learn each other's onion address, how often it changes, and how it is kept
