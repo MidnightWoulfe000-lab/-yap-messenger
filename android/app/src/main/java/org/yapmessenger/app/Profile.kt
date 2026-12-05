@@ -664,7 +664,7 @@ internal fun OnboardingContent(
                 ) {
                     AnimatedContent(step, transitionSpec = {
                         if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
-                    }, label = "onboarding step") { stepShown ->
+                    }, label = "onboarding step") { stepShown -> Column(Modifier.fillMaxWidth()) {
                     when (stepShown) {
                         0 -> {
                             Column(
@@ -802,7 +802,7 @@ internal fun OnboardingContent(
                             )
                         }
                     }
-                    }
+                    } }
                 }
             }
         }
