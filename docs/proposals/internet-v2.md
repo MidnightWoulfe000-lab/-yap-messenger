@@ -32,7 +32,8 @@ traffic ([local mesh v3.1](local-mesh-v3.1-group-envelopes.md), "Not covered"). 
    says which levels allow it.
 4. **The owner pays for no servers**, apart from possibly one tiny wake-up service (§5).
 5. **How the phone wakes up for new messages is the user's choice:** Google push,
-   UnifiedPush, or Just Yap (§5).
+   UnifiedPush, or Just Yap (§5). **Standard defaults to Google push** (owner, 5 December
+   2026), so messages arrive instantly for most people. Private and Enhanced do not use it.
 6. **Compression:** no general compression of messages. Sealed data cannot be compressed,
    text messages are too short to gain and photos and voice notes are already compressed.
    Documents may be compressed on the sender's phone before sealing, once reviewed (§8).
@@ -177,8 +178,9 @@ The choice is in Settings:
 
 ## Needed before building
 
-1. The owner's answers to the open questions that are choices (4, 5, 6, and the default
-   wake-up for Standard).
+1. The owner's answers to the open questions that are choices (4, 5 and 6). The default
+   wake-up for Standard is decided: Google push. That makes question 4 (who runs the push
+   sender) a requirement, not an option.
 2. A short experiment: Arti in the Android app (size, start time, battery), and posting
    and collecting a sealed envelope on public Nostr relays through Tor.
 3. An outside review of this design with those answers and results.
