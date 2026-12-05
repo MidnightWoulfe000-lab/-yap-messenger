@@ -275,7 +275,7 @@ internal fun PairingContent(
                 if (friend == null && !tapMain && searching) {
                     Row(
                         Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(YapShapes.Small)
                             .background(YapSheetPalette.PillActiveBg)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -373,9 +373,9 @@ private fun PairingQr(value: String) {
             Modifier.sizeIn(maxWidth = 216.dp, maxHeight = 216.dp)
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(YapShapes.Large)
                 .background(Ink)
-                .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, YapSheetPalette.StageBorder, YapShapes.Large)
                 .semantics { contentDescription = "Your Yap pairing code. It changes every minute." }
         ) {
             val n = g.size
@@ -444,7 +444,7 @@ private fun SecureField(
             onValueChange,
             label = { Text(label, color = YapSheetPalette.SheetMuted) },
             singleLine = singleLine,
-            shape = RoundedCornerShape(16.dp),
+            shape = YapShapes.Medium,
             colors = colors,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth()
@@ -457,7 +457,7 @@ private fun SecureField(
             placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = YapSheetPalette.SheetMuted.copy(alpha = 0.7f)) }) else null,
             singleLine = singleLine,
             maxLines = maxLines,
-            shape = RoundedCornerShape(16.dp),
+            shape = YapShapes.Medium,
             colors = colors,
             modifier = Modifier.fillMaxWidth()
         )
@@ -523,9 +523,9 @@ internal fun SecureConnectionsContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
-                Modifier.clip(RoundedCornerShape(50))
+                Modifier.clip(YapShapes.Small)
                     .background(YapSheetPalette.StageCard)
-                    .border(1.dp, if (meshEnabled) Lime.copy(alpha = 0.5f) else YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                    .border(1.dp, if (meshEnabled) Lime.copy(alpha = 0.5f) else YapSheetPalette.StageBorder, YapShapes.Small)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
@@ -535,9 +535,9 @@ internal fun SecureConnectionsContent(
                 )
             }
             Box(
-                Modifier.clip(RoundedCornerShape(50))
+                Modifier.clip(YapShapes.Small)
                     .background(YapSheetPalette.StageCard)
-                    .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                    .border(1.dp, YapSheetPalette.StageBorder, YapShapes.Small)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
@@ -578,7 +578,7 @@ internal fun SecureConnectionsContent(
                 if (meshEnabled) {
                     androidx.compose.material3.OutlinedButton(
                         onClick = disableMesh,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = YapShapes.Medium,
                         border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -594,7 +594,7 @@ internal fun SecureConnectionsContent(
                 Row(
                     Modifier.fillMaxWidth()
                         .heightIn(min = 52.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(YapShapes.Small)
                         .clickable(role = Role.Button, onClick = { showAdvanced = !showAdvanced })
                         .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -623,7 +623,7 @@ internal fun SecureConnectionsContent(
                                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap mesh log", MeshLog.text()))
                                 copied = true
                             },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = YapShapes.Medium,
                             border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -667,7 +667,7 @@ internal fun SecureConnectionsContent(
                         if (relayConfigured) {
                             androidx.compose.material3.OutlinedButton(
                                 onClick = removeRelay,
-                                shape = RoundedCornerShape(16.dp),
+                                shape = YapShapes.Medium,
                                 border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -721,7 +721,7 @@ internal fun SecureIdentityContent(
                 }
                 Column(
                     Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(YapShapes.Medium)
                         .background(YapSheetPalette.SheetSurface)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -837,7 +837,7 @@ internal fun SecureStorageContent(
                 androidx.compose.material3.OutlinedButton(
                     onClick = { confirm = true },
                     enabled = !locked,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = YapShapes.Medium,
                     border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = YapSheetPalette.SheetDanger,
@@ -1018,7 +1018,7 @@ internal fun AboutContent(licences: (() -> Unit)?, onStageHeader: Boolean = fals
     if (!onStageHeader) {
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(YapShapes.Medium)
                 .background(YapSheetPalette.StageInk)
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1057,7 +1057,7 @@ internal fun AboutContent(licences: (() -> Unit)?, onStageHeader: Boolean = fals
                 Text("Build preview. Fetches the latest debug APK from GitHub when you ask.", color = YapSheetPalette.SheetMuted)
                 androidx.compose.material3.OutlinedButton(
                     onClick = {},
-                    shape = RoundedCornerShape(16.dp),
+                    shape = YapShapes.Medium,
                     border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)

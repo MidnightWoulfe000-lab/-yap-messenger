@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 /** A rounded card of list rows. Put [YapCardDivider] between the rows. */
 @Composable
 internal fun YapListCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = YapShapes.Medium
     Column(
         modifier.fillMaxWidth()
             .clip(shape)
@@ -58,7 +58,7 @@ internal fun YapRoundAction(
     Column(
         modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(YapShapes.Medium)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -96,7 +96,7 @@ internal fun YapSegmented(
     onPick: (Int) -> Unit
 ) {
     val roomy = LocalDensity.current.fontScale <= 1.3f
-    val shape = RoundedCornerShape(14.dp)
+    val shape = YapShapes.Small
     Row(
         modifier.fillMaxWidth()
             .clip(shape)
@@ -110,7 +110,7 @@ internal fun YapSegmented(
             Box(
                 Modifier.then(if (roomy) Modifier.weight(1f) else Modifier.widthIn(min = 64.dp))
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(YapShapes.Small)
                     .background(if (selected) YapSheetPalette.PillActiveBg else androidx.compose.ui.graphics.Color.Transparent)
                     .selectable(selected = selected, role = Role.RadioButton) { onPick(i) }
                     .padding(horizontal = 10.dp),

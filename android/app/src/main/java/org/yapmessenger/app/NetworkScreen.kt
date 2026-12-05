@@ -397,7 +397,7 @@ internal fun NetworkVisualisation(
         val transition = rememberInfiniteTransition(label = "Radar pulse")
         transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = YapMotion.Ambient)), label = "Radar phase").value
     } else -1f
-    val violet = Color(0xFFA06CF5)
+    val violet = Violet
     val nodes = if (preview) listOf(
         VisualNode("You", "", .5f, .5f, true, myColour),
         VisualNode("Ravi", "Local mesh", .2f, .24f, tint = Blue),
@@ -580,7 +580,7 @@ internal fun NetworkVisualisation(
                     fx[i] = p.x
                     fy[i] = p.y
                 }
-                val glowTint = if (nodes[i].tint == Blue) Color(0xFF78A4FF) else nodes[i].tint
+                val glowTint = if (nodes[i].tint == Blue) BlueGlow else nodes[i].tint
                 lightR[i] = glowTint.red
                 lightG[i] = glowTint.green
                 lightB[i] = glowTint.blue

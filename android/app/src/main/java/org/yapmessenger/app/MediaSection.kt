@@ -87,7 +87,7 @@ internal fun MediaAndFiles(messages: List<ChatMessage>, images: Map<String, Imag
                     Image(
                         bitmap,
                         "Photo, tap to open",
-                        Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp))
+                        Modifier.weight(1f).aspectRatio(1f).clip(YapShapes.XSmall)
                             .clickable(onClickLabel = "Open photo", role = Role.Button) { viewing = bitmap },
                         contentScale = ContentScale.Crop
                     )

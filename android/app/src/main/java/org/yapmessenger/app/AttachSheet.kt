@@ -159,7 +159,7 @@ private const val AskedKey = "asked_media"
 @Composable
 private fun SheetButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        modifier.heightIn(min = 72.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+        modifier.heightIn(min = 72.dp).clip(YapShapes.Medium).clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.size(48.dp).background(YapSheetPalette.PillIdleBg, CircleShape), contentAlignment = Alignment.Center) {
@@ -240,14 +240,14 @@ internal fun AttachSheet(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(YapSheetPalette.SheetSurface).padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.weight(1f).clip(YapShapes.Large).background(YapSheetPalette.SheetSurface).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f)) {
                     if (caption.isEmpty()) Text("Add a caption…", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
                     BasicTextField(
                         caption, { caption = it.take(500) }, maxLines = 3,
-                        textStyle = TextStyle(color = YapSheetPalette.SheetInk, fontSize = 15.sp),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = YapSheetPalette.SheetInk),
                         cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Caption" }
@@ -270,18 +270,18 @@ private fun MediaTile(item: MediaItem, selectedAs: Int, onClick: () -> Unit) {
     LaunchedEffect(item.uri) { tile = withContext(Dispatchers.IO) { loadTile(context, item, 256) } }
     val what = if (item.video) "Video ${formatDuration(item.durationMs)}" else "Photo"
     Box(
-        Modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(YapSheetPalette.SheetSurface)
+        Modifier.aspectRatio(1f).clip(YapShapes.XSmall).background(YapSheetPalette.SheetSurface)
             .toggleableTile(selectedAs > 0, what, onClick)
     ) {
         tile?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (item.video) Text(
             formatDuration(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f), YapShapes.XSmall).padding(horizontal = 5.dp, vertical = 1.dp)
         )
         if (selectedAs > 0) {
             Box(Modifier.fillMaxSize().background(Lime.copy(alpha = 0.22f)))
             Text(
-                "$selectedAs", color = Ink, style = MaterialTheme.typography.labelMedium, fontSize = 12.sp,
+                "$selectedAs", color = Ink, style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).background(Lime, CircleShape).wrapContentSize(Alignment.Center)
             )
         }

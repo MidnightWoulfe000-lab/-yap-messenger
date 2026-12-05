@@ -22,6 +22,14 @@ These are starting brand tokens, not a complete accessible palette. Test contras
 
 The native implementation keeps the original Android type family and weights, with outline icons, quieter surfaces and inset separators. The ink background is deeper than the initial token so the network fabric and lime controls have clearer contrast. Settings uses a plain heading and grouped rows; the detached corner flourish has been removed.
 
+## Shape and type tokens
+
+All in `YapTheme.kt`. Use these instead of writing a radius or a font size by hand.
+
+- **Shapes (`YapShapes`):** `XSmall` 8 dp, `Small` 12 dp, `Medium` 16 dp (buttons, cards, fields), `Large` 24 dp (large cards, dialogs), `Sheet` (top corners 28 dp). `CircleShape` is for avatars, round icon buttons, dots, badges, sheet handles and thin bars only. No capsule buttons, chips, tabs or fields.
+- **Type:** use `MaterialTheme.typography`. The scale is 32 and 28 (headlines), 22 and 17 (titles), 16, 14 and 13 (body), 14, 12 and 11 (labels). Do not set `fontSize` by hand; `YapType.Emoji` (24 sp) is only for emoji glyphs.
+- **Surfaces:** `SurfaceDeep`, `SurfaceMid` and `SurfaceRaised` step up from the ink background; `Violet`, `BlueGlow`, `LimeBright` and `LimeEdge` complete the palette. Avatar and artwork colours are content and stay where they are drawn.
+
 ## Layout and interaction
 
 - Primary navigation: Chats, Network and Settings. Groups live within Chats.

@@ -58,7 +58,7 @@ private fun InfoField(label: String, value: String, onValue: (String) -> Unit, m
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         label = { Text(label, color = YapSheetPalette.SheetMuted) },
         supportingText = { Text("${value.toByteArray().size} of $max", color = YapSheetPalette.SheetMuted) },
-        shape = RoundedCornerShape(16.dp),
+        shape = YapShapes.Medium,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = YapSheetPalette.SheetInk,
             unfocusedTextColor = YapSheetPalette.SheetInk,
@@ -184,7 +184,7 @@ internal fun GroupCreateContent(
                     "Couldn't create the group: $status",
                     color = YapSheetPalette.SheetInk,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Coral.copy(alpha = 0.16f)).padding(12.dp)
+                    modifier = Modifier.fillMaxWidth().clip(YapShapes.Small).background(Coral.copy(alpha = 0.16f)).padding(12.dp)
                 )
                 Spacer(Modifier.height(4.dp))
                 YapSheetPrimaryButton(
@@ -311,9 +311,9 @@ internal fun GroupInviteContent(
             if (group != null) {
                 Box(
                     Modifier.padding(end = 12.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(YapShapes.Small)
                         .background(YapSheetPalette.StageCard)
-                        .border(1.dp, YapSheetPalette.StageBorder, RoundedCornerShape(50))
+                        .border(1.dp, YapSheetPalette.StageBorder, YapShapes.Small)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(

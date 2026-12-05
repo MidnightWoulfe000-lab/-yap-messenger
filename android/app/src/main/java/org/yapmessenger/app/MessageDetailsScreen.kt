@@ -200,11 +200,11 @@ private fun MessagePreviewBlock(message: ChatMessage) {
         bottomStart = if (message.mine) 20.dp else 6.dp,
         bottomEnd = if (message.mine) 6.dp else 20.dp
     )
-    val container = RoundedCornerShape(20.dp)
+    val container = YapShapes.Medium
     Box(
         Modifier.fillMaxWidth()
             .clip(container)
-            .background(Color(0xFF0D111A), container)
+            .background(SurfaceMid, container)
             .border(1.dp, YapSheetPalette.StageBorder, container)
             .padding(14.dp)
     ) {
@@ -220,7 +220,7 @@ private fun MessagePreviewBlock(message: ChatMessage) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
+                    Modifier.size(40.dp).background(Blue, YapShapes.Small),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))

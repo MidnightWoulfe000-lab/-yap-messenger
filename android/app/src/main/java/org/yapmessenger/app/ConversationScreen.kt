@@ -244,13 +244,13 @@ internal fun ConversationScreen(
                             YapAvatar(if (preview || secure) chat.name else "", chat.group, 54, photo = chat.photo)
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(chat.name, color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleMedium, fontSize = 17.sp)
+                        Text(chat.name, color = YapSheetPalette.StageText, style = MaterialTheme.typography.titleMedium)
                         Text(subtitle, color = YapSheetPalette.StageMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(12.dp))
 
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(24.dp),
+                            shape = YapShapes.Large,
                             color = YapSheetPalette.StageCard
                         ) {
                             Column(
@@ -320,7 +320,7 @@ internal fun ConversationScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(
                         Modifier.weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(YapShapes.Small)
                             .clickable(onClickLabel = if (chat.group) "Group details" else "Expand chat actions") {
                                 if (chat.group) group() else stageExpanded = true
                             }
@@ -330,7 +330,7 @@ internal fun ConversationScreen(
                         Text(
                             chat.name,
                             color = YapSheetPalette.StageText,
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -448,7 +448,7 @@ internal fun ConversationScreen(
                 .fillMaxSize()
                 .riseFromBottom()
                 .padding(top = sheetTopOffset),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = YapShapes.Sheet,
             color = YapSheetPalette.SheetWhite,
             shadowElevation = 10.dp
         ) {
@@ -473,7 +473,7 @@ internal fun ConversationScreen(
                         modifier = Modifier
                             .width(38.dp)
                             .height(4.dp)
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .background(YapSheetPalette.SheetHandle)
                     )
                 }
@@ -675,7 +675,7 @@ internal fun StageQuickButton(
     Column(
         modifier = Modifier
             .widthIn(min = 74.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(YapShapes.Medium)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -846,7 +846,7 @@ private fun MessageBubble(
                     )
                     if (message.replyTo != null || message.replyQuote != null) QuoteBlock(message, original, peerName, { if (selecting) toggle() else openOriginal() }, toggle)
                     if (photo != null) {
-                        val frame = RoundedCornerShape(14.dp)
+                        val frame = YapShapes.Small
                         if (image != null) {
                             androidx.compose.foundation.Image(
                                 image, "Photo",
@@ -877,7 +877,7 @@ private fun MessageBubble(
                     } else if (file) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
-                                Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)),
+                                Modifier.size(40.dp).background(Blue, YapShapes.Small),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
@@ -911,15 +911,15 @@ private fun MessageBubble(
             reactionChips(message.reactions).forEach { (emoji, count, mine) ->
                 val label = (if (count > 1) "$count people reacted" else if (mine) "You reacted" else "Reacted") + " $emoji" + if (onReact != null) ", tap to " + (if (mine) "remove" else "add yours") else ""
                 Row(
-                    Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp))
+                    Modifier.heightIn(min = 28.dp).clip(YapShapes.Small)
                         .background(if (mine) YapSheetPalette.PillActiveBg else YapSheetPalette.SheetSurface)
-                        .border(1.dp, if (mine) Lime else YapSheetPalette.SheetBorder, RoundedCornerShape(14.dp))
+                        .border(1.dp, if (mine) Lime else YapSheetPalette.SheetBorder, YapShapes.Small)
                         .then(if (onReact != null) Modifier.clickable(role = Role.Button, onClickLabel = if (mine) "Remove your reaction" else "React the same") { onReact(if (mine) "" else emoji) } else Modifier)
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                         .semantics(mergeDescendants = true) { contentDescription = label },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(emoji, fontSize = 14.sp)
+                    Text(emoji, style = MaterialTheme.typography.bodyMedium)
                     if (count > 1) Text(" $count", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -946,7 +946,7 @@ private fun MessageBubble(
                     Text(
                         messageTime(if (file) message.recipientReceiptAt ?: message.acknowledgedAt ?: message.createdAt else message.createdAt),
                         color = YapSheetPalette.SheetMuted,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
             }
@@ -968,7 +968,7 @@ private fun QuoteBlock(message: ChatMessage, original: ChatMessage?, peerName: S
     val ink = if (message.mine) Ink else YapSheetPalette.SheetInk
     Row(
         Modifier.padding(bottom = 6.dp).fillMaxWidth().heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.08f))
+            .clip(YapShapes.XSmall).background(ink.copy(alpha = 0.08f))
             .combinedClickable(role = Role.Button, onClickLabel = if (original != null) "Go to the original message" else null, onLongClickLabel = "Select message", onLongClick = longPress, onClick = { if (original != null) open() })
             .semantics(mergeDescendants = true) { contentDescription = "Replying to $author: $text" },
         verticalAlignment = Alignment.CenterVertically
@@ -985,8 +985,8 @@ private fun QuoteBlock(message: ChatMessage, original: ChatMessage?, peerName: S
 @Composable
 private fun ReplyBar(reply: ReplyTarget, cancel: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp).clip(RoundedCornerShape(14.dp))
-            .background(YapSheetPalette.SheetSurface).border(1.dp, YapSheetPalette.SheetBorder, RoundedCornerShape(14.dp)),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp).clip(YapShapes.Small)
+            .background(YapSheetPalette.SheetSurface).border(1.dp, YapSheetPalette.SheetBorder, YapShapes.Small),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.width(4.dp).height(44.dp).background(Lime))
@@ -1075,7 +1075,7 @@ private fun Composer(
     val bytes = draft.toByteArray(Charsets.UTF_8).size
     val canSend = enabled && bytes in 1..maxBytes && !pending
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = YapShapes.Large
     val voice = rememberVoiceState()
     val actions = LocalAttachmentActions.current
     // The field keeps its own text state so that it can take GIFs and stickers from the keyboard (only this kind of field tells the
@@ -1279,7 +1279,7 @@ private val SwipeReach = 96.dp
 /** The quick reactions, shown above a selected message, with a "+" for any other emoji. */
 @Composable
 private fun ReactionRow(mine: String?, modifier: Modifier, onPick: (String) -> Unit, more: () -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(28.dp), color = YapSheetPalette.SheetWhite, shadowElevation = 10.dp, border = androidx.compose.foundation.BorderStroke(1.dp, YapSheetPalette.SheetBorder)) {
+    Surface(modifier, shape = YapShapes.Large, color = YapSheetPalette.SheetWhite, shadowElevation = 10.dp, border = androidx.compose.foundation.BorderStroke(1.dp, YapSheetPalette.SheetBorder)) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             QuickReactions.forEach { emoji ->
                 Box(
@@ -1287,7 +1287,7 @@ private fun ReactionRow(mine: String?, modifier: Modifier, onPick: (String) -> U
                         .clickable(role = Role.Button) { onPick(emoji) }
                         .semantics { contentDescription = if (emoji == mine) "Remove reaction $emoji" else "React $emoji" },
                     contentAlignment = Alignment.Center
-                ) { Text(emoji, fontSize = 24.sp) }
+                ) { Text(emoji, fontSize = YapType.Emoji) }
             }
             Box(
                 Modifier.size(48.dp).clip(CircleShape).background(YapSheetPalette.SheetSurface)

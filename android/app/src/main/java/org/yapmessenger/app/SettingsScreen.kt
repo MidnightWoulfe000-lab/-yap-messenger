@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -116,7 +117,7 @@ internal fun SettingsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp)
                 .padding(bottom = 16.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(YapShapes.Medium)
                 .clickable(onClickLabel = "Edit your profile", role = Role.Button, onClick = openProfile)
                 .semantics {
                     if (canAdd) customActions = listOf(CustomAccessibilityAction("Add a friend") { addNow?.invoke(); true })
@@ -135,7 +136,7 @@ internal fun SettingsScreen(
             // Between the profile and the sheet, shown while the sheet is pulled down.
             if (canAdd) Box(Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.TopCenter) {
                 Row(
-                    Modifier.alpha(reveal).clip(RoundedCornerShape(50)).background(Lime)
+                    Modifier.alpha(reveal).clip(YapShapes.Medium).background(Lime)
                         .clickable(role = Role.Button) { addFriend?.invoke() }
                         .padding(horizontal = 22.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -160,7 +161,7 @@ internal fun SettingsScreen(
                             .padding(top = 12.dp, bottom = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetHandle))
+                        Box(Modifier.width(38.dp).height(4.dp).clip(CircleShape).background(YapSheetPalette.SheetHandle))
                     }
                 Column(
                     Modifier

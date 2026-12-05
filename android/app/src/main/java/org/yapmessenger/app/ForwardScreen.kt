@@ -114,17 +114,17 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                     // The same rounded pill as the chat list search.
                     Row(
                         Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp).height(48.dp)
-                            .clip(RoundedCornerShape(50)).background(YapSheetPalette.PillIdleBg).padding(start = 14.dp, end = 6.dp),
+                            .clip(YapShapes.Medium).background(YapSheetPalette.PillIdleBg).padding(start = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.Search, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text("Search chats", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, fontSize = 15.sp)
+                            if (query.isEmpty()) Text("Search chats", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyLarge)
                             BasicTextField(
                                 query, { query = it }, singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                textStyle = TextStyle(color = YapSheetPalette.SheetInk, fontSize = 15.sp),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = YapSheetPalette.SheetInk),
                                 cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
                                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search chats" }
                             )
@@ -143,7 +143,7 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                                 items(recent, key = { it.id }) { chat ->
                                     val on = chat.id in chosen
                                     Column(
-                                        Modifier.width(76.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
+                                        Modifier.width(76.dp).heightIn(min = 48.dp).clip(YapShapes.Medium)
                                             .toggleable(on, role = Role.Checkbox) { toggle(chat.id) }
                                             .semantics { contentDescription = "Recent chat ${chat.name}" }
                                             .padding(vertical = 6.dp),
@@ -183,7 +183,7 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                                     }
                                     Spacer(Modifier.width(14.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(chat.name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(chat.name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (chat.id in archived) Text("Archived", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
@@ -203,8 +203,8 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                             items(chosen, key = { it }) { id ->
                                 val name = byId[id]?.name.orEmpty()
                                 Row(
-                                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
-                                        .background(YapSheetPalette.PillActiveBg).border(1.dp, Lime, RoundedCornerShape(24.dp))
+                                    Modifier.heightIn(min = 48.dp).clip(YapShapes.Large)
+                                        .background(YapSheetPalette.PillActiveBg).border(1.dp, Lime, YapShapes.Large)
                                         .clickable(role = Role.Button, onClickLabel = "Remove $name") { toggle(id) }
                                         .padding(start = 14.dp, end = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically

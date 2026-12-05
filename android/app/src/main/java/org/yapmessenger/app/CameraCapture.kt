@@ -84,14 +84,14 @@ internal fun CapturePreview(photo: File, onSend: (String) -> Unit, onRetake: () 
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 14.dp),
+                Modifier.weight(1f).clip(YapShapes.Large).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f)) {
-                    if (caption.isEmpty()) Text("Add a caption…", color = Color.White.copy(alpha = 0.65f), fontSize = 15.sp)
+                    if (caption.isEmpty()) Text("Add a caption…", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge)
                     BasicTextField(
                         caption, { caption = it.take(500) }, maxLines = 3,
-                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Lime),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Lime),
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Caption" }
                     )
                 }

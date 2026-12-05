@@ -58,7 +58,7 @@ internal fun describeChange(now: GroupSettings, vote: GroupSettings): String {
 private fun SettingSwitch(label: String, sentence: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontSize = 15.5.sp)
+            Text(label, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text(sentence, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
         }
         Switch(
@@ -92,7 +92,7 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
             SettingSwitch("Removing people by vote", GroupRevokingText, s.groupRevoking) { change(JSONObject().put("group_revoking", it)) }
             SettingSwitch("Independent approval", IndependentApprovalText, s.independentApproval) { change(JSONObject().put("independent_approval", it)) }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Time to answer a newcomer", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontSize = 15.5.sp)
+                Text("Time to answer a newcomer", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(WindowText, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
                 val choices = (WindowChoices + s.minutes).distinct().sorted()
                 YapSegmented(

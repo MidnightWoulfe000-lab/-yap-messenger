@@ -197,7 +197,7 @@ internal fun AvatarMakerContent(
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (on) Ink else YapSheetPalette.SheetMuted,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(YapShapes.Small)
                                         .background(if (on) Lime else YapSheetPalette.SheetSurface)
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
@@ -243,7 +243,7 @@ private fun OptionCell(category: AvatarCategory, value: Int, label: String, spec
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(YapShapes.Small)
             .selectable(selected, role = Role.RadioButton, onClick = onPick)
             .semantics { contentDescription = "${category.label}: $label" }
             .padding(vertical = 4.dp),
@@ -258,7 +258,7 @@ private fun OptionCell(category: AvatarCategory, value: Int, label: String, spec
         }
         Text(
             label,
-            fontSize = 11.sp,
+            style = MaterialTheme.typography.labelSmall,
             lineHeight = 13.sp,
             textAlign = TextAlign.Center,
             maxLines = 2,

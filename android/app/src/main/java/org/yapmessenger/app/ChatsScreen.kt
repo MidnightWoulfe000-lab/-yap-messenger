@@ -194,14 +194,14 @@ internal fun ChatsScreen(
                 if (!showArchived) {
                     Surface(
                         onClick = openNetwork,
-                        shape = RoundedCornerShape(50),
+                        shape = YapShapes.Small,
                         color = YapSheetPalette.StageCard,
                         modifier = Modifier
                             .widthIn(max = 188.dp)
                             .border(
                                 1.dp,
                                 if (meshActive) Lime.copy(alpha = 0.45f) else YapSheetPalette.StageBorder,
-                                RoundedCornerShape(50)
+                                YapShapes.Small
                             )
                     ) {
                         Row(
@@ -227,7 +227,6 @@ internal fun ChatsScreen(
                                         text = statusLine,
                                         color = if (meshActive) Lime else YapSheetPalette.StageMuted,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -278,7 +277,7 @@ internal fun ChatsScreen(
                                 .fillMaxWidth()
                                 .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp)
                                 .height(48.dp)
-                                .clip(RoundedCornerShape(50))
+                                .clip(YapShapes.Medium)
                                 .background(YapSheetPalette.PillIdleBg)
                                 .clickable { searchFocusRequester.requestFocus() }
                                 .padding(start = if (query.isNotEmpty()) 4.dp else 14.dp, end = 6.dp),
@@ -324,8 +323,7 @@ internal fun ChatsScreen(
                                     Text(
                                         text = "Search…",
                                         color = YapSheetPalette.SheetMuted,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontSize = 15.sp
+                                        style = MaterialTheme.typography.bodyLarge
                                     )
                                 }
                                 BasicTextField(
@@ -333,9 +331,8 @@ internal fun ChatsScreen(
                                     onValueChange = { query = it },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    textStyle = TextStyle(
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
                                         color = YapSheetPalette.SheetInk,
-                                        fontSize = 15.sp,
                                         fontFamily = YapFont
                                     ),
                                     cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
@@ -379,7 +376,7 @@ internal fun ChatsScreen(
                                 Row(
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(YapShapes.Small)
                                         .background(animateColorAsState(if (on) YapSheetPalette.PillActiveBg else YapSheetPalette.PillIdleBg, if (motion) YapMotion.press() else androidx.compose.animation.core.snap(), label = "pill").value)
                                         .then(
                                             if (label.startsWith("tab:")) Modifier.combinedClickable(
@@ -683,7 +680,7 @@ internal fun ChatsScreen(
                             exit = YapMotion.exitOr(motion) { YapMotion.menuOut() }
                         ) {
                             Row(
-                                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetWhite)
+                                Modifier.heightIn(min = 48.dp).clip(YapShapes.Medium).background(YapSheetPalette.SheetWhite)
                                     .clickable(role = Role.Button) { chooser = false; go() }
                                     .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -699,7 +696,7 @@ internal fun ChatsScreen(
             val turn by animateFloatAsState(if (chooser) 45f else 0f, if (motion) YapMotion.press() else androidx.compose.animation.core.snap(), label = "fabTurn")
             FloatingActionButton(
                 onClick = { if (hasGroups) chooser = !chooser else newChat() },
-                shape = RoundedCornerShape(18.dp),
+                shape = YapShapes.Medium,
                 containerColor = Lime,
                 contentColor = Ink,
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 6.dp),
@@ -766,7 +763,6 @@ private fun ChatRow(
                 Text(
                     chat.name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontSize = 16.sp,
                     color = YapSheetPalette.SheetInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -792,7 +788,6 @@ private fun ChatRow(
                         append(text)
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 13.5.sp,
                     color = if (unread) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted,
                     fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 2,
@@ -805,7 +800,7 @@ private fun ChatRow(
                         "Removed",
                         style = MaterialTheme.typography.labelMedium,
                         color = YapSheetPalette.SheetDanger,
-                        modifier = Modifier.background(Coral.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.background(Coral.copy(alpha = .14f), YapShapes.XSmall).padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
                 if (chat.waiting) {
@@ -854,7 +849,7 @@ private fun TabEditor(existing: ChatTab?, chats: List<ChatSummary>, onSave: (Str
                 items(chats, key = { it.id }) { chat ->
                     val on = chat.id in picked
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(YapShapes.Small)
                             .toggleable(on, role = Role.Checkbox) { chosen = (if (it) picked + chat.id else picked - chat.id).joinToString(",") }
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -878,7 +873,7 @@ private fun TabEditor(existing: ChatTab?, chats: List<ChatSummary>, onSave: (Str
 @Composable
 private fun ChooserRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp, horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(YapShapes.Medium).clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(44.dp).background(YapSheetPalette.PillActiveBg, CircleShape), contentAlignment = Alignment.Center) {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -150,7 +151,7 @@ internal fun TapGuide(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(YapShapes.Medium)
             .background(YapSheetPalette.SheetSurface)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -183,7 +184,7 @@ internal fun TapGuide(
 @Composable
 internal fun TapProblemCard(problem: TapProblem, openNfcSettings: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Coral.copy(alpha = 0.16f)).padding(12.dp),
+        Modifier.fillMaxWidth().clip(YapShapes.Small).background(Coral.copy(alpha = 0.16f)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(problem.what, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall)
@@ -224,12 +225,12 @@ private fun Phone(label: String, moving: Boolean, shift: androidx.compose.ui.uni
             Modifier
                 .offset(x = shift)
                 .size(width = 46.dp, height = 78.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(YapShapes.XSmall)
                 .background(if (moving) YapSheetPalette.PillActiveBg else YapSheetPalette.SheetWhite)
-                .border(2.dp, if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetHandle, RoundedCornerShape(10.dp)),
+                .border(2.dp, if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetHandle, YapShapes.XSmall),
             contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(14.dp).clip(RoundedCornerShape(50)).background(if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetHandle))
+            Box(Modifier.size(14.dp).clip(CircleShape).background(if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetHandle))
         }
         Spacer(Modifier.height(4.dp))
         Text(label, color = if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelSmall,

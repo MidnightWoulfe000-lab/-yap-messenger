@@ -58,7 +58,7 @@ internal fun EmojiPickerDialog(dismiss: () -> Unit, pick: (String) -> Unit) {
                         Box(
                             Modifier.size(48.dp).clickable(role = Role.Button) { pick(emoji) }.semantics { contentDescription = "React $emoji" },
                             contentAlignment = Alignment.Center
-                        ) { Text(emoji, fontSize = 26.sp) }
+                        ) { Text(emoji, fontSize = YapType.Emoji) }
                     }
                 }
             }

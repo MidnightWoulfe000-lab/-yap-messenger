@@ -535,7 +535,7 @@ private fun VoiceNoteContent(attachment: AttachmentRef, mine: Boolean) {
                 color = if (fast) (if (mine) Lime else Ink) else accentColor,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(RoundedCornerShape(50))
+                modifier = Modifier.clip(YapShapes.Small)
                     .background(if (fast) accentColor else unplayed.copy(alpha = 0.35f))
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             )
@@ -554,7 +554,7 @@ private fun FileContent(attachment: AttachmentRef, mine: Boolean, from: String?)
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.then(if (attachment.ready && actions != null) Modifier.clickable(onClickLabel = "Open or share this file") { asking = true } else Modifier)
     ) {
-        Box(Modifier.size(40.dp).background(Blue, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).background(Blue, YapShapes.Small), contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Description, null, tint = White, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(12.dp))

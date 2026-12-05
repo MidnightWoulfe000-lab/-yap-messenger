@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -101,7 +102,7 @@ internal fun YapBottomSheet(
                     .then(if (resizable) Modifier.height(maxHeight * fraction.value) else Modifier.heightIn(max = maxHeight * 0.92f))
                     .offset { IntOffset(0, pulled.value.toInt()) }
                     .imePadding(),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = YapSheetPalette.SheetWhite, shadowElevation = 16.dp
+                shape = YapShapes.Sheet, color = YapSheetPalette.SheetWhite, shadowElevation = 16.dp
             ) {
                 Column(if (resizable) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
                     Box(
@@ -132,7 +133,7 @@ internal fun YapBottomSheet(
                                 }
                             },
                         contentAlignment = Alignment.Center
-                    ) { Box(Modifier.width(38.dp).height(4.dp).clip(RoundedCornerShape(50)).background(YapSheetPalette.SheetHandle)) }
+                    ) { Box(Modifier.width(38.dp).height(4.dp).clip(CircleShape).background(YapSheetPalette.SheetHandle)) }
                     content { then -> close(then) }
                 }
             }

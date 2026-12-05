@@ -147,9 +147,9 @@ private fun TapPhone(label: String, edge: Color, modifier: Modifier) {
     val labelColour = if (dark) edge else if (edge == Blue) Blue else YapSheetPalette.PillActiveText
     Column(
         modifier.size(width = 88.dp, height = 168.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(YapShapes.Large)
             .background(Brush.linearGradient(body))
-            .border(2.dp, if (dark) edge else labelColour, RoundedCornerShape(22.dp))
+            .border(2.dp, if (dark) edge else labelColour, YapShapes.Large)
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
@@ -284,7 +284,7 @@ internal fun RequestSentStage(modifier: Modifier = Modifier) {
             }
         }
         Box(
-            Modifier.size(96.dp).clip(RoundedCornerShape(30.dp)).background(YapSheetPalette.SheetSurface).border(2.dp, Blue, RoundedCornerShape(30.dp)),
+            Modifier.size(96.dp).clip(YapShapes.Large).background(YapSheetPalette.SheetSurface).border(2.dp, Blue, YapShapes.Large),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Outlined.Groups, null, tint = if (YapSheetPalette.IsDark) SoftCobalt else Blue, modifier = Modifier.size(44.dp))
@@ -300,9 +300,9 @@ internal enum class CheckState { Done, Now, Later }
 internal fun TapChecklist(items: List<Pair<String, CheckState>>, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(YapShapes.Medium)
             .background(YapSheetPalette.SheetSurface)
-            .border(1.dp, YapSheetPalette.SheetBorder, RoundedCornerShape(20.dp))
+            .border(1.dp, YapSheetPalette.SheetBorder, YapShapes.Medium)
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -401,16 +401,16 @@ internal fun LetInDialog(group: String, name: String?, groupPhoto: androidx.comp
     Dialog(onDismissRequest = onNotNow) {
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
+                .clip(YapShapes.Large)
                 .background(YapSheetPalette.SheetWhite)
-                .border(1.dp, YapSheetPalette.SheetBorder, RoundedCornerShape(28.dp))
+                .border(1.dp, YapSheetPalette.SheetBorder, YapShapes.Large)
                 .padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 YapAvatar(name = who ?: "?", size = 52)
                 Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.padding(horizontal = 8.dp).size(22.dp))
-                YapAvatar(group = true, size = 52, photo = groupPhoto, shape = RoundedCornerShape(16.dp))
+                YapAvatar(group = true, size = 52, photo = groupPhoto, shape = YapShapes.Medium)
             }
             Text(
                 "Let ${who ?: "them"} into $group?",
@@ -425,13 +425,13 @@ internal fun LetInDialog(group: String, name: String?, groupPhoto: androidx.comp
                 OutlinedButton(
                     onClick = onNotNow,
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = YapShapes.Small,
                     border = BorderStroke(1.dp, YapSheetPalette.SheetHandle)
                 ) { Text("Not now", color = YapSheetPalette.SheetInk) }
                 Button(
                     onClick = onLetIn,
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = YapShapes.Small,
                     colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
                 ) { Text("Let in", fontWeight = FontWeight.Bold) }
             }
@@ -449,9 +449,9 @@ internal fun FriendRequestDialog(name: String, group: String, onAccept: () -> Un
     Dialog(onDismissRequest = onNotNow) {
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
+                .clip(YapShapes.Large)
                 .background(YapSheetPalette.SheetWhite)
-                .border(1.dp, YapSheetPalette.SheetBorder, RoundedCornerShape(28.dp))
+                .border(1.dp, YapSheetPalette.SheetBorder, YapShapes.Large)
                 .padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -465,13 +465,13 @@ internal fun FriendRequestDialog(name: String, group: String, onAccept: () -> Un
                 OutlinedButton(
                     onClick = onNotNow,
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = YapShapes.Small,
                     border = BorderStroke(1.dp, YapSheetPalette.SheetHandle)
                 ) { Text("Not now", color = YapSheetPalette.SheetInk) }
                 Button(
                     onClick = onAccept,
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = YapShapes.Small,
                     colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
                 ) { Text("Accept", fontWeight = FontWeight.Bold) }
             }

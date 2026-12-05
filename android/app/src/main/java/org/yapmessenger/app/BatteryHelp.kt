@@ -102,7 +102,7 @@ internal fun KeepsStoppingHelp() {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 8.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(YapShapes.Small)
                 .background(YapSheetPalette.SheetSurface)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)

@@ -58,12 +58,12 @@ internal fun messageTime(value: Long, zone: ZoneId = ZoneId.systemDefault()): St
 
 /** Raised, softly lit surface used for cards and bubbles. */
 internal fun Modifier.yapSurface(shape: Shape): Modifier = this.clip(shape)
-    .background(Brush.verticalGradient(listOf(Color(0xFF151A26), Color(0xFF10141E))), shape)
+    .background(Brush.verticalGradient(listOf(SurfaceRaised, SurfaceMid)), shape)
     .border(1.dp, Surface2, shape)
 
-internal fun Modifier.yapCard(radius: Dp = 18.dp): Modifier = yapSurface(RoundedCornerShape(radius))
+internal fun Modifier.yapCard(shape: Shape = YapShapes.Medium): Modifier = yapSurface(shape)
 
-internal val LimeBrush = Brush.linearGradient(listOf(Color(0xFFD8FF63), Color(0xFFB6F21F)))
+internal val LimeBrush = Brush.linearGradient(listOf(LimeBright, LimeEdge))
 
 /** The Yap logo. Every screen uses this one composable, so a new logo is a single file swap. */
 @Composable
@@ -152,7 +152,7 @@ internal fun PageHeader(title: String, back: () -> Unit) {
 
 @Composable
 internal fun InfoNote(text: String, modifier: Modifier = Modifier, accent: Color = Soft) {
-    Row(modifier.fillMaxWidth().yapCard(14.dp).padding(14.dp), verticalAlignment = Alignment.Top) {
+    Row(modifier.fillMaxWidth().yapCard(YapShapes.Small).padding(14.dp), verticalAlignment = Alignment.Top) {
         Icon(Icons.Default.Info, null, tint = accent, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(10.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = Soft)
@@ -161,7 +161,7 @@ internal fun InfoNote(text: String, modifier: Modifier = Modifier, accent: Color
 
 @Composable
 internal fun DetailRow(title: String, subtitle: String, icon: ImageVector, onClick: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().yapCard(16.dp)
+    Row(Modifier.fillMaxWidth().yapCard(YapShapes.Medium)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = White, modifier = Modifier.size(25.dp))
@@ -176,9 +176,9 @@ internal fun DetailRow(title: String, subtitle: String, icon: ImageVector, onCli
 
 @Composable
 internal fun LimeAction(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(LimeBrush).clickable(role = Role.Button, onClick = onClick).padding(18.dp),
+    Row(Modifier.fillMaxWidth().clip(YapShapes.Medium).background(LimeBrush).clickable(role = Role.Button, onClick = onClick).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(56.dp).background(Ink, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(56.dp).background(Ink, YapShapes.Small), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Lime, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.width(16.dp))
@@ -194,7 +194,7 @@ internal fun LimeAction(title: String, subtitle: String, icon: ImageVector, onCl
 internal fun YapNavigation(screen: String, navigate: (String) -> Unit) {
     Column {
         HorizontalDivider(color = Surface2)
-        Row(Modifier.fillMaxWidth().background(Color(0xFF0A0D15))) {
+        Row(Modifier.fillMaxWidth().background(SurfaceDeep)) {
             listOf(Triple("chats", "Chats", Icons.Outlined.ChatBubbleOutline), Triple("network", "Network", Icons.Outlined.DeviceHub),
                 Triple("settings", "Settings", Icons.Outlined.Settings)).forEach { (key, title, icon) ->
                 val selected = key == screen
@@ -222,7 +222,7 @@ internal fun IconBadge(icon: ImageVector, size: Dp = 48.dp) {
 /** A card row with a lime icon, a title and a line of detail. Tappable when [onClick] is given. */
 @Composable
 internal fun ActionRow(title: String, subtitle: String, icon: ImageVector, onClick: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().yapCard(20.dp)
+    Row(Modifier.fillMaxWidth().yapCard(YapShapes.Medium)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .heightIn(min = 72.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBadge(icon)
@@ -239,7 +239,7 @@ internal fun ActionRow(title: String, subtitle: String, icon: ImageVector, onCli
 /** A quiet text-only row in a card, for secondary actions such as "Advanced". */
 @Composable
 internal fun ToggleRow(label: String, onClick: () -> Unit, open: Boolean) {
-    Row(Modifier.fillMaxWidth().yapCard(16.dp).clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp),
+    Row(Modifier.fillMaxWidth().yapCard(YapShapes.Medium).clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ChevronRight, null, tint = Soft)
@@ -259,7 +259,7 @@ internal fun OpenRow(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clip(YapShapes.Small).clickable(role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 72.dp)
             .padding(vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -334,7 +334,7 @@ internal fun YapSheetSurface(
     Surface(
         // With [rise] the sheet springs up from the bottom as its screen opens, like a chat (see riseFromBottom).
         modifier = modifier.fillMaxSize().then(if (rise) Modifier.riseFromBottom() else Modifier),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = YapShapes.Sheet,
         // No outline: on phones with curved edges a side or bottom border sat right on the bezel.
         color = YapSheetPalette.SheetWhite
     ) {
@@ -350,7 +350,7 @@ internal fun YapSheetSurface(
                         modifier = Modifier
                             .width(38.dp)
                             .height(4.dp)
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .background(YapSheetPalette.SheetHandle)
                     )
                 }
@@ -394,7 +394,7 @@ internal fun YapSheetActionRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(YapShapes.Small)
                     .background(YapSheetPalette.SheetSurface),
                 contentAlignment = Alignment.Center
             ) {
@@ -406,8 +406,8 @@ internal fun YapSheetActionRow(
             Text(
                 text = title,
                 color = titleColor,
-                style = MaterialTheme.typography.titleSmall,
-                fontSize = 15.5.sp
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
             )
             if (subtitle.isNotEmpty()) {
                 Text(
@@ -481,7 +481,7 @@ internal fun YapSheetPrimaryButton(
     androidx.compose.material3.Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = YapShapes.Medium,
         colors = ButtonDefaults.buttonColors(
             containerColor = Lime,
             contentColor = Ink,
@@ -513,7 +513,7 @@ internal fun YapSheetSecondaryButton(
 ) {
     TextButton(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = YapShapes.Medium,
         colors = ButtonDefaults.textButtonColors(
             contentColor = if (danger) YapSheetPalette.SheetDanger else YapSheetPalette.SheetMuted
         ),
@@ -539,7 +539,7 @@ internal fun YapSheetInfoBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(YapShapes.Small)
             .background(if (danger) Coral.copy(alpha = 0.12f) else YapSheetPalette.SheetSurface)
             .padding(14.dp),
         verticalAlignment = Alignment.Top
@@ -581,7 +581,7 @@ internal fun YapSheetField(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 50.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(YapShapes.Medium)
                 .background(YapSheetPalette.SheetSurface)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             contentAlignment = Alignment.CenterStart
@@ -594,7 +594,7 @@ internal fun YapSheetField(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 maxLines = maxLines,
-                textStyle = TextStyle(color = YapSheetPalette.SheetInk, fontSize = 15.sp, fontFamily = YapFont),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = YapSheetPalette.SheetInk, fontFamily = YapFont),
                 cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
                 modifier = Modifier.fillMaxWidth()
             )

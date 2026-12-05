@@ -321,7 +321,7 @@ private fun rememberPickProfilePhoto(store: ProfileStore, onSaved: () -> Unit = 
 /** A titled card, used for structured sections such as group settings, requests and media. */
 @Composable
 internal fun FormCard(title: String = "", content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = YapShapes.Medium
     Column(
         Modifier.fillMaxWidth()
             .clip(shape)
@@ -343,7 +343,7 @@ private fun NameField(name: String, onName: (String) -> Unit, placeholder: Strin
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(YapShapes.Medium)
             .background(YapSheetPalette.SheetSurface)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.CenterStart
@@ -359,9 +359,8 @@ private fun NameField(name: String, onName: (String) -> Unit, placeholder: Strin
             value = name,
             onValueChange = { onName(it.take(MaxProfileName)) },
             singleLine = true,
-            textStyle = TextStyle(
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
                 color = YapSheetPalette.SheetInk,
-                fontSize = 16.sp,
                 fontFamily = YapFont
             ),
             cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
@@ -455,7 +454,7 @@ internal fun AvatarPickerContent(
             Row(
                 Modifier.weight(1f)
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(YapShapes.Small)
                     .background(YapSheetPalette.SheetSurface)
                     .clickable(enabled = !photoSaving, role = Role.Button, onClick = onPickPhoto)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -491,7 +490,7 @@ internal fun AvatarPickerContent(
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(YapShapes.Small)
                 .background(YapSheetPalette.SheetSurface)
                 .clickable(role = Role.Button, onClick = onMakeAvatar)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -706,7 +705,7 @@ internal fun OnboardingContent(
                                 Spacer(Modifier.height(10.dp))
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(YapShapes.Small)
                                         .background(YapSheetPalette.PillIdleBg)
                                         .clickable { onShowAvatarSheet(true) }
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -844,7 +843,7 @@ private fun OnboardingPermissionTile(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(YapShapes.Small)
                 .background(if (checked) YapSheetPalette.PillActiveBg else YapSheetPalette.SheetSurface),
             contentAlignment = Alignment.Center
         ) {
@@ -864,20 +863,19 @@ private fun OnboardingPermissionTile(
                 Text(
                     text = title,
                     color = YapSheetPalette.SheetInk,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontSize = 15.5.sp
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(YapShapes.Small)
                         .background(YapSheetPalette.SheetSurface)
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = badge,
                         color = YapSheetPalette.SheetMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 10.5.sp
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
             }
@@ -1021,7 +1019,7 @@ internal fun ProfileContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 12.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(YapShapes.Small)
                                 .background(YapSheetPalette.SheetSurface)
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1185,7 +1183,7 @@ fun ProfileScreenPreview() {
 @Composable
 fun AvatarPickerSheetPreview() {
     YapTheme {
-        Box(Modifier.background(Color(0xFF10141E)).padding(top = 16.dp)) {
+        Box(Modifier.background(SurfaceMid).padding(top = 16.dp)) {
             AvatarPickerContent(
                 photo = null,
                 photoSaving = false,

@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.dp
 
 // Yap uses rounded rectangles, not pills. Material 3 buttons are fully rounded and that shape
 // cannot be themed, so these same-package versions take priority over the star import.
-internal val YapButtonShape = RoundedCornerShape(16.dp)
+internal val YapButtonShape = YapShapes.Medium
 
 // Material's disabled colours (12% / 38% opacity) fall below 3:1 on the dark surface, so a disabled
 // button looked broken. These keep it clearly inactive but readable.

@@ -412,7 +412,7 @@ internal fun GifContent(attachment: AttachmentRef, mine: Boolean, selecting: Boo
     val shown = picture
     DisposableEffect(shown) { onDispose { shown?.release() } }
     LaunchedEffect(shown, reduced) { if (shown != null && !reduced) shown.play() }
-    val frame = RoundedCornerShape(14.dp)
+    val frame = YapShapes.Small
     if (shown == null) {
         val holder = if (sticker) Modifier.size(160.dp) else Modifier.size(width = 200.dp, height = 140.dp).clip(frame).background(YapSheetPalette.SheetSurface)
         Box(holder, contentAlignment = Alignment.Center) {
@@ -449,7 +449,7 @@ internal fun GifContent(attachment: AttachmentRef, mine: Boolean, selecting: Boo
         val badge = if (sticker) "Play".takeIf { shown.animated && !shown.playing } else "GIF".takeIf { !shown.playing }
         if (badge != null) Text(
             badge, color = Ink, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Lime, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Lime, YapShapes.XSmall).padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }
