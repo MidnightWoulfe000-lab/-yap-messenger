@@ -1,0 +1,4051 @@
+{
+  "bootstrap_ms": 5913,
+  "date": "2026-12-05",
+  "event_kind": 4242,
+  "relays": [
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 593,
+            "found": true,
+            "found_ms": 593
+          },
+          "collect_connect": {
+            "tls_ms": 1201,
+            "tor_connect_ms": 2729,
+            "total_ms": 5040,
+            "websocket_ms": 1110
+          },
+          "event_id": "e959161d414ac806208a0b501d4ebb92475df9b31c5fff091f0657f54c9c72e9",
+          "label": "ce4f3ed43ecbdfe36d9ca44b6b5d7e0b",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 364
+          },
+          "post_connect": {
+            "tls_ms": 698,
+            "tor_connect_ms": 1965,
+            "total_ms": 3303,
+            "websocket_ms": 640
+          },
+          "relay": "relay.primal.net"
+        },
+        {
+          "event_id": "2cb1c26d082a0faff23321c4499e6a2cc4c9d1c2f085d3e1972280c3621bd6d5",
+          "label": "1e31fa566f751cd8615b3f22b46db444",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: tor operation timed out: Failed to obtain exit circuit for ports [scrubbed]",
+          "relay": "relay.primal.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 111,
+            "found": true,
+            "found_ms": 111
+          },
+          "collect_connect": {
+            "tls_ms": 223,
+            "tor_connect_ms": 719,
+            "total_ms": 8232,
+            "websocket_ms": 7290
+          },
+          "event_id": "eebc1c0d464cc3c3a846ad1afe648e3ce1191cbb1e022e309695550158fd9ffe",
+          "label": "2364d1ea5862cc348bb6d51287d55358",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 232
+          },
+          "post_connect": {
+            "tls_ms": 1562,
+            "tor_connect_ms": 727,
+            "total_ms": 2484,
+            "websocket_ms": 195
+          },
+          "relay": "relay.primal.net"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 334
+      },
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 25333
+      },
+      "relay": "relay.primal.net",
+      "round_trips_passed": 2
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 365,
+            "found": true,
+            "found_ms": 365
+          },
+          "collect_connect": {
+            "tls_ms": 217,
+            "tor_connect_ms": 287,
+            "total_ms": 2195,
+            "websocket_ms": 1691
+          },
+          "event_id": "41cf42339fbf152697ebc8a34bd723224dfd22610f351af1505a6b8a7467aa59",
+          "label": "c5156961de683ae974f3869b4681255b",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 315
+          },
+          "post_connect": {
+            "tls_ms": 188,
+            "tor_connect_ms": 72,
+            "total_ms": 909,
+            "websocket_ms": 649
+          },
+          "relay": "relay.damus.io"
+        },
+        {
+          "collect": {
+            "eose_ms": 361,
+            "found": true,
+            "found_ms": 361
+          },
+          "collect_connect": {
+            "tls_ms": 869,
+            "tor_connect_ms": 2068,
+            "total_ms": 3700,
+            "websocket_ms": 763
+          },
+          "event_id": "5598fbcb86bf96df2a4c480fccce4c18a264c2210b3e1a189c5a99c3c45f3c89",
+          "label": "94b48fcec22056311769d6eddc1a5202",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 280
+          },
+          "post_connect": {
+            "tls_ms": 233,
+            "tor_connect_ms": 336,
+            "total_ms": 1198,
+            "websocket_ms": 629
+          },
+          "relay": "relay.damus.io"
+        },
+        {
+          "event_id": "76efd0968b4ac0751699e98cfe1b983c414297ec48687a2879c19c7c4ad46a35",
+          "label": "2ebb31f7689a5ab3e3500792415088f9",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 503 Service Unavailable",
+          "relay": "relay.damus.io"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 389
+      },
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15796
+      },
+      "relay": "relay.damus.io",
+      "round_trips_passed": 2
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "b54248bd5265937ee0ac1ac995763f476288b17381666c1f2872afb0f89b56a0",
+          "label": "bb3c72cae5488c80d1a1004b92d0c192",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nos.lol"
+        },
+        {
+          "collect_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "event_id": "4111a75c1b8332f65c9bcb2db3039555506378eca3cb9abe7b8930c6bbfdd578",
+          "label": "b42766bea246361c40ad13d2fac7c4f1",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 426
+          },
+          "post_connect": {
+            "tls_ms": 447,
+            "tor_connect_ms": 709,
+            "total_ms": 1667,
+            "websocket_ms": 511
+          },
+          "relay": "nos.lol"
+        },
+        {
+          "event_id": "fa8822cb819bc46050eb6af7bae4d781105200aa0d766fc79d4c8735d70091c5",
+          "label": "2dc582855e71c18dacf86e901cdce46f",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nos.lol"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 10730
+      },
+      "relay": "nos.lol",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "ad850ab70b6f9ab66e2d12fb384d931e62f49c9c50ba2d909b6e54f974111fb4",
+          "label": "adb09bc3e5311624186c7736092ba082",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.nostr.band"
+        },
+        {
+          "event_id": "441a7529b9943389181464842f384b6a5bbca806ec625fabc10dea6a5894cc28",
+          "label": "bbe9f03aefad6f41e0d507e1caff3dc1",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.nostr.band"
+        },
+        {
+          "event_id": "7ac9a08c9a1316cf55005b746371f9c04ec5680956661e96cf2a507f9d10fca5",
+          "label": "5bce12f0a6e80825a58abc77fb8ad12a",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.nostr.band"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 10495
+      },
+      "relay": "relay.nostr.band",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "4d4f017b170fdae3ccde2ddfaf64cd47fe1bbd1c862723d0351a1a8b090e790e",
+          "label": "6b576224093bbf82976b149bd8bf5e95",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote stream error: Protocol error while launching a data stream",
+          "relay": "nostr.mom"
+        },
+        {
+          "event_id": "009883b879e88f9815005fc435403a9bfbe18f633444e4a7ab2d9ecdb5190261",
+          "label": "07d3746a657865152a97080f9c2a9665",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.mom"
+        },
+        {
+          "event_id": "27b7623d8fbcf89312bd0b56744626c53a2cbaa931161ce3935728fe80656d62",
+          "label": "f19285b8fa42db937a3ff264b9e6db5b",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.mom"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 11160
+      },
+      "relay": "nostr.mom",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "a923b58665d6ee4857b7f2b93da1afadf2337fabdc6e5c26eac9643b0eab51ba",
+          "label": "2fce49819e55b4679dec46e65c6e9407",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote stream error: Protocol error while launching a data stream",
+          "relay": "offchain.pub"
+        },
+        {
+          "event_id": "1fc7faa64b7eb855469f7e3450af650d5c75bf1af420f5aa4db263efefa29057",
+          "label": "1eb8ddee3c2cf70c8a0b132f75738c11",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote stream error: Protocol error while launching a data stream",
+          "relay": "offchain.pub"
+        },
+        {
+          "event_id": "7315eff2e4179fb1f7f7ac1dcd2010ab4a665c6a2b18a1000dd8cd10fb478d84",
+          "label": "dba2a70bb48a4f0e3e0912eb54ca7f8d",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote stream error: Protocol error while launching a data stream",
+          "relay": "offchain.pub"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote stream error: Protocol error while launching a data stream",
+        "ms": 634
+      },
+      "relay": "offchain.pub",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "event_id": "c057e58c1ec195113bf1fd9be562058132d663a8c2b3b92fe6d756507f201937",
+          "label": "514cb8cc2b8d3a8caf57551ff41a23b9",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 383
+          },
+          "post_connect": {
+            "tls_ms": 954,
+            "tor_connect_ms": 975,
+            "total_ms": 2447,
+            "websocket_ms": 518
+          },
+          "relay": "relay.snort.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 419,
+            "found": true,
+            "found_ms": 419
+          },
+          "collect_connect": {
+            "tls_ms": 1127,
+            "tor_connect_ms": 728,
+            "total_ms": 2286,
+            "websocket_ms": 431
+          },
+          "event_id": "a6c40b3c025230fcfc6c0bab58b4a39348ad63f4ea27a327df932bc9ea39c05f",
+          "label": "aae766dea5e7ed93841bc8a287d971b9",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 287
+          },
+          "post_connect": {
+            "tls_ms": 591,
+            "tor_connect_ms": 451,
+            "total_ms": 1153,
+            "websocket_ms": 111
+          },
+          "relay": "relay.snort.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 177,
+            "found": true,
+            "found_ms": 177
+          },
+          "collect_connect": {
+            "tls_ms": 486,
+            "tor_connect_ms": 610,
+            "total_ms": 1243,
+            "websocket_ms": 147
+          },
+          "event_id": "1c3bc82c4d273e76a0f2b419f9b515c85e28d3e80db325af8b077aa50dcc255d",
+          "label": "7dde9154b5461bf44da88616a0880402",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 201
+          },
+          "post_connect": {
+            "tls_ms": 387,
+            "tor_connect_ms": 583,
+            "total_ms": 1263,
+            "websocket_ms": 293
+          },
+          "relay": "relay.snort.social"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 200
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60011
+      },
+      "relay": "relay.snort.social",
+      "round_trips_passed": 2
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "acd25233a7367f3902650eb60dfb8379c48f53bd32151b31032c770596075122",
+          "label": "ec59553e7d9520edcf67e9ff50e01f4f",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 403 Forbidden",
+          "relay": "nostr.wine"
+        },
+        {
+          "event_id": "ee156b80c8b2b4e2ca59719b8574242808eb49e5c55d046136f1fdcb27f35832",
+          "label": "c562d921cc9a160159cd4e4fa314c9c4",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 403 Forbidden",
+          "relay": "nostr.wine"
+        },
+        {
+          "event_id": "6826e99fa428528863f6b7cb38b9ed69e32dc0f34225523d7d2f4f1392223770",
+          "label": "d2e5a75c09a9760b8e1ac1aec761cd18",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 403 Forbidden",
+          "relay": "nostr.wine"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15884
+      },
+      "relay": "nostr.wine",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "found": false,
+            "ms": 148,
+            "relay_said": [
+              "CLOSED",
+              "yap",
+              "blocked: filters must specify at least one kind"
+            ]
+          },
+          "collect_connect": {
+            "tls_ms": 282,
+            "tor_connect_ms": 353,
+            "total_ms": 776,
+            "websocket_ms": 141
+          },
+          "event_id": "137504ca571c016a9eaf02a171b107c7afb0ba0bc2f98433b703bcd1afad6024",
+          "label": "25104f25bfa76b738c48a78e04c65ab1",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: kind 4242 is not allowed",
+            "ms": 991
+          },
+          "post_connect": {
+            "tls_ms": 1848,
+            "tor_connect_ms": 2162,
+            "total_ms": 4689,
+            "websocket_ms": 679
+          },
+          "relay": "purplepag.es"
+        },
+        {
+          "collect": {
+            "found": false,
+            "ms": 443,
+            "relay_said": [
+              "CLOSED",
+              "yap",
+              "blocked: filters must specify at least one kind"
+            ]
+          },
+          "collect_connect": {
+            "tls_ms": 938,
+            "tor_connect_ms": 1040,
+            "total_ms": 2422,
+            "websocket_ms": 444
+          },
+          "event_id": "cbdef38de0d66e7b7fa7050f02cbb76af5033528fb674e8c3a2fe3dff1581521",
+          "label": "4427e76e4cf7c61852f374dfe251e26d",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: kind 4242 is not allowed",
+            "ms": 307
+          },
+          "post_connect": {
+            "tls_ms": 585,
+            "tor_connect_ms": 531,
+            "total_ms": 1404,
+            "websocket_ms": 288
+          },
+          "relay": "purplepag.es"
+        },
+        {
+          "collect": {
+            "found": false,
+            "ms": 172,
+            "relay_said": [
+              "CLOSED",
+              "yap",
+              "blocked: filters must specify at least one kind"
+            ]
+          },
+          "collect_connect": {
+            "tls_ms": 443,
+            "tor_connect_ms": 497,
+            "total_ms": 1102,
+            "websocket_ms": 162
+          },
+          "event_id": "c254b9f0a039a5b26b60d8f5f28f8695c5fa673e4a051a19e573ef1d39951440",
+          "label": "9ac135d8d4712c7ad3813298140280d6",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: kind 4242 is not allowed",
+            "ms": 293
+          },
+          "post_connect": {
+            "tls_ms": 734,
+            "tor_connect_ms": 783,
+            "total_ms": 2484,
+            "websocket_ms": 967
+          },
+          "relay": "purplepag.es"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60011
+      },
+      "relay": "purplepag.es",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 213,
+            "found": true,
+            "found_ms": 213
+          },
+          "collect_connect": {
+            "tls_ms": 1103,
+            "tor_connect_ms": 351,
+            "total_ms": 1655,
+            "websocket_ms": 201
+          },
+          "event_id": "5ec01f0de3a7776798c949b832e9c2415a9f7cc619c4cb876d3c6c7e4626c764",
+          "label": "33355546579eaea3ad9c36ece91a5248",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 335
+          },
+          "post_connect": {
+            "tls_ms": 415,
+            "tor_connect_ms": 496,
+            "total_ms": 1663,
+            "websocket_ms": 752
+          },
+          "relay": "relay.nostr.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 186,
+            "found": true,
+            "found_ms": 186
+          },
+          "collect_connect": {
+            "tls_ms": 195,
+            "tor_connect_ms": 367,
+            "total_ms": 751,
+            "websocket_ms": 189
+          },
+          "event_id": "5e7c33b6e34fe5242bda706e7ac246e0fbcc1b6d65df3a2b392074cf7d331c73",
+          "label": "c64307106c5e7526e9859a7fadb42576",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 295
+          },
+          "post_connect": {
+            "tls_ms": 558,
+            "tor_connect_ms": 505,
+            "total_ms": 1329,
+            "websocket_ms": 266
+          },
+          "relay": "relay.nostr.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 329,
+            "found": true,
+            "found_ms": 329
+          },
+          "collect_connect": {
+            "tls_ms": 409,
+            "tor_connect_ms": 492,
+            "total_ms": 1159,
+            "websocket_ms": 258
+          },
+          "event_id": "38e06d6fc0548c6484f61a9469e85f45bb753fb6bb0b7ed23a4568a16a02fa0f",
+          "label": "57988bd50a32d58c95e3bc818f2cb386",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 94
+          },
+          "post_connect": {
+            "tls_ms": 198,
+            "tor_connect_ms": 206,
+            "total_ms": 580,
+            "websocket_ms": 176
+          },
+          "relay": "relay.nostr.net"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 1378
+      },
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15364
+      },
+      "relay": "relay.nostr.net",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "event_id": "210a36b7ba1306426d6e14f6e6fb4b75d19a42c830eb62592ee255ab4e4f0f9a",
+          "label": "ea08bcdc6a805681077002322020b7bc",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "Write error: mdb_txn_commit: No space left on device",
+            "ms": 1573
+          },
+          "post_connect": {
+            "tls_ms": 697,
+            "tor_connect_ms": 1058,
+            "total_ms": 3342,
+            "websocket_ms": 1587
+          },
+          "relay": "nostr.oxtr.dev"
+        },
+        {
+          "event_id": "e9ccbed98d2047466532aebbab1a97941851078ed9341f4db72350e1291f345f",
+          "label": "771b192667570b3eb1af45d3ee189b30",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.oxtr.dev"
+        },
+        {
+          "event_id": "b5edc34190645cf9e514d2bd9b9c168e30244f923bc5fe4ae15d838f89073df5",
+          "label": "4163d37b9c8e35045747ea564a93f62f",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.oxtr.dev"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60001
+      },
+      "relay": "nostr.oxtr.dev",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "028eaa58e5ea8b4be933cce902b4c617056ff03ae058d1164a56f0fbf0012053",
+          "label": "1188190b80d462f7a25cb41d415a86cb",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 301 Moved Permanently",
+          "relay": "relay.mostr.pub"
+        },
+        {
+          "event_id": "37810e848e5695b6e77b1c8bc5f58314201f2dafe82ce1b0b5500bd8f953f13d",
+          "label": "3514ec15255e62eb30023c4978dcbcec",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 301 Moved Permanently",
+          "relay": "relay.mostr.pub"
+        },
+        {
+          "event_id": "ae8a1dd7c528179bd29ae015ab97ca3a40df474988762c45002b996e4ef46172",
+          "label": "0a1dc04e1c98ca58d01bacb627afd09b",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.mostr.pub"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15797
+      },
+      "relay": "relay.mostr.pub",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "d3e0560a5cf43b40e349a0110e2318def0b4f71ac94b26fb13a196a637f8314c",
+          "label": "5bada47384f29504ef4895d273cd6cb5",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 503 Service Unavailable",
+          "relay": "nostr-pub.wellorder.net"
+        },
+        {
+          "event_id": "e7a2d0a2e2070bd8bd5c236b05382ce90e39b251b79ca9831a95bf56db552672",
+          "label": "ba651daad76b0f63f037086f5f1fc77c",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 503 Service Unavailable",
+          "relay": "nostr-pub.wellorder.net"
+        },
+        {
+          "event_id": "ef0167ed606dd8547764c25b488beb49e20968266247384a988bbb50e5bf26b0",
+          "label": "a15d15817ada375daef2386a9931611b",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 503 Service Unavailable",
+          "relay": "nostr-pub.wellorder.net"
+        }
+      ],
+      "nip11": {
+        "body_start": "<html><body><h1>408 Request Time-out</h1>\nYour browser didn't send a complete request in time.\n</body></html>\n",
+        "ms": 12641,
+        "note": "not a JSON document",
+        "status": "HTTP/1.1 408 Request Time-out"
+      },
+      "relay": "nostr-pub.wellorder.net",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 287,
+            "found": true,
+            "found_ms": 287
+          },
+          "collect_connect": {
+            "tls_ms": 507,
+            "tor_connect_ms": 617,
+            "total_ms": 2058,
+            "websocket_ms": 934
+          },
+          "event_id": "05a95cd6db014713ce58421fa537fe6fe81b6c962fa0fcb1f4da91b8f19113fc",
+          "label": "75cbff294ad2c75b339915c0cdfe5514",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 619
+          },
+          "post_connect": {
+            "tls_ms": 822,
+            "tor_connect_ms": 875,
+            "total_ms": 2266,
+            "websocket_ms": 569
+          },
+          "relay": "nostr.bitcoiner.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 213,
+            "found": true,
+            "found_ms": 213
+          },
+          "collect_connect": {
+            "tls_ms": 581,
+            "tor_connect_ms": 3229,
+            "total_ms": 4135,
+            "websocket_ms": 325
+          },
+          "event_id": "a30b1c16a43a54b825a6db81dc032b7ded68cbf97ec8cedca7e67e3922ea3232",
+          "label": "0cf178646072b593ed59e9e68e0618dd",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 425
+          },
+          "post_connect": {
+            "tls_ms": 546,
+            "tor_connect_ms": 767,
+            "total_ms": 1532,
+            "websocket_ms": 219
+          },
+          "relay": "nostr.bitcoiner.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 254,
+            "found": true,
+            "found_ms": 254
+          },
+          "collect_connect": {
+            "tls_ms": 833,
+            "tor_connect_ms": 461,
+            "total_ms": 1548,
+            "websocket_ms": 254
+          },
+          "event_id": "85bccebbdf3229a4d60877be4e7714628ba4ff589c9ff7345bba28e78b685a8a",
+          "label": "9b731bd76c3372db913f988650ffc2cb",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 420
+          },
+          "post_connect": {
+            "tls_ms": 580,
+            "tor_connect_ms": 395,
+            "total_ms": 1189,
+            "websocket_ms": 214
+          },
+          "relay": "nostr.bitcoiner.social"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": false,
+        "message": "Policy violated and pubkey is not in our web of trust.",
+        "ms": 769
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60008
+      },
+      "relay": "nostr.bitcoiner.social",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 196,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 436,
+            "tor_connect_ms": 739,
+            "total_ms": 1409,
+            "websocket_ms": 234
+          },
+          "event_id": "1c7c9ac974fcab9827a088fcf876390c072aaebe65500b789dafea39bd674210",
+          "label": "5eec0cfbe2b1718884c401e660ff988b",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: you do not have a Nostr Plebs NIP-05.",
+            "ms": 163
+          },
+          "post_connect": {
+            "tls_ms": 994,
+            "tor_connect_ms": 398,
+            "total_ms": 1531,
+            "websocket_ms": 139
+          },
+          "relay": "relay.nostrplebs.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 115,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 332,
+            "tor_connect_ms": 280,
+            "total_ms": 816,
+            "websocket_ms": 204
+          },
+          "event_id": "1a49276baeaea0cb3c721c2cb8d43406f2cc43a1856c7910fe1505eba9ece378",
+          "label": "c5c73a3466fbcafc07f417785a84294d",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: you do not have a Nostr Plebs NIP-05.",
+            "ms": 155
+          },
+          "post_connect": {
+            "tls_ms": 187,
+            "tor_connect_ms": 309,
+            "total_ms": 578,
+            "websocket_ms": 82
+          },
+          "relay": "relay.nostrplebs.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 275,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 729,
+            "tor_connect_ms": 700,
+            "total_ms": 1790,
+            "websocket_ms": 361
+          },
+          "event_id": "490aa882bf1070a307deb442c8d7ed20a21c58de83e2838b9fd2ab09a9b50f53",
+          "label": "3ab9d8f8ac9e32c17612d5e9774fb4f3",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: you do not have a Nostr Plebs NIP-05.",
+            "ms": 409
+          },
+          "post_connect": {
+            "tls_ms": 806,
+            "tor_connect_ms": 889,
+            "total_ms": 2161,
+            "websocket_ms": 466
+          },
+          "relay": "relay.nostrplebs.com"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60002
+      },
+      "relay": "relay.nostrplebs.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 252,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 451,
+            "tor_connect_ms": 754,
+            "total_ms": 1399,
+            "websocket_ms": 194
+          },
+          "event_id": "43740357e537b4e9b2353ea95df3deeb7637c5885e33a898eadf8d9b498c4e9e",
+          "label": "00b52f6e0c0105b0f8ca0e0f4052924f",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "restricted: Pay on https://nostr.land for access.",
+            "ms": 167
+          },
+          "post_connect": {
+            "tls_ms": 382,
+            "tor_connect_ms": 493,
+            "total_ms": 1232,
+            "websocket_ms": 357
+          },
+          "relay": "nostr.land"
+        },
+        {
+          "collect": {
+            "eose_ms": 87,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 291,
+            "tor_connect_ms": 1080,
+            "total_ms": 1523,
+            "websocket_ms": 152
+          },
+          "event_id": "6858deaeb2919e5f9194767300b016316b5021455e2cc43b51cdb6f0b987534d",
+          "label": "726d1da6e8b4717107cf12a763aea2a7",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "restricted: Pay on https://nostr.land for access.",
+            "ms": 166
+          },
+          "post_connect": {
+            "tls_ms": 282,
+            "tor_connect_ms": 552,
+            "total_ms": 1150,
+            "websocket_ms": 316
+          },
+          "relay": "nostr.land"
+        },
+        {
+          "collect": {
+            "eose_ms": 143,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 293,
+            "tor_connect_ms": 379,
+            "total_ms": 897,
+            "websocket_ms": 225
+          },
+          "event_id": "045cb37cce0643fb3af3bc9d2a8e977113533b4b7bc691ff69807bc724113907",
+          "label": "c204d9d30c2395d3786a06b27afe8819",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "restricted: Pay on https://nostr.land for access.",
+            "ms": 358
+          },
+          "post_connect": {
+            "tls_ms": 731,
+            "tor_connect_ms": 1043,
+            "total_ms": 2183,
+            "websocket_ms": 409
+          },
+          "relay": "nostr.land"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60016
+      },
+      "relay": "nostr.land",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 106,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 190,
+            "tor_connect_ms": 386,
+            "total_ms": 914,
+            "websocket_ms": 338
+          },
+          "event_id": "5a835c7e3b96d29625b74e922ae47de142739929f82da8387d4eda48f405f8e2",
+          "label": "6439f2b1573da8b9c0c086496aaeca97",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "restricted: Pay on https://nostr.land for access.",
+            "ms": 89
+          },
+          "post_connect": {
+            "tls_ms": 227,
+            "tor_connect_ms": 354,
+            "total_ms": 680,
+            "websocket_ms": 99
+          },
+          "relay": "eden.nostr.land"
+        },
+        {
+          "collect": {
+            "eose_ms": 201,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 531,
+            "tor_connect_ms": 1081,
+            "total_ms": 1773,
+            "websocket_ms": 161
+          },
+          "event_id": "7f18f1090b97414f072d6ad8e3926c8b7136a0b83fce31140b00c481dd1886f7",
+          "label": "f0ec1937edb9e9717236b6e262437e78",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "restricted: Pay on https://nostr.land for access.",
+            "ms": 190
+          },
+          "post_connect": {
+            "tls_ms": 481,
+            "tor_connect_ms": 847,
+            "total_ms": 1527,
+            "websocket_ms": 199
+          },
+          "relay": "eden.nostr.land"
+        },
+        {
+          "collect": {
+            "eose_ms": 403,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 950,
+            "tor_connect_ms": 1267,
+            "total_ms": 2623,
+            "websocket_ms": 406
+          },
+          "event_id": "b0e41daa1ec47ed961154b83584d6f29fb5d17d890e5b229dffb90aec554c1b6",
+          "label": "0a5284e8aca4f7e3ac7b39247e64a774",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "restricted: Pay on https://nostr.land for access.",
+            "ms": 646
+          },
+          "post_connect": {
+            "tls_ms": 642,
+            "tor_connect_ms": 698,
+            "total_ms": 1897,
+            "websocket_ms": 557
+          },
+          "relay": "eden.nostr.land"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60006
+      },
+      "relay": "eden.nostr.land",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 133,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 436,
+            "tor_connect_ms": 552,
+            "total_ms": 1123,
+            "websocket_ms": 135
+          },
+          "event_id": "48ebcbdd956d834e83587e759a8e9c0d56eb37410ef0fb7e761901c23f027cde",
+          "label": "b3a329b0c7d2d3bca93fdb893a6f7b83",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: NIP-05 verification needed to publish events",
+            "ms": 449
+          },
+          "post_connect": {
+            "tls_ms": 767,
+            "tor_connect_ms": 982,
+            "total_ms": 2145,
+            "websocket_ms": 396
+          },
+          "relay": "nostr.einundzwanzig.space"
+        },
+        {
+          "collect": {
+            "eose_ms": 328,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 745,
+            "tor_connect_ms": 1169,
+            "total_ms": 2276,
+            "websocket_ms": 362
+          },
+          "event_id": "ae929506126b40c96ec560f84cbc263984186068588d1a1c7102c2c7d68a8a12",
+          "label": "99ba718ba213cc5aeb6c6e7a800edb03",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: NIP-05 verification needed to publish events",
+            "ms": 440
+          },
+          "post_connect": {
+            "tls_ms": 946,
+            "tor_connect_ms": 718,
+            "total_ms": 2240,
+            "websocket_ms": 576
+          },
+          "relay": "nostr.einundzwanzig.space"
+        },
+        {
+          "collect": {
+            "eose_ms": 195,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 478,
+            "tor_connect_ms": 504,
+            "total_ms": 1733,
+            "websocket_ms": 751
+          },
+          "event_id": "533c0b86bf968be3f6c9b55ba3c7d108bac123bf091a96eb05aa46afd973db1c",
+          "label": "ca97bede32a2b4f4dada96f2c1b26435",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: NIP-05 verification needed to publish events",
+            "ms": 327
+          },
+          "post_connect": {
+            "tls_ms": 433,
+            "tor_connect_ms": 853,
+            "total_ms": 1470,
+            "websocket_ms": 184
+          },
+          "relay": "nostr.einundzwanzig.space"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60009
+      },
+      "relay": "nostr.einundzwanzig.space",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "bca3f24468e71564721ca6d0557e2f79e06dd1c5ac166483f201f77fa0aa94e5",
+          "label": "f42691b547b240e229167a3754128ed5",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.current.fyi"
+        },
+        {
+          "event_id": "f1509afbf0c6ebae18d9af17a60123db0d64afa4a488a9c06b771b69c4388e5e",
+          "label": "17df3484ee662b99afa2172847908d33",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.current.fyi"
+        },
+        {
+          "event_id": "d7e9b14b0e4a50563f9f4100046399bb55632603497f504c0c278ca008f4fa8e",
+          "label": "8ee528184e97a77bf4512a73647ab615",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.current.fyi"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 519
+      },
+      "relay": "relay.current.fyi",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "6a2f49a7ba4be6c1583fe65745d310ef7dda4130402642a194f8ada869e87b29",
+          "label": "d446f87c5e164e8869dd93d1785afab8",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.fmt.wiz.biz"
+        },
+        {
+          "event_id": "fbe4623a0e61fc39d4f3c1140df7e5395e43a168135e603690274c63b59332f4",
+          "label": "15081fb3558c2778272693bf7ee400c3",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.fmt.wiz.biz"
+        },
+        {
+          "event_id": "ca56d8b71a4d97197aeb8d9f6c9bed09794a2da387ceadd0d9c5e92656f626e1",
+          "label": "79bc9dfc07619e865281c231c0662d6e",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.fmt.wiz.biz"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 31370
+      },
+      "relay": "nostr.fmt.wiz.biz",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "e97228dad83bfebfc3af355dad754020fa61ac649d27f10f39f82870536bb731",
+          "label": "9fb492ff2a672c7d3b76bca10631ce37",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.0xchat.com"
+        },
+        {
+          "event_id": "640e905f35f76a9987b85f2838055f598265c0b7b1b9bb61348cf93661ebc664",
+          "label": "fadb39150f7dd973ef947b7e88e83f36",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.0xchat.com"
+        },
+        {
+          "event_id": "2606ad1638fb9433f4ffa058e4522a0d202dfb673f4f3ce6ca3096de49b22c2a",
+          "label": "a72e611fc27fbde595357479d162d032",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.0xchat.com"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 479
+      },
+      "relay": "relay.0xchat.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 173,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 394,
+            "tor_connect_ms": 607,
+            "total_ms": 1263,
+            "websocket_ms": 262
+          },
+          "event_id": "3077803354e2646a74932e54885392522ba9f72f89714d623fdc64a5bdb7a7c7",
+          "label": "11a2ce6c1baf7b8cca09b23c4cfefd09",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: kind not allowed",
+            "ms": 826
+          },
+          "post_connect": {
+            "tls_ms": 470,
+            "tor_connect_ms": 563,
+            "total_ms": 1482,
+            "websocket_ms": 449
+          },
+          "relay": "relay.nos.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 264,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 254,
+            "tor_connect_ms": 596,
+            "total_ms": 1082,
+            "websocket_ms": 232
+          },
+          "event_id": "5e4e6ce398bac9202ac8e41ca70e6266a6fb94b4f5f1a53e8fe41c93ed975780",
+          "label": "acdff09def47a6cec779ac01dc4073c5",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: kind not allowed",
+            "ms": 247
+          },
+          "post_connect": {
+            "tls_ms": 432,
+            "tor_connect_ms": 2622,
+            "total_ms": 3451,
+            "websocket_ms": 397
+          },
+          "relay": "relay.nos.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 232,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 355,
+            "tor_connect_ms": 1000,
+            "total_ms": 1830,
+            "websocket_ms": 475
+          },
+          "event_id": "ebcb49f08ef8079433980a95b407360a93ebfae2ee48425d226c4563463ff23f",
+          "label": "f3e9e26267b8101ea99b6aa24c02452c",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: kind not allowed",
+            "ms": 339
+          },
+          "post_connect": {
+            "tls_ms": 653,
+            "tor_connect_ms": 396,
+            "total_ms": 1390,
+            "websocket_ms": 341
+          },
+          "relay": "relay.nos.social"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60017
+      },
+      "relay": "relay.nos.social",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 119,
+            "found": true,
+            "found_ms": 119
+          },
+          "collect_connect": {
+            "tls_ms": 177,
+            "tor_connect_ms": 432,
+            "total_ms": 4412,
+            "websocket_ms": 3803
+          },
+          "event_id": "c4d5b8c112c7bb2acf433591b85c95144e9a0e5ba12f03113af2b2303af5609e",
+          "label": "f06428db518a7e0d208c3086c0a79494",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 231
+          },
+          "post_connect": {
+            "tls_ms": 232,
+            "tor_connect_ms": 402,
+            "total_ms": 1122,
+            "websocket_ms": 488
+          },
+          "relay": "nostr.21crypto.ch"
+        },
+        {
+          "collect": {
+            "eose_ms": 137,
+            "found": true,
+            "found_ms": 137
+          },
+          "collect_connect": {
+            "tls_ms": 209,
+            "tor_connect_ms": 430,
+            "total_ms": 1641,
+            "websocket_ms": 1002
+          },
+          "event_id": "15b23a57b15fcd8aac06839ca699c3b29a1577cf73b6cd5d2e16e5fa99f5e732",
+          "label": "66ced83cd1f98b011764cec51f0d4491",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 288
+          },
+          "post_connect": {
+            "tls_ms": 395,
+            "tor_connect_ms": 610,
+            "total_ms": 1376,
+            "websocket_ms": 371
+          },
+          "relay": "nostr.21crypto.ch"
+        },
+        {
+          "collect": {
+            "eose_ms": 80,
+            "found": true,
+            "found_ms": 80
+          },
+          "collect_connect": {
+            "tls_ms": 246,
+            "tor_connect_ms": 321,
+            "total_ms": 742,
+            "websocket_ms": 175
+          },
+          "event_id": "fac4663474a1c354ea6ad68c476b9341497e5187c9dc0c649b99437552f8b635",
+          "label": "442c6b3e6708ec3e6c5d3c11033b8f8c",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 228
+          },
+          "post_connect": {
+            "tls_ms": 278,
+            "tor_connect_ms": 654,
+            "total_ms": 1166,
+            "websocket_ms": 234
+          },
+          "relay": "nostr.21crypto.ch"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 1275
+      },
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 10863
+      },
+      "relay": "nostr.21crypto.ch",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 262,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 266,
+            "tor_connect_ms": 1233,
+            "total_ms": 2695,
+            "websocket_ms": 1196
+          },
+          "event_id": "036017a69b794bb8b784eb8421bf3629a8bd6ad6d12583a0807a4ad2e9f35f30",
+          "label": "bca0bc0440a77b9ff23fd9150d5867e0",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: NIP-05 verification needed to publish events",
+            "ms": 519
+          },
+          "post_connect": {
+            "tls_ms": 417,
+            "tor_connect_ms": 768,
+            "total_ms": 1730,
+            "websocket_ms": 545
+          },
+          "relay": "nostr.thank.eu"
+        },
+        {
+          "collect": {
+            "eose_ms": 95,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 141,
+            "tor_connect_ms": 1527,
+            "total_ms": 2099,
+            "websocket_ms": 431
+          },
+          "event_id": "7c5fb080bae7b840d43b2f7272cb6b245c7b79813ce430fd69b75abc77f28094",
+          "label": "69c09392bca4cbc72ea421b9eb10c20f",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: NIP-05 verification needed to publish events",
+            "ms": 179
+          },
+          "post_connect": {
+            "tls_ms": 213,
+            "tor_connect_ms": 1111,
+            "total_ms": 1677,
+            "websocket_ms": 353
+          },
+          "relay": "nostr.thank.eu"
+        },
+        {
+          "collect": {
+            "eose_ms": 115,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 154,
+            "tor_connect_ms": 576,
+            "total_ms": 955,
+            "websocket_ms": 225
+          },
+          "event_id": "973752d68e8de299b8e176b393a0acc27e48deb1f6ada328c324a98fc76d0fc6",
+          "label": "49eb161b17032f762811c5c1131d7595",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: NIP-05 verification needed to publish events",
+            "ms": 244
+          },
+          "post_connect": {
+            "tls_ms": 251,
+            "tor_connect_ms": 582,
+            "total_ms": 1053,
+            "websocket_ms": 220
+          },
+          "relay": "nostr.thank.eu"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60010
+      },
+      "relay": "nostr.thank.eu",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 154,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 346,
+            "tor_connect_ms": 846,
+            "total_ms": 1456,
+            "websocket_ms": 264
+          },
+          "event_id": "c5064c0adad19294234437fa9df14bd87b5de74ac432da0add2983fa20f0b018",
+          "label": "4e529ae5c8c70074704826faf9c68b65",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: not on white-list",
+            "ms": 134
+          },
+          "post_connect": {
+            "tls_ms": 413,
+            "tor_connect_ms": 306,
+            "total_ms": 862,
+            "websocket_ms": 143
+          },
+          "relay": "relay.nostromo.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 191,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 180,
+            "tor_connect_ms": 282,
+            "total_ms": 608,
+            "websocket_ms": 146
+          },
+          "event_id": "2da94c4ef34c2a19dd9bfb3483507bcb18d2440c3e5ea8f0914e864fe8166baa",
+          "label": "20d663d7c461c142eac5b8d19802f234",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: not on white-list",
+            "ms": 178
+          },
+          "post_connect": {
+            "tls_ms": 527,
+            "tor_connect_ms": 730,
+            "total_ms": 1550,
+            "websocket_ms": 293
+          },
+          "relay": "relay.nostromo.social"
+        },
+        {
+          "collect": {
+            "eose_ms": 91,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 282,
+            "tor_connect_ms": 197,
+            "total_ms": 662,
+            "websocket_ms": 183
+          },
+          "event_id": "5f368aa349247b8d1a871347319d70d345ba7d4f6302d1632a6afe232f00ef4d",
+          "label": "d6ac42491298b01fb0ffaffff17b222a",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: not on white-list",
+            "ms": 227
+          },
+          "post_connect": {
+            "tls_ms": 353,
+            "tor_connect_ms": 1125,
+            "total_ms": 1978,
+            "websocket_ms": 500
+          },
+          "relay": "relay.nostromo.social"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60051
+      },
+      "relay": "relay.nostromo.social",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "191e976fab71e81efa2586152879f6c66b22b9edb668cbb5d2e3a04b9be653cf",
+          "label": "c76025ce5f936ea74d52628cbae72227",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostr.bg"
+        },
+        {
+          "event_id": "ee8b611cbb75b327a40250b4a0539f9698c2426488fc6dddbace1565c3d7ae86",
+          "label": "32452af3aa2bb336cff403fa7aabaf3a",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostr.bg"
+        },
+        {
+          "event_id": "5134c4c35004213b8bccbbf1a84c0f19a756d95679a1c16c29133ebd9f00e4fd",
+          "label": "c741e4de6d3451a3457f4ac68fe10544",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostr.bg"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 226
+      },
+      "relay": "relay.nostr.bg",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 363,
+            "found": true,
+            "found_ms": 363
+          },
+          "collect_connect": {
+            "tls_ms": 406,
+            "tor_connect_ms": 1829,
+            "total_ms": 3967,
+            "websocket_ms": 1732
+          },
+          "event_id": "285a32ad83571e97bbc1fe23e5d2bb5f002a8f3160d45664e4a4e916d62999bb",
+          "label": "58f229fcf0fa8313ec5b21f238b55666",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 632
+          },
+          "post_connect": {
+            "tls_ms": 566,
+            "tor_connect_ms": 2141,
+            "total_ms": 3249,
+            "websocket_ms": 542
+          },
+          "relay": "nostr-01.yakihonne.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 343,
+            "found": true,
+            "found_ms": 343
+          },
+          "collect_connect": {
+            "tls_ms": 312,
+            "tor_connect_ms": 1155,
+            "total_ms": 1969,
+            "websocket_ms": 502
+          },
+          "event_id": "185f453d75d95744c261f868020446fd8e4678b25d0def92ccf1741cd210f7d6",
+          "label": "96100a35f8bdcf9ed2d815d1ea61e2d7",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 652
+          },
+          "post_connect": {
+            "tls_ms": 424,
+            "tor_connect_ms": 1290,
+            "total_ms": 2428,
+            "websocket_ms": 714
+          },
+          "relay": "nostr-01.yakihonne.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 336,
+            "found": true,
+            "found_ms": 336
+          },
+          "collect_connect": {
+            "tls_ms": 421,
+            "tor_connect_ms": 697,
+            "total_ms": 1461,
+            "websocket_ms": 343
+          },
+          "event_id": "416076004afc361333bf737c88fbe5b233df7647d67467b7aca0cd3864ae353d",
+          "label": "4cd5e8c934aba982424f402a08914160",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 700
+          },
+          "post_connect": {
+            "tls_ms": 517,
+            "tor_connect_ms": 831,
+            "total_ms": 2153,
+            "websocket_ms": 805
+          },
+          "relay": "nostr-01.yakihonne.com"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 1051
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60005
+      },
+      "relay": "nostr-01.yakihonne.com",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 361,
+            "found": true,
+            "found_ms": 360
+          },
+          "collect_connect": {
+            "tls_ms": 300,
+            "tor_connect_ms": 519,
+            "total_ms": 2381,
+            "websocket_ms": 1562
+          },
+          "event_id": "907ad73262c2f75f1d00ccab26717ab3a34b54642c049768663d20147277f14e",
+          "label": "7abc1200b08937bcea90e72ad4a95776",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 545
+          },
+          "post_connect": {
+            "tls_ms": 412,
+            "tor_connect_ms": 694,
+            "total_ms": 1826,
+            "websocket_ms": 720
+          },
+          "relay": "nostr-02.yakihonne.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 430,
+            "found": true,
+            "found_ms": 430
+          },
+          "collect_connect": {
+            "tls_ms": 579,
+            "tor_connect_ms": 1185,
+            "total_ms": 2426,
+            "websocket_ms": 662
+          },
+          "event_id": "eaba8bc2c41e82dad518cab8ef222c3e8f4c2cb41390cf9e2e2b7ea67de58513",
+          "label": "bf1bbf39b7992ca07a53c0ed285cb2a7",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 444
+          },
+          "post_connect": {
+            "tls_ms": 421,
+            "tor_connect_ms": 1094,
+            "total_ms": 2005,
+            "websocket_ms": 490
+          },
+          "relay": "nostr-02.yakihonne.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 306,
+            "found": true,
+            "found_ms": 306
+          },
+          "collect_connect": {
+            "tls_ms": 407,
+            "tor_connect_ms": 705,
+            "total_ms": 1711,
+            "websocket_ms": 599
+          },
+          "event_id": "66f2e9a2ab5cea0f844af7dd50ed92473a0a897b00d76397f5952d08e0852a81",
+          "label": "97bd461fa763e688f50e7a272e6bdab6",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 435
+          },
+          "post_connect": {
+            "tls_ms": 264,
+            "tor_connect_ms": 454,
+            "total_ms": 1214,
+            "websocket_ms": 496
+          },
+          "relay": "nostr-02.yakihonne.com"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 1409
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60002
+      },
+      "relay": "nostr-02.yakihonne.com",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "error": "IO error: Circuit closed"
+          },
+          "collect_connect": {
+            "tls_ms": 473,
+            "tor_connect_ms": 527,
+            "total_ms": 1754,
+            "websocket_ms": 754
+          },
+          "event_id": "2a3b29f12926ab33e3d7791b2f0da56ce3d60b03ae24ec283e828cb86ab6bb05",
+          "label": "53fc56da78f8268b2b5d157b8b35b5c3",
+          "pass": false,
+          "post": {
+            "error": "IO error: Circuit closed"
+          },
+          "post_connect": {
+            "tls_ms": 783,
+            "tor_connect_ms": 596,
+            "total_ms": 1746,
+            "websocket_ms": 367
+          },
+          "relay": "relay.orangepill.dev"
+        },
+        {
+          "collect": {
+            "error": "IO error: Circuit closed"
+          },
+          "collect_connect": {
+            "tls_ms": 479,
+            "tor_connect_ms": 418,
+            "total_ms": 1126,
+            "websocket_ms": 229
+          },
+          "event_id": "a1de6aaef21c72141320dc7ead7e7916f8d0401da4ffe8d894a501150c2cba95",
+          "label": "a373df4897e937b1a8050667d5e420f2",
+          "pass": false,
+          "post": {
+            "error": "IO error: Circuit closed"
+          },
+          "post_connect": {
+            "tls_ms": 895,
+            "tor_connect_ms": 766,
+            "total_ms": 2131,
+            "websocket_ms": 470
+          },
+          "relay": "relay.orangepill.dev"
+        },
+        {
+          "collect": {
+            "error": "IO error: Circuit closed"
+          },
+          "collect_connect": {
+            "tls_ms": 568,
+            "tor_connect_ms": 728,
+            "total_ms": 1729,
+            "websocket_ms": 433
+          },
+          "event_id": "8202ff306dad23955374d07a82d88e7280150b50594337f763a7db6b74267ffc",
+          "label": "3eedf8f8099bd18e6f45ade7bfb96e4f",
+          "pass": false,
+          "post": {
+            "error": "IO error: Circuit closed"
+          },
+          "post_connect": {
+            "tls_ms": 476,
+            "tor_connect_ms": 441,
+            "total_ms": 1283,
+            "websocket_ms": 366
+          },
+          "relay": "relay.orangepill.dev"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60039
+      },
+      "relay": "relay.orangepill.dev",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 402,
+            "found": true,
+            "found_ms": 402
+          },
+          "collect_connect": {
+            "tls_ms": 525,
+            "tor_connect_ms": 690,
+            "total_ms": 1946,
+            "websocket_ms": 731
+          },
+          "event_id": "63e5917e93ba74f069eb87eaaa61036fd2cf1ffda4896aaddbe14f05744d77ef",
+          "label": "4acdbc639feb1dab88d19363dfe274e1",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 632
+          },
+          "post_connect": {
+            "tls_ms": 355,
+            "tor_connect_ms": 589,
+            "total_ms": 1573,
+            "websocket_ms": 629
+          },
+          "relay": "relay.nostr.wirednet.jp"
+        },
+        {
+          "collect": {
+            "eose_ms": 462,
+            "found": true,
+            "found_ms": 462
+          },
+          "collect_connect": {
+            "tls_ms": 435,
+            "tor_connect_ms": 642,
+            "total_ms": 5621,
+            "websocket_ms": 4544
+          },
+          "event_id": "3cb54740e5bf10b33ab3454dbdf69b6938f0a6e773fd143c1025eab6fb118141",
+          "label": "31ad3359492c0eae39a576fa76d5141e",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 448
+          },
+          "post_connect": {
+            "tls_ms": 503,
+            "tor_connect_ms": 1131,
+            "total_ms": 2254,
+            "websocket_ms": 620
+          },
+          "relay": "relay.nostr.wirednet.jp"
+        },
+        {
+          "collect": {
+            "eose_ms": 662,
+            "found": true,
+            "found_ms": 662
+          },
+          "collect_connect": {
+            "tls_ms": 466,
+            "tor_connect_ms": 1302,
+            "total_ms": 2766,
+            "websocket_ms": 998
+          },
+          "event_id": "44fbe2b2a9aa7f9541c503a4de95909973a4abb00826e40549bd0db158da5a44",
+          "label": "5edd368c9eb6a2a8364c4293c8eec4da",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 685
+          },
+          "post_connect": {
+            "tls_ms": 390,
+            "tor_connect_ms": 795,
+            "total_ms": 1839,
+            "websocket_ms": 654
+          },
+          "relay": "relay.nostr.wirednet.jp"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 802
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60004
+      },
+      "relay": "relay.nostr.wirednet.jp",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 209,
+            "found": true,
+            "found_ms": 209
+          },
+          "collect_connect": {
+            "tls_ms": 235,
+            "tor_connect_ms": 445,
+            "total_ms": 4788,
+            "websocket_ms": 4108
+          },
+          "event_id": "9cd417c18941f8659a3d154da4caf088a36697afaf27fda3580fdbf8eaf9c137",
+          "label": "0dfbf3aaaf4ae0a732853230a885fe90",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 574
+          },
+          "post_connect": {
+            "tls_ms": 128,
+            "tor_connect_ms": 436,
+            "total_ms": 761,
+            "websocket_ms": 197
+          },
+          "relay": "nostr.sathoarder.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 160,
+            "found": true,
+            "found_ms": 160
+          },
+          "collect_connect": {
+            "tls_ms": 229,
+            "tor_connect_ms": 540,
+            "total_ms": 1036,
+            "websocket_ms": 267
+          },
+          "event_id": "d17cfd688ae97160bed4c5816322f3b6271a4cc4f1521c9de3c9390be5a53904",
+          "label": "64b229785e41398cc77df270b98ed52c",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 187
+          },
+          "post_connect": {
+            "tls_ms": 181,
+            "tor_connect_ms": 493,
+            "total_ms": 881,
+            "websocket_ms": 207
+          },
+          "relay": "nostr.sathoarder.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 135,
+            "found": true,
+            "found_ms": 135
+          },
+          "collect_connect": {
+            "tls_ms": 189,
+            "tor_connect_ms": 1068,
+            "total_ms": 1524,
+            "websocket_ms": 267
+          },
+          "event_id": "eadb64c855e4fbaff7d4596c87487636023c27525332fee42a432c53ac8ed60d",
+          "label": "5a25ee2b17bf86a8935a362bdc5e73ef",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 1103
+          },
+          "post_connect": {
+            "tls_ms": 187,
+            "tor_connect_ms": 433,
+            "total_ms": 1995,
+            "websocket_ms": 1375
+          },
+          "relay": "nostr.sathoarder.com"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 350
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60034
+      },
+      "relay": "nostr.sathoarder.com",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "7f6aaf16c1680ba5e3a8681aecd86633bf5b8be2b3e2e9c7fb4bee13bb93ee4f",
+          "label": "32d7cdc8f52d183f6adfb9993543695d",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.openordex.org"
+        },
+        {
+          "event_id": "87aede0adb40fc6c52db451eca269f5ea4b5dbaa840c147aea47e64a2e0bcc5a",
+          "label": "7db4cb4fbf9388c2728988a4af15d3d4",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.openordex.org"
+        },
+        {
+          "event_id": "f991b079f3549d81451c7b16b769cfb827245fc55ecf70d788efc4e00699b0b9",
+          "label": "04a2df5badd14b1b9290f8c796c621d6",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.openordex.org"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 10268
+      },
+      "relay": "nostr.openordex.org",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "4b2bb5732e5f0db524e318f596fb103e13497e19a280cfba0816064cd468a7a3",
+          "label": "d36d401cbea72aff583b8d3a51498836",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.mutinywallet.com"
+        },
+        {
+          "event_id": "9e93d99e9246c55a420892cf8d584f74454cf1795bdb1ff578ba0b626a76fdda",
+          "label": "e6dd47cdee12bcfbd7b19255d3e734d2",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.mutinywallet.com"
+        },
+        {
+          "event_id": "aadfaf17bfba76aa450c26efa2613c4ee5b489c54a3bd5ac26d15ec11314d3c5",
+          "label": "6385800e654b05e4e307b72167db9e11",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.mutinywallet.com"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 784
+      },
+      "relay": "relay.mutinywallet.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "87e8e78b54f048d5c6942e13eeca17f4a99205af819670c27cca43c07cfa59c3",
+          "label": "aa19b233fb03eb9cf5b2ce243473844c",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostrich.land"
+        },
+        {
+          "event_id": "2a0eef34ffd5b84d0dac113747264d8dfbc3c47142e7e421a3d81436437a95af",
+          "label": "091493540f427df626679675170b7b83",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostrich.land"
+        },
+        {
+          "event_id": "5bf36e11358400ec1dfe48e90b7fe75e812861069d0b8e2de1666fec104cd50f",
+          "label": "c94fb4e4ccf21bfc2be5b650a597ae30",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostrich.land"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 683
+      },
+      "relay": "relay.nostrich.land",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "13e4cf21c758e4c3be5a5cb17c471fc9d215b97a5dcd6012a55ddb02657a5c3e",
+          "label": "2865d0561075e2f1a3922a8ecc381071",
+          "pass": false,
+          "post_connect_error": "tls: invalid peer certificate: certificate expired: verification time 1796505378 (UNIX), but certificate is not valid after 1786986876 (9518502 seconds ago)",
+          "relay": "nostr.rocks"
+        },
+        {
+          "event_id": "cec2c0279f183836860a3047ded95bc1fb63499a7b174badb7a016557000cff6",
+          "label": "9077e2223573ee361c440767bc10c275",
+          "pass": false,
+          "post_connect_error": "tls: invalid peer certificate: certificate expired: verification time 1796505384 (UNIX), but certificate is not valid after 1786986876 (9518508 seconds ago)",
+          "relay": "nostr.rocks"
+        },
+        {
+          "event_id": "879c92f26b911691e2c37dd313486ff4aefcb495118be5b96d6cfa1d8155126d",
+          "label": "089a07a996d199eccfdf8b23ba6baf62",
+          "pass": false,
+          "post_connect_error": "tls: invalid peer certificate: certificate expired: verification time 1796505389 (UNIX), but certificate is not valid after 1786986876 (9518513 seconds ago)",
+          "relay": "nostr.rocks"
+        }
+      ],
+      "nip11": {
+        "error": "tls: invalid peer certificate: certificate expired: verification time 1796505377 (UNIX), but certificate is not valid after 1786986876 (9518501 seconds ago)",
+        "ms": 1421
+      },
+      "relay": "nostr.rocks",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "b70854e71726f6671f4ed178ea9e35fd497835acc81475c76d2424070bcb3683",
+          "label": "5597f54778235976afb6b50902becda5",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "nostr.sandwich.farm"
+        },
+        {
+          "event_id": "36e3272d595aead950494fefb24402da45ad2033202cfab36253fccd80ca7ae7",
+          "label": "8336042d9cacbed7d4a06d8e31dce6e1",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "nostr.sandwich.farm"
+        },
+        {
+          "event_id": "be8494876dcd0a4658ee88abb0e9f8e8846ebb057a73bbf60d8de3d576ea3097",
+          "label": "228b8df1ead75bbec9fd6e6b0faef0b0",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "nostr.sandwich.farm"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 441
+      },
+      "relay": "nostr.sandwich.farm",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 342,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 1100,
+            "tor_connect_ms": 1128,
+            "total_ms": 2770,
+            "websocket_ms": 542
+          },
+          "event_id": "05cb842afcb81ed55d64d20129c344d691e11ad39da72c3302a7b8b56163e95a",
+          "label": "86110f2016ab51943059551c0a54129d",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 328
+          },
+          "post_connect": {
+            "tls_ms": 460,
+            "tor_connect_ms": 1278,
+            "total_ms": 2042,
+            "websocket_ms": 304
+          },
+          "relay": "relay.noswhere.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 158,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 297,
+            "tor_connect_ms": 458,
+            "total_ms": 925,
+            "websocket_ms": 170
+          },
+          "event_id": "281659760e951f8d3a5e98ebb2dacd8de2229697444585ec1febc11a22d945ae",
+          "label": "63a145509ed0635529749a222f94eb70",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 966
+          },
+          "post_connect": {
+            "tls_ms": 496,
+            "tor_connect_ms": 1097,
+            "total_ms": 2460,
+            "websocket_ms": 867
+          },
+          "relay": "relay.noswhere.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 91,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 254,
+            "tor_connect_ms": 354,
+            "total_ms": 754,
+            "websocket_ms": 146
+          },
+          "event_id": "77781e947d1aaf8f3b30445f9e5718d07f57b8e3c2e96bacdb7db28fb21a2972",
+          "label": "1d0bd1c03de201dd44b8c451dd025ea3",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 479
+          },
+          "post_connect": {
+            "tls_ms": 1132,
+            "tor_connect_ms": 1655,
+            "total_ms": 3186,
+            "websocket_ms": 399
+          },
+          "relay": "relay.noswhere.com"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60019
+      },
+      "relay": "relay.noswhere.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "be3572563e8d1e44b3328901903a37fa486e0383c660aea1f39f1a61e7953989",
+          "label": "637b5f3716f098e6eeb018d1cabd9618",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.coincrowd.fund"
+        },
+        {
+          "event_id": "619addbff42601fea4a3b3fa888814599e6b2748fe1da083fef5a8c8c65171e7",
+          "label": "22675237af98fb67e9ae4b6c73addfe8",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.coincrowd.fund"
+        },
+        {
+          "event_id": "22b18a3ecbbdf3cd0c79cd65f4420510599300475aa85a71cd210f738a966138",
+          "label": "8847e11c294aa7fd596402255add200f",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.coincrowd.fund"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 11581
+      },
+      "relay": "nostr.coincrowd.fund",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 330,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 203,
+            "tor_connect_ms": 848,
+            "total_ms": 1133,
+            "websocket_ms": 82
+          },
+          "event_id": "2071a6f8c273b0b8e00a4fa8eefbda5103c1d431ed065d7411031b62ea146729",
+          "label": "159cb0c0c6e604cf1b11f23449fe7cfd",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: the event doesn't match the allowed filters",
+            "ms": 519
+          },
+          "post_connect": {
+            "tls_ms": 154,
+            "tor_connect_ms": 2185,
+            "total_ms": 2623,
+            "websocket_ms": 284
+          },
+          "relay": "relay.minibits.cash"
+        },
+        {
+          "collect": {
+            "eose_ms": 87,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 90,
+            "tor_connect_ms": 873,
+            "total_ms": 1129,
+            "websocket_ms": 166
+          },
+          "event_id": "245b7d9f51bf9dff79180ad4e2306ec050f147f2435cf34094a366b5f8033f0c",
+          "label": "17f21fd995562c700e55b55d3badc355",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: the event doesn't match the allowed filters",
+            "ms": 274
+          },
+          "post_connect": {
+            "tls_ms": 322,
+            "tor_connect_ms": 623,
+            "total_ms": 1335,
+            "websocket_ms": 390
+          },
+          "relay": "relay.minibits.cash"
+        },
+        {
+          "collect": {
+            "eose_ms": 72,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 108,
+            "tor_connect_ms": 2111,
+            "total_ms": 3241,
+            "websocket_ms": 1022
+          },
+          "event_id": "3749abab7669f61f26825260064a4c0a54cb458dc841d14199e58852cd3342ab",
+          "label": "b655f9156ec188b03c533b01281a863e",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: the event doesn't match the allowed filters",
+            "ms": 712
+          },
+          "post_connect": {
+            "tls_ms": 233,
+            "tor_connect_ms": 413,
+            "total_ms": 1198,
+            "websocket_ms": 552
+          },
+          "relay": "relay.minibits.cash"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60008
+      },
+      "relay": "relay.minibits.cash",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 262,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 215,
+            "tor_connect_ms": 524,
+            "total_ms": 1283,
+            "websocket_ms": 544
+          },
+          "event_id": "6fef1ff9df6a893c2052593244a14cc8501b7f32006d7bbb60a5652e2f6bae34",
+          "label": "6f9065b8b55d462520578cb1786772f2",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: we are rebuilding the trust network, please try again later",
+            "ms": 1048
+          },
+          "post_connect": {
+            "tls_ms": 202,
+            "tor_connect_ms": 248,
+            "total_ms": 957,
+            "websocket_ms": 507
+          },
+          "relay": "relay.lexingtonbitcoin.org"
+        },
+        {
+          "collect": {
+            "eose_ms": 282,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 744,
+            "tor_connect_ms": 593,
+            "total_ms": 1714,
+            "websocket_ms": 377
+          },
+          "event_id": "7409811eec752f3b237b5d28873e158e7a0ba4d95f9ad3b2cb39bd45d6b7d013",
+          "label": "e52a995107cf28dd323463aad296b594",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: we are rebuilding the trust network, please try again later",
+            "ms": 847
+          },
+          "post_connect": {
+            "tls_ms": 466,
+            "tor_connect_ms": 947,
+            "total_ms": 1766,
+            "websocket_ms": 353
+          },
+          "relay": "relay.lexingtonbitcoin.org"
+        },
+        {
+          "collect": {
+            "eose_ms": 289,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 487,
+            "tor_connect_ms": 1323,
+            "total_ms": 2341,
+            "websocket_ms": 531
+          },
+          "event_id": "d7edab8b8976055fbe0044d37b462458f257368aa77b88cc35f0ff9b4705c44f",
+          "label": "f1e9fbe9e56c39e8d3100e5404f6f481",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: we are rebuilding the trust network, please try again later",
+            "ms": 273
+          },
+          "post_connect": {
+            "tls_ms": 223,
+            "tor_connect_ms": 623,
+            "total_ms": 1472,
+            "websocket_ms": 626
+          },
+          "relay": "relay.lexingtonbitcoin.org"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15959
+      },
+      "relay": "relay.lexingtonbitcoin.org",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "72804399e23ec15a03acf478573db091e0cc72c58f9ec31729431925e455d0ce",
+          "label": "0a772fdfd070513457d4953425b4ebb3",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 502 Bad Gateway",
+          "relay": "relay.bitcoinpark.com"
+        },
+        {
+          "event_id": "930b6f06fe31a273c80abbe987d7b5679731978a56105e5f443d8587674c53a1",
+          "label": "d63f070638193a6fee99bf60ad2082a9",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 502 Bad Gateway",
+          "relay": "relay.bitcoinpark.com"
+        },
+        {
+          "event_id": "11fe4964e5f4046043111a1ac211f479292f2cbac9a4be862bb3fe35e5085e9e",
+          "label": "7833c43e53639eb7be26d1c9d72a24a2",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.bitcoinpark.com"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60012
+      },
+      "relay": "relay.bitcoinpark.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 336,
+            "found": true,
+            "found_ms": 336
+          },
+          "collect_connect": {
+            "tls_ms": 793,
+            "tor_connect_ms": 1554,
+            "total_ms": 2772,
+            "websocket_ms": 425
+          },
+          "event_id": "d72b1ab97c1d579a30a0fea844319045122cdfb1babce5f7d70cf336a9e95f55",
+          "label": "24475d6abbe18e001f7473c60c299a14",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 195
+          },
+          "post_connect": {
+            "tls_ms": 298,
+            "tor_connect_ms": 837,
+            "total_ms": 1382,
+            "websocket_ms": 247
+          },
+          "relay": "nostr.stakey.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 146,
+            "found": true,
+            "found_ms": 146
+          },
+          "collect_connect": {
+            "tls_ms": 276,
+            "tor_connect_ms": 391,
+            "total_ms": 1022,
+            "websocket_ms": 355
+          },
+          "event_id": "97a636c2cc5212401260825791ead8f144a6efff2d5b80be1ff9b5f921d3e0c5",
+          "label": "4e8795076741afe88d87120714f6cafc",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 408
+          },
+          "post_connect": {
+            "tls_ms": 172,
+            "tor_connect_ms": 385,
+            "total_ms": 908,
+            "websocket_ms": 351
+          },
+          "relay": "nostr.stakey.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 73,
+            "found": true,
+            "found_ms": 73
+          },
+          "collect_connect": {
+            "tls_ms": 249,
+            "tor_connect_ms": 913,
+            "total_ms": 2019,
+            "websocket_ms": 857
+          },
+          "event_id": "d5f83d8c55ec1b6053df1519b02184d21b9708df691a1e07803cb4b29de25c7a",
+          "label": "3ec80b05a9cc3049be8f1f98fcccf6a4",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 1050
+          },
+          "post_connect": {
+            "tls_ms": 1139,
+            "tor_connect_ms": 1909,
+            "total_ms": 3695,
+            "websocket_ms": 647
+          },
+          "relay": "nostr.stakey.net"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 1309
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60010
+      },
+      "relay": "nostr.stakey.net",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "f6644ade7cbf1291db7389adc37fa018a3b46ab105b2b265a4c20f3d2a8aaaa3",
+          "label": "1f67f8ef8e06a2264907c9956337485c",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostrdice.com"
+        },
+        {
+          "event_id": "1f95b50d48811492ae407360eb61b987ece9b36560429fa8e416f9b6e256b915",
+          "label": "4e07c1a9a65f5b9c023c164829b74eef",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostrdice.com"
+        },
+        {
+          "event_id": "46c59c3cd40726abcd5a469b3a15d97541b52d1671aff59b70ce23349f4a12fa",
+          "label": "9e026dbeafea1be916dd2c8a6fc48320",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.nostrdice.com"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 1061
+      },
+      "relay": "relay.nostrdice.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "f5fe69162a34b9a4a09c8686a12575ed5c3d0bcf6ad9e8bb43ded96f4a04b6ea",
+          "label": "bc2d87c4619b095eed518ae0ed344807",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.nsec.app"
+        },
+        {
+          "event_id": "ee19d25007a4e7f0339a30d359ddf7bb5f9a2fad4af1e0fe7e5770c62d251a09",
+          "label": "d8523b99c41d654dd52c2f6ad3cb56d9",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.nsec.app"
+        },
+        {
+          "event_id": "2ff7a1c41eacb6dcb09b38fc921fb7f8081a73293c10f2ce824a5abea0455563",
+          "label": "c607cef409aa1b7e503841818bfdafad",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "relay.nsec.app"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 10320
+      },
+      "relay": "relay.nsec.app",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 110,
+            "found": true,
+            "found_ms": 110
+          },
+          "collect_connect": {
+            "tls_ms": 172,
+            "tor_connect_ms": 310,
+            "total_ms": 852,
+            "websocket_ms": 370
+          },
+          "event_id": "6fa0e70c34a29f314bcdfac9299084731dcee51253993baa3993766eba157239",
+          "label": "e48a072e3c82b444e1ed1d6229fb09b6",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 424
+          },
+          "post_connect": {
+            "tls_ms": 436,
+            "tor_connect_ms": 816,
+            "total_ms": 1989,
+            "websocket_ms": 737
+          },
+          "relay": "nostr.azzamo.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 405,
+            "found": true,
+            "found_ms": 405
+          },
+          "collect_connect": {
+            "tls_ms": 445,
+            "tor_connect_ms": 1252,
+            "total_ms": 2361,
+            "websocket_ms": 664
+          },
+          "event_id": "eda05da5d3b85e1b60671b869601c74aabf79f04c8a0c249de0482693027f06c",
+          "label": "cb3f40c386d9c09c37313f12daca134e",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 177
+          },
+          "post_connect": {
+            "tls_ms": 131,
+            "tor_connect_ms": 248,
+            "total_ms": 524,
+            "websocket_ms": 145
+          },
+          "relay": "nostr.azzamo.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 372,
+            "found": true,
+            "found_ms": 372
+          },
+          "collect_connect": {
+            "tls_ms": 509,
+            "tor_connect_ms": 1834,
+            "total_ms": 2801,
+            "websocket_ms": 458
+          },
+          "event_id": "a264ed3657756039c661e71a9773a1aa54d1774962b0ce48ad06a4dc45cac100",
+          "label": "800a568e1891177a132e07ceb6a12149",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 775
+          },
+          "post_connect": {
+            "tls_ms": 644,
+            "tor_connect_ms": 1140,
+            "total_ms": 2514,
+            "websocket_ms": 730
+          },
+          "relay": "nostr.azzamo.net"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 384
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60002
+      },
+      "relay": "nostr.azzamo.net",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 358,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 336,
+            "tor_connect_ms": 1517,
+            "total_ms": 2394,
+            "websocket_ms": 541
+          },
+          "event_id": "06be9222376a908e48d434e038b3d7bdb0f5bc4568b16a7cbd88790aa8ec8be2",
+          "label": "e9de9ec946fb74166f85b2831eb22c2c",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: not accepted by this relay",
+            "ms": 604
+          },
+          "post_connect": {
+            "tls_ms": 384,
+            "tor_connect_ms": 497,
+            "total_ms": 1397,
+            "websocket_ms": 516
+          },
+          "relay": "relay.nostr.info"
+        },
+        {
+          "collect": {
+            "eose_ms": 354,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 322,
+            "tor_connect_ms": 1185,
+            "total_ms": 1818,
+            "websocket_ms": 311
+          },
+          "event_id": "922f5651920d4b2aefb73c2cef15cbdab86628f157c135333b6f7efcd8f07165",
+          "label": "1d1ab61fdc6fcb99576274a1b320bdba",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: not accepted by this relay",
+            "ms": 1200
+          },
+          "post_connect": {
+            "tls_ms": 358,
+            "tor_connect_ms": 755,
+            "total_ms": 2118,
+            "websocket_ms": 1005
+          },
+          "relay": "relay.nostr.info"
+        },
+        {
+          "collect": {
+            "eose_ms": 409,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 604,
+            "tor_connect_ms": 921,
+            "total_ms": 2144,
+            "websocket_ms": 619
+          },
+          "event_id": "dac632e207f55157515260b21295edd8205a79aeeb17a49157076d591fd4fc1b",
+          "label": "9b749f6e4f5b3e84adb1e67cbdb4a9c9",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: not accepted by this relay",
+            "ms": 308
+          },
+          "post_connect": {
+            "tls_ms": 321,
+            "tor_connect_ms": 426,
+            "total_ms": 1281,
+            "websocket_ms": 534
+          },
+          "relay": "relay.nostr.info"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60014
+      },
+      "relay": "relay.nostr.info",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "7e6270ac145e29b890e914edcb2e09dbc1ce85af0293bdbaf07c6cce48b7f075",
+          "label": "b9c04cb3f6f8cada5a8172a092f813cc",
+          "pass": false,
+          "post_connect_error": "tls: invalid peer certificate: UnknownIssuer",
+          "relay": "relay.hodl.ar"
+        },
+        {
+          "event_id": "022b60c84b2bea9c2754779bad7ba6c7861c086355b873f98f4c48da9fe36f7b",
+          "label": "8955bd57f0df072e72a0756c81f57ae0",
+          "pass": false,
+          "post_connect_error": "tls: invalid peer certificate: UnknownIssuer",
+          "relay": "relay.hodl.ar"
+        },
+        {
+          "event_id": "f81fe91708a0b902c0230276fd956feec6a3de6c73056449e09845191dc82e20",
+          "label": "3a857111dca8d48feff9643ad1b13de3",
+          "pass": false,
+          "post_connect_error": "tls: invalid peer certificate: UnknownIssuer",
+          "relay": "relay.hodl.ar"
+        }
+      ],
+      "nip11": {
+        "error": "tls: invalid peer certificate: UnknownIssuer",
+        "ms": 1328
+      },
+      "relay": "relay.hodl.ar",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "a4f4b04909b31b0adff9344068dffcc9ebd3ff60888613ad53268ef429475ecf",
+          "label": "a6361a8756215c7b94ca2afa13174d53",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 522 <unknown status code>",
+          "relay": "relay.verified-nostr.com"
+        },
+        {
+          "event_id": "d2d581d637f887c0e0cb909c66d0bcf2553ecc5d444939bdca41c0922f9668b1",
+          "label": "ad977ed8fb3d7e4c758bfb200218c874",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 522 <unknown status code>",
+          "relay": "relay.verified-nostr.com"
+        },
+        {
+          "event_id": "bc8c02bc3becc048b74f9c98214f6e6fa3804cece480326d16ef72e6a444ba6a",
+          "label": "3ebf08432b29e521ca5613e1e8a6482e",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 522 <unknown status code>",
+          "relay": "relay.verified-nostr.com"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15345
+      },
+      "relay": "relay.verified-nostr.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "df5723f07e23a8fce2948f8a8bcff96c8a2fada0faa6d77f50a099dbf921b74f",
+          "label": "6568fe7c83ab4044c94dbbc294b9d4ef",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.massmux.com"
+        },
+        {
+          "event_id": "fe5bc7d004c40d42de84391d34b96edee026c6e614cf346b88e5c1eca8714a5b",
+          "label": "2bc6130134465c6de8f806ff9c7d8115",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.massmux.com"
+        },
+        {
+          "event_id": "4cbe1314af7a1fcdb5df94047d558237ee10283bf504f7e8ac8ce05d17ae6f6d",
+          "label": "08e36071140a1e540f3845483b3aab42",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+          "relay": "nostr.massmux.com"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 11049
+      },
+      "relay": "nostr.massmux.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 187,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 507,
+            "tor_connect_ms": 1186,
+            "total_ms": 2192,
+            "websocket_ms": 499
+          },
+          "event_id": "837db5e380b087321e4f806b37f3eb03d3ee727ee818b7a5920fa7ad911a8042",
+          "label": "881d40493d219b33df7887e5c931b17e",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: Lana relay: not a Lana kind and not a registered author",
+            "ms": 795
+          },
+          "post_connect": {
+            "tls_ms": 198,
+            "tor_connect_ms": 386,
+            "total_ms": 1327,
+            "websocket_ms": 743
+          },
+          "relay": "relay.lanavault.space"
+        },
+        {
+          "collect": {
+            "eose_ms": 256,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 448,
+            "tor_connect_ms": 711,
+            "total_ms": 1721,
+            "websocket_ms": 562
+          },
+          "event_id": "a46fb5a9e6a548b868f1dcfec52d398f2cc0415033052c7121ed15d1234f40ea",
+          "label": "663af207619e28c17c71999e3180a7f0",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: Lana relay: not a Lana kind and not a registered author",
+            "ms": 311
+          },
+          "post_connect": {
+            "tls_ms": 239,
+            "tor_connect_ms": 649,
+            "total_ms": 1184,
+            "websocket_ms": 296
+          },
+          "relay": "relay.lanavault.space"
+        },
+        {
+          "collect": {
+            "eose_ms": 214,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 330,
+            "tor_connect_ms": 539,
+            "total_ms": 1206,
+            "websocket_ms": 337
+          },
+          "event_id": "3258b195a7c13bec1276d2a35c2f73d952ad36954143de032d2a654f450a58b0",
+          "label": "bac1026ac5db9d891516442626c9e32a",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: Lana relay: not a Lana kind and not a registered author",
+            "ms": 209
+          },
+          "post_connect": {
+            "tls_ms": 143,
+            "tor_connect_ms": 2710,
+            "total_ms": 3053,
+            "websocket_ms": 200
+          },
+          "relay": "relay.lanavault.space"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60007
+      },
+      "relay": "relay.lanavault.space",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 2070,
+            "found": true,
+            "found_ms": 2070
+          },
+          "collect_connect": {
+            "tls_ms": 615,
+            "tor_connect_ms": 1174,
+            "total_ms": 2733,
+            "websocket_ms": 944
+          },
+          "event_id": "73ff90e990521fa74a2417f657c18dd82e1cbfb1a480ac44ede09ad34f727789",
+          "label": "d5e783fb52344c7a71b6299756a75263",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 243
+          },
+          "post_connect": {
+            "tls_ms": 599,
+            "tor_connect_ms": 558,
+            "total_ms": 4240,
+            "websocket_ms": 3083
+          },
+          "relay": "relay.illuminodes.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 306,
+            "found": true,
+            "found_ms": 306
+          },
+          "collect_connect": {
+            "tls_ms": 237,
+            "tor_connect_ms": 347,
+            "total_ms": 1395,
+            "websocket_ms": 811
+          },
+          "event_id": "5e21a4612acd6b4adf165427276b51f2d999099ef58866b9fbbfbb05f23f463b",
+          "label": "c8368c29a96230d0e81f4109e72b5160",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 577
+          },
+          "post_connect": {
+            "tls_ms": 558,
+            "tor_connect_ms": 783,
+            "total_ms": 2184,
+            "websocket_ms": 843
+          },
+          "relay": "relay.illuminodes.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 288,
+            "found": true,
+            "found_ms": 288
+          },
+          "collect_connect": {
+            "tls_ms": 187,
+            "tor_connect_ms": 843,
+            "total_ms": 1740,
+            "websocket_ms": 710
+          },
+          "event_id": "b43061bf477ca11fb58b1cb2d33c81c1717aee09193cc302a90367db1bea9871",
+          "label": "fc98a3f1275fbf251dd5e70664d701c2",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 304
+          },
+          "post_connect": {
+            "tls_ms": 207,
+            "tor_connect_ms": 345,
+            "total_ms": 1398,
+            "websocket_ms": 846
+          },
+          "relay": "relay.illuminodes.com"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 681
+      },
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 16797
+      },
+      "relay": "relay.illuminodes.com",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "10a6b234de79a8fdc37c619361718b368e20f9d3cf22118afbf3acb2de156039",
+          "label": "0cd122f1e0097fa7c5ac0994cbdf509c",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 403 Forbidden",
+          "relay": "nostr-relay.nokotaro.com"
+        },
+        {
+          "event_id": "493e5da22f719b61a96f2188e784c5219bd00902fa9ced6d94a2f0caf8b480e5",
+          "label": "b302f9ec9d9941d77a03da821d366fbb",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 403 Forbidden",
+          "relay": "nostr-relay.nokotaro.com"
+        },
+        {
+          "event_id": "7371879b7a8019a0c2e38efede45d516e1be000fe4a99982fab67a2d9909c8ad",
+          "label": "18f295e7c5ef4e76c92593113e9a5c53",
+          "pass": false,
+          "post_connect_error": "websocket: HTTP error: 403 Forbidden",
+          "relay": "nostr-relay.nokotaro.com"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 18944
+      },
+      "relay": "nostr-relay.nokotaro.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 90,
+            "found": true,
+            "found_ms": 90
+          },
+          "collect_connect": {
+            "tls_ms": 822,
+            "tor_connect_ms": 3415,
+            "total_ms": 5056,
+            "websocket_ms": 819
+          },
+          "event_id": "28216538623ecb9ad09c5b1b7f59b70c359314c6ec4a7b21d73d066d24a4abb0",
+          "label": "1bb860d67e38a46d91765c3e5478981d",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 340
+          },
+          "post_connect": {
+            "tls_ms": 235,
+            "tor_connect_ms": 421,
+            "total_ms": 1036,
+            "websocket_ms": 380
+          },
+          "relay": "relay.angor.io"
+        },
+        {
+          "collect": {
+            "eose_ms": 83,
+            "found": true,
+            "found_ms": 83
+          },
+          "collect_connect": {
+            "tls_ms": 390,
+            "tor_connect_ms": 565,
+            "total_ms": 2978,
+            "websocket_ms": 2023
+          },
+          "event_id": "c0c5675d82cc5eada3df3543168673ae43482c4afea5339d450c47aeaf0a72cd",
+          "label": "a485570981576d3c0d06457aaa9ad430",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 568
+          },
+          "post_connect": {
+            "tls_ms": 612,
+            "tor_connect_ms": 905,
+            "total_ms": 1992,
+            "websocket_ms": 475
+          },
+          "relay": "relay.angor.io"
+        },
+        {
+          "collect": {
+            "eose_ms": 158,
+            "found": true,
+            "found_ms": 158
+          },
+          "collect_connect": {
+            "tls_ms": 379,
+            "tor_connect_ms": 951,
+            "total_ms": 1513,
+            "websocket_ms": 183
+          },
+          "event_id": "afdf4504f6b487cd6be883268eafef5cff7ca0a68cf38260f803bc5d7b2f7ebf",
+          "label": "7eb5a0f215c37298ef04fc6980fc5bf1",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 186
+          },
+          "post_connect": {
+            "tls_ms": 293,
+            "tor_connect_ms": 1658,
+            "total_ms": 2229,
+            "websocket_ms": 278
+          },
+          "relay": "relay.angor.io"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 261
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60014
+      },
+      "relay": "relay.angor.io",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "event_id": "cb4bc4d36c3b40d42c7cdb25ff3ea3770f8fdf0083423763e460d338db0254db",
+          "label": "b1a8cfa04574b85df9efa3b7b57e253f",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.bullishbtc.com"
+        },
+        {
+          "event_id": "8fdbeb8a90ff45bdf9342de70577f5a142ab2a13a235102e8ca70d41ac6105fe",
+          "label": "1be7a7f620d4123b16e971a2ebb3528b",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.bullishbtc.com"
+        },
+        {
+          "event_id": "8b2c1e19465d7cabf3d822aad4b007ca9f0cbb3b353eceeae534f8b90e2b37cc",
+          "label": "a156d699831fcb2e2124c088d919f3c6",
+          "pass": false,
+          "post_connect_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+          "relay": "relay.bullishbtc.com"
+        }
+      ],
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 640
+      },
+      "relay": "relay.bullishbtc.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 221,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 315,
+            "tor_connect_ms": 600,
+            "total_ms": 1303,
+            "websocket_ms": 388
+          },
+          "event_id": "1a95d70f28557f2535606ac5c555e60e5f6b2a318a017d59c4100395484aa8e0",
+          "label": "fc09a3d03d15f446495cfa3c298feaa7",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "This event kind is not accepted on this inbox relay.",
+            "ms": 306
+          },
+          "post_connect": {
+            "tls_ms": 343,
+            "tor_connect_ms": 697,
+            "total_ms": 1269,
+            "websocket_ms": 229
+          },
+          "relay": "inbox.azzamo.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 318,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 344,
+            "tor_connect_ms": 1097,
+            "total_ms": 1840,
+            "websocket_ms": 399
+          },
+          "event_id": "035c17df08ba379bba1b0d1b416b722b6ced8611d3c1ba0a38e2633e587db1e6",
+          "label": "f23dc85fedcd1ddcc53af242bdc5a32c",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "This event kind is not accepted on this inbox relay.",
+            "ms": 462
+          },
+          "post_connect": {
+            "tls_ms": 868,
+            "tor_connect_ms": 735,
+            "total_ms": 2015,
+            "websocket_ms": 412
+          },
+          "relay": "inbox.azzamo.net"
+        },
+        {
+          "collect": {
+            "eose_ms": 257,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 290,
+            "tor_connect_ms": 1078,
+            "total_ms": 1722,
+            "websocket_ms": 354
+          },
+          "event_id": "1d63da82fbc5a1dc323f1fb7e70608359abfb1a65cbf66aed95158cd3e50445e",
+          "label": "ae0099c2f27e37f80842765b19b31923",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "This event kind is not accepted on this inbox relay.",
+            "ms": 524
+          },
+          "post_connect": {
+            "tls_ms": 397,
+            "tor_connect_ms": 877,
+            "total_ms": 1736,
+            "websocket_ms": 462
+          },
+          "relay": "inbox.azzamo.net"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60001
+      },
+      "relay": "inbox.azzamo.net",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 312,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 516,
+            "tor_connect_ms": 818,
+            "total_ms": 1947,
+            "websocket_ms": 613
+          },
+          "event_id": "dd7c0a5a56b210ef3457e664def99f54501fb2ca9cf10c44e0242c7d936ca9d1",
+          "label": "f153eb781c1bff056064ae6ad956d940",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: we are rebuilding the trust network, please try again later",
+            "ms": 1019
+          },
+          "post_connect": {
+            "tls_ms": 548,
+            "tor_connect_ms": 1196,
+            "total_ms": 2300,
+            "websocket_ms": 556
+          },
+          "relay": "relay.goodmorningbitcoin.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 407,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 502,
+            "tor_connect_ms": 774,
+            "total_ms": 3438,
+            "websocket_ms": 2162
+          },
+          "event_id": "47a68fcc3ae31d4eed8b62d6a4d93b84afe5c8befdc60dd5e0446aaad299d051",
+          "label": "accddc7e751c9c0d4ddaf407c4b558b4",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: we are rebuilding the trust network, please try again later",
+            "ms": 257
+          },
+          "post_connect": {
+            "tls_ms": 213,
+            "tor_connect_ms": 240,
+            "total_ms": 1670,
+            "websocket_ms": 1217
+          },
+          "relay": "relay.goodmorningbitcoin.com"
+        },
+        {
+          "collect": {
+            "eose_ms": 600,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 422,
+            "tor_connect_ms": 564,
+            "total_ms": 1608,
+            "websocket_ms": 622
+          },
+          "event_id": "56b7d49068443d8065e6a7a586c84488ca2ee3888ab524c3938c3fbd08576124",
+          "label": "2df6adbf3b4c9dbaf5d058b6fb342dd0",
+          "pass": false,
+          "post": {
+            "accepted": false,
+            "message": "blocked: we are rebuilding the trust network, please try again later",
+            "ms": 254
+          },
+          "post_connect": {
+            "tls_ms": 514,
+            "tor_connect_ms": 862,
+            "total_ms": 2121,
+            "websocket_ms": 745
+          },
+          "relay": "relay.goodmorningbitcoin.com"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15917
+      },
+      "relay": "relay.goodmorningbitcoin.com",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 836,
+            "found": true,
+            "found_ms": 836
+          },
+          "collect_connect": {
+            "tls_ms": 353,
+            "tor_connect_ms": 1937,
+            "total_ms": 2740,
+            "websocket_ms": 450
+          },
+          "event_id": "5f7cdc2a33bc6f6caee26745e290e4ee6c3e6f6f2915b3b09880207fc181375d",
+          "label": "06c896735c55e58afd0400f02d986199",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 3715
+          },
+          "post_connect": {
+            "tls_ms": 443,
+            "tor_connect_ms": 839,
+            "total_ms": 1824,
+            "websocket_ms": 542
+          },
+          "relay": "nostr.data.haus"
+        },
+        {
+          "collect": {
+            "eose_ms": 3293,
+            "found": true,
+            "found_ms": 3293
+          },
+          "collect_connect": {
+            "tls_ms": 116,
+            "tor_connect_ms": 351,
+            "total_ms": 818,
+            "websocket_ms": 351
+          },
+          "event_id": "123462d9c31bc4965fcc116c53570ba63154973585107215ddef91ed8e1b0482",
+          "label": "38e2319a2b19652655ca4cc12ee6aca3",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 2729
+          },
+          "post_connect": {
+            "tls_ms": 536,
+            "tor_connect_ms": 779,
+            "total_ms": 1632,
+            "websocket_ms": 317
+          },
+          "relay": "nostr.data.haus"
+        },
+        {
+          "collect": {
+            "eose_ms": 545,
+            "found": true,
+            "found_ms": 545
+          },
+          "collect_connect": {
+            "tls_ms": 287,
+            "tor_connect_ms": 466,
+            "total_ms": 1533,
+            "websocket_ms": 780
+          },
+          "event_id": "78244150cc22cdf76730f1ad4522f89daa3b5d503f2b54df51ab82d959df3d09",
+          "label": "7db4fde4dc3c4c76468d4f0dea458331",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 979
+          },
+          "post_connect": {
+            "tls_ms": 222,
+            "tor_connect_ms": 309,
+            "total_ms": 755,
+            "websocket_ms": 224
+          },
+          "relay": "nostr.data.haus"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 719
+      },
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60011
+      },
+      "relay": "nostr.data.haus",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 746,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 239,
+            "tor_connect_ms": 496,
+            "total_ms": 1396,
+            "websocket_ms": 661
+          },
+          "event_id": "b593118cd05ffefaeae9bc413caa89f9be614898e50cfe65990fbb737a99c828",
+          "label": "3b7c208176d5d66af7e55c8db2e0a5f9",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "OK",
+            "ms": 1440
+          },
+          "post_connect": {
+            "tls_ms": 251,
+            "tor_connect_ms": 455,
+            "total_ms": 2530,
+            "websocket_ms": 1824
+          },
+          "relay": "relay.fountain.fm"
+        },
+        {
+          "collect": {
+            "eose_ms": 686,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 319,
+            "tor_connect_ms": 1134,
+            "total_ms": 3695,
+            "websocket_ms": 2242
+          },
+          "event_id": "28092e4a29d6b87bc91c61e818617b2fa77ae41c32e2211571d62e6a0bb330b3",
+          "label": "9689ec54761c07af2746d05a91b07223",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "OK",
+            "ms": 279
+          },
+          "post_connect": {
+            "tls_ms": 617,
+            "tor_connect_ms": 1869,
+            "total_ms": 3709,
+            "websocket_ms": 1223
+          },
+          "relay": "relay.fountain.fm"
+        },
+        {
+          "collect": {
+            "eose_ms": 424,
+            "found": false,
+            "found_ms": null
+          },
+          "collect_connect": {
+            "tls_ms": 141,
+            "tor_connect_ms": 328,
+            "total_ms": 800,
+            "websocket_ms": 331
+          },
+          "event_id": "a2bc1b310ab3caa686da9cd8f374f9169561c49038f9a8b80b758f1600e96519",
+          "label": "bb4c3885187c3607ab85911370fc3130",
+          "pass": false,
+          "post": {
+            "accepted": true,
+            "message": "OK",
+            "ms": 206
+          },
+          "post_connect": {
+            "tls_ms": 241,
+            "tor_connect_ms": 607,
+            "total_ms": 2288,
+            "websocket_ms": 1440
+          },
+          "relay": "relay.fountain.fm"
+        }
+      ],
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15588
+      },
+      "relay": "relay.fountain.fm",
+      "round_trips_passed": 0
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "eose_ms": 8641,
+            "found": true,
+            "found_ms": 8641
+          },
+          "collect_connect": {
+            "tls_ms": 440,
+            "tor_connect_ms": 1197,
+            "total_ms": 2014,
+            "websocket_ms": 377
+          },
+          "event_id": "446ab4c644ef0ac62d1aa79f694657db10d381d7acfd5f2a7bbe0345566b8de5",
+          "label": "24e22d781d695a8dc1332a412b92a679",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 187
+          },
+          "post_connect": {
+            "tls_ms": 214,
+            "tor_connect_ms": 298,
+            "total_ms": 762,
+            "websocket_ms": 250
+          },
+          "relay": "relay.nostrcheck.me"
+        },
+        {
+          "collect": {
+            "eose_ms": 2767,
+            "found": true,
+            "found_ms": 2767
+          },
+          "collect_connect": {
+            "tls_ms": 544,
+            "tor_connect_ms": 1322,
+            "total_ms": 2244,
+            "websocket_ms": 378
+          },
+          "event_id": "2e1a992890a39dd1d22f890a36a7b2a949c6e8ff6231ecf4613607b0392e933d",
+          "label": "c9068a85ce0838e7cb22bf08e12c5de7",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 165
+          },
+          "post_connect": {
+            "tls_ms": 381,
+            "tor_connect_ms": 1103,
+            "total_ms": 1752,
+            "websocket_ms": 268
+          },
+          "relay": "relay.nostrcheck.me"
+        },
+        {
+          "collect": {
+            "eose_ms": 2269,
+            "found": true,
+            "found_ms": 2269
+          },
+          "collect_connect": {
+            "tls_ms": 377,
+            "tor_connect_ms": 482,
+            "total_ms": 1158,
+            "websocket_ms": 299
+          },
+          "event_id": "d9a103471ee6916abb6792de2e1816ba285d3e0e6aba630fb60721c8fb319c8c",
+          "label": "d0561d086047d85eb302f21073eeedb6",
+          "pass": true,
+          "post": {
+            "accepted": true,
+            "message": "",
+            "ms": 94
+          },
+          "post_connect": {
+            "tls_ms": 158,
+            "tor_connect_ms": 412,
+            "total_ms": 795,
+            "websocket_ms": 225
+          },
+          "relay": "relay.nostrcheck.me"
+        }
+      ],
+      "big_event_60000_chars": {
+        "accepted": true,
+        "message": "",
+        "ms": 502
+      },
+      "nip11": {
+        "error": "no HTTP response",
+        "ms": 15669
+      },
+      "relay": "relay.nostrcheck.me",
+      "round_trips_passed": 3
+    },
+    {
+      "attempts": [
+        {
+          "collect": {
+            "error": "IO error: Circuit closed"
+          },
+          "collect_connect": {
+            "tls_ms": 559,
+            "tor_connect_ms": 633,
+            "total_ms": 1433,
+            "websocket_ms": 241
+          },
+          "event_id": "d4023e6047f14dfd601fef371d471952714a0d883651d19778bcd74ce758541a",
+          "label": "e98e6b7219a4e06e7ab2658e84e9bfa7",
+          "pass": false,
+          "post": {
+            "error": "WebSocket protocol error: Connection reset without closing handshake",
+            "ms": 25
+          },
+          "post_connect": {
+            "tls_ms": 537,
+            "tor_connect_ms": 515,
+            "total_ms": 1193,
+            "websocket_ms": 141
+          },
+          "relay": "nostr.sebastix.dev"
+        },
+        {
+          "collect": {
+            "error": "IO error: Circuit closed"
+          },
+          "collect_connect": {
+            "tls_ms": 323,
+            "tor_connect_ms": 293,
+            "total_ms": 790,
+            "websocket_ms": 174
+          },
+          "event_id": "1f18e1dcaeca86a1dc578ad8c0944d158873ed145627715557518f2b7ef77019",
+          "label": "8b76b4adf70208d7f4ecd599f65a105b",
+          "pass": false,
+          "post": {
+            "error": "IO error: Circuit closed"
+          },
+          "post_connect": {
+            "tls_ms": 1133,
+            "tor_connect_ms": 1551,
+            "total_ms": 3369,
+            "websocket_ms": 685
+          },
+          "relay": "nostr.sebastix.dev"
+        },
+        {
+          "collect": {
+            "error": "IO error: Circuit closed"
+          },
+          "collect_connect": {
+            "tls_ms": 294,
+            "tor_connect_ms": 480,
+            "total_ms": 968,
+            "websocket_ms": 194
+          },
+          "event_id": "f23c53a13fd717523d85524cd81eb7e697453f37a748e2d5b54f4b4ca4ff3bd3",
+          "label": "3df7df29af76e8699c19bcc1a991d300",
+          "pass": false,
+          "post": {
+            "error": "WebSocket protocol error: Connection reset without closing handshake",
+            "ms": 39
+          },
+          "post_connect": {
+            "tls_ms": 371,
+            "tor_connect_ms": 1061,
+            "total_ms": 1556,
+            "websocket_ms": 124
+          },
+          "relay": "nostr.sebastix.dev"
+        }
+      ],
+      "nip11": {
+        "error": "timed out after 60 s",
+        "ms": 60014
+      },
+      "relay": "nostr.sebastix.dev",
+      "round_trips_passed": 0
+    }
+  ]
+}

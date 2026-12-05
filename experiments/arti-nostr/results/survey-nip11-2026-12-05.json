@@ -1,0 +1,1298 @@
+{
+  "date": "2026-12-05",
+  "relays": [
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 1000000,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 1877,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70
+        ],
+        "version": "1.1.3"
+      },
+      "relay": "relay.primal.net"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 1000000,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 3371,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          59,
+          70
+        ],
+        "version": "1.1.0-158-gb705403ddf49"
+      },
+      "relay": "relay.damus.io"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 12122
+      },
+      "relay": "nos.lol"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 11603
+      },
+      "relay": "relay.nostr.band"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 12658
+      },
+      "relay": "nostr.mom"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote host refused connection: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote host refused connection: Protocol error while launching a data stream",
+        "ms": 1233
+      },
+      "relay": "offchain.pub"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 524288,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2965,
+        "retention": null,
+        "software": "https://github.com/v0l/memlay",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          9,
+          11
+        ],
+        "version": "0.2.0"
+      },
+      "relay": "relay.snort.social"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": null,
+          "max_event_tags": 4000,
+          "max_message_length": 524288,
+          "min_pow_difficulty": 0,
+          "payment_required": true,
+          "restricted_writes": true
+        },
+        "ms": 3911,
+        "retention": null,
+        "software": "https://nostr.wine",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          40,
+          42,
+          50,
+          70
+        ],
+        "version": "0.3.3"
+      },
+      "relay": "nostr.wine"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": 131072,
+          "max_event_tags": 2000,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": false,
+          "restricted_writes": false
+        },
+        "ms": 1568,
+        "retention": null,
+        "software": "https://github.com/pablof7z/purplepag.es",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          11,
+          42,
+          70,
+          86,
+          51,
+          77,
+          9
+        ],
+        "version": "0.2.0"
+      },
+      "relay": "purplepag.es"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 262144,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 1881,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          59,
+          70,
+          77
+        ],
+        "version": "1.1.2-148-g4cd3cf6"
+      },
+      "relay": "relay.nostr.net"
+    },
+    {
+      "nip11": {
+        "body_start": "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>ngin",
+        "ms": 1989,
+        "note": "not a JSON document",
+        "status": "HTTP/1.1 502 Bad Gateway"
+      },
+      "relay": "nostr.oxtr.dev"
+    },
+    {
+      "nip11": {
+        "body_start": "",
+        "ms": 3516,
+        "note": "not a JSON document",
+        "status": "HTTP/1.1 301 Moved Permanently"
+      },
+      "relay": "relay.mostr.pub"
+    },
+    {
+      "nip11": {
+        "body_start": "<html><body><h1>503 Service Unavailable</h1>\nNo server is available to handle this request.\n</body></html>\n",
+        "ms": 3155,
+        "note": "not a JSON document",
+        "status": "HTTP/1.1 503 Service Unavailable"
+      },
+      "relay": "nostr-pub.wellorder.net"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 3875,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70,
+          77
+        ],
+        "version": "1.1.3"
+      },
+      "relay": "nostr.bitcoiner.social"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2328,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          20,
+          22,
+          28,
+          40,
+          70
+        ],
+        "version": "0.9.6-39-g32a3677"
+      },
+      "relay": "relay.nostrplebs.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": null,
+          "max_event_tags": 2000,
+          "max_message_length": 65535,
+          "min_pow_difficulty": null,
+          "payment_required": true,
+          "restricted_writes": null
+        },
+        "ms": 3356,
+        "retention": null,
+        "software": "NFDB",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [],
+        "version": "2.0 γ5"
+      },
+      "relay": "nostr.land"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": null,
+          "max_event_tags": 2000,
+          "max_message_length": 65535,
+          "min_pow_difficulty": null,
+          "payment_required": true,
+          "restricted_writes": null
+        },
+        "ms": 1585,
+        "retention": null,
+        "software": "NFDB",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [],
+        "version": "2.0 γ5"
+      },
+      "relay": "eden.nostr.land"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": false,
+          "restricted_writes": true
+        },
+        "ms": 1656,
+        "retention": null,
+        "software": "https://git.sr.ht/~gheartsfield/nostr-rs-relay",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          9,
+          11,
+          12,
+          15,
+          16,
+          20,
+          22,
+          33,
+          40
+        ],
+        "version": "0.10.0"
+      },
+      "relay": "nostr.einundzwanzig.space"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 2706
+      },
+      "relay": "relay.current.fyi"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 11474
+      },
+      "relay": "nostr.fmt.wiz.biz"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 1541
+      },
+      "relay": "relay.0xchat.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 262144,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 4452,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          12,
+          16,
+          20,
+          22,
+          28,
+          33,
+          40,
+          62
+        ],
+        "version": "1.0.3"
+      },
+      "relay": "relay.nos.social"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 5778,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70,
+          77
+        ],
+        "version": "1.1.0"
+      },
+      "relay": "nostr.21crypto.ch"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": false,
+          "restricted_writes": true
+        },
+        "ms": 2421,
+        "retention": null,
+        "software": "https://git.sr.ht/~gheartsfield/nostr-rs-relay",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          9,
+          11,
+          12,
+          15,
+          16,
+          20,
+          22,
+          33,
+          40
+        ],
+        "version": "0.10.0"
+      },
+      "relay": "nostr.thank.eu"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2361,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          59,
+          70,
+          77
+        ],
+        "version": "1.1.2-148-g4cd3cf6"
+      },
+      "relay": "relay.nostromo.social"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 685
+      },
+      "relay": "relay.nostr.bg"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 5518,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          12,
+          16,
+          20,
+          22,
+          28,
+          33,
+          40
+        ],
+        "version": "0.9.6-8-g013d611"
+      },
+      "relay": "nostr-01.yakihonne.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2446,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          12,
+          16,
+          20,
+          22,
+          28,
+          33,
+          40
+        ],
+        "version": "0.9.6-2-g3579f21"
+      },
+      "relay": "nostr-02.yakihonne.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": 102400,
+          "max_event_tags": 2500,
+          "max_message_length": 524288,
+          "min_pow_difficulty": 0,
+          "payment_required": true,
+          "restricted_writes": true
+        },
+        "ms": 9570,
+        "retention": null,
+        "software": "git+https://github.com/cameri/nostream.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          3,
+          4,
+          9,
+          11,
+          12,
+          14,
+          15,
+          16,
+          17,
+          20,
+          22,
+          25,
+          28,
+          33,
+          40,
+          44,
+          45,
+          65
+        ],
+        "version": "3.0.0"
+      },
+      "relay": "relay.orangepill.dev"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2282,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          22,
+          28,
+          40,
+          70,
+          77
+        ],
+        "version": "1.0.4-2-gc15be27"
+      },
+      "relay": "relay.nostr.wirednet.jp"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 3006,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          12,
+          16,
+          20,
+          22,
+          28,
+          33,
+          40
+        ],
+        "version": "0.9.6-26-gc0dec7c"
+      },
+      "relay": "nostr.sathoarder.com"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 15835
+      },
+      "relay": "nostr.openordex.org"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 1041
+      },
+      "relay": "relay.mutinywallet.com"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 906
+      },
+      "relay": "relay.nostrich.land"
+    },
+    {
+      "nip11": {
+        "error": "tls: invalid peer certificate: certificate expired: verification time 1796508138 (UNIX), but certificate is not valid after 1786986876 (9521262 seconds ago)",
+        "first_try_error": "tls: invalid peer certificate: certificate expired: verification time 1796508128 (UNIX), but certificate is not valid after 1786986876 (9521252 seconds ago)",
+        "ms": 4405
+      },
+      "relay": "nostr.rocks"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 1394
+      },
+      "relay": "nostr.sandwich.farm"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2956,
+        "retention": null,
+        "software": "custom",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          11,
+          50
+        ],
+        "version": "0.0.1"
+      },
+      "relay": "relay.noswhere.com"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 13877
+      },
+      "relay": "nostr.coincrowd.fund"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 6791,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          22,
+          28,
+          40,
+          70,
+          77
+        ],
+        "version": "1.0.2"
+      },
+      "relay": "relay.minibits.cash"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2803,
+        "retention": null,
+        "software": "https://github.com/bitvora/wot-relay",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          11,
+          42,
+          70,
+          86,
+          9
+        ],
+        "version": ""
+      },
+      "relay": "relay.lexingtonbitcoin.org"
+    },
+    {
+      "nip11": {
+        "body_start": "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>ngin",
+        "ms": 3362,
+        "note": "not a JSON document",
+        "status": "HTTP/1.1 502 Bad Gateway"
+      },
+      "relay": "relay.bitcoinpark.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 4499,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70,
+          77
+        ],
+        "version": "1.1.3"
+      },
+      "relay": "nostr.stakey.net"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 1640
+      },
+      "relay": "relay.nostrdice.com"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 10963
+      },
+      "relay": "relay.nsec.app"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 1670,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          22,
+          28,
+          40
+        ],
+        "version": "1.0.4"
+      },
+      "relay": "nostr.azzamo.net"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 8465,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          22,
+          28,
+          40,
+          70,
+          77
+        ],
+        "version": "1.0.4"
+      },
+      "relay": "relay.nostr.info"
+    },
+    {
+      "nip11": {
+        "error": "tls: invalid peer certificate: UnknownIssuer",
+        "first_try_error": "tls: invalid peer certificate: UnknownIssuer",
+        "ms": 2026
+      },
+      "relay": "relay.hodl.ar"
+    },
+    {
+      "nip11": {
+        "error": "no HTTP response (0 bytes read, read timed out)",
+        "first_try_error": "no HTTP response (0 bytes read, read timed out)",
+        "ms": 15774
+      },
+      "relay": "relay.verified-nostr.com"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "first_try_error": "tor connect: tor: operation timed out at exit: Timed out while waiting for answer from exit",
+        "ms": 11455
+      },
+      "relay": "nostr.massmux.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2387,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70,
+          77
+        ],
+        "version": "1.1.0"
+      },
+      "relay": "relay.lanavault.space"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": false,
+          "restricted_writes": false
+        },
+        "ms": 2205,
+        "retention": null,
+        "software": "https://git.sr.ht/~gheartsfield/nostr-rs-relay",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          9,
+          11,
+          12,
+          15,
+          16,
+          20,
+          22,
+          33,
+          40
+        ],
+        "version": "0.9.0"
+      },
+      "relay": "relay.illuminodes.com"
+    },
+    {
+      "nip11": {
+        "body_start": "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title><meta http-equiv=\"Content-Type\" content=\"text/htm",
+        "ms": 1436,
+        "note": "not a JSON document",
+        "status": "HTTP/1.1 403 Forbidden"
+      },
+      "relay": "nostr-relay.nokotaro.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 1545,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70,
+          77
+        ],
+        "version": "1.1.3"
+      },
+      "relay": "relay.angor.io"
+    },
+    {
+      "nip11": {
+        "error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "first_try_error": "tor connect: tor: remote hostname lookup failure: Protocol error while launching a data stream",
+        "ms": 2238
+      },
+      "relay": "relay.bullishbtc.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 1579,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          2,
+          3,
+          4,
+          5,
+          9,
+          17,
+          28,
+          29,
+          30,
+          38,
+          40,
+          42,
+          44,
+          51,
+          61,
+          65,
+          70,
+          72,
+          77,
+          104
+        ],
+        "version": "1.0.4"
+      },
+      "relay": "inbox.azzamo.net"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 7794,
+        "retention": null,
+        "software": "https://github.com/bitvora/wot-relay",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          11,
+          42,
+          70,
+          86,
+          9
+        ],
+        "version": ""
+      },
+      "relay": "relay.goodmorningbitcoin.com"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": 131072,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 2679,
+        "retention": null,
+        "software": "git+https://github.com/hoytech/strfry.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          28,
+          40,
+          45,
+          70,
+          77
+        ],
+        "version": "1.1.3"
+      },
+      "relay": "nostr.data.haus"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": null,
+          "max_content_length": null,
+          "max_event_tags": null,
+          "max_message_length": null,
+          "min_pow_difficulty": null,
+          "payment_required": null,
+          "restricted_writes": null
+        },
+        "ms": 3248,
+        "retention": null,
+        "software": null,
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          18,
+          25,
+          53,
+          73
+        ],
+        "version": null
+      },
+      "relay": "relay.fountain.fm"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": 65536,
+          "max_event_tags": 2000,
+          "max_message_length": 262144,
+          "min_pow_difficulty": 0,
+          "payment_required": null,
+          "restricted_writes": false
+        },
+        "ms": 1540,
+        "retention": null,
+        "software": "https://github.com/quentintaranpino/nostrcheck-server",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          5,
+          9,
+          11,
+          13,
+          14,
+          17,
+          40,
+          42,
+          43,
+          44,
+          45,
+          47,
+          48,
+          50,
+          56,
+          59,
+          62,
+          65,
+          67,
+          70,
+          73,
+          77,
+          78,
+          86,
+          94,
+          96,
+          98
+        ],
+        "version": "0.7.1.0244"
+      },
+      "relay": "relay.nostrcheck.me"
+    },
+    {
+      "nip11": {
+        "limitation": {
+          "auth_required": false,
+          "max_content_length": 102400,
+          "max_event_tags": 2500,
+          "max_message_length": 524288,
+          "min_pow_difficulty": 0,
+          "payment_required": true,
+          "restricted_writes": null
+        },
+        "ms": 2633,
+        "retention": null,
+        "software": "git+https://github.com/cameri/nostream.git",
+        "status": "HTTP/1.1 200 OK",
+        "supported_nips": [
+          1,
+          2,
+          4,
+          9,
+          11,
+          12,
+          15,
+          16,
+          20,
+          22,
+          28,
+          33,
+          40
+        ],
+        "version": "2.1.0"
+      },
+      "relay": "nostr.sebastix.dev"
+    }
+  ]
+}

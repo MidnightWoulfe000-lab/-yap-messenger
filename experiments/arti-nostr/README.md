@@ -4,7 +4,7 @@ Step 2 of "Needed before building" in [Internet v2](../../docs/proposals/interne
 
 ## What it does
 
-`arti-nostr <state-dir> [relay-host ...]`:
+`arti-nostr <state-dir> [relay-host ...]` (the survey modes are described under "Survey" below):
 
 1. Bootstraps Arti (the Tor Project's Rust Tor, `arti-client` 0.49 with rustls) using `<state-dir>/state` and `<state-dir>/cache`, and times it. An empty directory gives the **cold** bootstrap; running again on the same directory gives the **warm** one.
 2. Takes the relay hosts from the command line, or picks three at random from a built-in list of six: `relay.damus.io`, `nos.lol`, `relay.nostr.band`, `nostr.mom`, `relay.primal.net`, `offchain.pub`. For each it opens TCP through Arti, then TLS (`tokio-rustls`, `ring`, Mozilla roots), then a WebSocket (`tokio-tungstenite`), timing each step.
@@ -79,9 +79,123 @@ A 60,000-character content event was **accepted** (OK true, empty message) by re
 
 No `libyap_android.so` was present in `native/android/target/`, so there is no comparison figure; I did not rebuild native. This is a standalone binary containing Arti, TLS, SQLite, Nostr and a WebSocket client. Arti linked into `libyap_android.so` would share some dependencies (for example crypto and async runtime crates), so the standalone size is an upper bound on the in-app cost, and it is well under the 10 to 20 MB guessed in the proposal. Compression is by the APK, which could shrink it further; I did not measure that.
 
+## Survey: which relays accept Tor (5 December 2026)
+
+Goal: find public relays that reliably accept Yap's test traffic through Tor. 60 hosts were tried, from a hand-made list ([`results/survey-relays-2026-12-05.txt`](results/survey-relays-2026-12-05.txt)). The live list at `api.nostr.watch` returned 502 and its newer API wanted payment, so there is no machine-made list.
+
+```
+arti-nostr survey <state-dir> results/survey-relays-2026-12-05.txt results/survey-2026-12-05.json
+arti-nostr nip11  <state-dir> results/survey-relays-2026-12-05.txt results/survey-nip11-2026-12-05.json
+```
+
+Both modes run five relays at a time. `survey` does, per relay: a NIP-11 fetch, then three round trips five seconds apart (same traffic as above: one 600-byte kind 4242 event with a fresh key, a random `#t` label and a one-hour expiry, posted on one Tor circuit and collected on another), then, for relays that passed at least twice, one 60,000-character event on its own connection. A round trip counts as passed only if the relay returned OK true **and** the same event id came back on the second circuit. The original single-run mode still works as before. Each connection attempt gives up after 90 s.
+
+Raw results: [`results/survey-2026-12-05.json`](results/survey-2026-12-05.json) (round trips and 60 KB posts) and [`results/survey-nip11-2026-12-05.json`](results/survey-nip11-2026-12-05.json) (NIP-11).
+
+One thing went wrong with the method. **NIP-11 was fetched in a second pass.** In the first pass my HTTP request was not flushed, so nearly every NIP-11 fetch returned nothing. The `survey` mode therefore did not skip payment-required relays as intended. It tried posting to five of them (nostr.land and eden.nostr.land refused the events, relay.orangepill.dev and nostr.sebastix.dev closed the connection, nostr.wine answered the WebSocket handshake with HTTP 403). Nothing was stored. The NIP-11 column below comes from the corrected second pass (`nip11` mode, which retries once after a failure); I did not re-run the round trips. Each relay received at most three small events, and 16 relays one 60 KB event.
+
+### Table (best first; times are medians over the passed round trips, in milliseconds)
+
+| Relay | NIP-11 (through Tor) | Round trips | Post / collect (median ms) | 60 KB | Failure |
+| --- | --- | --- | --- | --- | --- |
+| nostr-01.yakihonne.com | no limits listed | 3 of 3 | 652 / 343 | accepted |  |
+| nostr-02.yakihonne.com | no limits listed | 3 of 3 | 444 / 360 | accepted |  |
+| nostr.21crypto.ch | max message 131072 | 3 of 3 | 231 / 119 | accepted |  |
+| nostr.azzamo.net | max message 131072 | 3 of 3 | 424 / 372 | accepted |  |
+| nostr.bitcoiner.social | max message 131072 | 3 of 3 | 425 / 254 | rejected: web of trust |  |
+| nostr.data.haus | max message 131072 | 3 of 3 | 2729 / 836 | accepted |  |
+| nostr.sathoarder.com | no limits listed | 3 of 3 | 574 / 160 | accepted |  |
+| nostr.stakey.net | max message 131072 | 3 of 3 | 408 / 146 | accepted |  |
+| relay.angor.io | max message 131072 | 3 of 3 | 340 / 90 | accepted |  |
+| relay.illuminodes.com | no limits listed | 3 of 3 | 304 / 306 | accepted |  |
+| relay.nostr.net | max message 262144 | 3 of 3 | 295 / 213 | accepted |  |
+| relay.nostr.wirednet.jp | max message 131072 | 3 of 3 | 632 / 462 | accepted |  |
+| relay.nostrcheck.me | max message 262144; max content 65536; max tags 2000 | 3 of 3 | 165 / 2767 | accepted |  |
+| relay.damus.io | max message 1000000 | 2 of 3 | 297 / 363 | accepted | HTTP 503 |
+| relay.primal.net | max message 1000000 | 2 of 3 | 298 / 352 | accepted | no Tor exit circuit in time |
+| relay.snort.social | max message 524288 | 2 of 3 | 244 / 298 | accepted | collect connect: Tor stream error (see NIP-11 column) |
+| eden.nostr.land | payment_required; max message 65535; max tags 2000 | 0 of 3 |  |  | rejected by relay: restricted: Pay on https://nostr.land for access. |
+| inbox.azzamo.net | max message 131072 | 0 of 3 |  |  | rejected by relay: This event kind is not accepted on this inbox rela |
+| nos.lol | NIP-11: Tor exit timeout | 0 of 3 |  |  | collect connect: Tor exit timeout; Tor exit timeout |
+| nostr-pub.wellorder.net | 503 Service Unavailable | 0 of 3 |  |  | HTTP 503 |
+| nostr-relay.nokotaro.com | 403 Forbidden | 0 of 3 |  |  | HTTP 403 |
+| nostr.coincrowd.fund | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout |
+| nostr.einundzwanzig.space | restricted_writes | 0 of 3 |  |  | rejected by relay: NIP-05 verification needed to publish eve |
+| nostr.fmt.wiz.biz | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout |
+| nostr.land | payment_required; max message 65535; max tags 2000 | 0 of 3 |  |  | rejected by relay: restricted: Pay on https://nostr.land for access. |
+| nostr.massmux.com | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout |
+| nostr.mom | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout; Tor stream error (see NIP-11 column) |
+| nostr.openordex.org | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout |
+| nostr.oxtr.dev | 502 Bad Gateway | 0 of 3 |  |  | Tor exit timeout; rejected by relay: Write error: mdb_txn_commit: No space left on devi |
+| nostr.rocks | NIP-11: TLS error (expired certificate) | 0 of 3 |  |  | TLS error |
+| nostr.sandwich.farm | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| nostr.sebastix.dev | payment_required; max message 524288; max content 102400; max tags 2500 | 0 of 3 |  |  | post WebSocket protocol error: Connection reset without closing handshake; post closed |
+| nostr.thank.eu | restricted_writes | 0 of 3 |  |  | rejected by relay: NIP-05 verification needed to publish eve |
+| nostr.wine | payment_required; restricted_writes; max message 524288; max tags 4000 | 0 of 3 |  |  | HTTP 403 |
+| offchain.pub | NIP-11: connection refused | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| purplepag.es | max content 131072; max tags 2000 | 0 of 3 |  |  | rejected by relay: kind 4242 is not allowed |
+| relay.0xchat.com | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.bitcoinpark.com | 502 Bad Gateway | 0 of 3 |  |  | HTTP error at handshake; Tor exit timeout |
+| relay.bullishbtc.com | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.current.fyi | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.fountain.fm | no limits listed | 0 of 3 |  |  | posted but not found when collected |
+| relay.goodmorningbitcoin.com | no limits listed | 0 of 3 |  |  | rejected by relay: we are rebuilding the trust network, plea |
+| relay.hodl.ar | NIP-11: TLS error (unknown issuer) | 0 of 3 |  |  | TLS error |
+| relay.lanavault.space | max message 131072 | 0 of 3 |  |  | rejected by relay: Lana relay: not a Lana kind and not a reg |
+| relay.lexingtonbitcoin.org | no limits listed | 0 of 3 |  |  | rejected by relay: we are rebuilding the trust network, plea |
+| relay.minibits.cash | max message 131072 | 0 of 3 |  |  | rejected by relay: the event doesn't match the allowed filte |
+| relay.mostr.pub | 301 Moved Permanently | 0 of 3 |  |  | HTTP error at handshake; Tor stream error (see NIP-11 column) |
+| relay.mutinywallet.com | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.nos.social | max message 262144 | 0 of 3 |  |  | rejected by relay: kind not allowed |
+| relay.nostr.band | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout |
+| relay.nostr.bg | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.nostr.info | max message 131072 | 0 of 3 |  |  | rejected by relay: not accepted by this relay |
+| relay.nostrdice.com | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.nostrich.land | NIP-11: hostname lookup failure at the exit | 0 of 3 |  |  | Tor stream error (see NIP-11 column) |
+| relay.nostromo.social | max message 131072 | 0 of 3 |  |  | rejected by relay: not on white-list |
+| relay.nostrplebs.com | max message 131072 | 0 of 3 |  |  | rejected by relay: you do not have a Nostr Plebs NIP-05. |
+| relay.noswhere.com | no limits listed | 0 of 3 |  |  | posted but not found when collected |
+| relay.nsec.app | NIP-11: Tor exit timeout | 0 of 3 |  |  | Tor exit timeout |
+| relay.orangepill.dev | payment_required; restricted_writes; max message 524288; max content 102400; max tags 2500 | 0 of 3 |  |  | post closed |
+| relay.verified-nostr.com | NIP-11 failed: no HTTP response (0 bytes read, read timed out) | 0 of 3 |  |  | HTTP error at handshake |
+
+"NIP-11" shows the relay's `limitation` values when it returned them; fields not shown were absent or false. A NIP-11 "hostname lookup failure" means the Tor exit could not resolve the name (these hosts look dead). "Tor stream error" in the Failure column is the same error, or a refused connection for offchain.pub.
+
+### Reliable through Tor (3 of 3 round trips)
+
+Post / collect medians in milliseconds: nostr.21crypto.ch (231 / 119), relay.angor.io (340 / 90), relay.illuminodes.com (304 / 306), relay.nostr.net (295 / 213), nostr.stakey.net (408 / 146), nostr.sathoarder.com (574 / 160), nostr.azzamo.net (424 / 372), nostr-02.yakihonne.com (444 / 360), nostr-01.yakihonne.com (652 / 343), relay.nostr.wirednet.jp (632 / 462), nostr.bitcoiner.social (425 / 254), nostr.data.haus (2,729 / 836, slow), relay.nostrcheck.me (165 / 2,767, slow to return events).
+
+nostr.bitcoiner.social accepted the small events but refused the 60 KB one ("not in our web of trust"), so it is a poor fit for larger payloads. The other twelve accepted the 60 KB event.
+
+### Mostly (2 of 3)
+
+relay.primal.net (298 / 352; the failed attempt got no exit circuit in time), relay.damus.io (297 / 363; the failed attempt got HTTP 503 again, as in the first experiment) and relay.snort.social (244 / 298; one collect connection failed with a Tor stream error). All three accepted the 60 KB event.
+
+### Why the other 44 relays failed
+
+Counting the 135 failed attempts out of 180 (all 60 relays, including the 2 of 3 ones):
+
+- **Refused by the relay's own rules, 43 attempts:** NIP-05, web-of-trust or white-list required (nostr.einundzwanzig.space, nostr.thank.eu, relay.nostrplebs.com, relay.nostromo.social, relay.lexingtonbitcoin.org, relay.goodmorningbitcoin.com); kind 4242 not allowed (purplepag.es, relay.nos.social, relay.minibits.cash, relay.lanavault.space, relay.nostr.info, inbox.azzamo.net); payment (nostr.land, eden.nostr.land); and one relay with a full disk (nostr.oxtr.dev). These are policy or relay faults, not Tor.
+- **Tor stream error, 30 attempts:** hostname lookup failure at the exit (relay.current.fyi, relay.0xchat.com, relay.nostr.bg, relay.mutinywallet.com, relay.nostrich.land, nostr.sandwich.farm, relay.nostrdice.com, relay.bullishbtc.com) and a refused connection (offchain.pub).
+- **Tor exit timeout, 26 attempts:** nos.lol, relay.nostr.band, nostr.mom, nostr.fmt.wiz.biz, nostr.openordex.org, nostr.coincrowd.fund, relay.nsec.app, nostr.massmux.com. Several exits were tried per relay and all timed out. That fits those hosts not answering Tor exits, but this survey cannot prove it.
+- **HTTP errors at the handshake, 17 attempts:** 403 (nostr.wine, nostr-relay.nokotaro.com), 503 (nostr-pub.wellorder.net, relay.damus.io) and other 4xx or 5xx. I did not check who runs the blocking proxy, so "Cloudflare" is a guess I do not make.
+- **Connection closed or reset while posting, 6 attempts** (relay.orangepill.dev, nostr.sebastix.dev).
+- **TLS, 6 attempts:** nostr.rocks has an expired certificate; relay.hodl.ar's certificate has an unknown issuer.
+- **Accepted but not found on the second circuit, 6 attempts:** relay.noswhere.com and relay.fountain.fm (3 of 3 each). They may not serve this kind back, or may delay it; not investigated.
+- One attempt at relay.primal.net got no exit circuit in time.
+
+### Onion relays
+
+Not tested. `arti-client` 0.49 has an `onion-service-client` feature, but I did not build with it or try it, and I know of no `.onion` relay address I can vouch for, so I did not guess one.
+
+### Caveats
+
+One day, one home connection, one location. Tor exits are chosen at random, so a relay that timed out here may work from another exit, and the reverse. Relay policies change. relay.damus.io and relay.primal.net each passed only 2 of 3, so even well-known relays are not certain. Three attempts per relay is a small sample: 3 of 3 does not mean 100%. A pass says nothing about whether a relay keeps an event until its expiry, or whether it would apply web-of-trust or rate rules to repeated posting, which this one-off test would not reveal.
+
 ## Not measured
 
 - **Battery.** It cannot be measured here and no estimate is offered.
+- Onion-service relays, and relays other than the 60 listed in the survey.
 - Real phones, and real 4G or 5G networks. The emulator shares this computer's connection.
 - Keeping Arti running for hours, repeated circuit building, or behaviour when the network changes.
 - Whether relays actually delete events at the expiration time, or keep the 60 KB events.
