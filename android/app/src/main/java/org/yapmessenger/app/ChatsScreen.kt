@@ -11,6 +11,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -247,7 +252,10 @@ internal fun ChatsScreen(
             // Rounded sheet below
             YapSheetSurface(showHandle = false, modifier = Modifier.weight(1f)) {
                 Column(Modifier.fillMaxSize()) {
-                    if (showArchived) {
+                    AnimatedContent(showArchived, transitionSpec = {
+                        if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
+                    }, label = "archived header") { archivedShown -> Column {
+                    if (archivedShown) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -372,7 +380,7 @@ internal fun ChatsScreen(
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (on) YapSheetPalette.PillActiveBg else YapSheetPalette.PillIdleBg)
+                                        .background(animateColorAsState(if (on) YapSheetPalette.PillActiveBg else YapSheetPalette.PillIdleBg, if (motion) YapMotion.press() else androidx.compose.animation.core.snap(), label = "pill").value)
                                         .then(
                                             if (label.startsWith("tab:")) Modifier.combinedClickable(
                                                 role = Role.Tab, onLongClickLabel = "Edit this tab",
@@ -416,7 +424,7 @@ internal fun ChatsScreen(
                                 )
                             }
                         }
-                    }
+                    } } }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().then(swipe),

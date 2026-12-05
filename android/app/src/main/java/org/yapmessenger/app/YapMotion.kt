@@ -55,6 +55,10 @@ internal object YapMotion {
     /** Loops only. */
     val Ambient: Easing = LinearEasing
 
+    /** The launch logo's own two curves. They are not FastOutSlowIn on purpose: swapping them would change the look of the launch. */
+    val LaunchEntrance: Easing = androidx.compose.animation.core.CubicBezierEasing(.22f, .66f, .33f, 1f)
+    val LaunchTravel: Easing = androidx.compose.animation.core.CubicBezierEasing(.24f, .76f, .24f, 1f)
+
     /** How dark the scrim behind a sheet or menu is. */
     const val ScrimAlpha = 0.55f
 
@@ -205,9 +209,12 @@ internal fun Modifier.riseFromBottom(): Modifier {
     }
 }
 
-/** Lets a lazy list item fade in and out and slide to its new place when the list changes. Instant with motion off. */
+/**
+ * Lets a lazy list item fade in and out, and slide to its new place when the list changes ([placement]). Instant with motion off.
+ * The message list passes `placement = false`: items only fade, so the scroll position is never disturbed.
+ */
 @Composable
-internal fun androidx.compose.foundation.lazy.LazyItemScope.yapAnimateItem(): Modifier =
+internal fun androidx.compose.foundation.lazy.LazyItemScope.yapAnimateItem(placement: Boolean = true): Modifier =
     if (yapMotionAllowed()) Modifier.animateItem(
-        fadeInSpec = YapMotion.enterTween(), placementSpec = YapMotion.enterTween(), fadeOutSpec = YapMotion.exitTween()
+        fadeInSpec = YapMotion.enterTween(), placementSpec = if (placement) YapMotion.enterTween() else null, fadeOutSpec = YapMotion.exitTween()
     ) else Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
