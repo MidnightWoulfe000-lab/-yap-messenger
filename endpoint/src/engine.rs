@@ -197,10 +197,19 @@ pub const AVATAR_NAME: &str = "yap-avatar";
 pub const AVATAR_CLEAR_NAME: &str = "yap-avatar-clear";
 /// A changed profile name, sent as a tiny hidden file (its bytes are the name in UTF-8).
 pub const PROFILE_NAME_NAME: &str = "yap-profile-name";
+/// A friend's UnifiedPush address, sent as a tiny hidden file (UTF-8; a single zero byte means
+/// "stop sending wake-ups").
+pub const PUSH_ENDPOINT_NAME: &str = "yap-push-endpoint";
+/// A friend's onion address and the ISO week it was made for ("address week"; a single zero byte
+/// means "none").
+pub const ONION_NAME: &str = "yap-onion";
 /// True for the hidden files that carry a friend's profile: they are never chat messages and
 /// never count as unread.
 pub fn is_profile_file(name: &str) -> bool {
-    matches!(name, AVATAR_NAME | AVATAR_CLEAR_NAME | PROFILE_NAME_NAME)
+    matches!(
+        name,
+        AVATAR_NAME | AVATAR_CLEAR_NAME | PROFILE_NAME_NAME | PUSH_ENDPOINT_NAME | ONION_NAME
+    )
 }
 /// The file name that marks a group's picture sent to its members. Like the avatar it is not a chat
 /// message: it is left out of the group chat view and adopted only if it matches the group's signed info.
@@ -1207,11 +1216,11 @@ impl State {
             {
                 if pending.bytes.0.is_empty() {
                     // The vault adds the destination and bytes from the `outbox` table.
-                    packets.push(json!({"kind":"envelope","key":bytes::encode(&pending.key.0)}));
+                    packets.push(json!({"kind":"envelope","contact":pending.contact,"key":bytes::encode(&pending.key.0)}));
                 } else {
                     let envelope = Envelope::decode(&pending.bytes.0)
                         .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
-                    packets.push(json!({"kind":"envelope","destination":bytes::encode(&envelope.header().destination),"key":bytes::encode(&envelope.relay_key()),"bytes":bytes::encode(&pending.bytes.0)}));
+                    packets.push(json!({"kind":"envelope","contact":pending.contact,"destination":bytes::encode(&envelope.header().destination),"key":bytes::encode(&envelope.relay_key()),"bytes":bytes::encode(&pending.bytes.0)}));
                 }
                 pending.last_sent = now;
                 pending.attempts = pending.attempts.saturating_add(1);
