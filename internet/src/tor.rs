@@ -140,7 +140,9 @@ impl OnionHost {
                     State::Broken => {
                         return Err("tor reported the onion service as broken".to_owned());
                     }
-                    State::Shutdown => return Err("the onion service shut down".to_owned()),
+                    // Components report Shutdown until they have started, so this is not an
+                    // error here; a service that never starts runs into the time limit.
+                    State::Shutdown => {}
                     _ => {}
                 }
             }
