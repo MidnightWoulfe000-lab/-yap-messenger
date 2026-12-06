@@ -1041,7 +1041,7 @@ internal fun ProfileContent(
                     }
                     Spacer(Modifier.height(12.dp))
                     YapSheetInfoBanner(
-                        "Your name is shared only when someone scans your pairing code. Friends see your photo, or your avatar if you have not chosen one."
+                        "Your name and photo go only to friends you have paired with, and they get updates when you change them. Friends see your photo, or your avatar if you have not chosen one."
                     )
                 }
             }
