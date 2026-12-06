@@ -53,6 +53,8 @@ internal interface YapAppHost {
     val status: String
     val internetConnected: Boolean
     val meshEnabled: Boolean
+    /** Nearby messaging is running only for a pairing in progress. */
+    val pairingOnly: Boolean get() = false
     val localPeers: Int
     val localLinks: List<MeshLink>
     val meshDiscoverable: Boolean
@@ -179,6 +181,7 @@ private fun rememberSecureAppHost(
             override val status get() = secure.status
             override val internetConnected get() = secure.internetConnected
             override val meshEnabled get() = secure.meshEnabled
+            override val pairingOnly get() = secure.pairingOnly
             override val localPeers get() = secure.localPeers
             override val localLinks get() = secure.localLinks
             override val meshDiscoverable get() = secure.meshDiscoverable
@@ -528,6 +531,7 @@ internal fun YapAppContent(
     } else {
     val meshLine = if (host.internetConnected) "Internet relay connected"
         else if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
+        else if (host.pairingOnly) "Nearby on for pairing"
         else "Mesh is off"
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()) {
         if (preview) {
@@ -673,7 +677,7 @@ internal fun YapAppContent(
                     )
                     !preview && settingsPage == "Network & connections" -> SecureConnectionsContent(
                         relayUrl = host.relayUrl, localLinks = host.localLinks, localPeers = host.localPeers,
-                        meshEnabled = host.meshEnabled, locked = host.locked, identity = snapshot.identity,
+                        meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
                         internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
                         route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                         reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
@@ -692,7 +696,7 @@ internal fun YapAppContent(
                 }
                 "connections" -> SecureConnectionsContent(
                     relayUrl = host.relayUrl, localLinks = host.localLinks, localPeers = host.localPeers,
-                    meshEnabled = host.meshEnabled, locked = host.locked, identity = snapshot.identity,
+                    meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
                     internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
                     route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                     reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
