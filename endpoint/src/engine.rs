@@ -1550,6 +1550,13 @@ pub async fn transact(
             let raw = bytes::decode(text("bytes")?, 65_536)?;
             state.group_label_known(&raw, now)?
         }
+        "expected_labels" => state.expected_labels(
+            args.get("since").and_then(Value::as_u64).unwrap_or(0),
+            args.get("until")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX),
+            now,
+        )?,
         "group_catchup_open" => {
             state
                 .group_catchup_open(text("group")?, text("member")?, now)

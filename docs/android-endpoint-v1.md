@@ -149,6 +149,28 @@ retry and storage controls. Preview stays read-only and labelled. Display an
 experimental-build security explanation in privacy details; do not imply an audit
 or background/iOS/group capability that has not been implemented and verified.
 
+### Messages over the internet (stage 1)
+
+[Internet v2 stage 1](proposals/internet-v2-stage1.md) adds three operations. Envelopes and
+receipts are unchanged; only the way they travel is new.
+
+- `expected_labels {since, until}` (endpoint, read-only): the labels this phone should collect,
+  as `{"labels":[{"label":"<32 hex>","hour":n}]}`. `since` and `until` are milliseconds,
+  clamped to the window `receive` accepts (25 hours back, 1 hour ahead). It lists each visible
+  contact's incoming label and each held group key's label for every hour in range. Group
+  pieces (attachments and catch-up) and the pairing route are not listed yet.
+- `internet_post {path, bytes}` (native, no endpoint lock): posts one sealed envelope to the
+  first three relays of its label's ranking that accept it. Returns `{stored, tried, failures}`.
+  The host calls `ack` with the relay key when `stored` is at least 2.
+- `internet_collect {path, labels:[{label, since}]}` (native, no endpoint lock): asks the first
+  five relays of each label's ranking, one Tor circuit per label. Returns `{results:[{label,
+  answered, count}], envelopes:[bytes]}`. The host passes each envelope to `receive`.
+
+`path` is a private directory for Arti's state and cache. Both operations block until done
+(Tor can take a minute to start), so the host calls them from its own background threads,
+never the main thread or the messaging worker. They are skipped entirely when the
+**Messages over the internet** setting is off.
+
 ## Reviewed state-machine and resource details
 
 Public bundle bytes, in this exact order: `YPB1` (4 bytes), public identity (33),

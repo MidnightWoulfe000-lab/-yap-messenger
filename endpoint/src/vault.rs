@@ -206,6 +206,23 @@ impl Vault {
                 };
                 return Ok(json!({"ok":true,"data":known}));
             }
+            // Read only: the labels the host should ask the internet relays for.
+            "expected_labels" => {
+                let arg = |name: &str, default: u64| {
+                    request
+                        .args
+                        .get(name)
+                        .and_then(Value::as_u64)
+                        .unwrap_or(default)
+                };
+                let data = match self.state()? {
+                    Some(state) => {
+                        state.expected_labels(arg("since", 0), arg("until", u64::MAX), now)?
+                    }
+                    None => json!({"labels": []}),
+                };
+                return Ok(json!({"ok":true,"data":data}));
+            }
             "settings_get" => {
                 let text: Option<String> = self
                     .meta_get(SETTINGS_KEY)

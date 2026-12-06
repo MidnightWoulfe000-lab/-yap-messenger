@@ -5,6 +5,7 @@ on:
     paths:
       - "android/**"
       - "endpoint/**"
+      - "internet/**"
       - "native/**"
       - "core/**"
       - "scripts/**"
@@ -13,6 +14,7 @@ on:
     paths:
       - "android/**"
       - "endpoint/**"
+      - "internet/**"
       - "native/**"
       - "core/**"
       - "scripts/**"

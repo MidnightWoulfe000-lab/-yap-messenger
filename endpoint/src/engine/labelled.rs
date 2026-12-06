@@ -154,6 +154,60 @@ impl State {
         found
     }
 
+    /// The labels this phone should collect from the internet relays: each visible contact's
+    /// incoming label and each held group key's label, for every hour from `since` to `until`
+    /// (milliseconds), clamped to the window `receive` accepts (25 hours back, 1 hour ahead).
+    /// Read-only. Pieces and the pairing route are not included.
+    pub fn expected_labels(&self, since: u64, until: u64, now: u64) -> Result<Value> {
+        let this_hour = outer::hour_of(now);
+        let first = outer::hour_of(since).max(this_hour.saturating_sub(HOURS_BEHIND));
+        let last = outer::hour_of(until).min(this_hour.saturating_add(1));
+        let mut out: Vec<(String, u64)> = Vec::new();
+        if first <= last {
+            for contact in self.contacts.values() {
+                if contact.hidden {
+                    continue;
+                }
+                let Ok((mine, theirs)) = contact.identities() else {
+                    continue;
+                };
+                for hour in first..=last {
+                    let week = labels::week_of(hour.saturating_mul(outer::HOUR_MS));
+                    let Some(secret) = contact.secret_at(week) else {
+                        continue;
+                    };
+                    let key = labels::label_key(&secret);
+                    let tag = labels::tag(&key, labels::direction(&theirs, &mine), hour);
+                    out.push((crate::bytes::hex(&tag), hour));
+                }
+            }
+            for (slot, keys) in &self.groups.keys.peers {
+                let Some((group, _)) = slot.split_once(':') else {
+                    continue;
+                };
+                let Ok(gid) = crate::bytes::decode(group, 16)
+                    .and_then(|b| <[u8; 16]>::try_from(b).map_err(|_| anyhow::anyhow!("group id")))
+                else {
+                    continue;
+                };
+                for key in keys {
+                    let Ok(lk) = <[u8; 32]>::try_from(key.label_key.0.as_slice()) else {
+                        continue;
+                    };
+                    for hour in first..=last {
+                        let label = super::group_keys::group_label(&lk, &gid, hour);
+                        out.push((crate::bytes::hex(&label), hour));
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(json!({"labels": out.into_iter()
+            .map(|(label, hour)| json!({"label": label, "hour": hour}))
+            .collect::<Vec<_>>()}))
+    }
+
     /// Opens the outer layer with each matching contact's key in turn; the first that opens as
     /// a libsignal message goes on into the shared contact logic.
     pub(super) async fn receive_labelled(

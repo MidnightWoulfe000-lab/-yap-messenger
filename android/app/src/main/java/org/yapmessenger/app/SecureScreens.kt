@@ -482,6 +482,8 @@ internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit,
         disableMesh = model::disableMesh,
         saveRelay = model::saveRelay,
         removeRelay = model::removeRelay,
+        internetMessages = model.internetMessages,
+        setInternetMessages = model::switchInternetMessages,
         back = back
     )
 }
@@ -503,12 +505,12 @@ internal fun SecureConnectionsContent(
     disableMesh: () -> Unit,
     saveRelay: (String, String, String) -> Unit,
     removeRelay: () -> Unit,
+    internetMessages: Boolean = true,
+    setInternetMessages: (Boolean) -> Unit = {},
     back: () -> Unit
 ) {
-    var url by remember(relayUrl) { mutableStateOf(relayUrl) }
-    var credential by remember { mutableStateOf("") }
-    var ca by remember { mutableStateOf("") }
-    var advanced by remember { mutableStateOf(false) }
+    // The old single-relay settings are hidden: messages over the internet now use public relays
+    // through Tor. The parameters stay until the old relay code is removed.
     var showAdvanced by remember { mutableStateOf(false) }
     val byRadio = localLinks.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
     val connected = when (localPeers) {
@@ -541,8 +543,8 @@ internal fun SecureConnectionsContent(
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    if (internetConnected) "Relay connected" else if (relayConfigured) "Relay configured" else "Relay off",
-                    color = if (internetConnected) Lime else YapSheetPalette.StageMuted,
+                    if (internetMessages) "Internet on" else "Internet off",
+                    color = if (internetMessages) Lime else YapSheetPalette.StageMuted,
                     style = MaterialTheme.typography.labelMedium
                 )
             }
@@ -584,6 +586,21 @@ internal fun SecureConnectionsContent(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                     ) { Text("Pause mesh", fontWeight = FontWeight.SemiBold) }
                 }
+                HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                YapSheetSwitchRow(
+                    title = "Messages over the internet",
+                    subtitle = if (internetMessages) "On" else "Off",
+                    icon = Icons.Outlined.Language,
+                    checked = internetMessages,
+                    enabled = !locked,
+                    switchModifier = Modifier.semantics { contentDescription = "Messages over the internet" },
+                    onCheckedChange = setInternetMessages
+                )
+                Text(
+                    "When a friend is not nearby, your encrypted message also waits on public relays, and their Yap collects it when it is online. Everything goes through Tor, so relays cannot see who you are. Relays can see that someone posted or asked at a given time, never what a message says. Turn this off and Yap makes no internet connections for messages.",
+                    color = YapSheetPalette.SheetMuted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 if (Build.VERSION.SDK_INT < 29) {
                     YapSheetInfoBanner("This phone can use Wi-Fi only. Bluetooth mesh needs Android 10 or later.")
                 }
@@ -600,7 +617,7 @@ internal fun SecureConnectionsContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Advanced: relay and nearby log",
+                        "Advanced: nearby log",
                         color = YapSheetPalette.SheetInk,
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f)
@@ -628,53 +645,6 @@ internal fun SecureConnectionsContent(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) { Text(if (copied) "Copied. Paste it where you need it" else "Copy mesh log") }
-                    }
-                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Internet relay", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
-                            Text(
-                                if (internetConnected) "Connected over TLS" else if (relayConfigured) "Configured" else "Disabled",
-                                color = if (internetConnected) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                        Text(
-                            "Use a relay you control. Its operator must register this phone's mailbox token. No public relay is enabled by default.",
-                            color = YapSheetPalette.SheetMuted,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        SecureField(url, { url = it.take(2048) }, label = "Relay URL", placeholder = "wss://host:port/yap/v1")
-                        SecureField(credential, { credential = it.take(128) }, label = "Relay credential", password = true)
-                        Text("Leave the credential blank to keep it for this exact URL.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Private relay CA certificate", color = YapSheetPalette.PillActiveText)
-                        }
-                        if (advanced) {
-                            SecureField(ca, { ca = it.take(8192) }, label = "Public PEM CA certificate · optional", singleLine = false, maxLines = 5)
-                            Text(
-                                "Only add a CA you trust for your relay. Hostname checks remain enabled. Never paste a private key. Blank keeps the saved CA for this URL.",
-                                color = YapSheetPalette.SheetMuted,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        YapSheetPrimaryButton(
-                            label = "Save relay configuration",
-                            onClick = { saveRelay(url, credential, ca); credential = ""; ca = "" },
-                            enabled = url.isNotBlank() && !locked,
-                            icon = Icons.Outlined.Check
-                        )
-                        if (relayConfigured) {
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = removeRelay,
-                                shape = YapShapes.Medium,
-                                border = BorderStroke(1.dp, YapSheetPalette.SheetBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = YapSheetPalette.SheetInk),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Disable internet relay") }
-                        }
-                        Text("Mailbox token", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall)
-                        SelectionContainer { Text(route, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
                 Spacer(Modifier.height(24.dp))

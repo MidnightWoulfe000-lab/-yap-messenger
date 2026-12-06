@@ -12,6 +12,10 @@ crate-type = ["cdylib"]
 [dependencies]
 yap-endpoint = { path = "../../endpoint" }
 yap-core = { path = "../../core" }
+# Tor and Nostr relays for held-for-later messages. Arti's directory cache uses the SQLite that
+# yap-sqlcipher already links, so the crate's own copy is off.
+yap-internet = { path = "../../internet", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 jni = "=0.21.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
