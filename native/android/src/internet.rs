@@ -21,6 +21,10 @@
 //!   service published and gives `{published, reason}`; the host announces the address only then.
 //! * `internet_direct_warm {path, address}` connects to a friend's onion service and sends a
 //!   keep-alive frame, so the circuit and descriptor are ready for a later hand-over; gives `{warm}`.
+//! Built-in wake-ups:
+//! * `internet_listen {path, url, since, wait_ms}` listens to this phone's own ntfy topic through
+//!   Tor for up to `wait_ms` (at most 10 minutes) and gives `{message: bool, id}`; `since` is a
+//!   unix time in seconds or a message id.
 //!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
@@ -153,6 +157,31 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 ))
                 .map_err(|e| anyhow::anyhow!(e))?;
             json!({"status":status})
+        }
+        "internet_listen" => {
+            let url = args["url"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("push address missing"))?;
+            let since = args["since"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("since missing"))?;
+            let wait = args["wait_ms"]
+                .as_u64()
+                .unwrap_or(60_000)
+                .clamp(1_000, 600_000);
+            // Errors never carry the address.
+            let got = runtime
+                .block_on(yap_internet::push::listen_once(
+                    client.connector().as_ref(),
+                    url,
+                    since,
+                    Duration::from_millis(wait),
+                ))
+                .map_err(|e| anyhow::anyhow!(e))?;
+            match got {
+                Some(id) => json!({"message":true,"id":id}),
+                None => json!({"message":false}),
+            }
         }
         "internet_direct_send" => {
             let address = args["address"]

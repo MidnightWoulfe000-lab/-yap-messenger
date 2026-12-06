@@ -27,10 +27,11 @@ internal interface WakeUps {
     fun stop(context: Context)
 
     companion object {
-        val all: List<WakeUps> = listOf(JustYap, UnifiedPushWakeUps)
+        val all: List<WakeUps> = listOf(JustYap, UnifiedPushWakeUps, BuiltInWakeUps)
         fun of(id: String?): WakeUps = all.firstOrNull { it.id == id } ?: JustYap
-        /** UnifiedPush when a distributor is installed, otherwise Just Yap. */
-        fun default(context: Context): WakeUps = if (UnifiedPushWakeUps.available(context)) UnifiedPushWakeUps else JustYap
+        /** UnifiedPush when a distributor is installed, otherwise Built-in (no extra app). */
+        fun default(context: Context): WakeUps = defaultFor(UnifiedPushWakeUps.available(context))
+        fun defaultFor(distributorInstalled: Boolean): WakeUps = if (distributorInstalled) UnifiedPushWakeUps else BuiltInWakeUps
     }
 }
 
@@ -44,6 +45,10 @@ internal class InternetOptions(
     val directStatus: DirectStatus = DirectStatus(DirectPhase.Off),
     /** Friends handed an envelope directly in the last hour. */
     val reachedLastHour: Int = 0,
+    /** Built-in only: listen through Tor (true) or connect directly (false), and make a new topic. */
+    val builtInViaTor: Boolean = false,
+    val setBuiltInViaTor: (Boolean) -> Unit = {},
+    val newBuiltInAddress: () -> Unit = {},
 ) {
     companion object {
         val None = InternetOptions(JustYap.id, false, true, {}, {})
