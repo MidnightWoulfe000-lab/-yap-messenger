@@ -282,8 +282,9 @@ internal class DirectTransport(
         try {
             pushThread.execute {
                 try {
+                    val began = elapsed()
                     val status = native("internet_push", JSONObject().put("path", path).put("url", url)).optInt("status")
-                    log("wake-up sent, status $status")
+                    log("wake-up sent, status $status, ${elapsed() - began} ms")
                 } catch (error: Exception) { log("wake-up failed: ${error.message.orEmpty().take(80)}") }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {}

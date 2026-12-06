@@ -23,7 +23,7 @@ class NostrParallelTest {
             direct = { _, _ -> directStarted.countDown(); releaseDirect.await(10, TimeUnit.SECONDS); true },
             handedOver = { acknowledged.add("direct:$it"); handed.countDown() },
             log = {}, encode = { "x" }, elapsed = { 0L }, wall = { 0L },
-            native = { _, _ -> JSONObject().put("stored", 3).put("tried", 3) },
+            native = { op, _ -> if (op == "internet_post_start") JSONObject().put("id", 1) else JSONObject().put("stored", 3).put("tried", 3).put("finished", true) },
         )
         transport.offer(ByteArray(100), "k1", "friend-1")
         assertTrue("the relay post finished while direct was still blocked", posted.await(5, TimeUnit.SECONDS))

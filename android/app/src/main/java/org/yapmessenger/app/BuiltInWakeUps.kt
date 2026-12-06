@@ -155,6 +155,7 @@ internal class WakeLoop(
 ) {
     private var failures = 0
     private var since: String? = null
+    private var lastId = ""
     private var topic: String? = null
     @Volatile var nudged = false; private set
 
@@ -170,6 +171,9 @@ internal class WakeLoop(
             failures = 0
             if (id != null) {
                 since = id.ifEmpty { seconds().toString() }
+                // The same message shown to us twice (a replay after `since`) is one wake-up, not two.
+                if (id.isNotEmpty() && id == lastId) { log("same wake-up message again; ignored"); return 0 }
+                lastId = id
                 log("woken")
                 onMessage()
                 0
