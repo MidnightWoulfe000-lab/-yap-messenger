@@ -171,7 +171,16 @@ internal class SecureModel(private val application: Application) {
     var wakeUpsAvailable by mutableStateOf(false); private set
     /** Direct, phone to phone through Tor, when both are online. */
     var directMessages by mutableStateOf(true); private set
-    internal val internetOptions get() = InternetOptions(wakeUpChoice, wakeUpsAvailable, directMessages, ::switchWakeUps, ::switchDirect)
+    /** How direct is doing, and the friends reached directly (in memory only). */
+    var directStatus by mutableStateOf(DirectStatus(DirectPhase.Off)); private set
+    var directReach by mutableStateOf<List<DirectReach>>(emptyList()); private set
+    internal val internetOptions get() = InternetOptions(wakeUpChoice, wakeUpsAvailable, directMessages, ::switchWakeUps, ::switchDirect, directStatus, directReach.count { it.minutesAgo != null })
+    private fun publishDirect() {
+        if (closed.get()) return
+        val status = direct.status
+        val reach = direct.presence.snapshot(SystemClock.elapsedRealtime())
+        main.post { if (!closed.get()) { if (directStatus != status) directStatus = status; if (directReach != reach) directReach = reach } }
+    }
     @Volatile private var directOn = false
     @Volatile private var wakeUpId = JustYap.id
     @Volatile private var onionGeneration = 0
@@ -248,7 +257,8 @@ internal class SecureModel(private val application: Application) {
         friends = { friendCache },
         generation = { onionGeneration },
         announce = { address, week -> submit(silent = true) { repository.call("onion_set", JSONObject().put("address", address).put("week", week)) } },
-        receive = ::receiveDirect)
+        receive = ::receiveDirect,
+        changed = ::publishDirect)
 
     init {
         // Plaintext copies made for opening or sharing a file never outlive the app being closed.
@@ -474,7 +484,7 @@ internal class SecureModel(private val application: Application) {
             // With nearby messaging on, MeshService keeps everything running.
             if (!value && !background) { stopTransports(); return }
         }
-        submit(silent = true) { if (initialized) { val here = UnifiedPushWakeUps.available(application); main.post { wakeUpsAvailable = here }; resumeConfigured() } }
+        submit(silent = true) { if (initialized) { val here = UnifiedPushWakeUps.available(application); main.post { wakeUpsAvailable = here }; resumeConfigured(); if (foreground && internetOn && directOn) { refreshFriends(); direct.warmUp() } } }
     }
     /** Called by [MeshService] when it starts and stops. */
     fun setBackground(value: Boolean) {
@@ -1002,6 +1012,7 @@ internal class SecureModel(private val application: Application) {
         val nostrOn = internetOn
         if (nostrOn) { nostr.tick(); refreshFriends() }
         direct.maintain(foreground || SystemClock.elapsedRealtime() < wakeUntil)
+        publishDirect()
         // The old single relay is not used while messages go over the internet (stage 2 removes it).
         val url = if (nostrOn) "" else settings.optString("relay_url")
         if (url.isNotEmpty() && !internet.connected && SystemClock.elapsedRealtime() >= nextRelayAttempt) {

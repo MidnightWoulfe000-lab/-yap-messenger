@@ -17,6 +17,11 @@
 //!   service; the host calls `receive` and answers each with `internet_onion_verdict {path, id,
 //!   taken}`, which is what the sending phone is told.
 //!
+//! * `internet_onion_wait {path, wait_ms}` waits (up to a minute) for Tor to report the onion
+//!   service published and gives `{published, reason}`; the host announces the address only then.
+//! * `internet_direct_warm {path, address}` connects to a friend's onion service and sends a
+//!   keep-alive frame, so the circuit and descriptor are ready for a later hand-over; gives `{warm}`.
+//!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
@@ -45,8 +50,9 @@ const MAX_LABELS: usize = 64;
 /// A wake-up POST: building the circuit, TLS and the answer.
 const PUSH_LIMIT: Duration = Duration::from_secs(60);
 /// Direct hand-over: reaching the other phone's onion service, then its answer.
-const DIRECT_CONNECT: Duration = Duration::from_secs(15);
-const DIRECT_HANDOVER: Duration = Duration::from_secs(10);
+/// Real-Tor connects have taken 4 s to over two minutes, and run on a background thread.
+const DIRECT_CONNECT: Duration = Duration::from_secs(60);
+const DIRECT_HANDOVER: Duration = Duration::from_secs(15);
 /// Starting an onion service (Tor must be running first).
 const ONION_START_LIMIT: Duration = Duration::from_secs(240);
 
@@ -194,6 +200,53 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
             let address = runtime.block_on(onion_start(runtime, client, nickname))?;
             json!({"address":address})
         }
+        "internet_onion_wait" => {
+            let wait = Duration::from_millis(args["wait_ms"].as_u64().unwrap_or(0).min(60_000));
+            let host = ONION
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .map(|o| o.host.clone());
+            let Some(host) = host else {
+                anyhow::bail!("onion service is not running");
+            };
+            match runtime.block_on(host.wait_published(wait)) {
+                Ok(()) => json!({"published":true}),
+                Err(reason) => json!({"published":false,"reason":reason}),
+            }
+        }
+        "internet_direct_warm" => {
+            let address = args["address"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("onion address missing"))?;
+            ensure!(
+                address.len() == 62 && address.ends_with(".onion"),
+                "onion address is not valid"
+            );
+            let target = yap_internet::relays::Address {
+                host: address.to_owned(),
+                port: direct::PORT,
+                tls: false,
+            };
+            let hold =
+                Duration::from_millis(args["hold_ms"].as_u64().unwrap_or(20_000).min(60_000));
+            match runtime.block_on(direct::warm(
+                client.connector().as_ref(),
+                &target,
+                DIRECT_CONNECT,
+            )) {
+                Ok(mut stream) => {
+                    // The connection stays open for `hold`, then is closed.
+                    runtime.spawn(async move {
+                        use tokio::io::AsyncWriteExt;
+                        tokio::time::sleep(hold).await;
+                        let _ = stream.shutdown().await;
+                    });
+                    json!({"warm":true})
+                }
+                Err(reason) => json!({"warm":false,"reason":reason}),
+            }
+        }
         "internet_onion_stop" => {
             *ONION.lock().unwrap_or_else(|p| p.into_inner()) = None;
             json!({})
@@ -242,7 +295,7 @@ struct Onion {
     nickname: String,
     address: String,
     shared: Arc<Shared>,
-    _host: yap_internet::OnionHost,
+    host: Arc<yap_internet::OnionHost>,
     accept_task: tokio::task::JoinHandle<()>,
 }
 
@@ -370,7 +423,7 @@ async fn onion_start(
         nickname: nickname.to_owned(),
         address: address.clone(),
         shared,
-        _host: host,
+        host: Arc::new(host),
         accept_task,
     });
     Ok(address)

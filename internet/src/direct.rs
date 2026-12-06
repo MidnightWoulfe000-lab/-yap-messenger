@@ -5,6 +5,11 @@
 //! [envelope]`; the server answers one byte: [`TAKEN`] once the host has accepted the envelope
 //! into custody (or already had it), [`REFUSED`] otherwise.
 //!
+//! A frame whose length is zero is a keep-alive: the server ignores it and does not answer. A phone
+//! sends one after connecting early ("warming up"), so the Tor circuit and the friend's descriptor
+//! are ready before there is anything to send. At most [`MAX_KEEPALIVES`] are allowed on one
+//! connection.
+//!
 //! Everything here is generic over the byte stream, so it is tested on a local socket without Tor.
 
 use crate::client::{Connector, Io};
@@ -25,6 +30,8 @@ pub const MIN_ENVELOPE: usize = 76;
 pub const TAKEN: u8 = 1;
 /// The answer byte: refused (not ours, too big, over a limit, or the host could not take it).
 pub const REFUSED: u8 = 0;
+/// Keep-alive frames allowed on one connection before it is closed.
+pub const MAX_KEEPALIVES: usize = 4;
 /// The port every Yap onion service listens on (a virtual port: Tor never opens it locally).
 pub const PORT: u16 = 5774;
 
@@ -50,7 +57,7 @@ impl Default for Limits {
             per_minute: 120,
             connections: 8,
             idle: Duration::from_secs(30),
-            handover: Duration::from_secs(10),
+            handover: Duration::from_secs(15),
         }
     }
 }
@@ -92,8 +99,13 @@ pub fn frame(envelope: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Reads one frame. `Ok(None)` when the peer closed cleanly before a frame began. A length outside
-/// the allowed range is an error before any of the body is read.
+/// The bytes of a keep-alive frame.
+pub fn keepalive_frame() -> [u8; 4] {
+    [0; 4]
+}
+
+/// Reads one frame. `Ok(None)` when the peer closed cleanly before a frame began; `Ok(Some(vec![]))`
+/// for a keep-alive. A length outside the allowed range is an error before any of the body is read.
 pub async fn read_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
     idle: Duration,
@@ -108,6 +120,9 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
     let rest = async {
         reader.read_exact(&mut head[1..]).await?;
         let len = u32::from_be_bytes(head) as usize;
+        if len == 0 {
+            return Ok(Ok(Vec::new()));
+        }
         if !(MIN_ENVELOPE..=MAX_ENVELOPE).contains(&len) {
             return Ok(Err("envelope size is not allowed".to_owned()));
         }
@@ -133,8 +148,17 @@ where
     F: Future<Output = bool>,
 {
     let mut taken = 0;
-    for _ in 0..limits.per_connection {
+    let mut keepalives = 0;
+    let mut frames = 0;
+    while frames < limits.per_connection {
         let envelope = match read_frame(&mut io, limits.idle).await {
+            Ok(Some(e)) if e.is_empty() => {
+                keepalives += 1;
+                if keepalives > MAX_KEEPALIVES {
+                    break;
+                }
+                continue;
+            }
             Ok(Some(e)) => e,
             Ok(None) => break,
             Err(_) => {
@@ -142,6 +166,7 @@ where
                 break;
             }
         };
+        frames += 1;
         let ok = window.allow(limits.per_minute)
             && matches!(
                 tokio::time::timeout(limits.handover, handler(envelope)).await,
@@ -200,6 +225,36 @@ pub async fn send<C: Connector>(
     result
 }
 
+/// Connects to `address` and sends one keep-alive frame, so the circuit and the friend's
+/// descriptor are ready for a later hand-over. Nothing is handed over and nothing is answered.
+/// The open stream is returned: the caller keeps it for as long as it wants the connection
+/// open, and shuts it down after.
+pub async fn warm<C: Connector>(
+    connector: &C,
+    address: &Address,
+    connect: Duration,
+) -> Result<Box<dyn Io>, String> {
+    connector.ready().await?;
+    let isolation = connector.isolation();
+    let mut io: Box<dyn Io> =
+        match tokio::time::timeout(connect, connector.connect(address, &isolation)).await {
+            Err(_) => return Err("connect timed out".into()),
+            Ok(r) => r?,
+        };
+    let sent = async {
+        io.write_all(&keepalive_frame()).await?;
+        io.flush().await
+    }
+    .await;
+    match sent {
+        Ok(()) => Ok(io),
+        Err(e) => {
+            let _ = io.shutdown().await;
+            Err(e.to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +298,43 @@ mod tests {
         assert!(w.allow_at(2, t));
         assert!(!w.allow_at(2, t + Duration::from_secs(59)));
         assert!(w.allow_at(2, t + Duration::from_secs(61)));
+    }
+
+    #[tokio::test]
+    async fn a_keepalive_reads_as_empty_and_is_ignored_by_the_server() {
+        assert_eq!(
+            read_frame(&mut &keepalive_frame()[..], Duration::from_secs(1)).await,
+            Ok(Some(Vec::new()))
+        );
+        let (mut client, server) = tokio::io::duplex(4096);
+        let window = RateWindow::default();
+        let limits = Limits::default();
+        let task =
+            tokio::spawn(async move { serve(server, &limits, &window, |_| async { true }).await });
+        client.write_all(&keepalive_frame()).await.unwrap();
+        client.write_all(&keepalive_frame()).await.unwrap();
+        let envelope = vec![5u8; 200];
+        assert_eq!(
+            hand_over(&mut client, &envelope, Duration::from_secs(2)).await,
+            Ok(true)
+        );
+        client.shutdown().await.unwrap();
+        assert_eq!(task.await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn too_many_keepalives_close_the_connection() {
+        let (mut client, server) = tokio::io::duplex(4096);
+        let window = RateWindow::default();
+        let limits = Limits::default();
+        let task =
+            tokio::spawn(async move { serve(server, &limits, &window, |_| async { true }).await });
+        for _ in 0..=MAX_KEEPALIVES {
+            client.write_all(&keepalive_frame()).await.unwrap();
+        }
+        assert_eq!(task.await.unwrap(), 0);
+        // The server has shut its side: reading gives end of stream, no answer byte.
+        let mut buf = [0u8; 1];
+        assert_eq!(client.read(&mut buf).await.unwrap(), 0);
     }
 }

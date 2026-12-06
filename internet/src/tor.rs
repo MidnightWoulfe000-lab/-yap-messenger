@@ -122,7 +122,35 @@ pub struct OnionHost {
     /// The service's address, `xxxx.onion`.
     pub address: String,
     task: tokio::task::JoinHandle<()>,
-    _service: Arc<tor_hsservice::RunningOnionService>,
+    service: Arc<tor_hsservice::RunningOnionService>,
+}
+
+impl OnionHost {
+    /// Waits until Tor reports the service reachable, which is when its descriptor is published and
+    /// friends can find it. Gives up after `limit`, or earlier when the service is broken. The
+    /// error says why, in words that carry no address.
+    pub async fn wait_published(&self, limit: Duration) -> Result<(), String> {
+        use futures_util::StreamExt;
+        use tor_hsservice::status::State;
+        let mut events = self.service.status_events();
+        let watch = async {
+            while let Some(status) = events.next().await {
+                match status.state() {
+                    State::Running | State::DegradedReachable => return Ok(()),
+                    State::Broken => {
+                        return Err("tor reported the onion service as broken".to_owned());
+                    }
+                    State::Shutdown => return Err("the onion service shut down".to_owned()),
+                    _ => {}
+                }
+            }
+            Err("the onion service status ended".to_owned())
+        };
+        match tokio::time::timeout(limit, watch).await {
+            Ok(result) => result,
+            Err(_) => Err("the onion service was not published in time".to_owned()),
+        }
+    }
 }
 
 impl Drop for OnionHost {
@@ -192,7 +220,7 @@ impl TorConnector {
         Ok(OnionHost {
             address,
             task,
-            _service: service,
+            service,
         })
     }
 

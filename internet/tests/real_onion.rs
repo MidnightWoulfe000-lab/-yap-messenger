@@ -63,6 +63,32 @@ async fn an_onion_service_takes_an_envelope_from_a_second_client_through_tor() {
     client.ready().await.expect("client tor starts");
     println!("client: bootstrapped in {:?}", started.elapsed());
 
+    // Time until Tor itself reports the service published (what the app now waits for before announcing).
+    let waited = hosted.wait_published(Duration::from_secs(240)).await;
+    println!(
+        "host: published? {:?} at {:?} after launch",
+        waited,
+        started.elapsed()
+    );
+
+    // A warm-up connection (keep-alive frame only) must be accepted and ignored by the server.
+    let address0 = Address {
+        host: hosted.address.clone(),
+        port: direct::PORT,
+        tls: false,
+    };
+    let began = Instant::now();
+    let warm = direct::warm(&client, &address0, Duration::from_secs(120)).await;
+    println!(
+        "warm-up connect: ok={} in {:?}",
+        warm.is_ok(),
+        began.elapsed()
+    );
+    if let Ok(mut s) = warm {
+        use tokio::io::AsyncWriteExt;
+        let _ = s.shutdown().await;
+    }
+
     // The service's descriptor takes a while to be published and found, so the first tries may fail.
     let envelope: Vec<u8> = Keys::generate().public_key().to_bytes().repeat(19);
     let address = Address {

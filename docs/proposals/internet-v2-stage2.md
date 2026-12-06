@@ -47,10 +47,22 @@ way name and photo updates already travel.
   per phone, replaced with a new one every week and whenever the user turns the feature off
   and on. It is sent only to friends paired in person, in the same hidden-message way as the
   push URL. Relays never see it. It is never sent to group-only contacts.
-- Sending: if a friend's address is known and was refreshed within the week, Yap tries a
-  direct connection first (short time limit), hands over the sealed envelope and waits for
-  a receipt of custody. If that fails, the message goes to the relays as in stage 1. A message
-  may go both ways; duplicates are already dropped.
+- Sending: the message goes to the relays straight away, as in stage 1. At the same time, on
+  its own thread, if a friend's address is known and was refreshed within the week, Yap tries
+  a direct connection (up to 60 seconds to connect, 15 to hand over) and waits for a receipt
+  of custody. A slow or failed direct attempt never delays the message. A friend who fails is
+  skipped for two minutes. A message may go both ways; duplicates are already dropped.
+- Announcing: the address is sent to friends only after Tor reports the onion service
+  published (up to three minutes), so their first attempt can work. If it never publishes, the
+  service is stopped, the reason is logged and shown, and Yap tries again a minute later.
+- Warm-up: when Yap comes to the foreground, it opens one connection to each friend with a
+  fresh address (a zero-length keep-alive frame, ignored by the server) and closes it after
+  20 seconds, so the circuit is ready before the user sends.
+- Visible: Settings, Network and connections shows "Direct: starting / ready / couldn't
+  start / off" and how many friends were reached directly in the last hour. The Mesh activity
+  screen lists friends reached directly (connected now, or minutes ago, for an hour), kept in
+  memory only. Hand-overs received from friends cannot be attributed to a friend, so they are
+  not listed.
 - Receiving: the onion service accepts only sealed envelopes, size-limited and rate-limited,
   and passes them to the endpoint's existing `receive`, which ignores anything it cannot open.
 - Setting: **Direct when both are online**, on by default, under Messages over the internet.

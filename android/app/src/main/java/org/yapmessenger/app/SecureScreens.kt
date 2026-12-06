@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -504,6 +505,19 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
             switchModifier = Modifier.semantics { contentDescription = "Direct when both are online" },
             onCheckedChange = options.setDirect
         )
+        if (options.direct) {
+            Text(
+                options.directStatus.line,
+                color = if (options.directStatus.phase == DirectPhase.Failed) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }
+            )
+            Text(
+                "Reached directly in the last hour: ${options.reachedLastHour} " + if (options.reachedLastHour == 1) "friend" else "friends",
+                color = YapSheetPalette.SheetMuted,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
         Text(
             "While Yap is open, your phone can be reached directly through Tor, so a message to a friend who is also online skips the relays. Yap keeps one more Tor connection open while it is open, which uses some battery (not yet measured). Your direct address changes every week and each time you turn this off and on, and only friends you added in person are told it.",
             color = YapSheetPalette.SheetMuted,

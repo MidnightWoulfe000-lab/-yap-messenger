@@ -63,6 +63,7 @@ internal interface YapAppHost {
     fun switchInternetMessages(on: Boolean)
     /** Wake-ups and Direct, shown under Messages over the internet. */
     val internetOptions: InternetOptions
+    val directReach: List<DirectReach>
     val relayQueued: Int
     val createdGroup: String?
     fun clearCreatedGroup()
@@ -186,6 +187,7 @@ private fun rememberSecureAppHost(
             override val internetMessages get() = secure.internetMessages
             override fun switchInternetMessages(on: Boolean) = secure.switchInternetMessages(on)
             override val internetOptions get() = secure.internetOptions
+            override val directReach get() = secure.directReach
             override val relayQueued get() = secure.relayQueued
             override val createdGroup get() = secure.createdGroup
             override fun clearCreatedGroup() { secure.createdGroup = null }
@@ -632,7 +634,10 @@ internal fun YapAppContent(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() },
                     meshPeers = host.localPeers, internet = host.internetConnected, meshVisible = host.meshDiscoverable,
                     meshLinks = host.localLinks, myName = host.myName, myColour = avatarColour(host.myColour),
-                    myPhoto = host.myPhoto, myAvatar = host.myAvatar
+                    myPhoto = host.myPhoto, myAvatar = host.myAvatar,
+                    directFriends = host.directReach.mapNotNull { reach ->
+                        snapshot.contacts.firstOrNull { it.id == reach.contact }?.let { DirectFriendLine(it.name, snapshot.avatars[it.id]?.let { h -> host.images[h] }, reach) }
+                    }
                 )
                 "settings" -> SettingsScreen(
                     open = { settingsPage = it; screen = "preference" },
@@ -995,6 +1000,7 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override var internetMessages by mutableStateOf(true)
     override fun switchInternetMessages(on: Boolean) { internetMessages = on }
     override val internetOptions get() = InternetOptions.None
+    override val directReach: List<DirectReach> get() = emptyList()
     override val relayQueued = 0
     override var createdGroup by mutableStateOf<String?>(null)
     override fun clearCreatedGroup() { createdGroup = null }

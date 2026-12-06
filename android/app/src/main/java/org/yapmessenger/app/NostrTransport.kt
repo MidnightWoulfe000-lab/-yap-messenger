@@ -63,18 +63,21 @@ internal class NostrTransport(
     private val deliver: (ByteArray) -> Boolean,
     /** A post was stored by enough relays: the relay key to acknowledge. */
     private val stored: (String) -> Unit,
-    /** Tries to hand the envelope straight to the friend it is for (their contact id); true when they took it. May block for about 25 seconds. */
+    /** Tries to hand the envelope straight to the friend it is for (their contact id); true when they took it. May block for over a minute, so it runs on its own thread beside the relay post. */
     private val direct: (ByteArray, String) -> Boolean = { _, _ -> false },
     /** The envelope was taken directly: the relay key to acknowledge. */
     private val handedOver: (String) -> Unit = {},
     /** A post for this contact was stored by enough relays: time to wake their phone. */
     private val afterStored: (String) -> Unit = {},
     private val log: (String) -> Unit = { MeshLog.i("internet: $it") },
+    private val encode: (ByteArray) -> String = ::encodeToken,
     private val native: (String, JSONObject) -> JSONObject = ::nativeInternetCall,
     private val wall: () -> Long = System::currentTimeMillis,
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val poster = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(64)) { r -> Thread(r, "yap-internet-post").apply { isDaemon = true } }
+    /** Direct attempts run here, in parallel with the relay post, so a slow Tor connect never delays a message. */
+    private val directing = ThreadPoolExecutor(1, 3, 10L, TimeUnit.SECONDS, ArrayBlockingQueue(16)) { r -> Thread(r, "yap-internet-direct").apply { isDaemon = true } }
     private val collector = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1)) { r -> Thread(r, "yap-internet-collect").apply { isDaemon = true } }
     /** Relay key to the elapsed time before which it is not posted again (Long.MAX_VALUE while posting). */
     private val holds = ConcurrentHashMap<String, Long>()
@@ -94,19 +97,20 @@ internal class NostrTransport(
         val hold = holds[key]
         if (hold != null && now < hold) return
         holds[key] = Long.MAX_VALUE
-        try { poster.execute { post(envelope, key, contact) } } catch (_: RejectedExecutionException) { holds.remove(key) }
+        try { poster.execute { post(envelope, key, contact) } } catch (_: RejectedExecutionException) { holds.remove(key); return }
+        if (contact.isNotEmpty()) {
+            try {
+                directing.execute {
+                    // Duplicates are dropped by the endpoint, so a message may safely go both ways.
+                    if (enabled() && direct(envelope, contact)) handedOver(key)
+                }
+            } catch (_: RejectedExecutionException) {}
+        }
     }
 
     private fun post(envelope: ByteArray, key: String, contact: String) {
-        // Direct first (stage 2): when the friend is reachable, the relays are not needed.
-        if (direct(envelope, contact)) {
-            failures.remove(key)
-            holds[key] = elapsed() + 600_000
-            handedOver(key)
-            return
-        }
         try {
-            val data = native("internet_post", JSONObject().put("path", directory.absolutePath).put("bytes", encodeToken(envelope)))
+            val data = native("internet_post", JSONObject().put("path", directory.absolutePath).put("bytes", encode(envelope)))
             val count = data.optInt("stored")
             if (count >= 2) {
                 failures.remove(key)
@@ -197,7 +201,7 @@ internal class NostrTransport(
         file.writeText(json.toString())
     }
 
-    fun close() { poster.shutdownNow(); collector.shutdownNow() }
+    fun close() { poster.shutdownNow(); directing.shutdownNow(); collector.shutdownNow() }
 }
 
 /** One internet operation in native code; throws with the native error text when it fails. */

@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.*
 
+/** A friend shown under "Direct through Tor": only what [reach] says, never an address. */
+internal data class DirectFriendLine(val name: String, val photo: ImageBitmap?, val reach: DirectReach)
+
 @Composable
 internal fun NetworkScreen(
     preview: Boolean,
@@ -58,7 +61,8 @@ internal fun NetworkScreen(
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
-    myAvatar: AvatarSpec? = null
+    myAvatar: AvatarSpec? = null,
+    directFriends: List<DirectFriendLine> = emptyList()
 ) {
     val on = meshVisible
     val active = preview || meshPeers > 0 || internet
@@ -156,6 +160,32 @@ internal fun NetworkScreen(
                                 text = "No devices on the mesh yet. Phones in range will show up automatically.",
                                 icon = Icons.Outlined.Sensors
                             )
+                        }
+                        HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        YapSheetSectionLabel("Direct through Tor", Modifier.padding(top = 4.dp))
+                        if (directFriends.isEmpty()) {
+                            Text(
+                                "No friends reached directly yet. This works when both of you have Yap open.",
+                                color = YapSheetPalette.SheetMuted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            Column {
+                                directFriends.forEachIndexed { index, friend ->
+                                    if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        YapAvatar(friend.name, size = 40, photo = friend.photo)
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(friend.name, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Box(Modifier.size(6.dp).background(YapSheetPalette.SheetCobalt, CircleShape))
+                                                Text(friend.reach.label + " · via Tor", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
                         if (on) {

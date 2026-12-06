@@ -41,6 +41,9 @@ internal class InternetOptions(
     val direct: Boolean,
     val setWakeUps: (String) -> Unit,
     val setDirect: (Boolean) -> Unit,
+    val directStatus: DirectStatus = DirectStatus(DirectPhase.Off),
+    /** Friends handed an envelope directly in the last hour. */
+    val reachedLastHour: Int = 0,
 ) {
     companion object {
         val None = InternetOptions(JustYap.id, false, true, {}, {})

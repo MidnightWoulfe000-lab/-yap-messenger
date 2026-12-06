@@ -22,6 +22,57 @@ internal fun isoWeek(ms: Long): String {
 /** The name Arti keeps this week's onion keys under: a new week or a new generation is a new address. */
 internal fun onionNickname(week: String, generation: Int): String = "yap-" + week.replace("-W", "w") + "-g" + generation
 
+/** How the onion service is doing, for the Connections screen. */
+internal enum class DirectPhase { Off, Starting, Ready, Failed }
+internal data class DirectStatus(val phase: DirectPhase, val reason: String = "") {
+    /** One plain line for the Connections screen. */
+    val line: String get() = when (phase) {
+        DirectPhase.Off -> "Direct: off"
+        DirectPhase.Starting -> "Direct: starting\u2026"
+        DirectPhase.Ready -> "Direct: ready \u2014 friends can reach this phone"
+        DirectPhase.Failed -> "Direct: couldn\u2019t start" + if (reason.isNotEmpty()) " ($reason)" else ""
+    }
+}
+
+/** A friend reached directly: [connectedNow] while a direct connection is open, else [minutesAgo] since the last hand-over. */
+internal data class DirectReach(val contact: String, val connectedNow: Boolean, val minutesAgo: Int?) {
+    /** What is known, in plain words: nothing about where the friend is or whether they are online beyond this. */
+    val label: String get() = when {
+        connectedNow -> "Connected now"
+        minutesAgo == null -> "Reached directly"
+        minutesAgo < 1 -> "Reached directly just now"
+        minutesAgo == 1 -> "Reached directly 1 min ago"
+        else -> "Reached directly $minutesAgo min ago"
+    }
+}
+
+private const val REACH_WINDOW_MS = 3_600_000L
+
+/**
+ * What is really known about direct connections to friends, in memory only (never stored or sent).
+ * A friend is "connected now" only while a connection this phone opened to them is open, and
+ * otherwise listed only for an hour after a successful hand-over; after that they are not listed.
+ */
+internal class DirectPresence {
+    private val connectedUntil = HashMap<String, Long>()
+    private val reachedAt = HashMap<String, Long>()
+
+    @Synchronized fun connected(contact: String, until: Long) { connectedUntil[contact] = until }
+    @Synchronized fun reached(contact: String, at: Long) { reachedAt[contact] = at }
+    @Synchronized fun clear() { connectedUntil.clear(); reachedAt.clear() }
+
+    @Synchronized fun snapshot(now: Long): List<DirectReach> {
+        connectedUntil.values.removeAll { it <= now }
+        reachedAt.values.removeAll { now - it >= REACH_WINDOW_MS }
+        return (connectedUntil.keys + reachedAt.keys).toSet().map { c ->
+            DirectReach(c, connectedUntil.containsKey(c), reachedAt[c]?.let { ((now - it) / 60_000L).toInt() })
+        }.sortedWith(compareByDescending<DirectReach> { it.connectedNow }.thenBy { it.minutesAgo ?: Int.MAX_VALUE }.thenBy { it.contact })
+    }
+
+    /** Friends handed an envelope successfully in the last hour. */
+    @Synchronized fun reachedLastHour(now: Long): Int = reachedAt.values.count { now - it < REACH_WINDOW_MS }
+}
+
 /**
  * Direct, phone to phone through Tor, and wake-ups (docs/proposals/internet-v2-stage2.md, sections 2 and 3).
  *
@@ -45,6 +96,8 @@ internal class DirectTransport(
     private val native: (String, JSONObject) -> JSONObject = ::nativeInternetCall,
     private val wall: () -> Long = System::currentTimeMillis,
     private val elapsed: () -> Long = SystemClock::elapsedRealtime,
+    /** Something the screen shows changed (called from background threads). */
+    private val changed: () -> Unit = {},
 ) {
     private val hostThread = Executors.newSingleThreadExecutor { r -> Thread(r, "yap-onion-host").apply { isDaemon = true } }
     private val pushThread = Executors.newSingleThreadExecutor { r -> Thread(r, "yap-push").apply { isDaemon = true } }
@@ -54,28 +107,57 @@ internal class DirectTransport(
     @Volatile private var startFailedAt = -1L
     private val lastPush = ConcurrentHashMap<String, Long>()
     private val directFailedUntil = ConcurrentHashMap<String, Long>()
+    private val warmThread = java.util.concurrent.ThreadPoolExecutor(1, 3, 10, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.ArrayBlockingQueue(8)) { r -> Thread(r, "yap-direct-warm").apply { isDaemon = true } }
+    private val lastWarm = ConcurrentHashMap<String, Long>()
+    val presence = DirectPresence()
+    @Volatile var status = DirectStatus(DirectPhase.Off)
+        private set
+    private fun setStatus(next: DirectStatus) { if (status != next) { status = next; changed() } }
     private val path get() = directory.absolutePath
 
     /** Called every few seconds. Hosts while `wanted` and the setting is on; stops otherwise. */
     fun maintain(wanted: Boolean) {
-        if (!wanted || !enabled()) { if (hosting != null) stop(); return }
+        if (!enabled()) { if (hosting != null) stop(); if (!starting.get()) setStatus(DirectStatus(DirectPhase.Off)); return }
+        if (!wanted) { if (hosting != null) stop(); return }
         val nickname = onionNickname(isoWeek(wall()), generation())
         if (hosting == nickname || starting.get()) return
         if (startFailedAt >= 0 && elapsed() - startFailedAt < 60_000) return
         if (!starting.compareAndSet(false, true)) return
         val week = isoWeek(wall())
+        setStatus(DirectStatus(DirectPhase.Starting))
         try {
             hostThread.execute {
                 try {
                     val address = native("internet_onion_start", JSONObject().put("path", path).put("nickname", nickname)).getString("address")
                     hosting = nickname
-                    startFailedAt = -1
-                    announce(address, week)
-                    log("onion service running")
                     startPulling()
+                    // Friends are told the address only once Tor says the service is published, so their first try can work.
+                    val began = elapsed()
+                    var why = "not published yet"
+                    var published = false
+                    while (hosting == nickname && elapsed() - began < PUBLISH_LIMIT_MS) {
+                        val result = native("internet_onion_wait", JSONObject().put("path", path).put("wait_ms", 20_000))
+                        if (result.optBoolean("published")) { published = true; break }
+                        why = result.optString("reason", why).take(60)
+                        if (why.contains("broken") || why.contains("shut down")) break
+                    }
+                    if (hosting != nickname) return@execute
+                    if (published) {
+                        startFailedAt = -1
+                        announce(address, week)
+                        log("onion service published")
+                        setStatus(DirectStatus(DirectPhase.Ready))
+                    } else {
+                        log("onion service not published ($why); will try again later")
+                        hosting = null
+                        runCatching { native("internet_onion_stop", JSONObject().put("path", path)) }
+                        startFailedAt = elapsed()
+                        setStatus(DirectStatus(DirectPhase.Failed, why))
+                    }
                 } catch (error: Exception) {
                     startFailedAt = elapsed()
                     log("onion service did not start: ${error.message.orEmpty().take(100)}")
+                    setStatus(DirectStatus(DirectPhase.Failed, error.message.orEmpty().take(60)))
                 } finally { starting.set(false) }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) { starting.set(false) }
@@ -85,12 +167,14 @@ internal class DirectTransport(
     fun stop() {
         if (hosting == null) return
         hosting = null
+        if (status.phase != DirectPhase.Failed) setStatus(DirectStatus(DirectPhase.Off))
         hostThread.execute { runCatching { native("internet_onion_stop", JSONObject().put("path", path)) }; log("onion service stopped") }
     }
 
     /** The setting was turned off: friends are told to forget the address, and hosting stops. */
     fun forget() {
         stop()
+        presence.clear()
         announce("", "")
     }
 
@@ -115,24 +199,64 @@ internal class DirectTransport(
 
     /**
      * Hands one envelope directly to the friend it is for, when their onion address is known and
-     * was made this week. True when they took it. A failure is remembered for ten minutes, so an
-     * offline friend costs one short wait, not one per message.
+     * was made this week. True when they took it. It may block for up to about 75 seconds (Tor
+     * can be slow to connect), so callers run it on its own thread, beside the relay post. A
+     * failure is remembered for two minutes, so an offline friend costs one wait, not one per message.
      */
     fun send(envelope: ByteArray, contact: String): Boolean {
-        if (!enabled() || contact.isEmpty()) return false
-        val friend = friends()[contact] ?: return false
-        val address = friend.onion ?: return false
-        if (friend.onionWeek != isoWeek(wall())) return false
-        val now = elapsed()
-        if ((directFailedUntil[contact] ?: 0L) > now) return false
+        val address = reachableAddress(contact) ?: return false
         return try {
             val data = native("internet_direct_send", JSONObject().put("path", path).put("address", address).put("bytes", encode(envelope)))
-            if (data.optBoolean("taken")) { directFailedUntil.remove(contact); log("an envelope was taken directly"); true }
-            else { directFailedUntil[contact] = elapsed() + 600_000; log("direct hand-over did not work; using the relays"); false }
+            if (data.optBoolean("taken")) {
+                directFailedUntil.remove(contact)
+                presence.reached(contact, elapsed())
+                changed()
+                log("an envelope was taken directly")
+                true
+            } else { failed(contact); log("direct hand-over did not work (${data.optString("reason").take(40)}); using the relays"); false }
         } catch (error: Exception) {
-            directFailedUntil[contact] = elapsed() + 600_000
+            failed(contact)
             log("direct hand-over failed: ${error.message.orEmpty().take(80)}")
             false
+        }
+    }
+
+    private fun failed(contact: String) { directFailedUntil[contact] = elapsed() + BACKOFF_MS }
+
+    /** The friend's onion address when direct is on, it was made this week and they have not just failed. */
+    private fun reachableAddress(contact: String): String? {
+        if (!enabled() || contact.isEmpty()) return null
+        val friend = friends()[contact] ?: return null
+        val address = friend.onion ?: return null
+        if (friend.onionWeek != isoWeek(wall())) return null
+        if ((directFailedUntil[contact] ?: 0L) > elapsed()) return null
+        return address
+    }
+
+    /**
+     * Yap came to the foreground: for each friend with a fresh onion address, opens one connection
+     * in the background so the Tor circuit and their descriptor are ready before the user sends.
+     * The connection is closed after [WARM_HOLD_MS]; a friend is warmed at most once in that time.
+     */
+    fun warmUp() {
+        val now = elapsed()
+        for (contact in friends().keys.toList()) {
+            val address = reachableAddress(contact) ?: continue
+            val last = lastWarm[contact]
+            if (last != null && now - last < WARM_HOLD_MS) continue
+            lastWarm[contact] = now
+            try {
+                warmThread.execute {
+                    try {
+                        val data = native("internet_direct_warm", JSONObject().put("path", path).put("address", address).put("hold_ms", WARM_HOLD_MS))
+                        if (data.optBoolean("warm")) {
+                            presence.connected(contact, elapsed() + WARM_HOLD_MS)
+                            changed()
+                            log("warm-up connection open")
+                        } else { failed(contact); log("warm-up did not connect (${data.optString("reason").take(40)})") }
+                    } catch (error: Exception) { failed(contact); log("warm-up failed: ${error.message.orEmpty().take(80)}") }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) { lastWarm.remove(contact) }
         }
     }
 
@@ -154,5 +278,12 @@ internal class DirectTransport(
         } catch (_: java.util.concurrent.RejectedExecutionException) {}
     }
 
-    fun close() { hosting = null; hostThread.shutdownNow(); pushThread.shutdownNow() }
+    fun close() { hosting = null; hostThread.shutdownNow(); pushThread.shutdownNow(); warmThread.shutdownNow() }
 }
+
+/** Longest wait for Tor to publish the onion service before trying again later. */
+internal const val PUBLISH_LIMIT_MS = 180_000L
+/** A friend who failed a direct attempt is skipped for this long. */
+internal const val BACKOFF_MS = 120_000L
+/** A warm-up connection stays open this long. */
+internal const val WARM_HOLD_MS = 20_000L
