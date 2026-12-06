@@ -59,9 +59,11 @@ async fn start(mode: Mode) -> FakeRelay {
                                 store.lock().unwrap().push(ev.clone());
                             }
                             let note = if ok { "" } else { "blocked: not allowed" };
-                            ws.send(Message::text(json!(["OK", ev.id.to_hex(), ok, note]).to_string()))
-                                .await
-                                .unwrap();
+                            ws.send(Message::text(
+                                json!(["OK", ev.id.to_hex(), ok, note]).to_string(),
+                            ))
+                            .await
+                            .unwrap();
                         }
                         Some("REQ") => {
                             let filter = &v[2];
@@ -96,9 +98,11 @@ async fn start(mode: Mode) -> FakeRelay {
                                 ws.send(Message::text(json!(["EVENT", v[1], other]).to_string()))
                                     .await
                                     .unwrap();
-                                ws.send(Message::text(json!(["EVENT", v[1], {"junk":1}]).to_string()))
-                                    .await
-                                    .unwrap();
+                                ws.send(Message::text(
+                                    json!(["EVENT", v[1], {"junk":1}]).to_string(),
+                                ))
+                                .await
+                                .unwrap();
                             }
                             ws.send(Message::text(json!(["EOSE", v[1]]).to_string()))
                                 .await
@@ -141,7 +145,9 @@ fn client(urls: &[&FakeRelay]) -> (Client<Local>, Arc<Mutex<u64>>) {
     };
     (
         Client::new(
-            Local { groups: groups.clone() },
+            Local {
+                groups: groups.clone(),
+            },
             urls.iter().map(|r| r.url.clone()).collect(),
             timeouts,
         ),
@@ -153,11 +159,15 @@ const LABEL: [u8; 16] = [9; 16];
 
 #[tokio::test]
 async fn a_post_is_stored_by_three_relays_and_collected_with_one_circuit_per_label() {
-    let relays: Vec<FakeRelay> = futures_util::future::join_all((0..6).map(|_| start(Mode::Normal))).await;
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..6).map(|_| start(Mode::Normal))).await;
     let refs: Vec<&FakeRelay> = relays.iter().collect();
     let (client, groups) = client(&refs);
     let envelope = vec![0xee; 3000];
-    let report = client.post(&envelope, &LABEL, 1_900_000_000_000).await.unwrap();
+    let report = client
+        .post(&envelope, &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
     assert_eq!(report.stored, 3);
     assert_eq!(report.tried, 3);
     assert_eq!(*groups.lock().unwrap(), 1, "one post, one isolation group");
@@ -165,7 +175,14 @@ async fn a_post_is_stored_by_three_relays_and_collected_with_one_circuit_per_lab
     let urls: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
     let ranked = relays::rank(&LABEL, &urls);
     for (i, url) in ranked.iter().enumerate() {
-        let held = relays.iter().find(|r| &r.url == url).unwrap().events.lock().unwrap().len();
+        let held = relays
+            .iter()
+            .find(|r| &r.url == url)
+            .unwrap()
+            .events
+            .lock()
+            .unwrap()
+            .len();
         assert_eq!(held, usize::from(i < 3), "relay {i} of the ranking");
     }
 
@@ -175,7 +192,11 @@ async fn a_post_is_stored_by_three_relays_and_collected_with_one_circuit_per_lab
     let got = client.collect(&[(LABEL, 0), (other, 0)]).await.unwrap();
     assert_eq!(*groups.lock().unwrap() - before, 2);
     assert_eq!(got[0].label, LABEL);
-    assert_eq!(got[0].envelopes, vec![envelope.clone()], "found once, not once per relay");
+    assert_eq!(
+        got[0].envelopes,
+        vec![envelope.clone()],
+        "found once, not once per relay"
+    );
     assert!(got[0].answered >= 1);
     assert!(got[1].envelopes.is_empty());
     assert_eq!(got[1].answered, 5, "the first five relays were asked");
@@ -193,31 +214,46 @@ async fn a_refusing_or_silent_relay_is_skipped_down_the_ranking() {
     }
     let refs: Vec<&FakeRelay> = relays.iter().collect();
     let (client, _) = client(&refs);
-    let report = client.post(b"sealed", &LABEL, 1_900_000_000_000).await.unwrap();
+    let report = client
+        .post(b"sealed", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
     // Three accepted, and the two bad ones were tried only if they ranked in the way.
     assert_eq!(report.stored, 3);
     assert_eq!(report.stored + report.failures.len(), report.tried);
     let held: usize = relays.iter().map(|r| r.events.lock().unwrap().len()).sum();
     assert_eq!(held, 3);
     for note in &report.failures {
-        assert!(note.contains("refused") || note.contains("in time"), "{note}");
+        assert!(
+            note.contains("refused") || note.contains("in time"),
+            "{note}"
+        );
     }
 }
 
 #[tokio::test]
 async fn when_every_relay_fails_nothing_is_stored_and_it_returns() {
-    let relays = vec![start(Mode::Refuse).await, start(Mode::Silent).await];
+    let relays = [start(Mode::Refuse).await, start(Mode::Silent).await];
     let refs: Vec<&FakeRelay> = relays.iter().collect();
     let (client, _) = client(&refs);
     let started = std::time::Instant::now();
-    let report = client.post(b"sealed", &LABEL, 1_900_000_000_000).await.unwrap();
+    let report = client
+        .post(b"sealed", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
     assert_eq!(report.stored, 0);
     assert_eq!(report.failures.len(), 2);
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     // A dead address does not hang either.
-    let dead = FakeRelay { url: "ws://127.0.0.1:1".into(), events: Arc::default() };
+    let dead = FakeRelay {
+        url: "ws://127.0.0.1:1".into(),
+        events: Arc::default(),
+    };
     let (client, _) = client_for(&dead);
-    let report = client.post(b"sealed", &LABEL, 1_900_000_000_000).await.unwrap();
+    let report = client
+        .post(b"sealed", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
     assert_eq!(report.stored, 0);
 }
 

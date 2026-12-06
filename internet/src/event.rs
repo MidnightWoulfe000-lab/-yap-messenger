@@ -123,7 +123,8 @@ mod tests {
 
     #[test]
     fn a_tampered_event_is_rejected() {
-        let mut value: serde_json::Value = serde_json::from_str(&event(b"hello").as_json()).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&event(b"hello").as_json()).unwrap();
         value["content"] = serde_json::Value::String(STANDARD.encode(b"other"));
         let tampered = Event::from_json(value.to_string()).unwrap();
         assert_eq!(parse(&tampered, &LABEL), Err("bad signature".to_owned()));

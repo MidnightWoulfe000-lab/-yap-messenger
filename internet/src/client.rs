@@ -111,7 +111,9 @@ impl<C: Connector> Client<C> {
             let batch = &ranked[next..next + take];
             next += take;
             let results = futures_util::future::join_all(
-                batch.iter().map(|url| self.post_one(url, &built, &isolation)),
+                batch
+                    .iter()
+                    .map(|url| self.post_one(url, &built, &isolation)),
             )
             .await;
             for (url, result) in batch.iter().zip(results) {
@@ -173,13 +175,10 @@ impl<C: Connector> Client<C> {
             let config = WebSocketConfig::default()
                 .max_message_size(Some(MAX_MESSAGE))
                 .max_frame_size(Some(MAX_MESSAGE));
-            let (ws, _) = tokio_tungstenite::client_async_with_config(
-                url.to_owned(),
-                stream,
-                Some(config),
-            )
-            .await
-            .map_err(|e| format!("websocket: {e}"))?;
+            let (ws, _) =
+                tokio_tungstenite::client_async_with_config(url.to_owned(), stream, Some(config))
+                    .await
+                    .map_err(|e| format!("websocket: {e}"))?;
             Ok::<Ws, String>(ws)
         };
         match tokio::time::timeout(self.timeouts.connect, work).await {
@@ -211,7 +210,11 @@ impl<C: Connector> Client<C> {
                                 } else {
                                     Err(format!(
                                         "refused: {}",
-                                        v[3].as_str().unwrap_or("no reason").chars().take(80).collect::<String>()
+                                        v[3].as_str()
+                                            .unwrap_or("no reason")
+                                            .chars()
+                                            .take(80)
+                                            .collect::<String>()
                                     ))
                                 };
                             }
@@ -239,7 +242,8 @@ impl<C: Connector> Client<C> {
         isolation: &C::Isolation,
     ) -> Result<Vec<Event>, String> {
         let mut ws = self.open(url, isolation).await?;
-        let request = json!(["REQ", "yap", {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
+        let request =
+            json!(["REQ", "yap", {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
         ws.send(Message::text(request.to_string()))
             .await
             .map_err(|e| e.to_string())?;
@@ -252,10 +256,10 @@ impl<C: Connector> Client<C> {
                     Err(e) => return Err(e),
                 };
                 if v[0] == "EVENT" && v[1] == "yap" {
-                    if events.len() < MAX_EVENTS_PER_REQUEST {
-                        if let Ok(ev) = Event::from_json(v[2].to_string()) {
-                            events.push(ev);
-                        }
+                    if events.len() < MAX_EVENTS_PER_REQUEST
+                        && let Ok(ev) = Event::from_json(v[2].to_string())
+                    {
+                        events.push(ev);
                     }
                 } else if v[0] == "EOSE" {
                     finished = true;

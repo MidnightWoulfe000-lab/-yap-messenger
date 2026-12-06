@@ -1,5 +1,7 @@
 //! Small JNI host boundary. Endpoint secrets are committed by Android Keystore;
 //! the separate native relay database contains only opaque envelopes.
+mod internet;
+
 use anyhow::{ensure, Result};
 use jni::{
     objects::{JClass, JString},
@@ -414,6 +416,13 @@ pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_execute(
             Ok(json!({"ok":true}).to_string())
         } else if operation.op.starts_with("mesh_") {
             Ok(mesh_call(&input, now as u64)?.to_string())
+        } else if operation.op.starts_with("internet_") {
+            // Network work: no endpoint lock is held, so a slow relay never blocks a message.
+            let request: Value = serde_json::from_str(&input)?;
+            Ok(
+                internet::call(&operation.op, &request["args"], now as u64, check_path)?
+                    .to_string(),
+            )
         } else if operation.op.starts_with("relay_") {
             Ok(relay_call(&input, now as u64)?.to_string())
         } else {

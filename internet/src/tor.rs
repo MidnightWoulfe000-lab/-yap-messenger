@@ -29,7 +29,8 @@ impl TorConnector {
     /// `dir` holds Arti's state and cache (created if missing).
     #[allow(deprecated)] // the ring provider is what the app ships
     pub fn new(dir: PathBuf) -> Result<Self, String> {
-        let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let roots =
+            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -46,14 +47,17 @@ impl TorConnector {
 
     async fn start(&self) -> Result<Tor, String> {
         #[allow(unused_mut)]
-        let mut builder =
-            TorClientConfigBuilder::from_directories(self.dir.join("state"), self.dir.join("cache"));
+        let mut builder = TorClientConfigBuilder::from_directories(
+            self.dir.join("state"),
+            self.dir.join("cache"),
+        );
         // The app's files directory is private to the app, but its parents on Android are owned by
         // the system, which Arti's default ownership checks refuse.
         #[cfg(target_os = "android")]
         builder.storage().permissions().dangerously_trust_everyone();
         let config = builder.build().map_err(|e| e.to_string())?;
-        match tokio::time::timeout(BOOTSTRAP_TIMEOUT, TorClient::create_bootstrapped(config)).await {
+        match tokio::time::timeout(BOOTSTRAP_TIMEOUT, TorClient::create_bootstrapped(config)).await
+        {
             Ok(Ok(client)) => Ok(client),
             Ok(Err(e)) => Err(format!("tor did not start: {e}")),
             Err(_) => Err("tor did not start in time".into()),
@@ -88,7 +92,11 @@ impl Connector for TorConnector {
         }
     }
 
-    async fn connect(&self, address: &Address, isolation: &StreamPrefs) -> Result<Box<dyn Io>, String> {
+    async fn connect(
+        &self,
+        address: &Address,
+        isolation: &StreamPrefs,
+    ) -> Result<Box<dyn Io>, String> {
         let tor = self.client.get().ok_or("tor is not running")?;
         let tcp = tor
             .connect_with_prefs((address.host.as_str(), address.port), isolation)
