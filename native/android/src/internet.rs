@@ -26,6 +26,15 @@
 //!   Tor for up to `wait_ms` (at most 10 minutes) and gives `{message: bool, id}`; `since` is a
 //!   unix time in seconds or a message id.
 //!
+//! Speed (docs/proposals/internet-v2-stage2.md, "Speed"):
+//! * `internet_ready {path}` starts Tor now and gives `{ready, ms}`, so a send never waits for it.
+//! * `internet_warm {path, labels:[hex]}` opens the relay connections a post to each label would
+//!   use, on that label's own circuit group, and gives `{opened, ms}`. They close after 60 s idle.
+//! * `internet_post_start {path, bytes}` posts in the background and gives `{id}`;
+//!   `internet_post_wait {path, id, target, wait_ms}` waits until `target` relays have stored it (or
+//!   the post is over) and gives `{stored, tried, finished, error, ready_ms, first_ms, second_ms}`.
+//!   Numbers only: no relay names. `internet_post` is the same in one blocking call.
+//!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
@@ -34,13 +43,13 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, LazyLock, Mutex, OnceLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use yap_core::envelope::Envelope;
 use yap_endpoint::bytes;
-use yap_internet::{direct, event::parse_hex_label, Client, TorConnector};
+use yap_internet::{direct, event::parse_hex_label, Client, PostProgress, TorConnector};
 
 /// Network work has its own threads, apart from everything else in the library.
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -59,6 +68,28 @@ const DIRECT_CONNECT: Duration = Duration::from_secs(60);
 const DIRECT_HANDOVER: Duration = Duration::from_secs(15);
 /// Starting an onion service (Tor must be running first).
 const ONION_START_LIMIT: Duration = Duration::from_secs(240);
+
+/// Starting Tor ahead of the first post.
+const READY_LIMIT: Duration = Duration::from_secs(170);
+/// Opening a label's relay connections ahead of a post.
+const WARM_LIMIT: Duration = Duration::from_secs(40);
+
+/// How a background post is going (see `internet_post_start`).
+#[derive(Clone, Default)]
+struct JobState {
+    progress: PostProgress,
+    error: Option<String>,
+}
+
+impl JobState {
+    fn finished(&self) -> bool {
+        self.progress.finished || self.error.is_some()
+    }
+}
+
+static JOBS: LazyLock<Mutex<HashMap<u64, tokio::sync::watch::Receiver<JobState>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
 
 fn runtime() -> Result<&'static tokio::runtime::Runtime> {
     if let Some(runtime) = RUNTIME.get() {
@@ -110,7 +141,120 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 Ok(report) => report.map_err(|e| anyhow::anyhow!(e))?,
                 Err(_) => anyhow::bail!("posting timed out"),
             };
-            json!({"stored":report.stored,"tried":report.tried,"failures":report.failures})
+            json!({"stored":report.stored,"tried":report.tried,"failures":report.failures,
+                "ready_ms":report.ready_ms,"first_ms":report.first_ms,"second_ms":report.second_ms})
+        }
+        "internet_ready" => {
+            // Starts Tor (or confirms it is running) so a later post never waits for it.
+            let started = Instant::now();
+            let ready = runtime.block_on(async {
+                tokio::time::timeout(READY_LIMIT, client.ready()).await
+            });
+            match ready {
+                Ok(Ok(())) => json!({"ready":true,"ms":started.elapsed().as_millis() as u64}),
+                Ok(Err(reason)) => json!({"ready":false,"reason":reason}),
+                Err(_) => json!({"ready":false,"reason":"tor did not start in time"}),
+            }
+        }
+        "internet_warm" => {
+            // Opens the relay connections a post to each label would use, on that label's own
+            // circuit group. Never more than four labels at a time.
+            let labels = args["labels"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("labels missing"))?;
+            ensure!(labels.len() <= 4, "too many labels");
+            let started = Instant::now();
+            let mut opened = 0usize;
+            for item in labels {
+                let label = item
+                    .as_str()
+                    .and_then(parse_hex_label)
+                    .ok_or_else(|| anyhow::anyhow!("invalid label"))?;
+                let one = runtime
+                    .block_on(async { tokio::time::timeout(WARM_LIMIT, client.warm(&label)).await });
+                match one {
+                    Ok(Ok(n)) => opened += n,
+                    Ok(Err(e)) => anyhow::bail!(e),
+                    Err(_) => anyhow::bail!("warming timed out"),
+                }
+            }
+            json!({"opened":opened,"ms":started.elapsed().as_millis() as u64})
+        }
+        "internet_post_start" => {
+            // Starts posting in the background and gives an id; `internet_post_wait` follows it.
+            let raw = bytes::decode(
+                args["bytes"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("envelope missing"))?,
+                65_536,
+            )?;
+            let header = Envelope::decode(&raw)
+                .map_err(|e| anyhow::anyhow!("not an envelope: {e:?}"))?
+                .header();
+            ensure!(header.expires_ms > now, "envelope has expired");
+            let (tx, rx) = tokio::sync::watch::channel(JobState::default());
+            let tx = Arc::new(tx);
+            let id = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
+            {
+                let mut jobs = JOBS.lock().unwrap_or_else(|p| p.into_inner());
+                if jobs.len() >= 64 {
+                    jobs.retain(|_, rx| !rx.borrow().finished());
+                }
+                ensure!(jobs.len() < 64, "too many posts in flight");
+                jobs.insert(id, rx);
+            }
+            let observer: yap_internet::Observer = {
+                let tx = tx.clone();
+                Arc::new(move |p| {
+                    tx.send_modify(|s| s.progress = p);
+                })
+            };
+            let label = header.destination;
+            let expires = header.expires_ms;
+            runtime.spawn(async move {
+                let outcome = tokio::time::timeout(
+                    POST_LIMIT,
+                    client.post_early(&raw, &label, expires, observer),
+                )
+                .await;
+                let error = match outcome {
+                    Ok(Ok(_)) => None,
+                    Ok(Err(e)) => Some(e),
+                    Err(_) => Some("posting timed out".to_owned()),
+                };
+                tx.send_modify(|s| s.error = error);
+            });
+            json!({"id":id})
+        }
+        "internet_post_wait" => {
+            // Waits (up to `wait_ms`) until `target` relays have stored the envelope, or the post
+            // is over, and says how it stands. Numbers only: no relay names.
+            let id = args["id"]
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("id missing"))?;
+            let target = args["target"].as_u64().unwrap_or(2) as usize;
+            let wait = Duration::from_millis(args["wait_ms"].as_u64().unwrap_or(30_000).min(300_000));
+            let mut rx = JOBS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("unknown post"))?;
+            let _ = runtime.block_on(async {
+                tokio::time::timeout(
+                    wait,
+                    rx.wait_for(|s| s.error.is_some() || s.finished() || s.progress.stored >= target),
+                )
+                .await
+            });
+            let state = rx.borrow().clone();
+            if state.finished() {
+                JOBS.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+            }
+            json!({"stored":state.progress.stored,"tried":state.progress.tried,
+                "finished":state.finished(),"error":state.error,
+                "ready_ms":state.progress.ready_ms,"first_ms":state.progress.first_ms,
+                "second_ms":state.progress.second_ms})
         }
         "internet_collect" => {
             let labels = args["labels"]
