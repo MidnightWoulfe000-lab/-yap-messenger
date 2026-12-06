@@ -171,7 +171,12 @@ internal class SecureModel(private val application: Application) {
     var wakeUpsAvailable by mutableStateOf(false); private set
     /** Direct, phone to phone through Tor, when both are online. */
     var directMessages by mutableStateOf(true); private set
-    internal val internetOptions get() = InternetOptions(wakeUpChoice, wakeUpsAvailable, directMessages, ::switchWakeUps, ::switchDirect)
+    /** Built-in wake-ups: listen through Tor (true) or directly (false). */
+    var wakeViaTor by mutableStateOf(false); private set
+    internal val internetOptions get() = InternetOptions(wakeUpChoice, wakeUpsAvailable, directMessages, ::switchWakeUps, ::switchDirect, wakeViaTor, ::switchWakeViaTor, ::newWakeAddress)
+    /** This phone's own ntfy topic for Built-in wake-ups (empty when it is not in use). Never logged. */
+    @Volatile private var wakeTopic = ""
+    @Volatile private var wakeTor = false
     @Volatile private var directOn = false
     @Volatile private var wakeUpId = JustYap.id
     @Volatile private var onionGeneration = 0
@@ -459,8 +464,18 @@ internal class SecureModel(private val application: Application) {
         wakeUpId = choice.id
         // Registering again is harmless and makes the distributor send the address again.
         if (choice.id == UnifiedPushWakeUps.id) choice.start(application)
+        if (choice.id == BuiltInWakeUps.id) {
+            wakeTor = settings.optBoolean("wake_tor")
+            var topic = settings.optString("wake_topic")
+            if (!WakeTopic.isValid(topic)) { topic = WakeTopic.generate(); repository.saveSettings(settings.put("wake_topic", topic)) }
+            wakeTopic = topic
+            // Telling the endpoint the same address again is harmless.
+            runCatching { repository.call("push_endpoint_set", JSONObject().put("url", WakeTopic.pushUrl(WakeTopic.DEFAULT_SERVER, topic))) }
+        }
+        main.post { wakeViaTor = wakeTor }
         val unifiedPushHere = UnifiedPushWakeUps.available(application)
         main.post { wakeUpChoice = choice.id; wakeUpsAvailable = unifiedPushHere; directMessages = directOn }
+        syncWakeUps()
         main.post { internetMessages = internetOn; meshEnabled = settings.optBoolean("mesh"); relayUrl = settings.optString("relay_url"); relayConfigured = settings.optString("relay_url").isNotEmpty(); locked = false }
         say("Identity ready · experimental debug build")
         if (settings.optBoolean("mesh") && foreground) MeshService.start(application)
@@ -475,13 +490,16 @@ internal class SecureModel(private val application: Application) {
             if (!value && !background) { stopTransports(); return }
         }
         submit(silent = true) { if (initialized) { val here = UnifiedPushWakeUps.available(application); main.post { wakeUpsAvailable = here }; resumeConfigured() } }
+        // A screen is visible, so Android allows the small wake-up service to start.
+        if (value) syncWakeUps()
     }
     /** Called by [MeshService] when it starts and stops. */
     fun setBackground(value: Boolean) {
         synchronized(lifecycleLock) {
             background = value
-            if (!value && !foreground) { stopTransports(); return }
+            if (!value && !foreground) { stopTransports(); syncWakeUps(); return }
         }
+        syncWakeUps()
         if (value) submit(silent = true) { if (initialized) resumeConfigured() }
     }
     private fun stopTransports() { radio.stop(); internet.stop(); main.post { localPeers = 0; localLinks = emptyList(); internetConnected = false } }
@@ -788,7 +806,7 @@ internal class SecureModel(private val application: Application) {
     fun switchInternetMessages(on: Boolean) {
         internetOn = on
         main.post { internetMessages = on }
-        submit { repository.saveSettings(repository.settings().put("internet", on)) }
+        submit { repository.saveSettings(repository.settings().put("internet", on)); syncWakeUps() }
     }
     /** The Wake-ups setting. UnifiedPush needs a distributor app; without one the choice is refused. */
     fun switchWakeUps(id: String) {
@@ -801,8 +819,37 @@ internal class SecureModel(private val application: Application) {
             WakeUps.all.filter { it.id != choice.id }.forEach { it.stop(application) }
             // Friends are told to stop waking this phone; UnifiedPush tells them the new address once it arrives.
             repository.call("push_endpoint_set", JSONObject().put("url", ""))
+            if (choice.id == BuiltInWakeUps.id) newTopic() else {
+                wakeTopic = ""
+                repository.saveSettings(repository.settings().apply { remove("wake_topic") })
+            }
             choice.start(application)
+            syncWakeUps()
         }
+    }
+    /** A fresh topic, saved and given to the endpoint so friends are told the new address. Runs on the worker. */
+    private fun newTopic() {
+        val topic = WakeTopic.generate()
+        wakeTopic = topic
+        repository.saveSettings(repository.settings().put("wake_topic", topic))
+        repository.call("push_endpoint_set", JSONObject().put("url", WakeTopic.pushUrl(WakeTopic.DEFAULT_SERVER, topic)))
+    }
+    /** "New address": friends are given a new topic, and the old one stops waking this phone. */
+    fun newWakeAddress() {
+        if (wakeUpId != BuiltInWakeUps.id) return
+        submit { newTopic(); syncWakeUps() }
+    }
+    /** Built-in wake-ups: through Tor (hides this phone's address from ntfy, more battery) or directly. */
+    fun switchWakeViaTor(on: Boolean) {
+        wakeTor = on
+        main.post { wakeViaTor = on }
+        submit { repository.saveSettings(repository.settings().put("wake_tor", on)); syncWakeUps() }
+    }
+    /** Makes the Built-in listener match the settings: on only with Built-in chosen and Messages over the internet on. */
+    fun syncWakeUps() {
+        val on = initialized && internetOn && wakeUpId == BuiltInWakeUps.id && WakeTopic.isValid(wakeTopic)
+        val config = if (on) BuiltInConfig(wakeTopic, wakeTor, torDir = File(application.noBackupFilesDir, "tor")) else null
+        WakeListener.sync(application, config, ::wakeUp, meshRunning = background)
     }
     /** The distributor gave this phone an address (or took it away: empty). Friends paired in person are told. */
     fun pushEndpointChanged(url: String) {
@@ -817,7 +864,7 @@ internal class SecureModel(private val application: Application) {
         synchronized(this) { if (lastWake >= 0 && now - lastWake < 30_000) return; lastWake = now }
         wakeUntil = now + 120_000
         submit(silent = true) {
-            if (!initialized || !internetOn || wakeUpId != UnifiedPushWakeUps.id) { wakeUntil = 0; return@submit }
+            if (!initialized || !internetOn || wakeUpId == JustYap.id) { wakeUntil = 0; return@submit }
             MeshLog.i("internet: woken; collecting now")
             nostr.tick(now = true)
         }

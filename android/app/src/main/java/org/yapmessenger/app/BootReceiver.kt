@@ -36,7 +36,11 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val app = context.applicationContext as Application
-        if (!canStartNearby(app)) return
+        val nearby = canStartNearby(app)
+        // Built-in wake-ups also restart here (a specialUse service may start from this broadcast),
+        // so friends can wake the phone without Yap being opened first.
+        val users = app.getSystemService(UserManager::class.java)
+        if (!nearby && (users == null || !users.isUserUnlocked)) return
         // The saved setting sits inside Yap's encrypted store, which opens on a background
         // thread. Wait briefly for it, and give up quietly if it stays closed.
         val pending = goAsync()
@@ -46,7 +50,11 @@ class BootReceiver : BroadcastReceiver() {
         val check = object : Runnable {
             override fun run() {
                 when {
-                    secure.meshEnabled && !secure.locked -> { MeshService.start(app); pending.finish() }
+                    !secure.locked && secure.wakeUpChoice == BuiltInWakeUps.id && secure.internetMessages -> {
+                        if (nearby && secure.meshEnabled) MeshService.start(app)
+                        secure.syncWakeUps(); pending.finish()
+                    }
+                    nearby && secure.meshEnabled && !secure.locked -> { MeshService.start(app); pending.finish() }
                     System.currentTimeMillis() >= deadline -> pending.finish()
                     else -> handler.postDelayed(this, POLL_MS)
                 }

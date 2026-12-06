@@ -511,7 +511,7 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
         )
         Text("Wake-ups", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
         WakeUps.all.forEach { way ->
-            val usable = way.id == JustYap.id || options.unifiedPushAvailable
+            val usable = way.id != UnifiedPushWakeUps.id || options.unifiedPushAvailable
             val chosen = options.wakeUps == way.id
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(YapShapes.Small)
@@ -524,13 +524,17 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
                 Column(Modifier.weight(1f)) {
                     Text(way.label, color = if (usable) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (way.id == JustYap.id) "Yap checks for messages itself: every 30 seconds while open, every 15 minutes in the background with nearby messaging on."
-                        else "A distributor app such as ntfy wakes Yap when a friend sends a message. The wake-up carries nothing and comes through Tor.",
+                        when (way.id) {
+                            JustYap.id -> "Yap checks for messages itself: every 30 seconds while open, every 15 minutes in the background with nearby messaging on."
+                            BuiltInWakeUps.id -> "No extra app. Yap keeps one quiet connection to ntfy.sh so friends can wake it. Android shows a small notification while this is on."
+                            else -> "A distributor app such as ntfy wakes Yap when a friend sends a message. The wake-up carries nothing and comes through Tor."
+                        },
                         color = YapSheetPalette.SheetMuted,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
+            if (way.id == BuiltInWakeUps.id && chosen) BuiltInChoices(options, locked)
         }
         if (!options.unifiedPushAvailable) {
             Text(
@@ -539,6 +543,38 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
                 style = MaterialTheme.typography.bodyMedium
             )
             androidx.compose.material3.TextButton(onClick = { runCatching { links.openUri(UnifiedPushWakeUps.DISTRIBUTOR_HELP) } }) { Text("Get ntfy (ntfy.sh)", color = YapSheetPalette.PillActiveText, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+        }
+    }
+}
+
+/** Under Built-in: connect directly or through Tor, and a fresh address. Battery use is not measured yet. */
+@Composable
+private fun BuiltInChoices(options: InternetOptions, locked: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(start = 36.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(false to ("Connect directly" to "Uses less battery. ntfy.sh can see this phone's internet address and when it is woken, never who sent it or what it says."),
+            true to ("Through Tor" to "Hides this phone's internet address from ntfy.sh. Uses more battery.")).forEach { (viaTor, text) ->
+            val chosen = options.builtInViaTor == viaTor
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(YapShapes.Small)
+                    .selectable(selected = chosen, enabled = !locked, role = Role.RadioButton, onClick = { options.setBuiltInViaTor(viaTor) })
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.RadioButton(selected = chosen, onClick = null, enabled = !locked)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(text.first, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
+                    Text(text.second, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Text(
+            "Battery use has not been measured yet. Friends you added in person are given a private address for this. You can make a new one at any time; the old one then stops waking this phone.",
+            color = YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        androidx.compose.material3.TextButton(enabled = !locked, onClick = options.newBuiltInAddress) {
+            Text("New address", color = YapSheetPalette.PillActiveText, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
     }
 }

@@ -18,12 +18,13 @@ way name and photo updates already travel.
   or "Sent nearby and over the internet". Nothing is shown when the route is not known
   (older messages). No hop counts, devices or relay names are invented or shown.
 
-## 2. Wake-ups through UnifiedPush
+## 2. Wake-ups: UnifiedPush or built-in
 
-- Settings, Network & connections: **Wake-ups** with two choices for now, **Just Yap** (as
-  stage 1: every 30 s while open, every 15 min in the background with the mesh service) and
-  **UnifiedPush** (needs a distributor app such as ntfy; Yap explains this and links to it).
-  Default: UnifiedPush when a distributor is installed, otherwise Just Yap.
+- Settings, Network & connections: **Wake-ups** with three choices: **Just Yap** (as stage 1:
+  every 30 s while open, every 15 min in the background with the mesh service),
+  **UnifiedPush** (needs a distributor app such as ntfy; Yap explains this and links to it) and
+  **Built-in (no extra app)**, added on the owner's decision of 6 December 2026.
+  Default: UnifiedPush when a distributor is installed, otherwise Built-in.
 - With UnifiedPush on, Yap registers with the distributor and gets an endpoint URL. It sends
   that URL to friends **paired in person only** (the same rule as name updates), as a small
   hidden message in the existing encrypted session, and again whenever it changes. Turning
@@ -35,8 +36,36 @@ way name and photo updates already travel.
 - What the push provider learns: that this phone was woken, and when. Not by whom (it comes
   through Tor) or why. Anyone holding the URL could wake the phone; only friends get it, and
   the phone limits how often a wake-up makes it collect.
-- **Ready for Google push:** wake-ups go through one small interface with UnifiedPush and
-  Just Yap behind it. Google push (Play Store build) plugs in later as a third choice; it is
+- **Built-in (no extra app):** Yap itself keeps one quiet connection to a public ntfy server
+  (ntfy.sh by default, one constant in the code) and listens on its own private topic.
+  - The topic is 40 random URL-safe characters made on the phone when the user switches to
+    Built-in, and again on **New address**. Its address (`https://ntfy.sh/<topic>`) goes to
+    friends exactly like a UnifiedPush address (the same `push_endpoint_set`, the same hidden
+    message to friends paired in person), so the sending side is unchanged. Switching away
+    clears the topic and tells friends to stop (an empty value). Anyone holding the topic can
+    wake the phone, so it is only given to friends and can be replaced at any time.
+  - Listening uses ntfy's JSON stream (`GET <topic>/json?since=...`), which sends a keepalive
+    about every 45 seconds. Any `message` event makes Yap collect at once, through the same path
+    and 30-second limit as UnifiedPush. `since` starts at the time of connecting and then the
+    last message id, so nothing is replayed. After an error Yap waits 5 seconds, doubling to
+    5 minutes, and tries at once when the network comes back. The topic is never logged.
+  - Two levels, chosen by the user: **Connect directly** (the default; less battery; ntfy sees
+    this phone's internet address and when it is woken, never who sent it or what it says) and
+    **Through Tor** (ntfy cannot see the address; more battery). Through Tor the listening goes
+    through Arti in native code, one call that waits up to five minutes for a message.
+    Battery use of both is not yet measured.
+  - Staying alive: Android needs a foreground service to keep a connection open. If nearby
+    messaging's service is already running, the listener just runs inside it. Otherwise a small
+    `WakeService` shows a quiet notification, "Yap is ready for new messages". It uses the
+    `specialUse` foreground service type (Android 14 and later; the manifest says what it is for),
+    not `dataSync`, which Android 15 limits to about six hours a day. It stops when Built-in is
+    off or Messages over the internet is off, and starts again after the phone restarts.
+  - What ntfy learns: that a topic it cannot link to a person was posted to, and when; the
+    listening phone's address when connected directly. Not the sender (the post comes through
+    Tor) and not any content. A public server can rate-limit or go away; Just Yap keeps working
+    either way, and a self-hosted server could replace the constant later.
+- **Ready for Google push:** wake-ups go through one small interface with UnifiedPush, Built-in
+  and Just Yap behind it. Google push (Play Store build) plugs in later as a further choice; it is
   not built or shown now, and no Google code is added.
 
 ## 3. Direct, phone to phone through Tor

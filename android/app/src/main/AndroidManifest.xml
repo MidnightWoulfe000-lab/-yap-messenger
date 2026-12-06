@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Built-in wake-ups (WakeService): one quiet connection kept open to receive message wake-ups. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Restart nearby messaging after the phone restarts (BootReceiver), only if the user left it on. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -64,6 +66,12 @@
         </provider>
         <service android:name=".MeshService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- Built-in wake-ups. specialUse, not dataSync: dataSync is limited to about six hours a day on Android 15. -->
+        <service android:name=".WakeService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps one connection open to receive message wake-ups from the user's own private ntfy topic, so Yap can collect new messages promptly." />
+        </service>
         <service android:name=".YapNfcService" android:exported="true" android:permission="android.permission.BIND_NFC_SERVICE">
             <intent-filter>
                 <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
