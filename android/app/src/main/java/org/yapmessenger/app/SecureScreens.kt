@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -484,8 +485,62 @@ internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit,
         removeRelay = model::removeRelay,
         internetMessages = model.internetMessages,
         setInternetMessages = model::switchInternetMessages,
+        internetOptions = model.internetOptions,
         back = back
     )
+}
+
+/** Under "Messages over the internet": Direct when both are online, and the Wake-ups choice (docs/proposals/internet-v2-stage2.md). */
+@Composable
+private fun InternetExtras(options: InternetOptions, locked: Boolean) {
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        YapSheetSwitchRow(
+            title = "Direct when both are online",
+            subtitle = if (options.direct) "On" else "Off",
+            icon = Icons.Outlined.SyncAlt,
+            checked = options.direct,
+            enabled = !locked,
+            switchModifier = Modifier.semantics { contentDescription = "Direct when both are online" },
+            onCheckedChange = options.setDirect
+        )
+        Text(
+            "While Yap is open, your phone can be reached directly through Tor, so a message to a friend who is also online skips the relays. Yap keeps one more Tor connection open while it is open, which uses some battery (not yet measured). Your direct address changes every week and each time you turn this off and on, and only friends you added in person are told it.",
+            color = YapSheetPalette.SheetMuted,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text("Wake-ups", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
+        WakeUps.all.forEach { way ->
+            val usable = way.id == JustYap.id || options.unifiedPushAvailable
+            val chosen = options.wakeUps == way.id
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(YapShapes.Small)
+                    .selectable(selected = chosen, enabled = usable && !locked, role = Role.RadioButton, onClick = { options.setWakeUps(way.id) })
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.RadioButton(selected = chosen, onClick = null, enabled = usable && !locked)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(way.label, color = if (usable) YapSheetPalette.SheetInk else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (way.id == JustYap.id) "Yap checks for messages itself: every 30 seconds while open, every 15 minutes in the background with nearby messaging on."
+                        else "A distributor app such as ntfy wakes Yap when a friend sends a message. The wake-up carries nothing and comes through Tor.",
+                        color = YapSheetPalette.SheetMuted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+        if (!options.unifiedPushAvailable) {
+            Text(
+                "UnifiedPush needs a distributor app on this phone, such as ntfy. Install one, then come back here.",
+                color = YapSheetPalette.SheetMuted,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            androidx.compose.material3.TextButton(onClick = { runCatching { links.openUri(UnifiedPushWakeUps.DISTRIBUTOR_HELP) } }) { Text("Get ntfy (ntfy.sh)") }
+        }
+    }
 }
 
 @Composable
@@ -507,6 +562,7 @@ internal fun SecureConnectionsContent(
     removeRelay: () -> Unit,
     internetMessages: Boolean = true,
     setInternetMessages: (Boolean) -> Unit = {},
+    internetOptions: InternetOptions = InternetOptions.None,
     back: () -> Unit
 ) {
     // The old single-relay settings are hidden: messages over the internet now use public relays
@@ -601,6 +657,7 @@ internal fun SecureConnectionsContent(
                     color = YapSheetPalette.SheetMuted,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (internetMessages) InternetExtras(internetOptions, locked)
                 if (Build.VERSION.SDK_INT < 29) {
                     YapSheetInfoBanner("This phone can use Wi-Fi only. Bluetooth mesh needs Android 10 or later.")
                 }

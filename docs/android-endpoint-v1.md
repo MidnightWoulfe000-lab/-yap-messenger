@@ -171,6 +171,32 @@ receipts are unchanged; only the way they travel is new.
 never the main thread or the messaging worker. They are skipped entirely when the
 **Messages over the internet** setting is off.
 
+### Wake-ups and direct hand-over (stage 2)
+
+[Stage 2](proposals/internet-v2-stage2.md) adds these. A wake-up address and an onion address
+reach friends as hidden values, the way a changed name does (`yap-push-endpoint`, `yap-onion`):
+only to friends paired in person, never a message, never unread.
+
+- `push_endpoint_set {url}` and `onion_set {address, week}` (endpoint): this phone's own values.
+  An empty `url` or `address` clears the value and friends are told to forget it. `week` is an
+  ISO week such as `2026-W49`. Bad values are refused.
+- `friend_endpoints {}` (endpoint, read-only): `{"friends":[{contact, push, onion, onion_week,
+  onion_at}]}` for friends who have sent a value. `pending` packets now also carry `contact`.
+- `internet_push {path, url}` (native): an empty HTTPS POST through Tor; returns `{status}`.
+  The host sends at most one per friend every 30 seconds and never logs the address.
+- `internet_direct_send {path, address, bytes}` (native): hands one envelope to a friend's onion
+  service (15 s to connect, 10 s for the answer); returns `{taken}`. On `taken` the host calls `ack`.
+- `internet_onion_start {path, nickname}` / `internet_onion_stop {path}` (native): host the onion
+  service (same nickname, same address; keys of other nicknames are deleted). Returns `{address}`.
+- `internet_onion_pull {path, wait_ms}` and `internet_onion_verdict {path, id, taken}` (native):
+  the host pulls envelopes the service received, calls `receive`, and answers each; the sender
+  gets one byte, 1 only when `taken` is true. Frames are `[len:4][envelope]`, 76 to 65,536 bytes,
+  at most 8 per connection and 120 a minute.
+
+The UnifiedPush connector is Apache-2.0 licensed; it pulls in Tink for decrypting web push, which
+Yap does not use (the distributor delivers plain messages). A wake-up carries an empty body; some
+distributors show their own placeholder text.
+
 ## Reviewed state-machine and resource details
 
 Public bundle bytes, in this exact order: `YPB1` (4 bytes), public identity (33),

@@ -63,6 +63,12 @@ internal class NostrTransport(
     private val deliver: (ByteArray) -> Boolean,
     /** A post was stored by enough relays: the relay key to acknowledge. */
     private val stored: (String) -> Unit,
+    /** Tries to hand the envelope straight to the friend it is for (their contact id); true when they took it. May block for about 25 seconds. */
+    private val direct: (ByteArray, String) -> Boolean = { _, _ -> false },
+    /** The envelope was taken directly: the relay key to acknowledge. */
+    private val handedOver: (String) -> Unit = {},
+    /** A post for this contact was stored by enough relays: time to wake their phone. */
+    private val afterStored: (String) -> Unit = {},
     private val log: (String) -> Unit = { MeshLog.i("internet: $it") },
     private val native: (String, JSONObject) -> JSONObject = ::nativeInternetCall,
     private val wall: () -> Long = System::currentTimeMillis,
@@ -81,17 +87,24 @@ internal class NostrTransport(
     private var loaded = false
 
     /** Posts one pending envelope unless it is already being posted or was posted a moment ago. */
-    fun offer(envelope: ByteArray, key: String) {
+    fun offer(envelope: ByteArray, key: String, contact: String = "") {
         if (!enabled()) return
         val now = elapsed()
         if (holds.size >= 4096) holds.values.removeAll { it < now }
         val hold = holds[key]
         if (hold != null && now < hold) return
         holds[key] = Long.MAX_VALUE
-        try { poster.execute { post(envelope, key) } } catch (_: RejectedExecutionException) { holds.remove(key) }
+        try { poster.execute { post(envelope, key, contact) } } catch (_: RejectedExecutionException) { holds.remove(key) }
     }
 
-    private fun post(envelope: ByteArray, key: String) {
+    private fun post(envelope: ByteArray, key: String, contact: String) {
+        // Direct first (stage 2): when the friend is reachable, the relays are not needed.
+        if (direct(envelope, contact)) {
+            failures.remove(key)
+            holds[key] = elapsed() + 600_000
+            handedOver(key)
+            return
+        }
         try {
             val data = native("internet_post", JSONObject().put("path", directory.absolutePath).put("bytes", encodeToken(envelope)))
             val count = data.optInt("stored")
@@ -100,6 +113,7 @@ internal class NostrTransport(
                 holds[key] = elapsed() + 600_000
                 log("posted an envelope, stored by $count relays")
                 stored(key)
+                if (contact.isNotEmpty()) afterStored(contact)
             } else {
                 val n = failures.merge(key, 1, Int::plus) ?: 1
                 holds[key] = elapsed() + backoff(n)
@@ -114,13 +128,13 @@ internal class NostrTransport(
 
     private fun backoff(failures: Int): Long = (60_000L shl (failures - 1).coerceIn(0, 4)).coerceAtMost(900_000)
 
-    /** Called every few seconds on the messaging worker: starts a collection when one is due. */
-    fun tick() {
+    /** Called every few seconds on the messaging worker: starts a collection when one is due (at once with [now]). */
+    fun tick(now: Boolean = false) {
         if (!enabled()) return
-        val now = elapsed()
+        val now_ = elapsed()
         val interval = if (foreground()) 30_000L else 900_000L
         val wait = if (collectFailures == 0) interval else maxOf(interval, backoff(collectFailures))
-        if (lastCollectEnd >= 0 && now - lastCollectEnd < wait) return
+        if (!now && lastCollectEnd >= 0 && now_ - lastCollectEnd < wait) return
         if (!collecting.compareAndSet(false, true)) return
         val asks = try {
             val nowMs = wall()

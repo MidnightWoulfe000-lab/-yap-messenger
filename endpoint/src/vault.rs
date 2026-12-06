@@ -11,7 +11,8 @@
 use crate::attachments::{Err as AttachErr, PUBLISHED, Store};
 use crate::bytes;
 use crate::engine::{
-    self, AVATAR_CLEAR_NAME, AVATAR_NAME, GROUP_PHOTO_NAME, PROFILE_NAME_NAME, State,
+    self, AVATAR_CLEAR_NAME, AVATAR_NAME, GROUP_PHOTO_NAME, ONION_NAME, PROFILE_NAME_NAME,
+    PUSH_ENDPOINT_NAME, State,
 };
 use anyhow::{Result, anyhow, ensure};
 use rand::{TryRngCore, rngs::OsRng};
@@ -33,6 +34,9 @@ const STATE_KEY: &str = "endpoint.state.v1";
 const SETTINGS_KEY: &str = "host.settings.v1";
 const PHOTO_KEY: &str = "profile.photo.v1";
 const PROFILE_NAME_KEY: &str = "profile.name.v1";
+/// This phone's own UnifiedPush address and onion address (with its week), as friends are told.
+const PUSH_KEY: &str = "profile.push.v1";
+const ONION_KEY: &str = "profile.onion.v1";
 /// The photo version recorded for a friend who was last told there is no photo.
 const NO_PHOTO: &[u8] = b"none";
 const SETTINGS_MAX: usize = 64 * 1024;
@@ -69,6 +73,56 @@ fn random<const N: usize>() -> [u8; N] {
         .try_fill_bytes(&mut out)
         .expect("the system random source is available");
     out
+}
+
+/// A UnifiedPush address a friend may be woken at: https, short, no spaces or control characters.
+fn valid_push_url(url: &str) -> bool {
+    url.len() <= 512
+        && url.starts_with("https://")
+        && url.len() > 8
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// "address week": a version 3 onion address (56 base32 characters and ".onion") and an ISO week
+/// such as "2026-W49".
+fn valid_onion(value: &str) -> bool {
+    let Some((address, week)) = value.split_once(' ') else {
+        return false;
+    };
+    let host = address.strip_suffix(".onion").unwrap_or("");
+    let w = week.as_bytes();
+    host.len() == 56
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+        && w.len() == 8
+        && w[..4].iter().all(u8::is_ascii_digit)
+        && &w[4..6] == b"-W"
+        && w[6..].iter().all(u8::is_ascii_digit)
+}
+
+/// The friends who may be told this phone's wake-up and onion addresses: ready, and paired in
+/// person (`through` is empty). Someone added through a group never qualifies.
+fn in_person_ready(view: &Value) -> Vec<String> {
+    view["contacts"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|c| c["ready"] == true && c["through"].is_null())
+                .filter_map(|c| c["id"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The three hidden values a friend can send about themselves, with how each is checked.
+fn valid_value(name: &str, text: &str) -> bool {
+    match name {
+        PROFILE_NAME_NAME => true,
+        PUSH_ENDPOINT_NAME => valid_push_url(text),
+        ONION_NAME => valid_onion(text),
+        _ => false,
+    }
 }
 
 fn id_of(hex: &str) -> Result<[u8; 16]> {
@@ -295,6 +349,89 @@ impl Vault {
                 }
                 return Ok(json!({"ok":true,"data":{}}));
             }
+            "push_endpoint_set" => {
+                // This phone's UnifiedPush address, which friends paired in person are told
+                // (empty means none: they stop waking this phone).
+                let url = request
+                    .args
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if url.is_empty() {
+                    self.store
+                        .conn
+                        .execute("DELETE FROM meta WHERE key = ?1", [PUSH_KEY])?;
+                } else {
+                    ensure!(valid_push_url(url), "push address is not valid");
+                    self.store.conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                        params![PUSH_KEY, url.as_bytes()],
+                    )?;
+                }
+                return Ok(json!({"ok":true,"data":{}}));
+            }
+            "onion_set" => {
+                // This phone's onion address for the given ISO week, told to friends paired in
+                // person. An empty address clears it.
+                let address = request
+                    .args
+                    .get("address")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if address.is_empty() {
+                    self.store
+                        .conn
+                        .execute("DELETE FROM meta WHERE key = ?1", [ONION_KEY])?;
+                } else {
+                    let week = request
+                        .args
+                        .get("week")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let value = format!("{address} {week}");
+                    ensure!(valid_onion(&value), "onion address is not valid");
+                    self.store.conn.execute(
+                        "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                        params![ONION_KEY, value.as_bytes()],
+                    )?;
+                }
+                return Ok(json!({"ok":true,"data":{}}));
+            }
+            "friend_endpoints" => {
+                // What friends have told this phone: their wake-up address and onion address
+                // (with the week it was made for and when it arrived, in milliseconds).
+                let mut friends: std::collections::BTreeMap<String, Value> = Default::default();
+                for (prefix, field) in [("push.from.", "push"), ("onion.from.", "onion")] {
+                    let mut q = self.store.conn.prepare(
+                        "SELECT key, ival, bval FROM meta WHERE key LIKE ?1 ESCAPE '\\'",
+                    )?;
+                    let rows = q.query_map([format!("{prefix}%")], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<i64>>(1)?,
+                            r.get::<_, Vec<u8>>(2)?,
+                        ))
+                    })?;
+                    for (key, at, value) in rows.filter_map(|r| r.ok()) {
+                        let contact = key[prefix.len()..].to_owned();
+                        let Ok(text) = String::from_utf8(value) else {
+                            continue;
+                        };
+                        let entry = friends
+                            .entry(contact.clone())
+                            .or_insert_with(|| json!({"contact":contact}));
+                        if field == "push" {
+                            entry["push"] = json!(text);
+                        } else if let Some((address, week)) = text.split_once(' ') {
+                            entry["onion"] = json!(address);
+                            entry["onion_week"] = json!(week);
+                            entry["onion_at"] = json!(at);
+                        }
+                    }
+                }
+                let list: Vec<Value> = friends.into_values().collect();
+                return Ok(json!({"ok":true,"data":{"friends":list}}));
+            }
             "attachment_limit_set" => {
                 let limit = request
                     .args
@@ -347,6 +484,9 @@ impl Vault {
             view = v;
         }
         if let Some(v) = self.send_avatars(&view, now)? {
+            view = v;
+        }
+        if let Some(v) = self.send_values(&view, now)? {
             view = v;
         }
         if let Some(v) = self.tidy_profile_files(&view, now)? {
@@ -699,6 +839,75 @@ impl Vault {
         Ok(latest)
     }
 
+    /// Tells friends paired in person this phone's wake-up address and onion address, the same way
+    /// names travel (a hidden file, never a message, never unread). Each friend is sent the current
+    /// value when they have not had it, again when it changes, and a single zero byte when it was
+    /// cleared after they had one. A friend who came through a group never gets either.
+    fn send_values(&mut self, view: &Value, now: u64) -> Result<Option<Value>> {
+        let mut latest = None;
+        for (key, file, prefix) in [
+            (PUSH_KEY, PUSH_ENDPOINT_NAME, "push"),
+            (ONION_KEY, ONION_NAME, "onion"),
+        ] {
+            let done = format!("{prefix}.done.");
+            let present: std::collections::HashSet<String> = view["contacts"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|c| c["id"].as_str().map(|id| format!("{done}{id}")))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let stored: Vec<String> = {
+                let mut q = self
+                    .store
+                    .conn
+                    .prepare("SELECT key FROM meta WHERE key LIKE ?1 OR key LIKE ?2")?;
+                q.query_map([format!("{done}%"), format!("{prefix}.from.%")], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .filter_map(|k| k.ok())
+                .collect()
+            };
+            for stale in stored {
+                let live = match stale.strip_prefix(&format!("{prefix}.from.")) {
+                    Some(id) => present.contains(&format!("{done}{id}")),
+                    None => present.contains(&stale),
+                };
+                if !live {
+                    self.store
+                        .conn
+                        .execute("DELETE FROM meta WHERE key = ?1", [stale])?;
+                }
+            }
+            let value = self.meta_get(key).filter(|v| !v.is_empty());
+            let want: Vec<u8> = match &value {
+                Some(v) => Sha256::digest(v).to_vec(),
+                None => NO_PHOTO.to_vec(),
+            };
+            for contact in in_person_ready(view) {
+                let marker = format!("{done}{contact}");
+                let sent = self.meta_get(&marker);
+                if sent.as_ref() == Some(&want) || (sent.is_none() && value.is_none()) {
+                    continue;
+                }
+                let data = value.clone().unwrap_or_else(|| vec![0u8]);
+                let args = json!({"contact":contact,"kind":3,"name":file,
+                    "mime":"text/plain","data":bytes::encode(&data)});
+                let result = self
+                    .prepare_attachment(&args, now)
+                    .and_then(|prepared| self.step("send_attachment", &prepared, now));
+                match result {
+                    Ok((_, v)) => latest = Some(v),
+                    // Not sent (for example the outbox is full): tried again with the next request.
+                    Err(_) => continue,
+                }
+                self.mark_version(&marker, &want, now)?;
+            }
+        }
+        Ok(latest)
+    }
+
     /// Looks after the hidden profile files in the chats. A received name is applied, then its
     /// message removed. Of the received photos only the newest stays (a "no photo" one removes
     /// them all and itself), so a new photo replaces the old and the chat never fills up. Sent
@@ -751,13 +960,21 @@ impl Vault {
                 to_delete.push((contact.clone(), m.ui_id));
             }
             let got: Vec<&M> = all.iter().filter(mine_of).filter(|m| !m.mine).collect();
-            for m in got.iter().filter(|m| m.name == PROFILE_NAME_NAME) {
+            for m in got.iter().filter(|m| {
+                matches!(
+                    m.name.as_str(),
+                    PROFILE_NAME_NAME | PUSH_ENDPOINT_NAME | ONION_NAME
+                )
+            }) {
                 if published.contains(&m.file) {
-                    to_apply.push((contact.clone(), m.file.clone(), String::new()));
+                    to_apply.push((contact.clone(), m.file.clone(), m.name.clone()));
                     to_delete.push((contact.clone(), m.ui_id));
                 }
             }
-            let photos: Vec<&&M> = got.iter().filter(|m| m.name != PROFILE_NAME_NAME).collect();
+            let photos: Vec<&&M> = got
+                .iter()
+                .filter(|m| matches!(m.name.as_str(), AVATAR_NAME | AVATAR_CLEAR_NAME))
+                .collect();
             if let Some(newest) = photos.iter().rfind(|m| published.contains(&m.file)) {
                 for m in &photos {
                     if m.ui_id < newest.ui_id
@@ -769,18 +986,51 @@ impl Vault {
             }
         }
         let mut latest = None;
-        for (contact, file, _) in to_apply {
+        // Only friends paired in person are listened to for their wake-up and onion addresses.
+        let in_person: std::collections::HashSet<&str> = view["contacts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["through"].is_null())
+            .filter_map(|c| c["id"].as_str())
+            .collect();
+        for (contact, file, kind) in to_apply {
             let Ok(id) = id_of(&file) else { continue };
-            if let Ok((plain, _)) = self.open_attachment(&id)
-                && plain.len() <= 256
-                && let Ok(name) = String::from_utf8(plain)
-                && let Ok((_, v)) = self.step(
-                    "contact_name_set",
-                    &json!({"contact":contact,"name":name}),
-                    now,
-                )
+            let Ok((plain, _)) = self.open_attachment(&id) else {
+                continue;
+            };
+            if plain.len() > 512 {
+                continue;
+            }
+            if kind == PROFILE_NAME_NAME {
+                if let Ok(name) = String::from_utf8(plain)
+                    && name.len() <= 256
+                    && let Ok((_, v)) = self.step(
+                        "contact_name_set",
+                        &json!({"contact":contact,"name":name}),
+                        now,
+                    )
+                {
+                    latest = Some(v);
+                }
+                continue;
+            }
+            if !in_person.contains(contact.as_str()) {
+                continue;
+            }
+            let key = if kind == PUSH_ENDPOINT_NAME {
+                format!("push.from.{contact}")
+            } else {
+                format!("onion.from.{contact}")
+            };
+            if plain == [0u8] {
+                self.store
+                    .conn
+                    .execute("DELETE FROM meta WHERE key = ?1", [key])?;
+            } else if let Ok(text) = String::from_utf8(plain)
+                && valid_value(&kind, &text)
             {
-                latest = Some(v);
+                self.mark_version(&key, text.as_bytes(), now)?;
             }
         }
         for (contact, ui_id) in to_delete {
@@ -810,7 +1060,7 @@ impl Vault {
             list.retain(|m| {
                 !matches!(
                     m["attachment"]["name"].as_str(),
-                    Some(AVATAR_CLEAR_NAME | PROFILE_NAME_NAME)
+                    Some(AVATAR_CLEAR_NAME | PROFILE_NAME_NAME | PUSH_ENDPOINT_NAME | ONION_NAME)
                 )
             });
         }
@@ -1157,7 +1407,7 @@ impl Vault {
             if let Some(raw) = row {
                 let envelope = Envelope::decode(&raw)
                     .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
-                filled.push(json!({"kind":"envelope","destination":bytes::encode(&envelope.header().destination),"key":packet["key"],"bytes":bytes::encode(&raw)}));
+                filled.push(json!({"kind":"envelope","contact":packet["contact"],"destination":bytes::encode(&envelope.header().destination),"key":packet["key"],"bytes":bytes::encode(&raw)}));
             }
         }
         *list = filled;
@@ -1322,6 +1572,30 @@ mod avatar_marker_tests {
         v.send_avatars(&view, 1).unwrap();
         assert!(v.meta_has("avatar.done.kept"));
         assert!(!v.meta_has("avatar.done.gone"));
+    }
+
+    #[test]
+    fn wake_up_and_onion_addresses_go_only_to_friends_paired_in_person() {
+        let view = json!({"contacts":[
+            {"id":"inperson","ready":true,"through":null},
+            {"id":"notready","ready":false,"through":null},
+            {"id":"viagroup","ready":true,"through":"g1"}]});
+        assert_eq!(in_person_ready(&view), vec!["inperson".to_owned()]);
+        assert!(in_person_ready(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn pushed_values_are_checked() {
+        assert!(valid_push_url("https://ntfy.sh/upAbc123?up=1"));
+        assert!(!valid_push_url("http://ntfy.sh/x"));
+        assert!(!valid_push_url("https://"));
+        assert!(!valid_push_url("https://a b"));
+        let onion = format!("{}.onion 2026-W49", "a".repeat(56));
+        assert!(valid_onion(&onion));
+        assert!(!valid_onion(&format!("{}.onion 2026-49", "a".repeat(56))));
+        assert!(!valid_onion(&format!("{}.onion 2026-W49", "a".repeat(55))));
+        assert!(!valid_onion(&format!("{}.onion 2026-W49", "A".repeat(56))));
+        assert!(!valid_onion("x.onion"));
     }
 
     #[test]

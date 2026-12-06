@@ -6,12 +6,14 @@
 //! signing keys Nostr events need.
 
 pub mod client;
+pub mod direct;
 pub mod event;
+pub mod push;
 pub mod relays;
 pub mod tor;
 
 pub use client::{Client, Connector, LabelResult, PostReport, Timeouts};
-pub use tor::TorConnector;
+pub use tor::{OnionHost, TorConnector};
 
 /// The client the app uses: Tor, the built-in relay list, the default timeouts.
 pub fn tor_client(dir: std::path::PathBuf) -> Result<Client<TorConnector>, String> {

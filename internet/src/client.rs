@@ -92,6 +92,11 @@ impl<C: Connector> Client<C> {
         }
     }
 
+    /// The connector, for direct hand-over and wake-ups.
+    pub fn connector(&self) -> &Arc<C> {
+        &self.connector
+    }
+
     /// Posts one envelope: to the first three relays of the label's ranking that accept it, going
     /// down the list when one refuses or fails.
     pub async fn post(

@@ -67,6 +67,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // UnifiedPush connector (Apache-2.0): wake-ups through a distributor app such as ntfy.
+    implementation("org.unifiedpush.android:connector:3.0.10")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")

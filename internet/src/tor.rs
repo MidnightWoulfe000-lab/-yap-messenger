@@ -71,6 +71,8 @@ impl Connector for TorConnector {
     fn isolation(&self) -> StreamPrefs {
         let mut prefs = StreamPrefs::new();
         prefs.new_isolation_group();
+        // Direct hand-over connects to friends' onion addresses; relays are never onion addresses.
+        prefs.connect_to_onion_services(tor_config::BoolOrAuto::Explicit(true));
         prefs
     }
 
@@ -112,5 +114,90 @@ impl Connector for TorConnector {
             .await
             .map_err(|e| format!("tls: {e}"))?;
         Ok(Box::new(tls))
+    }
+}
+
+/// A running onion service. Dropping it takes the service down.
+pub struct OnionHost {
+    /// The service's address, `xxxx.onion`.
+    pub address: String,
+    task: tokio::task::JoinHandle<()>,
+    _service: Arc<tor_hsservice::RunningOnionService>,
+}
+
+impl Drop for OnionHost {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl TorConnector {
+    /// Hosts an onion service named `nickname` (its keys live in Arti's state directory under that
+    /// name, so the same nickname is the same address, and a new one is a new address). Streams
+    /// to [`crate::direct::PORT`] are accepted and sent on `accept`; others are refused. When the
+    /// channel is full the stream is dropped.
+    pub async fn host_onion(
+        &self,
+        nickname: &str,
+        accept: tokio::sync::mpsc::Sender<Box<dyn Io>>,
+    ) -> Result<OnionHost, String> {
+        use futures_util::StreamExt;
+        use tor_hsservice::{HsNickname, config::OnionServiceConfigBuilder};
+        self.ready().await?;
+        let tor = self.client.get().ok_or("tor is not running")?.clone();
+        let nick = HsNickname::new(nickname.to_owned()).map_err(|e| e.to_string())?;
+        let config = OnionServiceConfigBuilder::default()
+            .nickname(nick)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let (service, requests) = tor
+            .launch_onion_service(config)
+            .map_err(|e| format!("onion service: {e}"))?
+            .ok_or("onion service is disabled")?;
+        let address = {
+            use safelog::DisplayRedacted;
+            service
+                .onion_address()
+                .ok_or("onion address not available")?
+                .display_unredacted()
+                .to_string()
+        };
+        let task = tokio::spawn(async move {
+            let mut streams = Box::pin(tor_hsservice::handle_rend_requests(requests));
+            while let Some(request) = streams.next().await {
+                let accept = accept.clone();
+                tokio::spawn(async move {
+                    let wanted = matches!(
+                        request.request(),
+                        tor_proto::stream::IncomingStreamRequest::Begin(b)
+                            if b.port().get() == crate::direct::PORT
+                    );
+                    if !wanted {
+                        let _ = request
+                            .reject(tor_cell::relaycell::msg::End::new_with_reason(
+                                tor_cell::relaycell::msg::EndReason::DONE,
+                            ))
+                            .await;
+                        return;
+                    }
+                    if let Ok(stream) = request
+                        .accept(tor_cell::relaycell::msg::Connected::new_empty())
+                        .await
+                    {
+                        let _ = accept.try_send(Box::new(stream));
+                    }
+                });
+            }
+        });
+        Ok(OnionHost {
+            address,
+            task,
+            _service: service,
+        })
+    }
+
+    /// Where Arti keeps state (for tidying old onion keys).
+    pub fn state_dir(&self) -> PathBuf {
+        self.dir.join("state")
     }
 }
