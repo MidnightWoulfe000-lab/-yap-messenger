@@ -425,3 +425,57 @@ fn only_the_two_friends_know_their_labels_and_a_retired_friend_stops_matching() 
         assert!(b.call("receive", ask).await.is_err());
     });
 }
+
+#[test]
+fn expected_labels_list_what_the_friend_will_address_and_stay_in_the_window() {
+    run(async {
+        let (mut a, mut b) = paired().await;
+        let id = contact_id(&a);
+        a.call("send", json!({"contact":id,"text":"hi"}))
+            .await
+            .unwrap();
+        let sent = a.envelopes().await;
+        let header = header_of(&sent[0]["bytes"]);
+        let label = bytes::hex(&header.destination);
+        let hour = header.created_ms / HOUR;
+        let ask = |p: &Phone, since: u64, until: u64| -> Vec<(String, u64)> {
+            let data = p.state.expected_labels(since, until, p.now).unwrap();
+            data["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| {
+                    (
+                        l["label"].as_str().unwrap().to_owned(),
+                        l["hour"].as_u64().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        // The receiver expects the label the sender used for that hour; the sender does not.
+        let mine = ask(&b, 0, u64::MAX);
+        assert!(mine.contains(&(label.clone(), hour)));
+        assert!(!ask(&a, 0, u64::MAX).contains(&(label.clone(), hour)));
+        // At most 25 hours back and 1 hour ahead: 27 hours, one friend.
+        assert_eq!(mine.len(), 27);
+        assert!(mine.iter().all(|(l, _)| l.len() == 32));
+        let hours: Vec<u64> = mine.iter().map(|(_, h)| *h).collect();
+        assert_eq!(*hours.iter().min().unwrap(), b.now / HOUR - 25);
+        assert_eq!(*hours.iter().max().unwrap(), b.now / HOUR + 1);
+        // `since` and `until` narrow it; a range wholly in the future gives nothing.
+        let now_hour = b.now / HOUR;
+        assert_eq!(ask(&b, b.now, b.now).len(), 1);
+        assert_eq!(ask(&b, now_hour * HOUR, (now_hour + 1) * HOUR).len(), 2);
+        assert!(ask(&b, b.now + 5 * HOUR, u64::MAX).is_empty());
+        // The same through the operation the host calls.
+        let viaop = b
+            .call("expected_labels", json!({"since":b.now,"until":b.now}))
+            .await
+            .unwrap();
+        assert_eq!(viaop["labels"].as_array().unwrap().len(), 1);
+        // A retired friend is no longer expected.
+        let idb = contact_id(&b);
+        b.call("retire", json!({"contact":idb})).await.unwrap();
+        assert!(ask(&b, 0, u64::MAX).is_empty());
+    });
+}
