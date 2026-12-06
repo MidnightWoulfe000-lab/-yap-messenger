@@ -154,6 +154,8 @@ internal class SecureModel(private val application: Application) {
     var locked by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
     var meshEnabled by mutableStateOf(false); private set
+    /** Nearby messaging is running only for a pairing in progress (the saved setting is still off). */
+    var pairingOnly by mutableStateOf(false); private set
     var localPeers by mutableStateOf(0); private set
     /** What carries each nearby link, so screens can say Bluetooth, Wi-Fi Aware or Wi-Fi Direct. */
     var localLinks by mutableStateOf(emptyList<MeshLink>()); private set
@@ -271,6 +273,7 @@ internal class SecureModel(private val application: Application) {
         // Plaintext copies made for opening or sharing a file never outlive the app being closed.
         clearSharedCache()
         submit { openIdentity() }
+        timer.scheduleWithFixedDelay({ runCatching { checkPairingNearby() } }, 1, 1, TimeUnit.SECONDS)
         timer.scheduleAtFixedRate({
             if (awake && initialized && !closed.get() && pumping.compareAndSet(false, true)) {
                 if (!submit(silent = true) { try { pump() } finally { pumping.set(false) } }) pumping.set(false)
@@ -497,6 +500,8 @@ internal class SecureModel(private val application: Application) {
     fun setForeground(value: Boolean) {
         synchronized(lifecycleLock) {
             foreground = value
+            // Nearby messaging that is on only for a pairing never keeps running unseen.
+            if (!value) endPairingNearby()
             if (value) { MeshService.clearNewMessage(application); JoinRequestAlert.clear(application) }
             // With nearby messaging on, MeshService keeps everything running.
             if (!value && !background) { stopTransports(); return }
@@ -529,14 +534,66 @@ internal class SecureModel(private val application: Application) {
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         return application.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
-    fun enableMesh() { submit {
+    fun enableMesh() {
+        // On for a pairing already: it becomes the normal saved "on", and the running radio is left alone.
+        val runningForPairing = pairingNearby.userTurnedOn()
+        submit {
         val settings = repository.settings().put("mesh", true); repository.saveSettings(settings)
-        main.post { meshEnabled = true }; synchronized(lifecycleLock) { if (active) { radio.stop(); radio.start(bluetoothAllowed = permissions(), proximityWifiAllowed = proximityWifiPermission()) } }
+        main.post { meshEnabled = true; pairingOnly = false }; synchronized(lifecycleLock) { if (active && !runningForPairing) { radio.stop(); radio.start(bluetoothAllowed = permissions(), proximityWifiAllowed = proximityWifiPermission()) } }
         if (foreground) MeshService.start(application)
     } }
     fun disableMesh() {
+        pairingNearby.end(); main.post { pairingOnly = false }
         radio.stop(); MeshService.stop(application)
         submit { repository.saveSettings(repository.settings().put("mesh", false)); main.post { meshEnabled = false } }
+    }
+    // Nearby messaging for a pairing only: the saved "mesh" setting stays off, MeshService is not started
+    // (a pairing screen is open), and the radio is switched off again by [checkPairingNearby].
+    private val pairingNearby = PairingNearby()
+    @Volatile private var pairingScreens = 0
+    @Volatile private var seenGroupJoin = false
+    /** A pairing screen opened or closed (called on the main thread). */
+    fun pairingScreen(open: Boolean) { pairingScreens = (pairingScreens + if (open) 1 else -1).coerceAtLeast(0) }
+    /**
+     * A scan or tap is about to start a pairing while nearby messaging is off: run the radio for it without saving
+     * the setting. Returns false when it cannot (no Bluetooth permission yet), and the caller turns nearby messaging
+     * on the usual way, which asks for the permission.
+     */
+    fun startPairingNearby(): Boolean {
+        if (meshEnabled || !permissions()) return false
+        synchronized(lifecycleLock) {
+            if (!foreground || closed.get()) return false
+            scanTarget = ""; scanStartedAt = 0L; seenGroupJoin = false
+            if (pairingNearby.begin(SystemClock.elapsedRealtime(), savedOn = false)) {
+                radio.start(bluetoothAllowed = true, proximityWifiAllowed = proximityWifiPermission())
+            }
+        }
+        main.post { pairingOnly = true }
+        return true
+    }
+    private fun endPairingNearby() {
+        if (!pairingNearby.end()) return
+        radio.stop()
+        main.post { localPeers = 0; localLinks = emptyList(); pairingOnly = false }
+    }
+    private fun checkPairingNearby() {
+        if (!pairingNearby.active) return
+        val now = SystemClock.elapsedRealtime()
+        val state = publicState; val target = scanTarget
+        var inProgress = false
+        if (target.isNotEmpty()) {
+            val contact = state.contacts.firstOrNull { it.id == target }
+            val join = state.joins.firstOrNull { it.attempt == target }
+            if (join != null) seenGroupJoin = true
+            when {
+                contact?.ready == true || join?.state == "request_sent" -> pairingNearby.finished(now)
+                contact?.phase?.startsWith("Pairing expired") == true -> pairingNearby.failed(now)
+                // A join attempt that was there and has gone: finished, or refused.
+                join == null && contact == null && seenGroupJoin -> pairingNearby.finished(now)
+                else -> inProgress = searching || contact != null || join != null
+            }
+        } else inProgress = searching
+        if (pairingNearby.shouldStop(now, pairingScreens > 0, inProgress)) endPairingNearby()
     }
     // Offers are no longer broadcast to every nearby phone: a bundle contains the
     // permanent identity key. It is only sent to a phone that proves it scanned our QR.
@@ -631,6 +688,7 @@ internal class SecureModel(private val application: Application) {
             if (publicState.contacts.any { it.id == scanTarget } || publicState.joins.any { it.attempt == scanTarget }) { scanStartedAt = 0L; main.post { searching = false } }
             else {
                 scanStartedAt = 0L; main.post { searching = false }
+                pairingNearby.failed(SystemClock.elapsedRealtime())
                 MeshLog.pair("30 s passed with no contact: ${if (links.isEmpty()) "no nearby link" else "${links.size} link(s) but no finished pairing"}")
                 say(if (links.isEmpty()) "Other phone not found. Turn on nearby messaging on both phones and keep them close."
                     else "Couldn't connect. Check you both scanned the right code.")

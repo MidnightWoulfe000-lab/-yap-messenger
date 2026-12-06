@@ -88,11 +88,15 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, jo
     val knownIds = remember { model.snapshot.contacts.map { it.id }.toSet() }
     val added = model.snapshot.contacts.filter { it.id !in knownIds }
     LaunchedEffect(offer == null) { if (offer == null) model.ensureOffer() }
+    // Tells the model a pairing screen is showing, so nearby messaging that is on only for a pairing stays on.
+    DisposableEffect(Unit) { model.pairingScreen(true); onDispose { model.pairingScreen(false) } }
     LaunchedEffect(model.scannedQr) {
         val code = model.scannedQr
         if (code.isNotEmpty()) {
             model.scannedQr = ""
-            if (!model.meshEnabled) startNearby()
+            // Nearby messaging off: run it for this pairing only (switched off again afterwards). Without the
+            // Bluetooth permission yet, turn it on the usual way, which asks for it.
+            if (!model.meshEnabled && !model.startPairingNearby()) startNearby()
             model.importPairing(code, "", joinGroup || model.joinGroupScan)
         }
     }
@@ -473,6 +477,7 @@ internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit,
         localLinks = model.localLinks,
         localPeers = model.localPeers,
         meshEnabled = model.meshEnabled,
+        pairingOnly = model.pairingOnly,
         locked = model.locked,
         identity = model.snapshot.identity,
         internetConnected = model.internetConnected,
@@ -610,6 +615,8 @@ internal fun SecureConnectionsContent(
     disableMesh: () -> Unit,
     saveRelay: (String, String, String) -> Unit,
     removeRelay: () -> Unit,
+    /** Nearby messaging is running only for a pairing in progress (not switched on by the person). */
+    pairingOnly: Boolean = false,
     internetMessages: Boolean = true,
     setInternetMessages: (Boolean) -> Unit = {},
     internetOptions: InternetOptions = InternetOptions.None,
@@ -633,12 +640,12 @@ internal fun SecureConnectionsContent(
             Box(
                 Modifier.clip(YapShapes.Small)
                     .background(YapSheetPalette.StageCard)
-                    .border(1.dp, if (meshEnabled) Lime.copy(alpha = 0.5f) else YapSheetPalette.StageBorder, YapShapes.Small)
+                    .border(1.dp, if (meshEnabled || pairingOnly) Lime.copy(alpha = 0.5f) else YapSheetPalette.StageBorder, YapShapes.Small)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    if (meshEnabled) "Mesh on · $connected" else "Mesh paused",
-                    color = if (meshEnabled) Lime else YapSheetPalette.StageMuted,
+                    if (meshEnabled) "Mesh on · $connected" else if (pairingOnly) "On for pairing · $connected" else "Mesh paused",
+                    color = if (meshEnabled || pairingOnly) Lime else YapSheetPalette.StageMuted,
                     style = MaterialTheme.typography.labelMedium
                 )
             }
