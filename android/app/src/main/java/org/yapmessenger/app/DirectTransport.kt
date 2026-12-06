@@ -16,7 +16,8 @@ internal data class FriendEndpoint(val push: String?, val onion: String?, val on
 /** The ISO week of a time, in UTC, as "2026-W49". Onion addresses are made for one of these. */
 internal fun isoWeek(ms: Long): String {
     val day = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-    return "%04d-W%02d".format(day.get(IsoFields.WEEK_BASED_YEAR), day.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
+    // Locale.ROOT: the endpoint only accepts ASCII digits, whatever language the phone is set to.
+    return String.format(java.util.Locale.ROOT, "%04d-W%02d", day.get(IsoFields.WEEK_BASED_YEAR), day.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
 }
 
 /** The name Arti keeps this week's onion keys under: a new week or a new generation is a new address. */
@@ -226,7 +227,10 @@ internal class DirectTransport(
         val friend = friends()[contact]
         return when {
             !enabled() -> "direct is off"
-            friend?.onion == null -> "this friend has not shared a direct address yet"
+            // Tells apart "known friend, no direct address" from "not in the friends list at all"
+            // (a group id, or a friend list that has not loaded) without logging any id or address.
+            friend == null -> "this is not a friend with a shared address (${friends().size} friends listed)"
+            friend.onion == null -> "this friend has not shared a direct address yet (wake-up address ${if (friend.push != null) "held" else "not held"})"
             friend.onionWeek != isoWeek(wall()) -> "this friend's address is from an older week"
             else -> "this friend failed a moment ago; trying again within 2 minutes"
         }
