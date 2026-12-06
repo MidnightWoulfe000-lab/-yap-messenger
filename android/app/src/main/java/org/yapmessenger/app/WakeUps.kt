@@ -102,6 +102,7 @@ class YapPushService : PushService() {
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
+        WakeHold.hold(this)
         model.wakeUp()
     }
 

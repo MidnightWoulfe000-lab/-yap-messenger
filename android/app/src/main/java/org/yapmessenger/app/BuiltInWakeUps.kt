@@ -207,7 +207,7 @@ internal object WakeListener {
                 val loop = WakeLoop(
                     config = { if (generation == mine) running else null },
                     source = { if (it.viaTor) torSource else directSource },
-                    onMessage = onMessage)
+                    onMessage = { WakeHold.hold(app); onMessage() })
                 this.loop = loop
                 thread = Thread({
                     while (generation == mine) {
@@ -298,4 +298,20 @@ class WakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+/**
+ * Keeps the processor awake for a short while after a wake-up, so collecting through Tor can
+ * finish with the screen off. Without it Android may suspend the phone mid-collect.
+ */
+internal object WakeHold {
+    const val HOLD_MS = 120_000L
+    private var lock: android.os.PowerManager.WakeLock? = null
+
+    @Synchronized fun hold(context: Context) {
+        val held = lock ?: (context.getSystemService(android.os.PowerManager::class.java) ?: return)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "yap:wake-up").apply { setReferenceCounted(false) }
+            .also { lock = it }
+        runCatching { held.acquire(HOLD_MS) }
+    }
 }

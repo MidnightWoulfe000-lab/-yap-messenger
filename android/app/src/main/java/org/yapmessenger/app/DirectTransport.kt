@@ -204,7 +204,7 @@ internal class DirectTransport(
      * failure is remembered for two minutes, so an offline friend costs one wait, not one per message.
      */
     fun send(envelope: ByteArray, contact: String): Boolean {
-        val address = reachableAddress(contact) ?: return false
+        val address = reachableAddress(contact) ?: run { log("not sending directly: ${whyNotReachable(contact)}"); return false }
         return try {
             val data = native("internet_direct_send", JSONObject().put("path", path).put("address", address).put("bytes", encode(envelope)))
             if (data.optBoolean("taken")) {
@@ -218,6 +218,17 @@ internal class DirectTransport(
             failed(contact)
             log("direct hand-over failed: ${error.message.orEmpty().take(80)}")
             false
+        }
+    }
+
+    /** Why [reachableAddress] gave nothing, in words for the log (no addresses or names). */
+    private fun whyNotReachable(contact: String): String {
+        val friend = friends()[contact]
+        return when {
+            !enabled() -> "direct is off"
+            friend?.onion == null -> "this friend has not shared a direct address yet"
+            friend.onionWeek != isoWeek(wall()) -> "this friend's address is from an older week"
+            else -> "this friend failed a moment ago; trying again within 2 minutes"
         }
     }
 
@@ -262,7 +273,7 @@ internal class DirectTransport(
 
     /** Wakes the friend's phone with an empty push through Tor: at most once every 30 seconds per friend. */
     fun wake(contact: String) {
-        val url = friends()[contact]?.push ?: return
+        val url = friends()[contact]?.push ?: run { log("no wake-up sent: this friend has not shared a wake-up address"); return }
         val now = elapsed()
         if (lastPush.size >= 512) lastPush.values.removeAll { now - it > 30_000 }
         val last = lastPush[contact]
