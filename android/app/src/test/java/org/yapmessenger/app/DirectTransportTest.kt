@@ -22,6 +22,18 @@ class DirectTransportTest {
         assertEquals("2027-W01", isoWeek(utc(2027, 1, 4)))
     }
 
+    @Test fun theWeekIsAlwaysWrittenInPlainDigitsWhateverTheLanguage() {
+        // The endpoint refuses a week that is not ASCII ("2026-W49"), so an address told in a
+        // language with other digits would never reach a friend.
+        val before = java.util.Locale.getDefault()
+        try {
+            for (locale in listOf(java.util.Locale("ar", "EG"), java.util.Locale("fa", "IR"), java.util.Locale("hi", "IN"))) {
+                java.util.Locale.setDefault(locale)
+                assertEquals("2026-W49", isoWeek(utc(2026, 12, 6)))
+            }
+        } finally { java.util.Locale.setDefault(before) }
+    }
+
     @Test fun aNewWeekOrANewGenerationIsANewOnionName() {
         assertEquals("yap-2026w49-g0", onionNickname("2026-W49", 0))
         assertEquals("yap-2026w49-g1", onionNickname("2026-W49", 1))
