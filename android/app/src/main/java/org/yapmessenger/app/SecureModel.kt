@@ -170,7 +170,7 @@ internal class SecureModel(private val application: Application) {
     var wakeUpChoice by mutableStateOf(JustYap.id); private set
     var wakeUpsAvailable by mutableStateOf(false); private set
     /** Direct, phone to phone through Tor, when both are online. */
-    var directMessages by mutableStateOf(true); private set
+    var directMessages by mutableStateOf(false); private set
     /** How direct is doing, and the friends reached directly (in memory only). */
     var directStatus by mutableStateOf(DirectStatus(DirectPhase.Off)); private set
     var directReach by mutableStateOf<List<DirectReach>>(emptyList()); private set
@@ -214,7 +214,9 @@ internal class SecureModel(private val application: Application) {
     @Volatile private var background = false
     private val active get() = foreground || background
     /** Open, running in the background, or briefly kept going by a wake-up: what the internet transports need. */
-    private val awake get() = active || SystemClock.elapsedRealtime() < wakeUntil
+    private val awake get() = active || SystemClock.elapsedRealtime() < wakeUntil || SystemClock.elapsedRealtime() < sendUntil || nostr.busy
+    /** A message was just queued: keep pumping for a short while even if Yap is closed, so it is posted. */
+    @Volatile private var sendUntil = 0L
     private var lastRequests = -1
     private val lifecycleLock = Any()
     @Volatile private var initialized = false
@@ -255,7 +257,8 @@ internal class SecureModel(private val application: Application) {
         stored = { key -> acknowledged(key, "internet") },
         direct = { bytes, contact -> direct.send(bytes, contact) },
         handedOver = { key -> acknowledged(key, "direct") },
-        afterStored = { contact -> direct.wake(contact) })
+        afterStored = { contact -> direct.wake(contact) },
+        hold = PostWakeLock(application))
 
     /** Direct hand-over through Tor and wake-up pushes (stage 2). */
     private val direct = DirectTransport(
@@ -352,7 +355,8 @@ internal class SecureModel(private val application: Application) {
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { m.getString("text") } },
                 fileSize = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> "${(a.size + 1023) / 1024} KB" }) } } } }.orEmpty()
         val groupUnread = view.optJSONObject("groups")?.optJSONObject("unread")?.let { u -> u.keys().asSequence().associateWith { u.optInt(it) } }.orEmpty()
-        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, history, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups, groupChats = groupChats, avatars = avatars,
+        val next = SecureSnapshot(view.getString("identity"), view.getString("route"), offer, contacts, inSentOrder(history) { it.message.createdAt }, view.getInt("queued"), waiting = waiting, joins = joins, groups = groups,
+            groupChats = groupChats.mapValues { (_, list) -> inSentOrder(list) { it.createdAt } }, avatars = avatars,
             hideNames = view.optJSONObject("groups")?.optBoolean("hide_names") == true,
             attachmentLimit = view.optJSONObject("attachment_space")?.optLong("limit") ?: 0,
             attachmentUsed = view.optJSONObject("attachment_space")?.optLong("used") ?: 0,
@@ -385,7 +389,20 @@ internal class SecureModel(private val application: Application) {
         publish(result)
         val data = result.optJSONObject("data") ?: JSONObject()
         logTrace(data)
+        if (operation in OUTGOING_OPERATIONS) messageQueued()
         return data
+    }
+    /**
+     * Something to send was just queued (worker thread): posts it now instead of at the next 3-second
+     * pump, and keeps Yap pumping for 30 seconds so closing the app straight away does not strand it.
+     */
+    private fun messageQueued() {
+        if (!initialized || closed.get()) return
+        sendUntil = SystemClock.elapsedRealtime() + SEND_GRACE_MS
+        nostr.noteQueued()
+        if (pumping.compareAndSet(false, true)) {
+            if (!submit(silent = true) { try { pump() } finally { pumping.set(false) } }) pumping.set(false)
+        }
     }
     /** Decodes a ready photo attachment once and keeps it for the screens. */
     private fun loadImage(id: String) {
@@ -469,7 +486,8 @@ internal class SecureModel(private val application: Application) {
         main.post { profileJpeg = if (photo.isEmpty()) null else android.util.Base64.decode(photo, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING) }
         val settings = repository.settings()
         internetOn = settings.optBoolean("internet", true)
-        directOn = settings.optBoolean("direct", true)
+        // Direct through Tor is an emergency fallback, off unless the person turns it on (6 December 2026).
+        directOn = settings.optBoolean("direct", false)
         onionGeneration = settings.optInt("onion_gen", 0)
         val choice = WakeUps.of(settings.optString("wakeups").ifEmpty { WakeUps.default(application).id })
         if (!settings.has("wakeups")) repository.saveSettings(settings.put("wakeups", choice.id))
@@ -492,6 +510,8 @@ internal class SecureModel(private val application: Application) {
         say("Identity ready · experimental debug build")
         if (settings.optBoolean("mesh") && foreground) MeshService.start(application)
         if (active) resumeConfigured()
+        // Tor starts as soon as Yap is running, so the first send never waits for it.
+        nostr.keepReady()
     }
     fun reopen() { submit { openIdentity() } }
     fun setForeground(value: Boolean) {
@@ -501,7 +521,9 @@ internal class SecureModel(private val application: Application) {
             // With nearby messaging on, MeshService keeps everything running.
             if (!value && !background) { stopTransports(); return }
         }
-        submit(silent = true) { if (initialized) { val here = UnifiedPushWakeUps.available(application); main.post { wakeUpsAvailable = here }; resumeConfigured(); if (foreground && internetOn && directOn) { refreshFriends(); direct.warmUp() } } }
+        submit(silent = true) { if (initialized) { val here = UnifiedPushWakeUps.available(application); main.post { wakeUpsAvailable = here }; resumeConfigured()
+            if (foreground && internetOn) { nostr.keepReady(); nostr.warmRecent() }
+            if (foreground && internetOn && directOn) { refreshFriends(); direct.warmUp() } } }
         // A screen is visible, so Android allows the small wake-up service to start.
         if (value) syncWakeUps()
     }
@@ -512,7 +534,7 @@ internal class SecureModel(private val application: Application) {
             if (!value && !foreground) { stopTransports(); syncWakeUps(); return }
         }
         syncWakeUps()
-        if (value) submit(silent = true) { if (initialized) resumeConfigured() }
+        if (value) submit(silent = true) { if (initialized) { resumeConfigured(); nostr.keepReady() } }
     }
     private fun stopTransports() { radio.stop(); internet.stop(); main.post { localPeers = 0; localLinks = emptyList(); internetConnected = false } }
     private fun resumeConfigured() = synchronized(lifecycleLock) {
@@ -804,7 +826,8 @@ internal class SecureModel(private val application: Application) {
     fun deleteGroupMessage(group: String, id: String) { submit { call("delete_group_message", JSONObject().put("group", group).put("id", id)) } }
     fun clearGroupChat(group: String) { submit { call("clear_group_chat", JSONObject().put("group", group)) } }
     fun markGroupRead(group: String) { submit(silent = true) { call("mark_group_read", JSONObject().put("group", group)) } }
-    fun markRead(contact: String) { submit(silent = true) { call("mark_read", JSONObject().put("contact", contact)) } }
+    /** Also called when a chat is opened: the relay connections for a message to this friend are opened ahead of the send. */
+    fun markRead(contact: String) { submit(silent = true) { call("mark_read", JSONObject().put("contact", contact)); nostr.warmFor(contact) } }
     fun saveRelay(url: String, credential: String, ca: String = "") { submit {
         val settings = repository.settings()
         val secret = credential.ifBlank { if (settings.optString("relay_url") == url.trim()) settings.optString("relay_credential") else "" }
@@ -878,7 +901,7 @@ internal class SecureModel(private val application: Application) {
         submit(silent = true) {
             if (!initialized || !internetOn || wakeUpId == JustYap.id) { wakeUntil = 0; return@submit }
             MeshLog.i("internet: woken; collecting now")
-            nostr.tick(now = true)
+            nostr.tick(now = true, wokenAt = now)
         }
     }
     /** The Direct setting. Turning it back on makes a new onion address; turning it off tells friends to forget the old one. */
@@ -1059,7 +1082,7 @@ internal class SecureModel(private val application: Application) {
         if (!awake || !initialized || repository.locked) return
         val settings = repository.settings()
         val nostrOn = internetOn
-        if (nostrOn) { nostr.tick(); refreshFriends() }
+        if (nostrOn) { nostr.keepReady(); nostr.tick(); refreshFriends() }
         direct.maintain(foreground || SystemClock.elapsedRealtime() < wakeUntil)
         publishDirect()
         // The old single relay is not used while messages go over the internet (stage 2 removes it).
@@ -1109,6 +1132,11 @@ internal class SecureModel(private val application: Application) {
         closed.set(true); foreground = false; background = false; radio.close(); internet.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
     }
 }
+
+/** Native calls that put something in the outgoing queue, so it can be posted at once. */
+internal val OUTGOING_OPERATIONS = setOf("send", "send_extras", "send_attachment", "group_send", "group_send_extras", "group_send_attachment", "react", "group_react")
+/** How long Yap keeps pumping after a message is queued, whether or not it is still open. */
+internal const val SEND_GRACE_MS = 30_000L
 
 /** An OFFER frame's ID and entry keys: ID (8), count (1), then per entry key (48), class (1), given (1). Null if malformed. */
 internal fun offerKeys(frame: ByteArray): Pair<ByteArray, List<ByteArray>>? {

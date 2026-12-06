@@ -10,6 +10,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 
+/**
+ * Chat order: by the time the sender wrote each message (the time inside the sealed envelope), so
+ * a message that came by a slower route does not show after a newer one. Messages with the same
+ * time keep the order they arrived in (the sort is stable).
+ */
+internal fun <T> inSentOrder(items: List<T>, sentAt: (T) -> Long): List<T> = items.sortedBy(sentAt)
+
 /** [selected] with [id] added or removed. */
 internal fun toggled(selected: List<String>, id: String): List<String> = if (id in selected) selected - id else selected + id
 

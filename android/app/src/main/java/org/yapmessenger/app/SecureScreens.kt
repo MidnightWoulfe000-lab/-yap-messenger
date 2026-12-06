@@ -497,12 +497,12 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
     val links = androidx.compose.ui.platform.LocalUriHandler.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         YapSheetSwitchRow(
-            title = "Direct when both are online",
-            subtitle = if (options.direct) "On" else "Off",
+            title = "Direct through Tor (fallback)",
+            subtitle = "Only when both phones are open. Uses more battery.",
             icon = Icons.Outlined.SyncAlt,
             checked = options.direct,
             enabled = !locked,
-            switchModifier = Modifier.semantics { contentDescription = "Direct when both are online" },
+            switchModifier = Modifier.semantics { contentDescription = "Direct through Tor (fallback)" },
             onCheckedChange = options.setDirect
         )
         if (options.direct) {
