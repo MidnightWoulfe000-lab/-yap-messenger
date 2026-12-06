@@ -160,6 +160,15 @@ internal fun MessageDetailsScreen(message: ChatMessage, preview: Boolean, back: 
                         }
                     )
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    travelLine(message.mine, message.via)?.let { line ->
+                        YapSheetActionRow(
+                            title = "How it travelled",
+                            subtitle = line,
+                            icon = Icons.Outlined.Hub,
+                            iconTint = YapSheetPalette.PillActiveText
+                        )
+                        HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    }
                     val encrypted = message.secure || message.group
                     YapSheetActionRow(
                         title = if (encrypted) "End-to-end encrypted" else "Sample preview",

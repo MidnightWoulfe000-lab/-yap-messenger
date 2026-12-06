@@ -61,6 +61,10 @@ pub struct State {
     /// Friend requests sent and received through groups, by request ID (encrypted pairing §5).
     #[serde(default)]
     friends: BTreeMap<String, friends::FriendRequest>,
+    /// The route the envelope being handled now arrived by ("nearby", "internet", "direct"),
+    /// if the host said. Set for the length of one `receive` call, never saved.
+    #[serde(skip)]
+    arriving_via: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Offer {
@@ -178,6 +182,10 @@ pub struct StoredMessage {
     /// One reaction per person (`YEP1` kind 8 applies them).
     #[serde(default)]
     pub reactions: Vec<crate::extras::Reacted>,
+    /// How the message is known to have travelled: for a received message the route of the first
+    /// copy that opened; for a sent one each transport that confirmed it. Empty when not known.
+    #[serde(default)]
+    pub via: Vec<String>,
 }
 /// What a manifest says about an attachment, without its key.
 #[derive(Clone, Serialize, Deserialize)]
@@ -233,6 +241,7 @@ impl State {
             retry_windows: BTreeMap::new(),
             groups: GroupStore::default(),
             pending_reactions: Vec::new(),
+            arriving_via: None,
             friends: BTreeMap::new(),
         };
         result.make_offer(now, false).await?;
@@ -543,6 +552,7 @@ impl State {
             reply_quote: None,
             forwarded: false,
             reactions: Vec::new(),
+            via: Vec::new(),
         });
         self.next_ui += 1;
         self.queue(id, envelope, 1, now)?;
@@ -601,6 +611,7 @@ impl State {
             reply_quote: reply_to.map(|_| quote.to_owned()),
             forwarded,
             reactions: Vec::new(),
+            via: Vec::new(),
         });
         self.next_ui += 1;
         self.queue(id, envelope, 7, now)?;
@@ -743,6 +754,7 @@ impl State {
             reply_quote: None,
             forwarded: false,
             reactions: Vec::new(),
+            via: Vec::new(),
         });
         self.next_ui += 1;
         self.queue(id, envelope, 5, now)?;
@@ -1088,6 +1100,7 @@ impl State {
                         reply_quote,
                         forwarded,
                         reactions,
+                        via: self.arriving_via.iter().cloned().collect(),
                     });
                     self.next_ui += 1;
                 }
@@ -1219,7 +1232,7 @@ impl State {
         }
         Ok(json!({"packets":packets}))
     }
-    fn ack(&mut self, key: &[u8], now: u64) -> Result<Value> {
+    fn ack(&mut self, key: &[u8], via: Option<&str>, now: u64) -> Result<Value> {
         ensure!(key.len() == 48, "invalid custody key");
         let found = self
             .outbox
@@ -1235,6 +1248,11 @@ impl State {
                 {
                     m.status = "Relayed · awaiting recipient".into();
                     m.acknowledged_at = Some(now);
+                    if let Some(v) = via
+                        && !m.via.iter().any(|x| x == v)
+                    {
+                        m.via.push(v.to_owned());
+                    }
                 } else {
                     // A group message: a nearby phone or the relay has it. Groups have no receipts.
                     self.group_message_accepted(&id, now);
@@ -1426,7 +1444,10 @@ pub async fn transact(
         }
         "receive" => {
             let raw = bytes::decode(text("bytes")?, 65536)?;
-            state.receive(&raw, now).await?
+            state.arriving_via = via_arg(args);
+            let out = state.receive(&raw, now).await;
+            state.arriving_via = None;
+            out?
         }
         "pending" => state.pending(
             now,
@@ -1434,7 +1455,7 @@ pub async fn transact(
         )?,
         "ack" => {
             let key = bytes::decode(text("key")?, 48)?;
-            state.ack(&key, now)?
+            state.ack(&key, via_arg(args).as_deref(), now)?
         }
         "retire" => {
             state.retire(text("contact")?)?;
@@ -1766,6 +1787,14 @@ fn attachment_info(m: &Yam1) -> AttachmentInfo {
         mime: m.mime.clone(),
         voice_ms: m.voice_ms,
     }
+}
+
+/// The optional `via` argument of `receive` and `ack`: only the known routes are kept.
+fn via_arg(args: &Value) -> Option<String> {
+    args.get("via")
+        .and_then(Value::as_str)
+        .filter(|v| matches!(*v, "nearby" | "internet" | "direct"))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

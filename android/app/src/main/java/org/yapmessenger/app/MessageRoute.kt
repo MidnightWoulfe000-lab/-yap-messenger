@@ -36,3 +36,19 @@ internal fun MessageRoute.describe(preview: Boolean): String = when (this) {
     MessageRoute.Unknown -> "Not recorded for this message"
     MessageRoute.NotKnownWhenSent -> "Route not known for messages you send"
 }.let { if (preview && this != MessageRoute.Unknown && this != MessageRoute.NotKnownWhenSent) "$it · sample" else it }
+
+/**
+ * One plain line about how a message travelled, from the routes the endpoint recorded, or null when
+ * none is known (older messages). Nothing here names a device or relay.
+ */
+internal fun travelLine(mine: Boolean, via: List<String>): String? {
+    val routes = listOf("nearby", "internet", "direct").filter { it in via }
+    if (routes.isEmpty()) return null
+    if (!mine) return when (routes.first()) {
+        "nearby" -> "Came nearby"
+        "internet" -> "Came over the internet (through Tor)"
+        else -> "Came direct, phone to phone"
+    }
+    val parts = routes.map { when (it) { "nearby" -> "nearby"; "internet" -> "over the internet"; else -> "direct, phone to phone" } }
+    return "Sent " + if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+}

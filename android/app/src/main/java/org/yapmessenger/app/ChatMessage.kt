@@ -23,6 +23,8 @@ internal data class ChatMessage(
     val sender: String? = null,
     /** Hops left in the envelope when it arrived (received messages only; reported by the envelope, not proven). */
     val hopsLeft: Int? = null,
+    /** How it is known to have travelled: "nearby", "internet" (received: one route; sent: each that confirmed it). */
+    val via: List<String> = emptyList(),
     /** In a group, the message's id in the endpoint (needed to delete it on this phone). */
     val gid: String? = null,
     /** The message's id in the endpoint, the same on every phone. Replies and reactions name a message by it. */
@@ -55,6 +57,10 @@ internal fun quoteOf(text: String): String {
 /** The reactions a message JSON carries (empty when it has none). */
 internal fun parseReactions(items: org.json.JSONArray?): List<ReactionRef> =
     if (items == null) emptyList() else (0 until items.length()).mapNotNull { i -> items.optJSONObject(i)?.let { ReactionRef(it.optString("who"), it.optString("emoji")) } }
+
+/** The routes a message JSON carries (empty when not known). */
+internal fun parseVia(items: org.json.JSONArray?): List<String> =
+    if (items == null) emptyList() else (0 until items.length()).map { items.optString(it) }.filter { it == "nearby" || it == "internet" || it == "direct" }
 
 /** Reactions grouped by emoji, most used first: the chips under a bubble. The flag says one of them is mine. */
 internal fun reactionChips(reactions: List<ReactionRef>): List<Triple<String, Int, Boolean>> =

@@ -211,7 +211,7 @@ internal class SecureModel(private val application: Application) {
     private val internet = InternetRelay(
         status = { connected, message -> main.post { internetConnected = connected; status = message } },
         incoming = { bytes, key, acknowledge -> receiveInternet(bytes, key) { acknowledge() } },
-        custody = { key -> acknowledged(key) })
+        custody = { key -> acknowledged(key, "internet") })
 
     private val nostr = NostrTransport(
         directory = File(application.noBackupFilesDir, "tor"),
@@ -219,7 +219,7 @@ internal class SecureModel(private val application: Application) {
         foreground = { foreground },
         expected = ::expectedLabels,
         deliver = ::receiveNostr,
-        stored = { key -> acknowledged(key) })
+        stored = { key -> acknowledged(key, "internet") })
 
     init {
         // Plaintext copies made for opening or sharing a file never outlive the app being closed.
@@ -273,6 +273,7 @@ internal class SecureModel(private val application: Application) {
                 failureReason = state.takeIf { s -> s.startsWith("Expired") || s.startsWith("Session retired") }, recipientReceiptAt = receipt, secure = true,
                 attachment = attachment,
                 hopsLeft = if (it.isNull("hops_left")) null else it.optInt("hops_left"),
+                via = parseVia(it.optJSONArray("via")),
                 msgId = optText(it, "id"), replyTo = optText(it, "reply_to"), replyQuote = optText(it, "reply_quote"),
                 forwarded = it.optBoolean("forwarded"), reactions = parseReactions(it.optJSONArray("reactions")),
                 fileName = attachment?.takeIf { a -> a.kind != 1 }?.let { a -> a.name.ifEmpty { it.getString("body") } },
@@ -764,7 +765,7 @@ internal class SecureModel(private val application: Application) {
             if (!active || !initialized) return@submit
             val known = repository.call("group_label_known", JSONObject().put("bytes", encodeToken(bytes))).optJSONObject("data")?.optBoolean("known") == true
             if (!known) return@submit
-            call("receive", JSONObject().put("bytes", encodeToken(bytes)))
+            call("receive", JSONObject().put("bytes", encodeToken(bytes)).put("via", "internet"))
             groupTick()
         }
     }
@@ -773,7 +774,7 @@ internal class SecureModel(private val application: Application) {
         main.post { relayUrl = ""; relayConfigured = false; internetConnected = false }; say("Internet relay disabled")
     } }
     private fun mesh(operation: String, args: JSONObject = JSONObject()): JSONObject = repository.mesh(operation, args)
-    private fun acknowledged(key: String) { submit(silent = true) { call("ack", JSONObject().put("key", key)) } }
+    private fun acknowledged(key: String, via: String) { submit(silent = true) { call("ack", JSONObject().put("key", key).put("via", via)) } }
     /** Carrier link numbers (worker thread only): one per nearby link while it is up. */
     private val meshLinks = HashMap<String, Int>()
     private var nextMeshLink = 1
@@ -796,7 +797,7 @@ internal class SecureModel(private val application: Application) {
             // Ours when its rotating label belongs to a contact (or one of this phone's groups).
             val known = repository.call("group_label_known", JSONObject().put("bytes", encodeToken(bytes))).optJSONObject("data")?.optBoolean("known") == true
             if (!known) return@submit
-            val key = call("receive", JSONObject().put("bytes", encodeToken(bytes))).optString("custody")
+            val key = call("receive", JSONObject().put("bytes", encodeToken(bytes)).put("via", "internet")).optString("custody")
             if (key.isNotEmpty() && (expectedKey == null || key == expectedKey)) ack()
         }
     }
@@ -820,7 +821,7 @@ internal class SecureModel(private val application: Application) {
         result.text("ack")?.let { peer.send(MeshFrames.ACK, decodeToken(it)) }
         result.text("deliver")?.let {
             MeshLog.group("host: delivering an envelope to the endpoint")
-            val got = call("receive", JSONObject().put("bytes", it))
+            val got = call("receive", JSONObject().put("bytes", it).put("via", "nearby"))
             if (got.has("dropped")) MeshLog.group("host: the endpoint dropped it: ${got.optString("dropped").take(120)}")
             groupTick()
         }
@@ -865,7 +866,7 @@ internal class SecureModel(private val application: Application) {
                 if (key == null) MeshLog.group("host: ACK received from a nearby phone matches no offer of ours")
                 else {
                     MeshLog.group("host: ACK received for entry ${bytes[8].toInt() and 0xff}: a nearby phone took the envelope")
-                    call("ack", JSONObject().put("key", encodeToken(key)))
+                    call("ack", JSONObject().put("key", encodeToken(key)).put("via", "nearby"))
                 }
             }
         }
