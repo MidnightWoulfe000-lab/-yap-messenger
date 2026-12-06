@@ -166,6 +166,21 @@ internal class SecureModel(private val application: Application) {
     var internetMessages by mutableStateOf(true); private set
     /** The same setting for the worker threads: false until the identity has opened and read it. */
     @Volatile private var internetOn = false
+    /** Wake-ups: "just_yap" or "unified_push" (see [WakeUps]); whether a distributor app is installed. */
+    var wakeUpChoice by mutableStateOf(JustYap.id); private set
+    var wakeUpsAvailable by mutableStateOf(false); private set
+    /** Direct, phone to phone through Tor, when both are online. */
+    var directMessages by mutableStateOf(true); private set
+    internal val internetOptions get() = InternetOptions(wakeUpChoice, wakeUpsAvailable, directMessages, ::switchWakeUps, ::switchDirect)
+    @Volatile private var directOn = false
+    @Volatile private var wakeUpId = JustYap.id
+    @Volatile private var onionGeneration = 0
+    /** After a wake-up Yap keeps collecting and hosting until this time (elapsed realtime). */
+    @Volatile private var wakeUntil = 0L
+    @Volatile private var lastWake = -1L
+    /** What friends have told this phone (wake-up and onion addresses), refreshed every few seconds on the worker. */
+    @Volatile private var friendCache: Map<String, FriendEndpoint> = emptyMap()
+    private var friendCacheAt = -1L
     var draft by mutableStateOf("")
     /** Why the last attachment could not be sent, in plain words; cleared by the next send or by the person. */
     var attachmentNotice by mutableStateOf<String?>(null)
@@ -182,6 +197,8 @@ internal class SecureModel(private val application: Application) {
     /** True while [MeshService] keeps nearby messaging running with no screen open. */
     @Volatile private var background = false
     private val active get() = foreground || background
+    /** Open, running in the background, or briefly kept going by a wake-up: what the internet transports need. */
+    private val awake get() = active || SystemClock.elapsedRealtime() < wakeUntil
     private var lastRequests = -1
     private val lifecycleLock = Any()
     @Volatile private var initialized = false
@@ -219,16 +236,29 @@ internal class SecureModel(private val application: Application) {
         foreground = { foreground },
         expected = ::expectedLabels,
         deliver = ::receiveNostr,
-        stored = { key -> acknowledged(key) })
+        stored = { key -> acknowledged(key) },
+        direct = { bytes, contact -> direct.send(bytes, contact) },
+        // TODO(route): when `ack` takes a route, pass "direct" here.
+        handedOver = { key -> acknowledged(key) },
+        afterStored = { contact -> direct.wake(contact) })
+
+    /** Direct hand-over through Tor and wake-up pushes (stage 2). */
+    private val direct = DirectTransport(
+        directory = File(application.noBackupFilesDir, "tor"),
+        enabled = { internetOn && directOn && !closed.get() },
+        friends = { friendCache },
+        generation = { onionGeneration },
+        announce = { address, week -> submit(silent = true) { repository.call("onion_set", JSONObject().put("address", address).put("week", week)) } },
+        receive = ::receiveDirect)
 
     init {
         // Plaintext copies made for opening or sharing a file never outlive the app being closed.
         clearSharedCache()
         submit { openIdentity() }
         timer.scheduleAtFixedRate({
-            if (active && initialized && !closed.get() && pumping.compareAndSet(false, true)) {
+            if (awake && initialized && !closed.get() && pumping.compareAndSet(false, true)) {
                 if (!submit(silent = true) { try { pump() } finally { pumping.set(false) } }) pumping.set(false)
-            }
+            } else if (!awake && initialized && !closed.get()) direct.stop()
         }, 2, 3, TimeUnit.SECONDS)
     }
     private fun say(message: String) { main.post { if (!closed.get()) status = message.take(240) } }
@@ -422,6 +452,15 @@ internal class SecureModel(private val application: Application) {
         main.post { profileJpeg = if (photo.isEmpty()) null else android.util.Base64.decode(photo, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING) }
         val settings = repository.settings()
         internetOn = settings.optBoolean("internet", true)
+        directOn = settings.optBoolean("direct", true)
+        onionGeneration = settings.optInt("onion_gen", 0)
+        val choice = WakeUps.of(settings.optString("wakeups").ifEmpty { WakeUps.default(application).id })
+        if (!settings.has("wakeups")) repository.saveSettings(settings.put("wakeups", choice.id))
+        wakeUpId = choice.id
+        // Registering again is harmless and makes the distributor send the address again.
+        if (choice.id == UnifiedPushWakeUps.id) choice.start(application)
+        val unifiedPushHere = UnifiedPushWakeUps.available(application)
+        main.post { wakeUpChoice = choice.id; wakeUpsAvailable = unifiedPushHere; directMessages = directOn }
         main.post { internetMessages = internetOn; meshEnabled = settings.optBoolean("mesh"); relayUrl = settings.optString("relay_url"); relayConfigured = settings.optString("relay_url").isNotEmpty(); locked = false }
         say("Identity ready · experimental debug build")
         if (settings.optBoolean("mesh") && foreground) MeshService.start(application)
@@ -435,7 +474,7 @@ internal class SecureModel(private val application: Application) {
             // With nearby messaging on, MeshService keeps everything running.
             if (!value && !background) { stopTransports(); return }
         }
-        submit(silent = true) { if (initialized) resumeConfigured() }
+        submit(silent = true) { if (initialized) { val here = UnifiedPushWakeUps.available(application); main.post { wakeUpsAvailable = here }; resumeConfigured() } }
     }
     /** Called by [MeshService] when it starts and stops. */
     fun setBackground(value: Boolean) {
@@ -751,6 +790,77 @@ internal class SecureModel(private val application: Application) {
         main.post { internetMessages = on }
         submit { repository.saveSettings(repository.settings().put("internet", on)) }
     }
+    /** The Wake-ups setting. UnifiedPush needs a distributor app; without one the choice is refused. */
+    fun switchWakeUps(id: String) {
+        val choice = WakeUps.of(id)
+        if (!choice.available(application)) return
+        wakeUpId = choice.id
+        main.post { wakeUpChoice = choice.id }
+        submit {
+            repository.saveSettings(repository.settings().put("wakeups", choice.id))
+            WakeUps.all.filter { it.id != choice.id }.forEach { it.stop(application) }
+            // Friends are told to stop waking this phone; UnifiedPush tells them the new address once it arrives.
+            repository.call("push_endpoint_set", JSONObject().put("url", ""))
+            choice.start(application)
+        }
+    }
+    /** The distributor gave this phone an address (or took it away: empty). Friends paired in person are told. */
+    fun pushEndpointChanged(url: String) {
+        submit(silent = true) {
+            if (wakeUpId != UnifiedPushWakeUps.id && url.isNotEmpty()) return@submit
+            runCatching { repository.call("push_endpoint_set", JSONObject().put("url", url)) }
+        }
+    }
+    /** A wake-up arrived: collect at once and stay available for about two minutes. At most once every 30 seconds. */
+    fun wakeUp() {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(this) { if (lastWake >= 0 && now - lastWake < 30_000) return; lastWake = now }
+        wakeUntil = now + 120_000
+        submit(silent = true) {
+            if (!initialized || !internetOn || wakeUpId != UnifiedPushWakeUps.id) { wakeUntil = 0; return@submit }
+            MeshLog.i("internet: woken; collecting now")
+            nostr.tick(now = true)
+        }
+    }
+    /** The Direct setting. Turning it back on makes a new onion address; turning it off tells friends to forget the old one. */
+    fun switchDirect(on: Boolean) {
+        directOn = on
+        main.post { directMessages = on }
+        submit {
+            val settings = repository.settings().put("direct", on)
+            if (on) { onionGeneration += 1; settings.put("onion_gen", onionGeneration) } else direct.forget()
+            repository.saveSettings(settings)
+        }
+    }
+    /** What friends have told this phone, read on the worker at most every five seconds. */
+    private fun refreshFriends() {
+        val now = SystemClock.elapsedRealtime()
+        if (friendCacheAt >= 0 && now - friendCacheAt < 5_000) return
+        friendCacheAt = now
+        val list = repository.call("friend_endpoints").optJSONObject("data")?.optJSONArray("friends") ?: return
+        friendCache = (0 until list.length()).associate { i ->
+            val f = list.getJSONObject(i)
+            f.getString("contact") to FriendEndpoint(f.text("push"), f.text("onion"), f.text("onion_week"))
+        }
+    }
+    /** An envelope handed over directly through the onion service: true when taken into custody (or already held). Worker round trip, at most 8 seconds. */
+    private fun receiveDirect(bytes: ByteArray): Boolean {
+        if (!awake || !initialized || bytes.size !in 76..65_536) return false
+        val done = java.util.concurrent.CountDownLatch(1)
+        val taken = AtomicBoolean(false)
+        val queued = submit(silent = true) {
+            try {
+                if (!awake || !initialized) return@submit
+                val known = repository.call("group_label_known", JSONObject().put("bytes", encodeToken(bytes))).optJSONObject("data")?.optBoolean("known") == true
+                if (!known) return@submit
+                // TODO(route): pass the route "direct" here once `receive` takes one.
+                call("receive", JSONObject().put("bytes", encodeToken(bytes)))
+                groupTick()
+                taken.set(true)
+            } finally { done.countDown() }
+        }
+        return queued && done.await(8, TimeUnit.SECONDS) && taken.get()
+    }
     /** The labels to collect between two times (worker thread only). */
     private fun expectedLabels(since: Long, until: Long): List<WantedLabel> {
         val labels = repository.call("expected_labels", JSONObject().put("since", since).put("until", until))
@@ -759,9 +869,9 @@ internal class SecureModel(private val application: Application) {
     }
     /** An envelope collected from the internet relays: given to the endpoint if its label is ours. False when it could not be queued. */
     private fun receiveNostr(bytes: ByteArray): Boolean {
-        if (!active || !initialized || bytes.size !in 76..65_536) return true
+        if (!awake || !initialized || bytes.size !in 76..65_536) return true
         return submit(silent = true) {
-            if (!active || !initialized) return@submit
+            if (!awake || !initialized) return@submit
             val known = repository.call("group_label_known", JSONObject().put("bytes", encodeToken(bytes))).optJSONObject("data")?.optBoolean("known") == true
             if (!known) return@submit
             call("receive", JSONObject().put("bytes", encodeToken(bytes)))
@@ -888,10 +998,11 @@ internal class SecureModel(private val application: Application) {
         return raw.copyOfRange(6, 22) + hash
     }
     private fun pump(force: Boolean = false) {
-        if (!active || !initialized || repository.locked) return
+        if (!awake || !initialized || repository.locked) return
         val settings = repository.settings()
         val nostrOn = internetOn
-        if (nostrOn) nostr.tick()
+        if (nostrOn) { nostr.tick(); refreshFriends() }
+        direct.maintain(foreground || SystemClock.elapsedRealtime() < wakeUntil)
         // The old single relay is not used while messages go over the internet (stage 2 removes it).
         val url = if (nostrOn) "" else settings.optString("relay_url")
         if (url.isNotEmpty() && !internet.connected && SystemClock.elapsedRealtime() >= nextRelayAttempt) {
@@ -917,7 +1028,7 @@ internal class SecureModel(private val application: Application) {
                     mesh("mesh_stamp", JSONObject().put("key", key).put("stamp", encodeToken(stamp)))
                 }
                 if (internet.connected) internet.offer(raw, key)
-                if (nostrOn) nostr.offer(raw, key)
+                if (nostrOn) nostr.offer(raw, key, packet.optString("contact"))
             }
         }
         local.forEach { peer ->
@@ -936,7 +1047,7 @@ internal class SecureModel(private val application: Application) {
     }
     /** Only for tests that create their own instance; the process-wide one lives until the process ends. */
     fun close() {
-        closed.set(true); foreground = false; background = false; radio.close(); internet.close(); nostr.close(); timer.shutdownNow(); worker.shutdown()
+        closed.set(true); foreground = false; background = false; radio.close(); internet.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
     }
 }
 

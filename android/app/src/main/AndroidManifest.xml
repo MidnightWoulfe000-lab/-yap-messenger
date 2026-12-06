@@ -76,5 +76,11 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".ReplyReceiver" android:exported="false" />
+        <!-- UnifiedPush wake-ups: the connector library binds to this inside the app, so it is not exported. -->
+        <service android:name=".YapPushService" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
