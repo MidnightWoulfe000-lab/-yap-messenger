@@ -4,7 +4,7 @@ Nobody gets to silence you.
 
 Yap is a free, open-source messenger for Android. It still works when there is no internet, because nearby phones can pass messages to each other directly. Every message is end-to-end encrypted, which means only the two phones in a conversation can read it.
 
-**Yap is an early development build (version 0.6, debug). It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
+**Yap is an early development build (version 0.7, debug). It has not had an independent security audit, so please don't use it for anything sensitive or dangerous.** More on this in [Where it stands](#where-it-stands).
 
 ## Screenshots
 
