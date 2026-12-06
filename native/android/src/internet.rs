@@ -7,13 +7,31 @@
 //! * `internet_collect {path, labels:[{label, since}]}` gives `{results:[{label, answered,
 //!   count}], envelopes:[bytes]}`; `label` is 32 hex characters and `since` is in seconds.
 //!
+//! Stage 2 (docs/proposals/internet-v2-stage2.md):
+//! * `internet_push {path, url}` sends an empty HTTPS POST through Tor and gives `{status}`.
+//! * `internet_direct_send {path, address, bytes}` hands one envelope to a friend's onion service
+//!   and gives `{taken}` (and `reason` when it could not).
+//! * `internet_onion_start {path, nickname}` hosts an onion service (same nickname, same address)
+//!   and gives `{address}`; `internet_onion_stop {path}` stops it.
+//! * `internet_onion_pull {path, wait_ms}` gives `{envelopes:[{id, bytes}]}` received by the
+//!   service; the host calls `receive` and answers each with `internet_onion_verdict {path, id,
+//!   taken}`, which is what the sending phone is told.
+//!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::Duration,
+};
 use yap_core::envelope::Envelope;
 use yap_endpoint::bytes;
-use yap_internet::{event::parse_hex_label, Client, TorConnector};
+use yap_internet::{direct, event::parse_hex_label, Client, TorConnector};
 
 /// Network work has its own threads, apart from everything else in the library.
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -24,13 +42,20 @@ const POST_LIMIT: Duration = Duration::from_secs(240);
 const COLLECT_LIMIT: Duration = Duration::from_secs(240);
 /// Most labels one call may ask for; the host asks in smaller batches.
 const MAX_LABELS: usize = 64;
+/// A wake-up POST: building the circuit, TLS and the answer.
+const PUSH_LIMIT: Duration = Duration::from_secs(60);
+/// Direct hand-over: reaching the other phone's onion service, then its answer.
+const DIRECT_CONNECT: Duration = Duration::from_secs(15);
+const DIRECT_HANDOVER: Duration = Duration::from_secs(10);
+/// Starting an onion service (Tor must be running first).
+const ONION_START_LIMIT: Duration = Duration::from_secs(240);
 
 fn runtime() -> Result<&'static tokio::runtime::Runtime> {
     if let Some(runtime) = RUNTIME.get() {
         return Ok(runtime);
     }
     let built = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(3)
         .thread_name("yap-internet")
         .enable_all()
         .build()?;
@@ -109,7 +134,257 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 .collect();
             json!({"results":summary,"envelopes":envelopes})
         }
+        "internet_push" => {
+            let url = args["url"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("push address missing"))?;
+            // Errors never carry the address.
+            let status = runtime
+                .block_on(yap_internet::push::post_empty(
+                    client.connector().as_ref(),
+                    url,
+                    PUSH_LIMIT,
+                ))
+                .map_err(|e| anyhow::anyhow!(e))?;
+            json!({"status":status})
+        }
+        "internet_direct_send" => {
+            let address = args["address"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("onion address missing"))?;
+            ensure!(
+                address.len() == 62 && address.ends_with(".onion"),
+                "onion address is not valid"
+            );
+            let raw = bytes::decode(
+                args["bytes"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("envelope missing"))?,
+                65_536,
+            )?;
+            let target = yap_internet::relays::Address {
+                host: address.to_owned(),
+                port: direct::PORT,
+                tls: false,
+            };
+            let outcome = runtime.block_on(direct::send(
+                client.connector().as_ref(),
+                &target,
+                &raw,
+                DIRECT_CONNECT,
+                DIRECT_HANDOVER,
+            ));
+            match outcome {
+                Ok(taken) => json!({"taken":taken}),
+                Err(reason) => json!({"taken":false,"reason":reason}),
+            }
+        }
+        "internet_onion_start" => {
+            let nickname = args["nickname"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("nickname missing"))?;
+            ensure!(
+                !nickname.is_empty()
+                    && nickname.len() <= 40
+                    && nickname
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+                "nickname is not valid"
+            );
+            let address = runtime.block_on(onion_start(runtime, client, nickname))?;
+            json!({"address":address})
+        }
+        "internet_onion_stop" => {
+            *ONION.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            json!({})
+        }
+        "internet_onion_pull" => {
+            let wait = args["wait_ms"].as_u64().unwrap_or(0).min(5_000);
+            let shared = ONION
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .map(|o| o.shared.clone());
+            let Some(shared) = shared else {
+                return Ok(json!({"ok":true,"data":{"envelopes":[]}}));
+            };
+            let items = runtime.block_on(shared.pull(Duration::from_millis(wait)));
+            let list: Vec<Value> = items
+                .into_iter()
+                .map(|(id, raw)| json!({"id":id,"bytes":bytes::encode(&raw)}))
+                .collect();
+            json!({"envelopes":list})
+        }
+        "internet_onion_verdict" => {
+            let id = args["id"]
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("id missing"))?;
+            let taken = args["taken"].as_bool().unwrap_or(false);
+            if let Some(shared) = ONION
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .map(|o| o.shared.clone())
+            {
+                shared.verdict(id, taken);
+            }
+            json!({})
+        }
         _ => anyhow::bail!("unknown internet operation"),
     };
     Ok(json!({"ok":true,"data":data}))
+}
+
+/// The running onion service and what it has received but the host has not yet answered.
+static ONION: Mutex<Option<Onion>> = Mutex::new(None);
+
+struct Onion {
+    nickname: String,
+    address: String,
+    shared: Arc<Shared>,
+    _host: yap_internet::OnionHost,
+    accept_task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Onion {
+    fn drop(&mut self) {
+        self.accept_task.abort();
+    }
+}
+
+/// Envelopes taken off the onion service wait here for the host. The host calls `receive` and says
+/// whether it took custody; only then is the sender answered.
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<VecDeque<(u64, Vec<u8>)>>,
+    waiting: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<bool>>>,
+    notify: tokio::sync::Notify,
+    next: AtomicU64,
+}
+
+/// Most envelopes waiting for the host at once.
+const MAX_WAITING: usize = 32;
+
+impl Shared {
+    /// Called by the server for each envelope: waits for the host's answer.
+    async fn offer(&self, raw: Vec<u8>) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut waiting = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
+            if waiting.len() >= MAX_WAITING {
+                return false;
+            }
+            waiting.insert(id, tx);
+        }
+        self.queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back((id, raw));
+        self.notify.notify_one();
+        // If the server gives up (hand-over time), this future is dropped and the entry is tidied.
+        struct Tidy<'a>(&'a Shared, u64);
+        impl Drop for Tidy<'_> {
+            fn drop(&mut self) {
+                self.0
+                    .waiting
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&self.1);
+            }
+        }
+        let _tidy = Tidy(self, id);
+        rx.await.unwrap_or(false)
+    }
+
+    /// Envelopes for the host, waiting up to `wait` for the first.
+    async fn pull(&self, wait: Duration) -> Vec<(u64, Vec<u8>)> {
+        let take = || {
+            let waiting = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
+            let mut queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+            // Drop those whose sender has already given up.
+            queue.retain(|(id, _)| waiting.get(id).is_some_and(|tx| !tx.is_closed()));
+            queue.drain(..).collect::<Vec<_>>()
+        };
+        let items = take();
+        if !items.is_empty() || wait.is_zero() {
+            return items;
+        }
+        let _ = tokio::time::timeout(wait, self.notify.notified()).await;
+        take()
+    }
+
+    fn verdict(&self, id: u64, taken: bool) {
+        if let Some(tx) = self
+            .waiting
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id)
+        {
+            let _ = tx.send(taken);
+        }
+    }
+}
+
+/// Starts (or keeps) the onion service called `nickname`; a different nickname replaces it.
+async fn onion_start(
+    runtime: &'static tokio::runtime::Runtime,
+    client: &'static Client<TorConnector>,
+    nickname: &str,
+) -> Result<String> {
+    {
+        let guard = ONION.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(running) = guard.as_ref() {
+            if running.nickname == nickname {
+                return Ok(running.address.clone());
+            }
+        }
+    }
+    *ONION.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    let connector = client.connector();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let host = tokio::time::timeout(ONION_START_LIMIT, connector.host_onion(nickname, tx))
+        .await
+        .map_err(|_| anyhow::anyhow!("onion service did not start in time"))?
+        .map_err(|e| anyhow::anyhow!(e))?;
+    forget_old_onion_keys(&connector.state_dir(), nickname);
+    let shared = Arc::new(Shared::default());
+    let limits = Arc::new(direct::Limits::default());
+    let window = Arc::new(direct::RateWindow::default());
+    let slots = Arc::new(tokio::sync::Semaphore::new(limits.connections));
+    let serving = shared.clone();
+    let accept_task = runtime.spawn(async move {
+        while let Some(stream) = rx.recv().await {
+            let Ok(permit) = slots.clone().try_acquire_owned() else {
+                continue;
+            };
+            let (shared, limits, window) = (serving.clone(), limits.clone(), window.clone());
+            tokio::spawn(async move {
+                let _permit = permit;
+                direct::serve(stream, &limits, &window, |raw| shared.offer(raw)).await;
+            });
+        }
+    });
+    let address = host.address.clone();
+    *ONION.lock().unwrap_or_else(|p| p.into_inner()) = Some(Onion {
+        nickname: nickname.to_owned(),
+        address: address.clone(),
+        shared,
+        _host: host,
+        accept_task,
+    });
+    Ok(address)
+}
+
+/// Removes the keys of onion services other than the current one, so an address that was replaced
+/// is gone for good and cannot be brought back.
+fn forget_old_onion_keys(state: &std::path::Path, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(state.join("keystore").join("hss")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy() != keep {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
