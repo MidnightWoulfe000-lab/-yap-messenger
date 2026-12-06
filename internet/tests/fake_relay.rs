@@ -120,6 +120,8 @@ async fn start(mode: Mode) -> FakeRelay {
 /// A plain TCP connection to the fake relay; counts how many isolation groups were asked for.
 struct Local {
     groups: Arc<Mutex<u64>>,
+    /// Connections opened, to show that kept ones are reused.
+    connects: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Connector for Local {
@@ -130,6 +132,8 @@ impl Connector for Local {
         *g
     }
     async fn connect(&self, address: &Address, _: &u64) -> Result<Box<dyn Io>, String> {
+        self.connects
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tcp = TcpStream::connect((address.host.as_str(), address.port))
             .await
             .map_err(|e| e.to_string())?;
@@ -138,7 +142,19 @@ impl Connector for Local {
 }
 
 fn client(urls: &[&FakeRelay]) -> (Client<Local>, Arc<Mutex<u64>>) {
+    let (client, groups, _) = client_counting(urls);
+    (client, groups)
+}
+
+fn client_counting(
+    urls: &[&FakeRelay],
+) -> (
+    Client<Local>,
+    Arc<Mutex<u64>>,
+    Arc<std::sync::atomic::AtomicU64>,
+) {
     let groups = Arc::new(Mutex::new(0));
+    let connects = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let timeouts = Timeouts {
         connect: std::time::Duration::from_secs(2),
         request: std::time::Duration::from_millis(800),
@@ -147,11 +163,13 @@ fn client(urls: &[&FakeRelay]) -> (Client<Local>, Arc<Mutex<u64>>) {
         Client::new(
             Local {
                 groups: groups.clone(),
+                connects: connects.clone(),
             },
             urls.iter().map(|r| r.url.clone()).collect(),
             timeouts,
         ),
         groups,
+        connects,
     )
 }
 
@@ -270,4 +288,93 @@ async fn bad_events_from_a_relay_are_dropped() {
     let got = client.collect(&[(LABEL, 0)]).await.unwrap();
     assert_eq!(got[0].envelopes, vec![b"genuine".to_vec()]);
     assert_eq!(got[0].answered, 1);
+}
+
+/// Starts relays and returns them in the order `LABEL` ranks them, with the third one silent.
+async fn two_good_then_a_silent_one() -> Vec<FakeRelay> {
+    let mut relays: Vec<FakeRelay> = Vec::new();
+    for _ in 0..4 {
+        relays.push(start(Mode::Normal).await);
+    }
+    // Swap in a silent relay until it ranks third.
+    loop {
+        let silent = start(Mode::Silent).await;
+        let mut urls: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
+        urls.push(silent.url.clone());
+        if relays::rank(&LABEL, &urls)[2] == silent.url {
+            relays.push(silent);
+            return relays;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_early_post_does_not_wait_for_a_silent_third_relay_and_still_hears_the_end() {
+    let relays = two_good_then_a_silent_one().await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let (client, _) = client(&refs);
+    let seen: Arc<Mutex<Vec<yap_internet::PostProgress>>> = Arc::default();
+    let sink = seen.clone();
+    let started = std::time::Instant::now();
+    let report = client
+        .post_early(
+            b"sealed",
+            &LABEL,
+            1_900_000_000_000,
+            Arc::new(move |p| sink.lock().unwrap().push(p)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.stored, 2);
+    assert!(report.first_ms <= report.second_ms);
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(500),
+        "waited {:?} for a silent relay",
+        started.elapsed()
+    );
+    // The silent relay gives up after the 800 ms answer limit; the observer then hears the end.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let progress = seen.lock().unwrap().clone();
+    assert!(progress.iter().any(|p| p.stored == 1), "the first relay is heard");
+    assert!(progress.iter().any(|p| p.stored == 2));
+    assert_eq!(progress.iter().filter(|p| p.finished).count(), 1);
+    assert!(progress.last().unwrap().finished);
+}
+
+#[tokio::test]
+async fn warmed_connections_are_used_by_the_post_and_closed_when_idle() {
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..5).map(|_| start(Mode::Normal))).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let (client, groups, connects) = client_counting(&refs);
+    client.set_idle(std::time::Duration::from_millis(300));
+    assert_eq!(client.warm(&LABEL).await.unwrap(), 3);
+    assert_eq!(client.kept_connections(), 3);
+    let after_warm = connects.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(after_warm, 3);
+    // Warming again opens nothing new.
+    assert_eq!(client.warm(&LABEL).await.unwrap(), 0);
+
+    let report = client
+        .post(b"sealed", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
+    assert_eq!(report.stored, 3);
+    assert_eq!(
+        connects.load(std::sync::atomic::Ordering::Relaxed),
+        after_warm,
+        "the post used the warm connections"
+    );
+    assert_eq!(*groups.lock().unwrap(), 1, "one label, one isolation group");
+
+    // Another label gets its own group and its own connections.
+    client
+        .post(b"x", &[4u8; 16], 1_900_000_000_000)
+        .await
+        .unwrap();
+    assert_eq!(*groups.lock().unwrap(), 2, "labels never share a group");
+
+    // Idle ones are closed.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    assert_eq!(client.kept_connections(), 0);
 }

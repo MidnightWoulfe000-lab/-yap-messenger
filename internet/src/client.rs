@@ -3,10 +3,20 @@
 
 use crate::event::{self, parse_hex_label};
 use crate::relays::{self, Address, COLLECT_FROM, POST_TO};
-use futures_util::{SinkExt, StreamExt, stream};
+use futures_util::{
+    FutureExt, SinkExt, StreamExt, future::BoxFuture, stream, stream::FuturesUnordered,
+};
 use nostr::prelude::{Event, EventId};
 use serde_json::{Value, json};
-use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::{
     WebSocketStream,
@@ -59,7 +69,33 @@ pub struct PostReport {
     pub tried: usize,
     /// Why the others failed (relay host and reason; no label or message content).
     pub failures: Vec<String>,
+    /// Milliseconds spent getting Tor ready before the first relay was tried (0 when it was ready).
+    pub ready_ms: u64,
+    /// Milliseconds from the start of the post until the first and the second relay stored the
+    /// event (0 when that never happened). Durations only.
+    pub first_ms: u64,
+    pub second_ms: u64,
 }
+
+/// How a post is going, for hosts that act at the first relay's answer (the wake-up) and at the
+/// second (stored). `finished` is true once every relay tried has answered.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PostProgress {
+    pub stored: usize,
+    pub tried: usize,
+    pub ready_ms: u64,
+    pub first_ms: u64,
+    pub second_ms: u64,
+    pub finished: bool,
+}
+
+/// Called each time a relay answers a post, from whichever task saw the answer.
+pub type Observer = Arc<dyn Fn(PostProgress) + Send + Sync>;
+
+/// Relay connections stay open this long without use, then are closed.
+pub const WARM_IDLE: Duration = Duration::from_secs(60);
+/// A reused connection that has not answered in this long is replaced by a fresh one.
+const REUSED_ANSWER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct LabelResult {
@@ -77,18 +113,217 @@ const LABELS_AT_ONCE: usize = 3;
 /// One WebSocket message: the largest event with its JSON, plus room.
 const MAX_MESSAGE: usize = 256 * 1024;
 
+/// Open relay connections kept ready for one label, with the isolation group they use. A label
+/// never shares a group, and so never a circuit, with another label.
+struct Slot<I> {
+    isolation: I,
+    conns: HashMap<String, Ws>,
+    last: Instant,
+}
+
+struct Pool<I> {
+    slots: Mutex<HashMap<[u8; 16], Slot<I>>>,
+    idle_ms: AtomicU64,
+}
+
+impl<I: Clone + Send + Sync + 'static> Pool<I> {
+    fn idle(&self) -> Duration {
+        Duration::from_millis(self.idle_ms.load(Ordering::Relaxed))
+    }
+
+    /// The label's isolation group, made on first use and kept while the label is in use.
+    fn isolation(self: &Arc<Self>, label: &[u8; 16], make: impl FnOnce() -> I) -> I {
+        let isolation = {
+            let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+            let slot = slots.entry(*label).or_insert_with(|| Slot {
+                isolation: make(),
+                conns: HashMap::new(),
+                last: Instant::now(),
+            });
+            slot.last = Instant::now();
+            slot.isolation.clone()
+        };
+        self.schedule();
+        isolation
+    }
+
+    fn has(&self, label: &[u8; 16], url: &str) -> bool {
+        let slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        slots.get(label).is_some_and(|s| s.conns.contains_key(url))
+    }
+
+    /// A kept connection that is still open, if there is one.
+    fn take(&self, label: &[u8; 16], url: &str) -> Option<Ws> {
+        let mut ws = {
+            let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+            let slot = slots.get_mut(label)?;
+            slot.last = Instant::now();
+            slot.conns.remove(url)?
+        };
+        // Anything the relay has already said about closing shows up on a poll that does not wait.
+        match ws.next().now_or_never() {
+            None | Some(Some(Ok(Message::Text(_) | Message::Ping(_) | Message::Pong(_)))) => {
+                Some(ws)
+            }
+            _ => None,
+        }
+    }
+
+    fn give(self: &Arc<Self>, label: &[u8; 16], url: &str, ws: Ws) {
+        {
+            let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(slot) = slots.get_mut(label) else {
+                return;
+            };
+            slot.last = Instant::now();
+            slot.conns.insert(url.to_owned(), ws);
+        }
+        self.schedule();
+    }
+
+    /// Closes what has been idle for too long (dropping a connection closes it).
+    fn reap(&self) {
+        let idle = self.idle();
+        self.slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|_, slot| slot.last.elapsed() < idle);
+    }
+
+    fn count(&self) -> usize {
+        let slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        slots.values().map(|s| s.conns.len()).sum()
+    }
+
+    fn schedule(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let pool = self.clone();
+        handle.spawn(async move {
+            tokio::time::sleep(pool.idle() + Duration::from_millis(50)).await;
+            pool.reap();
+        });
+    }
+}
+
+struct Inner<C: Connector> {
+    connector: Arc<C>,
+    timeouts: Timeouts,
+    pool: Arc<Pool<C::Isolation>>,
+}
+
+impl<C: Connector> Inner<C> {
+    async fn open(&self, url: &str, isolation: &C::Isolation) -> Result<Ws, String> {
+        let address = Address::parse(url)?;
+        let work = async {
+            let stream = self.connector.connect(&address, isolation).await?;
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(MAX_MESSAGE))
+                .max_frame_size(Some(MAX_MESSAGE));
+            let (ws, _) =
+                tokio_tungstenite::client_async_with_config(url.to_owned(), stream, Some(config))
+                    .await
+                    .map_err(|e| format!("websocket: {e}"))?;
+            Ok::<Ws, String>(ws)
+        };
+        match tokio::time::timeout(self.timeouts.connect, work).await {
+            Ok(r) => r,
+            Err(_) => Err("connect timed out".into()),
+        }
+    }
+
+    /// Sends the event and waits for the relay's OK. The connection comes back for reuse.
+    async fn send_event(&self, mut ws: Ws, built: &Event, answer: Duration) -> Result<Ws, String> {
+        ws.send(Message::text(json!(["EVENT", built]).to_string()))
+            .await
+            .map_err(|e| e.to_string())?;
+        let id = built.id.to_hex();
+        let wait = async {
+            loop {
+                match next_json(&mut ws).await? {
+                    v if v[0] == "OK" && v[1] == id.as_str() => {
+                        return if v[2] == true {
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "refused: {}",
+                                v[3].as_str()
+                                    .unwrap_or("no reason")
+                                    .chars()
+                                    .take(80)
+                                    .collect::<String>()
+                            ))
+                        };
+                    }
+                    v if v[0] == "NOTICE" => return Err("relay sent a notice".to_owned()),
+                    _ => {}
+                }
+            }
+        };
+        match tokio::time::timeout(answer, wait).await {
+            Ok(Ok(())) => Ok(ws),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("no answer in time".into()),
+        }
+    }
+
+    /// One relay: a kept connection when there is one (a fresh one if it has gone stale), else a
+    /// new one on the label's isolation group. A good connection is kept for the next post.
+    async fn post_one(
+        self: Arc<Self>,
+        label: [u8; 16],
+        url: String,
+        built: Arc<Event>,
+        isolation: C::Isolation,
+    ) -> (String, Result<(), String>) {
+        if let Some(ws) = self.pool.take(&label, &url) {
+            match self
+                .send_event(ws, &built, REUSED_ANSWER.min(self.timeouts.request))
+                .await
+            {
+                Ok(ws) => {
+                    self.pool.give(&label, &url, ws);
+                    return (url, Ok(()));
+                }
+                Err(e) if e.starts_with("refused") => return (url, Err(e)),
+                Err(_) => {}
+            }
+        }
+        let result = match self.open(&url, &isolation).await {
+            Err(e) => Err(e),
+            Ok(ws) => match self.send_event(ws, &built, self.timeouts.request).await {
+                Ok(ws) => {
+                    self.pool.give(&label, &url, ws);
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+        };
+        (url, result)
+    }
+}
+
 pub struct Client<C: Connector> {
+    inner: Arc<Inner<C>>,
     connector: Arc<C>,
     relays: Vec<String>,
-    timeouts: Timeouts,
 }
 
 impl<C: Connector> Client<C> {
     pub fn new(connector: C, relays: Vec<String>, timeouts: Timeouts) -> Self {
+        let connector = Arc::new(connector);
         Self {
-            connector: Arc::new(connector),
+            inner: Arc::new(Inner {
+                connector: connector.clone(),
+                timeouts,
+                pool: Arc::new(Pool {
+                    slots: Mutex::default(),
+                    idle_ms: AtomicU64::new(WARM_IDLE.as_millis() as u64),
+                }),
+            }),
+            connector,
             relays,
-            timeouts,
         }
     }
 
@@ -97,38 +332,161 @@ impl<C: Connector> Client<C> {
         &self.connector
     }
 
-    /// Posts one envelope: to the first three relays of the label's ranking that accept it, going
-    /// down the list when one refuses or fails.
+    /// How long a kept relay connection may sit unused before it is closed (default [`WARM_IDLE`]).
+    pub fn set_idle(&self, idle: Duration) {
+        self.inner
+            .pool
+            .idle_ms
+            .store(idle.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Relay connections currently kept ready.
+    pub fn kept_connections(&self) -> usize {
+        self.inner.pool.count()
+    }
+
+    /// Gets Tor ready (builds its first circuits) without posting anything.
+    pub async fn ready(&self) -> Result<(), String> {
+        self.connector.ready().await
+    }
+
+    /// Opens connections to the relays this label would be posted to, on the label's own isolation
+    /// group, so a post that follows finds them ready. They close after the idle time. Returns how
+    /// many were opened (relays that already had one are skipped).
+    pub async fn warm(&self, label: &[u8; 16]) -> Result<usize, String> {
+        self.connector.ready().await?;
+        let isolation = self
+            .inner
+            .pool
+            .isolation(label, || self.connector.isolation());
+        let ranked = relays::rank(label, &self.relays);
+        let wanted: Vec<&String> = ranked
+            .iter()
+            .take(POST_TO)
+            .filter(|url| !self.inner.pool.has(label, url))
+            .collect();
+        let opened = futures_util::future::join_all(wanted.iter().map(|url| async {
+            match self.inner.open(url, &isolation).await {
+                Ok(ws) => {
+                    self.inner.pool.give(label, url, ws);
+                    true
+                }
+                Err(_) => false,
+            }
+        }))
+        .await;
+        Ok(opened.into_iter().filter(|ok| *ok).count())
+    }
+
+    /// Posts one envelope to the first three relays of the label's ranking that accept it, going
+    /// down the list when one refuses or fails, and returns when all of them have answered.
     pub async fn post(
         &self,
         envelope: &[u8],
         label: &[u8; 16],
         expires_ms: u64,
     ) -> Result<PostReport, String> {
-        let built = event::build(envelope, label, expires_ms)?;
+        self.post_core(envelope, label, expires_ms, false, Arc::new(|_| {}))
+            .await
+    }
+
+    /// As [`Client::post`], but returns as soon as two relays have stored the event; the third
+    /// carries on in the background. `observer` hears each answer, including the later ones and a
+    /// final one with `finished` set.
+    pub async fn post_early(
+        &self,
+        envelope: &[u8],
+        label: &[u8; 16],
+        expires_ms: u64,
+        observer: Observer,
+    ) -> Result<PostReport, String> {
+        self.post_core(envelope, label, expires_ms, true, observer)
+            .await
+    }
+
+    async fn post_core(
+        &self,
+        envelope: &[u8],
+        label: &[u8; 16],
+        expires_ms: u64,
+        early: bool,
+        observer: Observer,
+    ) -> Result<PostReport, String> {
+        let started = Instant::now();
+        let built = Arc::new(event::build(envelope, label, expires_ms)?);
         self.connector.ready().await?;
-        let isolation = self.connector.isolation();
+        let ready_ms = started.elapsed().as_millis() as u64;
+        let isolation = self
+            .inner
+            .pool
+            .isolation(label, || self.connector.isolation());
         let ranked = relays::rank(label, &self.relays);
-        let mut report = PostReport::default();
+        let mut report = PostReport {
+            ready_ms,
+            ..Default::default()
+        };
+        let progress = |r: &PostReport, finished: bool| PostProgress {
+            stored: r.stored,
+            tried: r.tried,
+            ready_ms: r.ready_ms,
+            first_ms: r.first_ms,
+            second_ms: r.second_ms,
+            finished,
+        };
+        let mut pending: FuturesUnordered<BoxFuture<'static, (String, Result<(), String>)>> =
+            FuturesUnordered::new();
         let mut next = 0;
-        while report.stored < POST_TO && next < ranked.len() {
-            let take = (POST_TO - report.stored).min(ranked.len() - next);
-            let batch = &ranked[next..next + take];
-            next += take;
-            let results = futures_util::future::join_all(
-                batch
-                    .iter()
-                    .map(|url| self.post_one(url, &built, &isolation)),
-            )
-            .await;
-            for (url, result) in batch.iter().zip(results) {
-                report.tried += 1;
-                match result {
-                    Ok(()) => report.stored += 1,
-                    Err(reason) => report.failures.push(format!("{}: {reason}", short(url))),
+        loop {
+            // Up to three relays at once; a failure starts the next one down the ranking.
+            while report.stored + pending.len() < POST_TO && next < ranked.len() {
+                let url = ranked[next].clone();
+                next += 1;
+                pending.push(Box::pin(self.inner.clone().post_one(
+                    *label,
+                    url,
+                    built.clone(),
+                    isolation.clone(),
+                )));
+            }
+            let Some((url, result)) = pending.next().await else {
+                break;
+            };
+            report.tried += 1;
+            match result {
+                Ok(()) => {
+                    report.stored += 1;
+                    let at = started.elapsed().as_millis() as u64;
+                    if report.stored == 1 {
+                        report.first_ms = at;
+                    } else if report.stored == 2 {
+                        report.second_ms = at;
+                    }
                 }
+                Err(reason) => report.failures.push(format!("{}: {reason}", short(&url))),
+            }
+            observer(progress(&report, false));
+            if early && report.stored >= 2 {
+                if pending.is_empty() {
+                    observer(progress(&report, true));
+                } else {
+                    // The rest finish on their own and are heard through the observer.
+                    let (mut tail, observer) = (progress(&report, false), observer.clone());
+                    tokio::spawn(async move {
+                        while let Some((_, result)) = pending.next().await {
+                            tail.tried += 1;
+                            if result.is_ok() {
+                                tail.stored += 1;
+                            }
+                            observer(tail);
+                        }
+                        tail.finished = true;
+                        observer(tail);
+                    });
+                }
+                return Ok(report);
             }
         }
+        observer(progress(&report, true));
         Ok(report)
     }
 
@@ -173,71 +531,6 @@ impl<C: Connector> Client<C> {
         result
     }
 
-    async fn open(&self, url: &str, isolation: &C::Isolation) -> Result<Ws, String> {
-        let address = Address::parse(url)?;
-        let work = async {
-            let stream = self.connector.connect(&address, isolation).await?;
-            let config = WebSocketConfig::default()
-                .max_message_size(Some(MAX_MESSAGE))
-                .max_frame_size(Some(MAX_MESSAGE));
-            let (ws, _) =
-                tokio_tungstenite::client_async_with_config(url.to_owned(), stream, Some(config))
-                    .await
-                    .map_err(|e| format!("websocket: {e}"))?;
-            Ok::<Ws, String>(ws)
-        };
-        match tokio::time::timeout(self.timeouts.connect, work).await {
-            Ok(r) => r,
-            Err(_) => Err("connect timed out".into()),
-        }
-    }
-
-    async fn post_one(
-        &self,
-        url: &str,
-        built: &Event,
-        isolation: &C::Isolation,
-    ) -> Result<(), String> {
-        let mut ws = self.open(url, isolation).await?;
-        let sent = ws
-            .send(Message::text(json!(["EVENT", built]).to_string()))
-            .await;
-        let result = match sent {
-            Err(e) => Err(e.to_string()),
-            Ok(()) => {
-                let id = built.id.to_hex();
-                let wait = async {
-                    loop {
-                        match next_json(&mut ws).await? {
-                            v if v[0] == "OK" && v[1] == id.as_str() => {
-                                return if v[2] == true {
-                                    Ok(())
-                                } else {
-                                    Err(format!(
-                                        "refused: {}",
-                                        v[3].as_str()
-                                            .unwrap_or("no reason")
-                                            .chars()
-                                            .take(80)
-                                            .collect::<String>()
-                                    ))
-                                };
-                            }
-                            v if v[0] == "NOTICE" => return Err("relay sent a notice".to_owned()),
-                            _ => {}
-                        }
-                    }
-                };
-                match tokio::time::timeout(self.timeouts.request, wait).await {
-                    Ok(r) => r,
-                    Err(_) => Err("no answer in time".into()),
-                }
-            }
-        };
-        let _ = ws.close(None).await;
-        result
-    }
-
     /// `Ok(events)` once the relay has sent EOSE (or the request ran out of time with some events).
     async fn collect_one(
         &self,
@@ -246,7 +539,7 @@ impl<C: Connector> Client<C> {
         since: u64,
         isolation: &C::Isolation,
     ) -> Result<Vec<Event>, String> {
-        let mut ws = self.open(url, isolation).await?;
+        let mut ws = self.inner.open(url, isolation).await?;
         let request =
             json!(["REQ", "yap", {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
         ws.send(Message::text(request.to_string()))
@@ -274,7 +567,7 @@ impl<C: Connector> Client<C> {
                 }
             }
         };
-        let outcome = tokio::time::timeout(self.timeouts.request, wait).await;
+        let outcome = tokio::time::timeout(self.inner.timeouts.request, wait).await;
         let _ = ws
             .send(Message::text(json!(["CLOSE", "yap"]).to_string()))
             .await;
