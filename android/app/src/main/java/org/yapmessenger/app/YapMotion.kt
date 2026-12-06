@@ -87,7 +87,7 @@ internal object YapMotion {
     /** Back: the page being closed fades while its sheet drops. */
     fun popOut(): ExitTransition = fadeOut(exitTween(Page))
 
-    /** Sibling switch (Chats, Network, Settings; onboarding steps; the lock screen; the swap into the app). */
+    /** Sibling switch (onboarding steps; the lock screen; the swap into the app). */
     fun siblingIn(): EnterTransition = fadeIn(enterTween(Standard))
     fun siblingOut(): ExitTransition = fadeOut(exitTween(Quick))
 
@@ -159,13 +159,13 @@ internal enum class ScreenMove { Sibling, Push, Pop }
 
 /**
  * The fixed level of each screen. Motion depends only on these levels, never on where the person came from, so Back is always the exact
- * reverse of Open. Level 0 are the main tabs (siblings of each other); every other page is pushed on top of a lower level.
+ * reverse of Open. Chats (level 0) is the only root; every other page is pushed on top of a lower level.
  */
 internal fun screenLevel(screen: String): Int = when (screen) {
-    "chats", "network", "settings" -> 0
-    "conversation", "pairing", "group_join", "group_create", "profile", "preference" -> 1
-    "details", "group", "contact_identity", "connections", "licences" -> 2
-    "group_settings", "group_edit", "group_invite" -> 3
+    "chats" -> 0
+    "settings", "conversation", "group_join", "group_create" -> 1
+    "network", "pairing", "profile", "preference", "details", "group", "contact_identity" -> 2
+    "connections", "licences", "group_settings", "group_edit", "group_invite" -> 3
     else -> 0
 }
 

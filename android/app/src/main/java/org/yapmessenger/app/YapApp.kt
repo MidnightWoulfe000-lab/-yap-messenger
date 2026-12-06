@@ -543,13 +543,13 @@ internal fun YapAppContent(
                 onNotNow = { laterFriends = laterFriends + r.id }
             )
         }
+        val screens = updateTransition(screen, label = "screen")
         Box(Modifier.weight(1f)) {
             // Every screen has one fixed level (see screenLevel). A higher level is pushed on: its sheet rises while the page behind dims,
             // and going back is the exact reverse (the sheet drops, drawn on top, as the page behind returns). Chats, Network and Settings
             // are siblings and fade. All of it stops when Reduce motion is on in Yap or animations are removed in Android.
             SharedTransitionLayout(Modifier.fillMaxSize()) {
             val sharedScope = this
-            val screens = updateTransition(screen, label = "screen")
             screens.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
                 val move = screenMove(initialState, targetState)
                 when {
@@ -844,8 +844,15 @@ internal fun YapAppContent(
             }
             }
         }
-        // The sheet carries on behind the gesture bar instead of stopping above it.
-        Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
+        // The sheet carries on behind the gesture bar instead of stopping above it. While a screen is moving, this strip matches the page
+        // behind it (dimmed) so no white band flashes under the moving sheet, then settles to the sheet's white.
+        val moving = motion && screens.currentState != screens.targetState
+        val strip by androidx.compose.animation.animateColorAsState(
+            if (moving) androidx.compose.ui.graphics.lerp(YapSheetPalette.StageInk, YapSheetPalette.SheetWhite, YapMotion.BehindAlpha) else YapSheetPalette.SheetWhite,
+            animationSpec = if (moving) YapMotion.enterTween(YapMotion.Quick) else YapMotion.enterTween(YapMotion.Page),
+            label = "gesture bar strip"
+        )
+        Spacer(Modifier.fillMaxWidth().background(strip).windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
     }
     }

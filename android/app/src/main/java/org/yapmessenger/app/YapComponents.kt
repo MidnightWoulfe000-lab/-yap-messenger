@@ -328,11 +328,11 @@ internal fun YapSheetStageHeader(
 internal fun YapSheetSurface(
     modifier: Modifier = Modifier,
     showHandle: Boolean = true,
-    rise: Boolean = false,
+    rise: Boolean = true,
     content: @Composable () -> Unit
 ) {
     Surface(
-        // With [rise] the sheet springs up from the bottom as its screen opens, like a chat (see riseFromBottom).
+        // By default the sheet springs up from the bottom as its screen opens, like a chat (see riseFromBottom).
         modifier = modifier.fillMaxSize().then(if (rise) Modifier.riseFromBottom() else Modifier),
         shape = YapShapes.Sheet,
         // No outline: on phones with curved edges a side or bottom border sat right on the bezel.

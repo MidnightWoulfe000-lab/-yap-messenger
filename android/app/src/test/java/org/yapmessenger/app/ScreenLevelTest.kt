@@ -6,23 +6,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenLevelTest {
-    private val tabs = listOf("chats", "network", "settings")
+    private val tabs = listOf("chats")
     private val pushed = listOf(
-        "conversation", "pairing", "group_join", "group_create", "profile", "preference",
+        "settings", "network", "conversation", "pairing", "group_join", "group_create", "profile", "preference",
         "details", "group", "contact_identity", "connections", "licences",
         "group_settings", "group_edit", "group_invite"
     )
     private val all = tabs + pushed
 
-    @Test fun mainTabsAreSiblingsOfEachOther() {
-        for (a in tabs) for (b in tabs) assertEquals("$a to $b", ScreenMove.Sibling, screenMove(a, b))
+    @Test fun chatsIsTheOnlyRoot() {
+        assertEquals(0, screenLevel("chats"))
+        for (page in pushed) assertTrue(page, screenLevel(page) > 0)
     }
 
-    @Test fun everyOtherPageIsPushedOverTheTabs() {
+    @Test fun everyOtherPageIsPushedOverChats() {
         for (page in pushed) for (tab in tabs) {
             assertEquals("$tab to $page", ScreenMove.Push, screenMove(tab, page))
             assertEquals("$page to $tab", ScreenMove.Pop, screenMove(page, tab))
         }
+    }
+
+    @Test fun settingsPagesSitOnSettings() {
+        for (page in listOf("profile", "preference", "pairing")) assertEquals(ScreenMove.Push, screenMove("settings", page))
+        assertEquals(ScreenMove.Push, screenMove("preference", "licences"))
+        assertEquals(ScreenMove.Push, screenMove("preference", "connections"))
     }
 
     @Test fun backIsTheExactReverseOfOpenForEveryPair() {
@@ -69,10 +76,10 @@ class ScreenLevelTest {
     }
 
     @Test fun siblingsAndStillScreensMoveNoSheet() {
-        assertEquals(SheetMotion(false, false), sheetMotion("network", "chats", "network"))
+        assertEquals(SheetMotion(true, false), sheetMotion("network", "chats", "network"))
         assertEquals(SheetMotion(false, false), sheetMotion("chats", "chats", "network"))
         assertEquals(SheetMotion(false, false), sheetMotion("conversation", "conversation", "conversation"))
-        // A swap between two pages at the same level (pairing, then the new chat) is a fade, not a rise.
-        assertEquals(SheetMotion(false, false), sheetMotion("conversation", "pairing", "conversation"))
+        // Two pages at the same level swap with a fade, not a rise.
+        assertEquals(SheetMotion(false, false), sheetMotion("conversation", "group_join", "conversation"))
     }
 }

@@ -192,46 +192,27 @@ internal fun ChatsScreen(
                     Wordmark(46.dp)
                 }
                 if (!showArchived) {
+                    val statusLine = if (preview) "3 sample devices" else meshLine
+                    val meshDescription = "Mesh activity: " + (if (statusLine.isNotBlank()) statusLine else if (meshActive) "mesh is on" else "mesh is off")
                     Surface(
                         onClick = openNetwork,
-                        shape = YapShapes.Small,
+                        shape = CircleShape,
                         color = YapSheetPalette.StageCard,
                         modifier = Modifier
-                            .widthIn(max = 188.dp)
+                            .size(48.dp)
                             .border(
                                 1.dp,
                                 if (meshActive) Lime.copy(alpha = 0.45f) else YapSheetPalette.StageBorder,
-                                YapShapes.Small
+                                CircleShape
                             )
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(
-                                Modifier.size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (meshActive) Lime else YapSheetPalette.StageMuted)
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Hub,
+                                contentDescription = meshDescription,
+                                tint = if (meshActive) Lime else YapSheetPalette.StageMuted,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Column {
-                                Text(
-                                    text = "Mesh activity",
-                                    color = YapSheetPalette.StageText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
-                                val statusLine = if (preview) "3 sample devices" else meshLine
-                                if (statusLine.isNotBlank()) {
-                                    Text(
-                                        text = statusLine,
-                                        color = if (meshActive) Lime else YapSheetPalette.StageMuted,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -249,7 +230,7 @@ internal fun ChatsScreen(
             }
 
             // Rounded sheet below
-            YapSheetSurface(showHandle = false, modifier = Modifier.weight(1f)) {
+            YapSheetSurface(showHandle = false, rise = false, modifier = Modifier.weight(1f)) {
                 Column(Modifier.fillMaxSize()) {
                     AnimatedContent(showArchived, transitionSpec = {
                         if (motion) YapMotion.siblingIn() togetherWith YapMotion.siblingOut() else EnterTransition.None togetherWith ExitTransition.None
