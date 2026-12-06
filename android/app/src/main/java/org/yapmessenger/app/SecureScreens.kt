@@ -526,7 +526,7 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
                     Text(
                         when (way.id) {
                             JustYap.id -> "Yap checks for messages itself: every 30 seconds while open, every 15 minutes in the background with nearby messaging on."
-                            BuiltInWakeUps.id -> "No extra app. Yap keeps one quiet connection to ntfy.sh so friends can wake it. Android shows a small notification while this is on."
+                            BuiltInWakeUps.id -> "No extra app. Yap keeps one quiet connection to ntfy.envs.net so friends can wake it. Android shows a small notification while this is on."
                             else -> "A distributor app such as ntfy wakes Yap when a friend sends a message. The wake-up carries nothing and comes through Tor."
                         },
                         color = YapSheetPalette.SheetMuted,
@@ -551,8 +551,8 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
 @Composable
 private fun BuiltInChoices(options: InternetOptions, locked: Boolean) {
     Column(Modifier.fillMaxWidth().padding(start = 36.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(false to ("Connect directly" to "Uses less battery. ntfy.sh can see this phone's internet address and when it is woken, never who sent it or what it says."),
-            true to ("Through Tor" to "Hides this phone's internet address from ntfy.sh. Uses more battery.")).forEach { (viaTor, text) ->
+        listOf(false to ("Connect directly" to "Uses less battery. ntfy.envs.net can see this phone's internet address and when it is woken, never who sent it or what it says."),
+            true to ("Through Tor" to "Hides this phone's internet address from ntfy.envs.net. Uses more battery.")).forEach { (viaTor, text) ->
             val chosen = options.builtInViaTor == viaTor
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(YapShapes.Small)

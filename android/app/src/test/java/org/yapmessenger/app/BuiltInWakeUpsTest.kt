@@ -107,7 +107,7 @@ class BuiltInWakeUpsTest {
         val asked = mutableListOf<JSONObject>()
         val source = TorWakeSource { op, args -> assertEquals("internet_listen", op); asked += args; JSONObject().put("message", true).put("id", "z9") }
         assertEquals("z9", source.listen(config.copy(torDir = File("tor")), "123", 5_000))
-        assertEquals("https://ntfy.sh/${config.topic}", asked.single().getString("url"))
+        assertEquals("https://ntfy.envs.net/${config.topic}", asked.single().getString("url"))
         assertEquals("123", asked.single().getString("since"))
         val quiet = TorWakeSource { _, _ -> JSONObject().put("message", false) }
         assertNull(quiet.listen(config.copy(torDir = File("tor")), "123", 5_000))

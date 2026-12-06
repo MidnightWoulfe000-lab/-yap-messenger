@@ -139,3 +139,37 @@ async fn through_tor_subscribe_receives_an_empty_post() {
     );
     assert!(got.unwrap().is_some_and(|id| !id.is_empty()));
 }
+
+/// Measures how reliably empty POSTs reach public ntfy servers through Tor (each attempt is a fresh
+/// isolation group, and `post_empty` tries up to four circuits). Servers come from
+/// `YAP_NTFY_SERVERS` (comma separated hosts); ten posts each, a few seconds apart.
+#[tokio::test]
+#[ignore = "uses the internet through Tor"]
+async fn tor_post_reliability_per_server() {
+    let dir = std::env::var_os("YAP_TOR_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("yap-internet-real-test"));
+    let tor = yap_internet::tor_client(dir).unwrap();
+    let servers = std::env::var("YAP_NTFY_SERVERS").unwrap_or_else(|_| "ntfy.sh".into());
+    for host in servers.split(',') {
+        let (mut ok, mut times, mut kinds) = (0, Vec::new(), Vec::<String>::new());
+        for _ in 0..10 {
+            let url = format!("https://{host}/{}", topic());
+            let started = Instant::now();
+            match post_empty(tor.connector().as_ref(), &url, Duration::from_secs(90)).await {
+                Ok(200) => {
+                    ok += 1;
+                    times.push(started.elapsed());
+                }
+                Ok(status) => kinds.push(format!("status {status}")),
+                Err(e) => kinds.push(e.replace(host, "<host>").chars().take(70).collect()),
+            }
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+        times.sort();
+        println!(
+            "{host}: {ok}/10 ok, median {:?}, failures {kinds:?}",
+            times.get(times.len() / 2)
+        );
+    }
+}

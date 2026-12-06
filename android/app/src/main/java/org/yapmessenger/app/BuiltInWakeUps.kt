@@ -45,7 +45,7 @@ internal data class BuiltInConfig(val topic: String, val viaTor: Boolean, val se
 /** Topic names, addresses, stream events and retry timing. All pure, so all tested. */
 internal object WakeTopic {
     /** The public ntfy server (configurable here; the address friends are given is built from it). */
-    const val DEFAULT_SERVER = "https://ntfy.sh"
+    const val DEFAULT_SERVER = "https://ntfy.envs.net"
     const val MIN_LENGTH = 32
     private const val LENGTH = 40
     private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"

@@ -37,9 +37,9 @@ way name and photo updates already travel.
   through Tor) or why. Anyone holding the URL could wake the phone; only friends get it, and
   the phone limits how often a wake-up makes it collect.
 - **Built-in (no extra app):** Yap itself keeps one quiet connection to a public ntfy server
-  (ntfy.sh by default, one constant in the code) and listens on its own private topic.
+  (ntfy.envs.net by default, one constant in the code; through Tor on 6 December 2026 ntfy.sh took 2 of 10 posts and ntfy.envs.net 10 of 10) and listens on its own private topic.
   - The topic is 40 random URL-safe characters made on the phone when the user switches to
-    Built-in, and again on **New address**. Its address (`https://ntfy.sh/<topic>`) goes to
+    Built-in, and again on **New address**. Its address (`https://ntfy.envs.net/<topic>`) goes to
     friends exactly like a UnifiedPush address (the same `push_endpoint_set`, the same hidden
     message to friends paired in person), so the sending side is unchanged. Switching away
     clears the topic and tells friends to stop (an empty value). Anyone holding the topic can
