@@ -1552,7 +1552,9 @@ pub async fn transact(
         }
         "expected_labels" => state.expected_labels(
             args.get("since").and_then(Value::as_u64).unwrap_or(0),
-            args.get("until").and_then(Value::as_u64).unwrap_or(u64::MAX),
+            args.get("until")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX),
             now,
         )?,
         "group_catchup_open" => {

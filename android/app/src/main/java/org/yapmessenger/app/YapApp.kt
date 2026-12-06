@@ -58,6 +58,9 @@ internal interface YapAppHost {
     val meshDiscoverable: Boolean
     val relayUrl: String
     val relayConfigured: Boolean
+    /** Whether messages also travel over the internet (public relays through Tor). */
+    val internetMessages: Boolean
+    fun switchInternetMessages(on: Boolean)
     val relayQueued: Int
     val createdGroup: String?
     fun clearCreatedGroup()
@@ -178,6 +181,8 @@ private fun rememberSecureAppHost(
             override val meshDiscoverable get() = secure.meshDiscoverable
             override val relayUrl get() = secure.relayUrl
             override val relayConfigured get() = secure.relayConfigured
+            override val internetMessages get() = secure.internetMessages
+            override fun switchInternetMessages(on: Boolean) = secure.switchInternetMessages(on)
             override val relayQueued get() = secure.relayQueued
             override val createdGroup get() = secure.createdGroup
             override fun clearCreatedGroup() { secure.createdGroup = null }
@@ -664,7 +669,7 @@ internal fun YapAppContent(
                         internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
                         route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                         reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
-                        removeRelay = host::removeRelay, back = { back() }
+                        removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, back = { back() }
                     )
                     !preview && settingsPage == "About Yap" -> AboutMessagingScreen(licences = { screen = "licences" }, back = { back() })
                     else -> PreferenceScreen(settingsPage, preview, reduceMotion,
@@ -683,7 +688,7 @@ internal fun YapAppContent(
                     internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
                     route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                     reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
-                    removeRelay = host::removeRelay, back = { back() }
+                    removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, back = { back() }
                 )
                 "group_invite" -> run {
                     val id = inviteGroupId.ifEmpty { null }
@@ -977,6 +982,8 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override var meshDiscoverable by mutableStateOf(true)
     override var relayUrl by mutableStateOf("")
     override var relayConfigured by mutableStateOf(false)
+    override var internetMessages by mutableStateOf(true)
+    override fun switchInternetMessages(on: Boolean) { internetMessages = on }
     override val relayQueued = 0
     override var createdGroup by mutableStateOf<String?>(null)
     override fun clearCreatedGroup() { createdGroup = null }
