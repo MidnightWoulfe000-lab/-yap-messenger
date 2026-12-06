@@ -16,7 +16,7 @@ android {
         // The version name ends with the same number as the APK (yap-debug-NNNN.apk), so Settings shows which build is installed.
         val build = System.getenv("YAP_BUILD_NUMBER")?.toIntOrNull()?.let { 1000 + it }
         versionCode = build ?: 2
-        versionName = "0.8.${build ?: 0}-debug"
+        versionName = "0.9.${build ?: 0}-debug"
         buildConfigField("String", "UPDATE_REPO", "\"MidnightWoulfe000-lab/-yap-messenger\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
