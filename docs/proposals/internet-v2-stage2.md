@@ -94,10 +94,48 @@ way name and photo updates already travel.
   not listed.
 - Receiving: the onion service accepts only sealed envelopes, size-limited and rate-limited,
   and passes them to the endpoint's existing `receive`, which ignores anything it cannot open.
-- Setting: **Direct when both are online**, on by default, under Messages over the internet.
+- Setting: **Direct through Tor (fallback)**, under Messages over the internet. **Off by default
+  as an emergency fallback (owner's decision, 6 December 2026):** the relays are fast enough that
+  keeping an onion service and warm connections open costs more battery than it saves. The
+  setting reads "Only when both phones are open. Uses more battery." Nothing else about direct
+  changes when it is turned on.
 - Costs stated honestly: it keeps a Tor connection open while Yap is open (battery, not yet
   measured), and onion service hosting in Arti is still marked experimental by the Tor
   Project.
+
+## Speed (7 December 2026 branch; not yet tried on real phones)
+
+The owner saw about 4 to 5 seconds from Send to the message being relayed, and 12 to 42 seconds
+from a wake-up to the messages being collected. Nothing changes in the formats, the relay
+ranking, the relay counts, or the rule of one Tor isolation group per label.
+
+Sending:
+- A queued message (text, photo, reply, group message, reaction) is posted at once instead of
+  waiting for the 3-second pump, and Yap keeps pumping for 30 seconds after it, with a partial
+  wake lock held while posts are in flight, so closing Yap straight after Send still posts it.
+- Tor starts as soon as Yap is running (opening the identity, coming to the foreground, nearby
+  messaging), not at the first send.
+- The label's first three relays are tried side by side; the message counts as stored at the
+  second relay's answer (the third carries on). The wake-up goes at the first relay's answer.
+- Each label keeps its own isolation group and the relay connections it opened for 60 seconds
+  idle. Opening a chat (and coming to the foreground, for the last two friends written to)
+  opens those connections ahead of the send. **Limit:** the current sending label cannot be
+  computed outside the endpoint, so this only works once a message to that friend has gone out
+  in the same hour. A read-only endpoint operation giving the sending label would make it work
+  for the first message too (needs a separate review; not done).
+
+Receiving after a wake-up: the hot labels (this hour, and the neighbouring hour near a boundary)
+are asked first, two to a request and four requests at once, each delivering its envelopes as
+it returns; the cold labels follow, six to a request, also side by side. Receiving connections
+are not kept warm (each label still uses its own circuit, made when asked).
+
+Logged (durations and counts only): send pressed to offered, thread wait, Tor ready, first and
+second relay, the wake-up's start and length, woken to first envelope, woken to round finished.
+
+Measured on the emulator (API 35, stated as emulator): Tor ready from launch 7.7 s, now
+started at launch rather than at the first send. The emulator has no friends, so a real
+send, the per-relay times and the wake-up round could not be measured; the before numbers are
+the owner's phone logs above, and no after numbers on real phones exist yet.
 
 ## Not in stage 2
 
