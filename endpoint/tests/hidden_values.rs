@@ -306,6 +306,49 @@ fn values_set_before_pairing_reach_the_friend_in_both_directions() {
     assert_eq!(fa[0]["push"], "https://ntfy.example/bobbob");
 }
 
+/// What a hidden value costs on the wire: how many envelopes, and how big each is. The internet
+/// route refuses an envelope over 65,536 bytes, so every one of these must fit.
+#[test]
+fn a_hidden_value_travels_as_a_few_small_envelopes() {
+    let (mut a, _b) = paired("sizes");
+    let (addr, week) = onion("2026-W49");
+    call(&mut a, "onion_set", json!({"address":addr,"week":week}));
+    call(&mut a, "view", json!({}));
+    let out = call(&mut a, "pending", json!({"force":true}));
+    let sizes: Vec<usize> = out["data"]["packets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] == "envelope")
+        .map(|p| p["bytes"].as_str().unwrap().len() * 3 / 4)
+        .collect();
+    eprintln!("hidden value envelope sizes: {sizes:?}");
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|s| *s <= 65_536), "sizes: {sizes:?}");
+}
+
+/// The internet route hands envelopes over in whatever order the relays return them, and a few
+/// at a time. A hidden value whose piece comes before its manifest still arrives.
+#[test]
+fn a_hidden_value_arrives_when_its_piece_comes_before_its_manifest() {
+    let (mut a, mut b) = paired("reversed");
+    let (addr, week) = onion("2026-W49");
+    call(&mut a, "onion_set", json!({"address":addr,"week":week}));
+    call(&mut a, "view", json!({}));
+    let mut packets: Vec<Value> = call(&mut a, "pending", json!({"force":true}))["data"]["packets"]
+        .as_array()
+        .unwrap()
+        .clone();
+    packets.reverse();
+    for p in packets {
+        let r = call(&mut b, "receive", json!({"bytes":p["bytes"],"via":"internet"}));
+        call(&mut a, "ack", json!({"key":r["data"]["custody"],"via":"internet"}));
+        call(&mut b, "view", json!({}));
+    }
+    settle(&mut a, &mut b);
+    assert_eq!(friends(&mut b)[0]["onion"], addr.as_str());
+}
+
 /// Chat messages flowing between the phones while the values are sent do not lose them.
 #[test]
 fn values_survive_chat_traffic_in_both_directions() {
