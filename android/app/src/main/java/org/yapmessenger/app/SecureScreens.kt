@@ -538,7 +538,7 @@ private fun InternetExtras(options: InternetOptions, locked: Boolean) {
                 color = YapSheetPalette.SheetMuted,
                 style = MaterialTheme.typography.bodyMedium
             )
-            androidx.compose.material3.TextButton(onClick = { runCatching { links.openUri(UnifiedPushWakeUps.DISTRIBUTOR_HELP) } }) { Text("Get ntfy (ntfy.sh)") }
+            androidx.compose.material3.TextButton(onClick = { runCatching { links.openUri(UnifiedPushWakeUps.DISTRIBUTOR_HELP) } }) { Text("Get ntfy (ntfy.sh)", color = YapSheetPalette.PillActiveText, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
         }
     }
 }
