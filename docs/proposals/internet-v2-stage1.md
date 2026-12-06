@@ -1,6 +1,6 @@
 # Internet v2, stage 1: held-for-later messages through Tor
 
-**Status: approved to build by the owner (6 December 2026). Not independently reviewed.**
+**Status: built; confirmed working between two phones by the owner (6 December 2026). Not independently reviewed.**
 This is the first piece of [Internet v2](internet-v2.md). It adds no cryptography: messages
 are the same sealed envelopes the mesh carries, and the new parts are transport only
 (Tor through Arti, and public Nostr relays).

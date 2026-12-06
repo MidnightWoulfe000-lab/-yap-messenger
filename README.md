@@ -79,7 +79,7 @@ Anything your phone says to strangers nearby is built to be forgettable. Your ph
 
 ### What about the internet?
 
-For now, Yap's messages travel between nearby phones only. An internet relay (a server that would hold sealed messages it can't open until the other phone collects them) is in the code, but it's set aside for now and not part of how Yap is used today.
+When a friend isn't nearby, Yap also sends your message over the internet. It leaves the sealed message on three free public relays (Nostr relays, run by volunteers), always through Tor, which is built into Yap, so the relays never see your internet address. Your friend's Yap collects it when it's online, even if you're both online at different times. The relays can't open messages and can't tell which hourly addresses belong to the same person. There's nothing to set up: it's one switch, **Messages over the internet**, on by default. The owner confirmed it working between two phones on 6 December 2026. Photos don't go over the internet yet, and with Yap closed it checks only every 15 minutes while the mesh service runs.
 
 ### One switch
 
@@ -144,7 +144,7 @@ This is a debug build for development testing. The first release's limits are in
 ### What is being built
 
 - **Backing up your profile, friends and groups**, so a new phone doesn't mean starting again. You choose Off, Easy (locked with your phone's screen lock), Strict (locked with a recovery code only you hold), or a place you choose (any cloud app or a USB stick), plus moving straight from an old phone to a new one. Messages are not included. The [plan](docs/proposals/profile-backup-v1.md) and [specification](docs/proposals/profile-backup-spec-v1.md) are waiting for an outside review before anything is built.
-- **Messages over the internet, with nothing to set up**: straight between phones when both are online, held for later when one is offline, and the mesh when there's no internet, without showing anyone your internet address. The first piece, held-for-later messages on public Nostr relays through Tor (a **Messages over the internet** switch, on by default), is built and passes its automated tests, but it has not yet been tried between two phones, so it isn't listed under what works. See [stage 1](docs/proposals/internet-v2-stage1.md); the wider [plan](docs/proposals/internet-v2.md) is still a draft waiting for decisions and a review.
+- **More internet**: photos over the internet, faster wake-ups (Google push in the Play Store build, UnifiedPush or Yap's own checks in the open build), direct phone-to-phone through Tor when both are online, and phones with signal passing on nearby messages. See [Internet v2](docs/proposals/internet-v2.md).
 - **More for messages**: editing, delete for everyone, mentions and disappearing messages. See [message extras](docs/proposals/message-extras-v1.md).
 - The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them.
 
