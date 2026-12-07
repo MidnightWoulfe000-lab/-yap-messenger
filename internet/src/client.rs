@@ -2,7 +2,8 @@
 //! local socket.
 
 use crate::event::{self, parse_hex_label};
-use crate::relays::{self, Address, COLLECT_FROM, POST_TO};
+use crate::health::{Failure, Health, Kind, now_ms};
+use crate::relays::{self, Address, COLLECT_FROM, POST_TO, PostWalk};
 use futures_util::{
     FutureExt, SinkExt, StreamExt, future::BoxFuture, stream, stream::FuturesUnordered,
 };
@@ -48,6 +49,9 @@ pub trait Connector: Send + Sync + 'static {
 pub struct Timeouts {
     /// Opening the stream and the WebSocket.
     pub connect: Duration,
+    /// Opening the stream and the WebSocket to a relay's onion address, before falling back to
+    /// its clearnet address.
+    pub onion: Duration,
     /// Waiting for a relay's answer to one post or one request.
     pub request: Duration,
 }
@@ -56,9 +60,17 @@ impl Default for Timeouts {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(20),
+            onion: Duration::from_secs(15),
             request: Duration::from_secs(15),
         }
     }
+}
+
+/// A relay that said no to a post, for the host's log: its host and the kind of reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub host: String,
+    pub kind: &'static str,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -77,6 +89,9 @@ pub struct PostReport {
     pub second_ms: u64,
     /// Hosts (not full addresses) of the relays that said the event is stored.
     pub stored_hosts: Vec<String>,
+    /// The relays that answered with a refusal, and the kind of reason (`rate-limited`,
+    /// `too-large`, `blocked`, `invalid` or `other`).
+    pub refused: Vec<Refusal>,
 }
 
 /// How a post is going, for hosts that act at the first relay's answer (the wake-up) and at the
@@ -91,6 +106,8 @@ pub struct PostProgress {
     pub finished: bool,
     /// Hosts of the relays that have stored the event so far.
     pub stored_hosts: Vec<String>,
+    /// The relays that have refused it so far, and the kind of reason.
+    pub refused: Vec<Refusal>,
 }
 
 /// Called each time a relay answers a post, from whichever task saw the answer.
@@ -220,33 +237,118 @@ struct Inner<C: Connector> {
     /// Waits (milliseconds) before a live subscription's dropped relay is tried again; the last
     /// one repeats.
     live_backoff_ms: Mutex<Vec<u64>>,
+    /// What this phone has seen of each relay (memory only; see `health.rs`).
+    health: Arc<Health>,
+    /// Clearnet relay URL to its onion URL, for the relays that list one.
+    onions: HashMap<String, String>,
+}
+
+/// The key a relay's health is kept under: its host, plus the port when it is not the usual one
+/// (only local test relays have those).
+fn health_key(url: &str) -> String {
+    match Address::parse(url) {
+        Ok(a) if a.port == if a.tls { 443 } else { 80 } => a.host,
+        Ok(a) => format!("{}:{}", a.host, a.port),
+        Err(_) => String::new(),
+    }
+}
+
+/// The reason in a relay's `["NOTICE", text]` or `["CLOSED", sub, text]`.
+fn relay_words(v: &Value) -> String {
+    let text = if v[0] == "CLOSED" { &v[2] } else { &v[1] };
+    text.as_str()
+        .filter(|t| !t.is_empty())
+        .unwrap_or("no reason")
+        .chars()
+        .take(80)
+        .collect()
+}
+
+/// A failed WebSocket handshake: an HTTP answer says something about why.
+fn handshake_failure(e: &tokio_tungstenite::tungstenite::Error) -> Failure {
+    use tokio_tungstenite::tungstenite::Error;
+    match e {
+        Error::Http(response) => {
+            let status = response.status().as_u16();
+            let reason = format!("websocket: HTTP {status}");
+            match status {
+                429 => Failure::new(Kind::RateLimited, reason),
+                401..=403 => Failure::new(Kind::Blocked, reason),
+                _ => Failure::connect(reason),
+            }
+        }
+        other => Failure::connect(format!("websocket: {other}")),
+    }
 }
 
 impl<C: Connector> Inner<C> {
-    async fn open(&self, url: &str, isolation: &C::Isolation) -> Result<Ws, String> {
-        let address = Address::parse(url)?;
+    fn unhealthy(&self, url: &str) -> bool {
+        self.health.is_unhealthy(&health_key(url), now_ms())
+    }
+
+    /// Records how an operation on `url` went.
+    fn note(&self, url: &str, outcome: Result<(), &Failure>) {
+        match outcome {
+            Ok(()) => self.health.ok(&health_key(url)),
+            Err(failure) => {
+                self.health.failed(&health_key(url), failure, now_ms());
+            }
+        }
+    }
+
+    /// Opens a connection to a relay: its onion address first when it lists one (and that route
+    /// has not just failed), then its clearnet address. An onion failure is recorded for the onion
+    /// route only; the relay is the same either way, so which route answered changes nothing
+    /// about where messages are stored.
+    async fn open(&self, url: &str, isolation: &C::Isolation) -> Result<Ws, Failure> {
+        if let Some(onion) = self.onions.get(url) {
+            let key = health_key(url);
+            if self.health.onion_usable(&key, now_ms()) {
+                match self.open_route(onion, isolation, self.timeouts.onion).await {
+                    Ok(ws) => {
+                        self.health.onion_ok(&key);
+                        return Ok(ws);
+                    }
+                    Err(failure) => self.health.onion_failed(&key, &failure.reason, now_ms()),
+                }
+            }
+        }
+        self.open_route(url, isolation, self.timeouts.connect).await
+    }
+
+    async fn open_route(
+        &self,
+        url: &str,
+        isolation: &C::Isolation,
+        limit: Duration,
+    ) -> Result<Ws, Failure> {
+        let address = Address::parse(url).map_err(Failure::connect)?;
         let work = async {
-            let stream = self.connector.connect(&address, isolation).await?;
+            let stream = self
+                .connector
+                .connect(&address, isolation)
+                .await
+                .map_err(Failure::connect)?;
             let config = WebSocketConfig::default()
                 .max_message_size(Some(MAX_MESSAGE))
                 .max_frame_size(Some(MAX_MESSAGE));
             let (ws, _) =
                 tokio_tungstenite::client_async_with_config(url.to_owned(), stream, Some(config))
                     .await
-                    .map_err(|e| format!("websocket: {e}"))?;
-            Ok::<Ws, String>(ws)
+                    .map_err(|e| handshake_failure(&e))?;
+            Ok::<Ws, Failure>(ws)
         };
-        match tokio::time::timeout(self.timeouts.connect, work).await {
+        match tokio::time::timeout(limit, work).await {
             Ok(r) => r,
-            Err(_) => Err("connect timed out".into()),
+            Err(_) => Err(Failure::timeout("connect timed out")),
         }
     }
 
     /// Sends the event and waits for the relay's OK. The connection comes back for reuse.
-    async fn send_event(&self, mut ws: Ws, built: &Event, answer: Duration) -> Result<Ws, String> {
+    async fn send_event(&self, mut ws: Ws, built: &Event, answer: Duration) -> Result<Ws, Failure> {
         ws.send(Message::text(json!(["EVENT", built]).to_string()))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Failure::connect(e.to_string()))?;
         let id = built.id.to_hex();
         let wait = async {
             loop {
@@ -255,17 +357,17 @@ impl<C: Connector> Inner<C> {
                         return if v[2] == true {
                             Ok(())
                         } else {
-                            Err(format!(
-                                "refused: {}",
-                                v[3].as_str()
+                            Err(Failure::refused(
+                                &v[3]
+                                    .as_str()
                                     .unwrap_or("no reason")
                                     .chars()
                                     .take(80)
-                                    .collect::<String>()
+                                    .collect::<String>(),
                             ))
                         };
                     }
-                    v if v[0] == "NOTICE" => return Err("relay sent a notice".to_owned()),
+                    v if v[0] == "NOTICE" => return Err(Failure::refused(&relay_words(&v))),
                     _ => {}
                 }
             }
@@ -273,7 +375,7 @@ impl<C: Connector> Inner<C> {
         match tokio::time::timeout(answer, wait).await {
             Ok(Ok(())) => Ok(ws),
             Ok(Err(e)) => Err(e),
-            Err(_) => Err("no answer in time".into()),
+            Err(_) => Err(Failure::timeout("no answer in time")),
         }
     }
 
@@ -285,7 +387,7 @@ impl<C: Connector> Inner<C> {
         url: String,
         built: Arc<Event>,
         isolation: C::Isolation,
-    ) -> (String, Result<(), String>) {
+    ) -> (String, Result<(), Failure>) {
         if let Some(ws) = self.pool.take(&label, &url) {
             match self
                 .send_event(ws, &built, REUSED_ANSWER.min(self.timeouts.request))
@@ -293,9 +395,14 @@ impl<C: Connector> Inner<C> {
             {
                 Ok(ws) => {
                     self.pool.give(&label, &url, ws);
+                    self.note(&url, Ok(()));
                     return (url, Ok(()));
                 }
-                Err(e) if e.starts_with("refused") => return (url, Err(e)),
+                Err(e) if e.is_refusal() => {
+                    self.note(&url, Err(&e));
+                    return (url, Err(e));
+                }
+                // A kept connection that has gone stale says nothing about the relay.
                 Err(_) => {}
             }
         }
@@ -309,6 +416,7 @@ impl<C: Connector> Inner<C> {
                 Err(e) => Err(e),
             },
         };
+        self.note(&url, result.as_ref().map(|_| ()));
         (url, result)
     }
 }
@@ -321,6 +429,17 @@ pub struct Client<C: Connector> {
 
 impl<C: Connector> Client<C> {
     pub fn new(connector: C, relays: Vec<String>, timeouts: Timeouts) -> Self {
+        Self::with_onions(connector, relays, timeouts, Vec::new())
+    }
+
+    /// As [`Client::new`], with onion addresses for some relays: `(clearnet URL, onion URL)`.
+    /// The ranking still uses the clearnet URLs only, so the onion addresses move nothing.
+    pub fn with_onions(
+        connector: C,
+        relays: Vec<String>,
+        timeouts: Timeouts,
+        onions: Vec<(String, String)>,
+    ) -> Self {
         let connector = Arc::new(connector);
         Self {
             inner: Arc::new(Inner {
@@ -331,10 +450,17 @@ impl<C: Connector> Client<C> {
                     idle_ms: AtomicU64::new(WARM_IDLE.as_millis() as u64),
                 }),
                 live_backoff_ms: Mutex::new(LIVE_BACKOFF_MS.to_vec()),
+                health: Arc::new(Health::default()),
+                onions: onions.into_iter().collect(),
             }),
             connector,
             relays,
         }
+    }
+
+    /// What this phone has seen of each relay.
+    pub fn health(&self) -> &Arc<Health> {
+        &self.inner.health
     }
 
     /// The connector, for direct hand-over and wake-ups.
@@ -382,9 +508,17 @@ impl<C: Connector> Client<C> {
             .pool
             .isolation(label, || self.connector.isolation());
         let ranked = relays::rank(label, &self.relays);
-        let wanted: Vec<&String> = ranked
+        // The relays a post would go to now (an unhealthy one is passed over as a post would).
+        let mut walk = PostWalk::new(&ranked);
+        let mut targets = Vec::new();
+        while targets.len() < POST_TO {
+            match walk.next_target(|u| self.inner.unhealthy(u)) {
+                Some(url) => targets.push(url),
+                None => break,
+            }
+        }
+        let wanted: Vec<&String> = targets
             .iter()
-            .take(POST_TO)
             .filter(|url| !self.inner.pool.has(label, url))
             .collect();
         let opened = futures_util::future::join_all(wanted.iter().map(|url| async {
@@ -455,15 +589,19 @@ impl<C: Connector> Client<C> {
             second_ms: r.second_ms,
             finished,
             stored_hosts: r.stored_hosts.clone(),
+            refused: r.refused.clone(),
         };
-        let mut pending: FuturesUnordered<BoxFuture<'static, (String, Result<(), String>)>> =
+        let mut pending: FuturesUnordered<BoxFuture<'static, (String, Result<(), Failure>)>> =
             FuturesUnordered::new();
-        let mut next = 0;
+        let mut walk = PostWalk::new(&ranked);
         loop {
-            // Up to three relays at once; a failure starts the next one down the ranking.
-            while report.stored + pending.len() < POST_TO && next < ranked.len() {
-                let url = ranked[next].clone();
-                next += 1;
+            // Up to three relays at once; a failure starts the next one down the ranking. A relay
+            // this phone marks unhealthy is passed over within the budget `PostWalk` keeps, so the
+            // post stays among the relays any collector asks (see `relays.rs`).
+            while report.stored + pending.len() < POST_TO {
+                let Some(url) = walk.next_target(|u| self.inner.unhealthy(u)) else {
+                    break;
+                };
                 pending.push(Box::pin(self.inner.clone().post_one(
                     *label,
                     url,
@@ -486,7 +624,16 @@ impl<C: Connector> Client<C> {
                         report.second_ms = at;
                     }
                 }
-                Err(reason) => report.failures.push(format!("{}: {reason}", short(&url))),
+                Err(failure) => {
+                    walk.failed();
+                    if failure.is_refusal() {
+                        report.refused.push(Refusal {
+                            host: short(&url),
+                            kind: failure.kind.name(),
+                        });
+                    }
+                    report.failures.push(format!("{}: {failure}", short(&url)));
+                }
             }
             observer(progress(&report, false));
             if early && report.stored >= 2 {
@@ -501,6 +648,13 @@ impl<C: Connector> Client<C> {
                             if result.is_ok() {
                                 tail.stored += 1;
                                 tail.stored_hosts.push(short(&url));
+                            } else if let Err(failure) = &result
+                                && failure.is_refusal()
+                            {
+                                tail.refused.push(Refusal {
+                                    host: short(&url),
+                                    kind: failure.kind.name(),
+                                });
                             }
                             observer(tail.clone());
                         }
@@ -530,7 +684,9 @@ impl<C: Connector> Client<C> {
     async fn collect_label(&self, label: [u8; 16], since: u64) -> LabelResult {
         let isolation = self.connector.isolation();
         let ranked = relays::rank(&label, &self.relays);
-        let asked = &ranked[..COLLECT_FROM.min(ranked.len())];
+        // The label's five ranked relays, always, plus one more down the ranking for each of them
+        // this phone marks unhealthy (see `relays.rs`).
+        let asked = relays::collect_set(&ranked, |u| self.inner.unhealthy(u));
         let answers = futures_util::future::join_all(
             asked
                 .iter()
@@ -559,19 +715,36 @@ impl<C: Connector> Client<C> {
     }
 
     /// `Ok(events)` once the relay has sent EOSE (or the request ran out of time with some events).
+    /// Records the outcome for the relay's health.
     async fn collect_one(
         &self,
         url: &str,
         label: &[u8; 16],
         since: u64,
         isolation: &C::Isolation,
-    ) -> Result<Vec<Event>, String> {
+    ) -> Result<Vec<Event>, Failure> {
+        let result = self.collect_one_inner(url, label, since, isolation).await;
+        match &result {
+            Ok((_, None)) => self.inner.note(url, Ok(())),
+            Ok((_, Some(partial))) | Err(partial) => self.inner.note(url, Err(partial)),
+        }
+        result.map(|(events, _)| events)
+    }
+
+    /// Events, and a failure to record when the relay never reached EOSE but sent some events.
+    async fn collect_one_inner(
+        &self,
+        url: &str,
+        label: &[u8; 16],
+        since: u64,
+        isolation: &C::Isolation,
+    ) -> Result<(Vec<Event>, Option<Failure>), Failure> {
         let mut ws = self.inner.open(url, isolation).await?;
         let request =
             json!(["REQ", "yap", {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
         ws.send(Message::text(request.to_string()))
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Failure::connect(e.to_string()))?;
         let mut events = Vec::new();
         let mut finished = false;
         let wait = async {
@@ -590,7 +763,7 @@ impl<C: Connector> Client<C> {
                     finished = true;
                     return Ok(());
                 } else if v[0] == "CLOSED" || v[0] == "NOTICE" {
-                    return Err("relay refused the request".to_owned());
+                    return Err(Failure::refused(&relay_words(&v)));
                 }
             }
         };
@@ -600,11 +773,14 @@ impl<C: Connector> Client<C> {
             .await;
         let _ = ws.close(None).await;
         match outcome {
-            Ok(Ok(())) => Ok(events),
+            Ok(Ok(())) => Ok((events, None)),
             Ok(Err(e)) => Err(e),
             // Out of time: keep what arrived, but do not count the relay as having answered fully.
-            Err(_) if !finished && !events.is_empty() => Ok(events),
-            Err(_) => Err("no answer in time".into()),
+            Err(_) if !finished && !events.is_empty() => Ok((
+                events,
+                Some(Failure::timeout("no end of stored events in time")),
+            )),
+            Err(_) => Err(Failure::timeout("no answer in time")),
         }
     }
 }
@@ -766,17 +942,23 @@ impl<C: Connector> LiveSubscription<C> {
             }
             // One isolation group for this label, whichever relay and however often it reconnects.
             let isolation = self.inner.connector.isolation();
-            let tasks = relays::rank(label, &self.relays)
-                .into_iter()
-                .take(LIVE_RELAYS)
-                .map(|url| {
+            let ranked = Arc::new(relays::rank(label, &self.relays));
+            // The label's first three relays always; the next two only while this phone marks one
+            // of the earlier ones unhealthy, so that three working relays stay open.
+            let tasks = (0..COLLECT_FROM.min(ranked.len()))
+                .map(|position| {
+                    let spare = (position >= LIVE_RELAYS).then(|| Spare {
+                        ranked: ranked.clone(),
+                        position,
+                    });
                     self.handle.spawn(live_relay(
                         self.inner.clone(),
                         self.shared.clone(),
                         *label,
-                        url,
+                        ranked[position].clone(),
                         isolation.clone(),
                         *since,
+                        spare,
                     ))
                 })
                 .collect();
@@ -845,12 +1027,33 @@ async fn live_relay<C: Connector>(
     url: String,
     isolation: C::Isolation,
     first_since: u64,
+    spare: Option<Spare>,
 ) {
     let host = short(&url);
     let mut failures = 0usize;
     loop {
+        // A spare stays disconnected until a relay ahead of it is unhealthy.
+        while spare.as_ref().is_some_and(|s| !s.needed(&inner)) {
+            tokio::time::sleep(SPARE_CHECK).await;
+        }
+        // A relay this phone has marked unhealthy is left alone until its back-off is over; the
+        // spares behind it cover for it meanwhile.
+        let until = inner.health.unhealthy_until_ms(&health_key(&url));
+        let left = until.saturating_sub(now_ms());
+        if left > 0 {
+            tokio::time::sleep(Duration::from_millis(left)).await;
+        }
         let since = shared.resume_since(&label, first_since);
-        let healthy = live_session(&inner, &shared, &label, &url, &host, &isolation, since).await;
+        let healthy = live_session(
+            &inner,
+            &shared,
+            &label,
+            &url,
+            &isolation,
+            since,
+            spare.as_ref(),
+        )
+        .await;
         shared.set_answered(&label, &host, false);
         if healthy {
             failures = 0;
@@ -867,41 +1070,83 @@ async fn live_relay<C: Connector>(
     }
 }
 
+/// How often a live spare checks whether it is still needed.
+const SPARE_CHECK: Duration = Duration::from_secs(10);
+
+/// A live connection beyond the first three of a label's ranking.
+struct Spare {
+    ranked: Arc<Vec<String>>,
+    position: usize,
+}
+
+impl Spare {
+    fn needed<C: Connector>(&self, inner: &Inner<C>) -> bool {
+        relays::spare_needed(&self.ranked, self.position, LIVE_RELAYS, |u| {
+            inner.unhealthy(u)
+        })
+    }
+}
+
 /// One connection. True when the relay got as far as EOSE before it ended.
 async fn live_session<C: Connector>(
     inner: &Arc<Inner<C>>,
     shared: &Arc<LiveShared>,
     label: &[u8; 16],
     url: &str,
-    host: &str,
     isolation: &C::Isolation,
     since: u64,
+    spare: Option<&Spare>,
 ) -> bool {
+    let host = short(url);
+    let host = host.as_str();
     if inner.connector.ready().await.is_err() {
         return false;
     }
-    let Ok(mut ws) = inner.open(url, isolation).await else {
-        return false;
+    let mut ws = match inner.open(url, isolation).await {
+        Ok(ws) => ws,
+        Err(failure) => {
+            inner.note(url, Err(&failure));
+            return false;
+        }
     };
     let request =
         json!(["REQ", LIVE_SUB, {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
     if ws.send(Message::text(request.to_string())).await.is_err() {
+        inner.note(url, Err(&Failure::connect("could not send the request")));
         return false;
     }
     let mut healthy = false;
     let mut ping = tokio::time::interval(LIVE_PING);
     ping.tick().await;
+    let mut spare_check = tokio::time::interval(SPARE_CHECK);
+    spare_check.tick().await;
+    // A connection that ends before EOSE is a failure for the relay's health; one that ends
+    // after it (the relay dropped an idle connection) is not.
+    let dropped = |healthy: bool| {
+        if !healthy {
+            inner.note(
+                url,
+                Err(&Failure::connect("connection ended before stored events")),
+            );
+        }
+        healthy
+    };
     loop {
         tokio::select! {
+            _ = spare_check.tick() => {
+                if spare.is_some_and(|s| !s.needed(inner)) {
+                    return healthy;
+                }
+            }
             _ = ping.tick() => {
                 if ws.send(Message::Ping(Vec::new().into())).await.is_err() {
-                    return healthy;
+                    return dropped(healthy);
                 }
             }
             message = ws.next() => {
                 let text = match message {
                     Some(Ok(Message::Text(text))) => text,
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return healthy,
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return dropped(healthy),
                     Some(Ok(_)) => continue,
                 };
                 let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else { continue };
@@ -916,8 +1161,10 @@ async fn live_session<C: Connector>(
                     }
                 } else if v[0] == "EOSE" && v[1] == LIVE_SUB {
                     healthy = true;
+                    inner.note(url, Ok(()));
                     shared.set_answered(label, host, true);
                 } else if v[0] == "CLOSED" || v[0] == "NOTICE" {
+                    inner.note(url, Err(&Failure::refused(&relay_words(&v))));
                     return healthy;
                 }
             }
@@ -925,15 +1172,16 @@ async fn live_session<C: Connector>(
     }
 }
 
-async fn next_json(ws: &mut Ws) -> Result<Value, String> {
+async fn next_json(ws: &mut Ws) -> Result<Value, Failure> {
     loop {
         match ws.next().await {
-            None => return Err("connection closed".into()),
-            Some(Err(e)) => return Err(e.to_string()),
+            None => return Err(Failure::connect("connection closed")),
+            Some(Err(e)) => return Err(Failure::connect(e.to_string())),
             Some(Ok(Message::Text(text))) => {
-                return serde_json::from_str(text.as_str()).map_err(|_| "bad JSON".to_owned());
+                return serde_json::from_str(text.as_str())
+                    .map_err(|_| Failure::connect("bad JSON"));
             }
-            Some(Ok(Message::Close(_))) => return Err("closed by relay".into()),
+            Some(Ok(Message::Close(_))) => return Err(Failure::connect("closed by relay")),
             Some(Ok(_)) => {}
         }
     }

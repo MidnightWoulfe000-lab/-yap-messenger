@@ -171,6 +171,35 @@ internal class NostrTransport(
         }
     }
 
+    private val refusalLog = RefusalLog()
+    private val seenRefused = HashMap<String, Long>()
+    @Volatile private var healthAt = -1L
+
+    /** Logs a relay's refusal to the nearby log, once per relay and kind in ten minutes. Never a label or content. */
+    private fun noteRefusal(host: String, kind: String) {
+        if (host.isEmpty() || kind.isEmpty()) return
+        if (refusalLog.shouldLog(host, kind, elapsed())) log("$host refused: $kind")
+    }
+
+    /**
+     * Reads what native has seen of each relay (memory only, no network) for the Relays page, and logs
+     * refusals native saw while collecting or listening. At most every five seconds.
+     */
+    private fun refreshHealth() {
+        if (!enabled()) return
+        val now = elapsed()
+        if (healthAt >= 0 && now - healthAt < 5_000) return
+        healthAt = now
+        val list = try { parseRelayHealth(native("internet_relay_health", JSONObject().put("path", directory.absolutePath)).optJSONArray("relays")) } catch (_: Exception) { return }
+        InternetActivity.noteRelayHealth(list)
+        synchronized(seenRefused) {
+            for (h in list) {
+                val before = seenRefused.put(h.host, h.refused) ?: 0L
+                if (h.refused > before) refusalKind(h.lastReason)?.let { noteRefusal(h.host, it) }
+            }
+        }
+    }
+
     private fun hostsOf(array: JSONArray?): List<String> = if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optString(it).takeIf { h -> h.isNotEmpty() } }
 
     /**
@@ -195,6 +224,11 @@ internal class NostrTransport(
             log("post timing: thread wait ${started - offeredAt} ms, tor ready ${data.optLong("ready_ms")} ms, first relay ${data.optLong("first_ms")} ms, second relay ${data.optLong("second_ms")} ms, offer to now ${elapsed() - offeredAt} ms")
             InternetActivity.notePost(count, data.optInt("tried"), wall())
             InternetActivity.noteRelayHosts(hostsOf(data.optJSONArray("stored_hosts")), wall())
+            data.optJSONArray("refused")?.let { list -> for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                noteRefusal(item.optString("host"), item.optString("kind"))
+            } }
+            refreshHealth()
             if (count >= 2) {
                 failures.remove(key)
                 holds[key] = elapsed() + 600_000
@@ -223,6 +257,7 @@ internal class NostrTransport(
     fun tick(now: Boolean = false, wokenAt: Long = -1L) {
         if (!enabled()) { if (window.close()) stopLive(); return }
         val now_ = elapsed()
+        if (healthAt < 0 || now_ - healthAt >= 30_000) refreshHealth() // refusals seen by the live requests
         if (wokenAt >= 0) { window.noteWake(now_); wokenPending.set(wokenAt) }
         var openedNow = false
         when (window.update(now_, foreground())) {
@@ -406,6 +441,7 @@ internal class NostrTransport(
         round(hot.chunked(2))
         if (hot.isNotEmpty()) log("hot labels (${hot.size}) done in ${elapsed() - started} ms" + if (wokenAt >= 0) ", ${elapsed() - wokenAt} ms after the wake-up" else "")
         round(asks.filter { !it.hot }.chunked(6))
+        refreshHealth()
         if (returned.get() > 0) InternetActivity.noteCollect(bestAnswered.get(), wall())
         collectFailures = if (answered.get() > 0) 0 else collectFailures + 1
         save()

@@ -3,7 +3,9 @@
 //! and take none of its locks, so a slow network cannot hold up a message being written. The
 //! host calls them from a background thread, never the main thread.
 //!
-//! * `internet_post {path, bytes}` gives `{stored, tried, failures, stored_hosts}`.
+//! * `internet_post {path, bytes}` gives `{stored, tried, failures, stored_hosts, refused}`;
+//!   `refused` is `[{host, kind}]`, kind being `rate-limited`, `too-large`, `blocked`, `invalid` or
+//!   `other`.
 //! * `internet_collect {path, labels:[{label, since}]}` gives `{results:[{label, answered,
 //!   answered_hosts, count}], envelopes:[bytes]}`; `label` is 32 hex characters and `since` is in seconds.
 //!
@@ -47,6 +49,12 @@
 //!   that have sent end-of-stored-events for that label so far.
 //! * `internet_live_update {path, id, labels:[{label, since}]}` makes the subscribed labels exactly
 //!   these; `internet_live_stop {path, id}` closes everything.
+//!
+//! Relay health (docs/proposals/internet-v2-stage2.md, "Relay health and onion relays"):
+//! * `internet_relay_health {path}` gives `{relays:[{host, ok, refused, timeouts, connect_failed,
+//!   last_reason, unhealthy_until_ms}]}` for every relay this phone has used since Yap started;
+//!   `unhealthy_until_ms` is unix milliseconds, 0 when the relay is not backed off. Also in
+//!   `internet_post_wait`: `refused:[{host, kind}]`.
 //!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
@@ -141,6 +149,14 @@ fn live_find(args: &Value) -> Result<Live> {
         .ok_or_else(|| anyhow::anyhow!("unknown live subscription"))
 }
 
+/// `[{host, kind}]` for the relays that refused a post.
+fn refused_json(refused: &[yap_internet::Refusal]) -> Vec<Value> {
+    refused
+        .iter()
+        .map(|r| json!({"host":r.host,"kind":r.kind}))
+        .collect()
+}
+
 fn runtime() -> Result<&'static tokio::runtime::Runtime> {
     if let Some(runtime) = RUNTIME.get() {
         return Ok(runtime);
@@ -192,7 +208,7 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 Err(_) => anyhow::bail!("posting timed out"),
             };
             json!({"stored":report.stored,"tried":report.tried,"failures":report.failures,
-                "stored_hosts":report.stored_hosts,
+                "stored_hosts":report.stored_hosts,"refused":refused_json(&report.refused),
                 "ready_ms":report.ready_ms,"first_ms":report.first_ms,"second_ms":report.second_ms})
         }
         "internet_ready" => {
@@ -308,8 +324,24 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
             json!({"stored":state.progress.stored,"tried":state.progress.tried,
                 "finished":state.finished(),"error":state.error,
                 "stored_hosts":state.progress.stored_hosts,
+                "refused":refused_json(&state.progress.refused),
                 "ready_ms":state.progress.ready_ms,"first_ms":state.progress.first_ms,
                 "second_ms":state.progress.second_ms})
+        }
+        "internet_relay_health" => {
+            // What this phone has seen of each relay since Yap started (memory only): hosts,
+            // counts and the relay's own reason text, never a label or message content.
+            let relays: Vec<Value> = client
+                .health()
+                .snapshot()
+                .into_iter()
+                .map(|(host, h)| {
+                    json!({"host":host,"ok":h.ok,"refused":h.refused,"timeouts":h.timeouts,
+                        "connect_failed":h.connect_failed,"last_reason":h.last_reason,
+                        "unhealthy_until_ms":h.unhealthy_until_ms})
+                })
+                .collect();
+            json!({"relays":relays})
         }
         "internet_collect" => {
             let labels = args["labels"]

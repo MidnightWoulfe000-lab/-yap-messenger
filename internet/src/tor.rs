@@ -71,7 +71,7 @@ impl Connector for TorConnector {
     fn isolation(&self) -> StreamPrefs {
         let mut prefs = StreamPrefs::new();
         prefs.new_isolation_group();
-        // Direct hand-over connects to friends' onion addresses; relays are never onion addresses.
+        // Direct hand-over connects to friends' onion addresses, and a relay may list one too.
         prefs.connect_to_onion_services(tor_config::BoolOrAuto::Explicit(true));
         prefs
     }

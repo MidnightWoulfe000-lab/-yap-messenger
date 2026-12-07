@@ -156,6 +156,100 @@ started at launch rather than at the first send. The emulator has no friends, so
 send, the per-relay times and the wake-up round could not be measured; the before numbers are
 the owner's phone logs above, and no after numbers on real phones exist yet.
 
+## Relay health and onion relays (owner-approved 7 December 2026; not yet tried on real phones)
+
+Two changes to the relay client. Nothing changes in the envelope, event tags, labels,
+encryption, the one Tor isolation group per label, the post count (3), the collect count (5) or
+the wake-ups.
+
+### What is measured
+
+For every relay operation (a post's OK, a collect's or live request's end-of-stored-events, a
+refusal, a timeout, a failed connection, a NOTICE or CLOSED message) the phone records, per relay
+host: the outcome, and for a refusal the relay's own reason text, classified as `rate-limited`,
+`too-large`, `blocked` (`blocked:`, `restricted:`, `auth-required:`, `pow:` and similar),
+`invalid`, `timeout`, `connect-failed` or `other`. The first 60 characters of the raw reason are
+kept for the log. A failed handshake with an HTTP answer is classified by its status (429 is
+`rate-limited`, 401 to 403 `blocked`).
+
+The record is in memory only and starts empty each time Yap starts. It holds relay hosts, counts,
+a kind, the reason text and a time, and nothing about chats, labels or messages. Nothing is
+written to disk.
+
+### Thresholds
+
+- A relay is unhealthy after 3 failures in a row, not counting `too-large` and `invalid`
+  (those say the relay answered and disliked that event; they neither count nor reset).
+- Unhealthy for 5 minutes, then 15 on the next failure after that, then 60 (and 60 after).
+- One success (a stored post, or a request that reached its end) makes it healthy and starts
+  the sequence again from 5 minutes.
+- A live request to an unhealthy relay waits until its back-off ends before reconnecting.
+
+### Rendezvous: why a message is still found
+
+Health data is local to each phone, so it must not change where a label's messages are. It does
+not reorder the ranking: for each label the ranking is SHA-256(label || relay URL), the same on
+every phone. Health only decides two small things, and both stay inside the same five relays.
+
+- **Posting** walks the label's ranking and takes the first 3 relays it does not skip. It skips
+  an unhealthy relay only while (relays skipped + relays that have failed) is below 2, which is
+  the collector's reach (5) minus the post count (3). The k-th relay a post uses is therefore
+  at position k - 1 + 2 at most, so every relay holding the message is among the first 5.
+- **Collecting** always asks the first 5 relays of the ranking, whatever its own health data
+  says, and adds one more down the ranking for each of those it considers unhealthy (so it
+  still asks five working ones). Health only ever adds to what a collector asks.
+
+So for any health data on the sender and any on the receiver, every relay that holds the
+message is one the receiver asks. This is the same guarantee as before this change, and it has
+the same limit: if three or more relays fail during one post (real failures, not skips), the post
+goes below the fifth and a collector finds it only when its own health data happens to have
+added that relay. Live requests ask the first 3 relays, plus the 4th and 5th only while an
+earlier one is unhealthy, so three working relays stay open; they are the fast route, and the
+periodic collect round (which asks all five) is what guarantees the message is found.
+
+The code comment is in `internet/src/relays.rs` (above `PostWalk`). The test is
+`a_message_is_found_when_sender_and_receiver_hold_different_health_data` in
+`internet/tests/fake_relay.rs`: nine fake relays, seven pairs of different unhealthy sets for
+sender and receiver (including everything unhealthy on both sides), and in each the post lands
+within the first five of the ranking and the receiver collects it. Other tests cover the
+refusal log and back-off (`refusals_are_measured_and_a_relay_that_keeps_failing_is_left_alone`),
+the live spares, and the unit rules in `internet/src/health.rs` and `relays.rs`.
+
+### What the app shows
+
+Native `internet_relay_health {path}` gives `{relays:[{host, ok, refused, timeouts,
+connect_failed, last_reason, unhealthy_until_ms}]}`, and a post's result has `refused:[{host,
+kind}]`. The app logs a refusal to the nearby log once per relay and kind in 10 minutes
+("internet: relay.example refused: rate-limited"). The Relays page adds one factual line under a
+relay when there is something to say ("Refused 3 · rate-limited", "Not answering · trying again
+in 4 min"). Relays that have not answered in the last hour but have something to say are listed
+after the others.
+
+### Onion relays
+
+A relay entry may carry an onion address. It is the same relay with the same storage, so it does
+not change the rendezvous: the ranking still uses the clearnet URL only. When an address is
+listed the client connects to it first (through the existing Arti connector, the same onion
+client support `direct.rs` uses, with a 15 second limit) and falls back to the clearnet `wss://`
+address if that fails. A failed onion connection is recorded as `connect-failed` for the onion
+route only, and does not count against the relay itself; the onion route is then skipped for 5
+minutes, then 15, then 60, and tried again after a success resets it.
+
+An address may only be added when it can be sourced (the relay's NIP-11 document, or its
+operator's own documentation), with the source in a comment beside it. Checked on 7 December
+2026 by fetching `https://<host>` with `Accept: application/nostr+json` for all 16 relays:
+
+| Relay | Onion address | Source |
+| --- | --- | --- |
+| relay.nostr.net | `gpatxsm6gqqehe4i7ibqihhtannmhzxrj3zcp7vxrresj4hpeypdrdyd.onion` | its own NIP-11 description: "Available over tor: ..." |
+
+The other 15 relays' documents name no onion address, and none is listed for them. The
+operator documents no scheme or port, so the entry uses `wss://`; an onion service normally has no
+certificate for its `.onion` name, so this route may well fail and fall back to clearnet each
+time (costing at most the 15 second limit, then the back-off). **Not tried through Tor:** whether
+`wss://` or `ws://` on port 80 works for it needs the operator's word or a real-phone check; only
+then should the entry change.
+
 ## Not in stage 2
 
 Google push itself, photos over the internet, mesh phones passing on strangers' messages,

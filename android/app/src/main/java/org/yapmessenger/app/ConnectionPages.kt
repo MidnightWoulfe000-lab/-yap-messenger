@@ -135,19 +135,31 @@ internal fun RelaysPage(back: () -> Unit) {
         .filter { nowMs - it.value in 0..RELAY_LIST_MS }
         .sortedByDescending { it.value }
         .map { it.key to it.value }
+    val health = InternetActivity.relayHealth
+    // Relays not heard in the last hour that have something to say (refused, not answering) follow the others.
+    val silent = health.values
+        .filter { h -> seen.none { it.first.equals(h.host, ignoreCase = true) } && relayHealthLine(h, nowMs) != null }
+        .sortedBy { it.host }
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         YapSheetStageHeader("Relays", back)
         YapSheetSurface {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 4.dp)
             ) {
-                if (seen.isEmpty()) {
+                if (seen.isEmpty() && silent.isEmpty()) {
                     Text("No relays in the last hour.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
                 }
                 seen.forEachIndexed { index, (host, at) ->
                     key(host) {
                         if (index > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                        YapSheetActionRow(title = relayShortName(host), subtitle = agoLabel(nowMs - at), icon = Icons.Outlined.Dns)
+                        val line = health[host.lowercase()]?.let { relayHealthLine(it, nowMs) }
+                        YapSheetActionRow(title = relayShortName(host), subtitle = listOfNotNull(agoLabel(nowMs - at), line).joinToString("\n"), icon = Icons.Outlined.Dns)
+                    }
+                }
+                silent.forEachIndexed { index, h ->
+                    key("silent-${h.host}") {
+                        if (index > 0 || seen.isNotEmpty()) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        YapSheetActionRow(title = relayShortName(h.host), subtitle = relayHealthLine(h, nowMs).orEmpty(), icon = Icons.Outlined.Dns)
                     }
                 }
                 Spacer(Modifier.height(24.dp))

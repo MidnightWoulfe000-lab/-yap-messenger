@@ -199,6 +199,10 @@ struct Local {
     groups: Arc<Mutex<u64>>,
     /// Connections opened, to show that kept ones are reused.
     connects: Arc<std::sync::atomic::AtomicU64>,
+    /// Stand-in onion addresses that lead to a local port; any other `.onion` host is unreachable.
+    onion_ports: Arc<Mutex<std::collections::HashMap<String, u16>>>,
+    /// Every host (and port) dialled, in order.
+    dialled: Arc<Mutex<Vec<String>>>,
 }
 
 impl Connector for Local {
@@ -211,6 +215,18 @@ impl Connector for Local {
     async fn connect(&self, address: &Address, _: &u64) -> Result<Box<dyn Io>, String> {
         self.connects
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.dialled
+            .lock()
+            .unwrap()
+            .push(format!("{}:{}", address.host, address.port));
+        if address.host.ends_with(".onion") {
+            let port = self.onion_ports.lock().unwrap().get(&address.host).copied();
+            let port = port.ok_or("onion service not reachable")?;
+            let tcp = TcpStream::connect(("127.0.0.1", port))
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(Box::new(tcp));
+        }
         let tcp = TcpStream::connect((address.host.as_str(), address.port))
             .await
             .map_err(|e| e.to_string())?;
@@ -230,23 +246,50 @@ fn client_counting(
     Arc<Mutex<u64>>,
     Arc<std::sync::atomic::AtomicU64>,
 ) {
+    let (client, groups, connects, _, _) = client_with_onions(urls, Vec::new());
+    (client, groups, connects)
+}
+
+type OnionPorts = Arc<Mutex<std::collections::HashMap<String, u16>>>;
+type Dialled = Arc<Mutex<Vec<String>>>;
+
+/// A client whose relays may list onion addresses (`(clearnet url, onion url)`); the returned map
+/// says which local port each stand-in onion host leads to, and the list what was dialled.
+fn client_with_onions(
+    urls: &[&FakeRelay],
+    onions: Vec<(String, String)>,
+) -> (
+    Client<Local>,
+    Arc<Mutex<u64>>,
+    Arc<std::sync::atomic::AtomicU64>,
+    OnionPorts,
+    Dialled,
+) {
     let groups = Arc::new(Mutex::new(0));
     let connects = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let onion_ports: OnionPorts = Arc::default();
+    let dialled: Dialled = Arc::default();
     let timeouts = Timeouts {
         connect: std::time::Duration::from_secs(2),
+        onion: std::time::Duration::from_secs(1),
         request: std::time::Duration::from_millis(800),
     };
     (
-        Client::new(
+        Client::with_onions(
             Local {
                 groups: groups.clone(),
                 connects: connects.clone(),
+                onion_ports: onion_ports.clone(),
+                dialled: dialled.clone(),
             },
             urls.iter().map(|r| r.url.clone()).collect(),
             timeouts,
+            onions,
         ),
         groups,
         connects,
+        onion_ports,
+        dialled,
     )
 }
 
@@ -711,4 +754,237 @@ async fn the_live_queue_is_bounded_and_keeps_the_newest() {
         poll.envelopes.last().unwrap(),
         &599u32.to_be_bytes().to_vec()
     );
+}
+
+// ---- Relay health and onion relays ---------------------------------------------------------
+
+/// The key a relay's health is kept under in tests: local relays share a host, so it has the port.
+fn health_key(r: &FakeRelay) -> String {
+    r.url.trim_start_matches("ws://").to_owned()
+}
+
+/// Makes this client's phone think the relay is unhealthy, as three timeouts would.
+fn mark_unhealthy(client: &Client<Local>, r: &FakeRelay) {
+    let now = yap_internet::health::now_ms();
+    for _ in 0..3 {
+        client.health().failed(
+            &health_key(r),
+            &yap_internet::health::Failure::timeout("test"),
+            now,
+        );
+    }
+    assert!(client.health().is_unhealthy(&health_key(r), now));
+}
+
+fn by_rank<'a>(relays: &'a [FakeRelay], label: &[u8; 16]) -> Vec<&'a FakeRelay> {
+    let urls: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
+    relays::rank(label, &urls)
+        .iter()
+        .map(|u| relays.iter().find(|r| &r.url == u).unwrap())
+        .collect()
+}
+
+fn held(r: &FakeRelay) -> usize {
+    r.events.lock().unwrap().len()
+}
+
+#[tokio::test]
+async fn a_message_is_found_when_sender_and_receiver_hold_different_health_data() {
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..9).map(|_| start(Mode::Normal))).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let ranked = by_rank(&relays, &LABEL);
+    // (relays the sender thinks unhealthy, relays the receiver thinks unhealthy), by ranking.
+    let cases: Vec<(Vec<usize>, Vec<usize>)> = vec![
+        (vec![], vec![]),
+        (vec![0, 1], vec![]),
+        (vec![0, 1], vec![2, 3, 4]),
+        (vec![2, 3], vec![0, 1, 2]),
+        ((0..9).collect(), (0..9).collect()),
+        (vec![], vec![0, 1, 2, 3, 4]),
+        (vec![1, 4], vec![0, 2, 3]),
+    ];
+    for (n, (sender_bad, receiver_bad)) in cases.iter().enumerate() {
+        for r in &relays {
+            r.events.lock().unwrap().clear();
+        }
+        let (sender, _) = client(&refs);
+        let (receiver, _) = client(&refs);
+        for i in sender_bad {
+            mark_unhealthy(&sender, ranked[*i]);
+        }
+        for i in receiver_bad {
+            mark_unhealthy(&receiver, ranked[*i]);
+        }
+        let envelope = format!("case {n}").into_bytes();
+        let report = sender
+            .post(&envelope, &LABEL, 1_900_000_000_000)
+            .await
+            .unwrap();
+        assert_eq!(report.stored, 3, "case {n}");
+        // Wherever the sender skipped to, it stayed inside the first five of the ranking.
+        for (i, r) in ranked.iter().enumerate() {
+            if held(r) > 0 {
+                assert!(i < 5, "case {n}: posted to relay {i} of the ranking");
+            }
+        }
+        // The sender passed over unhealthy relays while it was allowed to.
+        if sender_bad.starts_with(&[0, 1]) {
+            assert_eq!(held(ranked[0]) + held(ranked[1]), 0, "case {n}");
+            assert!([2, 3, 4].iter().all(|i| held(ranked[*i]) == 1), "case {n}");
+        }
+        let got = receiver.collect(&[(LABEL, 0)]).await.unwrap();
+        assert_eq!(got[0].envelopes, vec![envelope], "case {n}: not found");
+        // The receiver asked the ranked five, plus one more for each it thinks unhealthy.
+        let missing = receiver_bad.iter().filter(|i| **i < 5).count();
+        let spare_relays = (5..9).filter(|i| !receiver_bad.contains(i)).count();
+        assert_eq!(got[0].answered, 5 + missing.min(spare_relays), "case {n}");
+    }
+}
+
+/// Six relays, the first of the ranking for `LABEL` being `mode` and the others normal.
+async fn first_in_ranking_is(mode: Mode) -> Vec<FakeRelay> {
+    loop {
+        let mut relays = vec![start(mode).await];
+        for _ in 0..5 {
+            relays.push(start(Mode::Normal).await);
+        }
+        let special = relays[0].url.clone();
+        let urls: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
+        if relays::rank(&LABEL, &urls)[0] == special {
+            return relays;
+        }
+    }
+}
+
+#[tokio::test]
+async fn refusals_are_measured_and_a_relay_that_keeps_failing_is_left_alone() {
+    let relays = first_in_ranking_is(Mode::Refuse).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let (client, _) = client(&refs);
+    let bad = &relays[0];
+    for _ in 0..3 {
+        let report = client
+            .post(b"sealed", &LABEL, 1_900_000_000_000)
+            .await
+            .unwrap();
+        assert_eq!(report.stored, 3);
+        assert_eq!(report.refused.len(), 1);
+        assert_eq!(report.refused[0].kind, "blocked");
+        assert!(report.failures[0].contains("refused: blocked: not allowed"));
+    }
+    let snapshot = client.health().snapshot();
+    let seen = &snapshot
+        .iter()
+        .find(|(k, _)| *k == health_key(bad))
+        .unwrap()
+        .1;
+    assert_eq!(seen.refused, 3);
+    assert!(seen.last_reason.starts_with("blocked: blocked:"));
+    assert!(seen.unhealthy_until_ms > yap_internet::health::now_ms());
+    assert!(snapshot.iter().any(|(_, h)| h.ok >= 3));
+    // Now it is passed over: no new connection to it, and the post still reaches three relays.
+    let before = bad.accepted.load(std::sync::atomic::Ordering::Relaxed);
+    let report = client
+        .post(b"sealed again", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
+    assert_eq!(report.stored, 3);
+    assert!(report.refused.is_empty());
+    assert_eq!(
+        bad.accepted.load(std::sync::atomic::Ordering::Relaxed),
+        before
+    );
+    // A collector still asks it, and one relay more.
+    let got = client.collect(&[(LABEL, 0)]).await.unwrap();
+    assert_eq!(got[0].answered, 6);
+}
+
+#[tokio::test]
+async fn a_live_spare_opens_only_while_a_ranked_relay_is_unhealthy() {
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..6).map(|_| start(Mode::Normal))).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let ranked = by_rank(&relays, &LABEL);
+    let (client, _) = client(&refs);
+    mark_unhealthy(&client, ranked[0]);
+    let live = client.live_start(&[(LABEL, 0)]);
+    // The fourth relay of the ranking stands in; the fifth is not needed.
+    assert!(
+        wait_for(Duration::from_secs(3), || {
+            ranked[3].open.load(std::sync::atomic::Ordering::Relaxed) == 1
+        })
+        .await
+    );
+    assert_eq!(
+        ranked[4]
+            .accepted
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    ranked[3].publish(event::build(b"via the spare", &LABEL, 1_900_000_000_000).unwrap());
+    let (got, _) = poll_until(&live, 1, Duration::from_secs(3)).await;
+    assert_eq!(got, vec![b"via the spare".to_vec()]);
+}
+
+fn onion_pair(relay: &FakeRelay, name: &str) -> (String, String) {
+    (relay.url.clone(), format!("ws://{name}.onion:80"))
+}
+
+#[tokio::test]
+async fn an_onion_address_is_used_when_it_connects_and_clearnet_is_the_fallback() {
+    let relay = start(Mode::Normal).await;
+    let (client, _, _, _, dialled) =
+        client_with_onions(&[&relay], vec![onion_pair(&relay, "stand-in")]);
+    let clear = health_key(&relay);
+
+    // The onion address is not reachable: the post still stores, through the clearnet address.
+    let report = client
+        .post(b"first", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
+    assert_eq!(report.stored, 1);
+    assert_eq!(
+        *dialled.lock().unwrap(),
+        vec!["stand-in.onion:80".to_owned(), clear.clone()],
+        "onion first, then clearnet"
+    );
+    let snapshot = client.health().snapshot();
+    let seen = &snapshot.iter().find(|(k, _)| *k == clear).unwrap().1;
+    assert_eq!(seen.connect_failed, 1, "a failure of the onion route");
+    assert!(seen.last_reason.starts_with("connect-failed: onion:"));
+    assert_eq!(
+        seen.unhealthy_until_ms, 0,
+        "the relay itself is not unhealthy"
+    );
+    assert_eq!(seen.ok, 1);
+
+    // The failed onion route is not tried again straight away.
+    dialled.lock().unwrap().clear();
+    let got = client.collect(&[(LABEL, 0)]).await.unwrap();
+    assert_eq!(got[0].envelopes, vec![b"first".to_vec()]);
+    assert_eq!(*dialled.lock().unwrap(), vec![clear.clone()]);
+
+    // A relay whose onion address works is reached through it, and holds the same events.
+    let relay2 = start(Mode::Normal).await;
+    let port2: u16 = relay2.url.rsplit(':').next().unwrap().parse().unwrap();
+    let (client2, _, _, ports2, dialled2) =
+        client_with_onions(&[&relay2], vec![onion_pair(&relay2, "reachable")]);
+    ports2
+        .lock()
+        .unwrap()
+        .insert("reachable.onion".into(), port2);
+    let report = client2
+        .post(b"second", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
+    assert_eq!(report.stored, 1);
+    assert_eq!(
+        *dialled2.lock().unwrap(),
+        vec!["reachable.onion:80".to_owned()]
+    );
+    assert_eq!(held(&relay2), 1);
+    let got = client2.collect(&[(LABEL, 0)]).await.unwrap();
+    assert_eq!(got[0].envelopes, vec![b"second".to_vec()]);
+    assert_eq!(client2.health().snapshot()[0].1.connect_failed, 0);
 }
