@@ -75,11 +75,13 @@ pub struct PostReport {
     /// event (0 when that never happened). Durations only.
     pub first_ms: u64,
     pub second_ms: u64,
+    /// Hosts (not full addresses) of the relays that said the event is stored.
+    pub stored_hosts: Vec<String>,
 }
 
 /// How a post is going, for hosts that act at the first relay's answer (the wake-up) and at the
 /// second (stored). `finished` is true once every relay tried has answered.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PostProgress {
     pub stored: usize,
     pub tried: usize,
@@ -87,6 +89,8 @@ pub struct PostProgress {
     pub first_ms: u64,
     pub second_ms: u64,
     pub finished: bool,
+    /// Hosts of the relays that have stored the event so far.
+    pub stored_hosts: Vec<String>,
 }
 
 /// Called each time a relay answers a post, from whichever task saw the answer.
@@ -102,6 +106,8 @@ pub struct LabelResult {
     pub label: [u8; 16],
     /// Relays that answered the request to its end.
     pub answered: usize,
+    /// Hosts (not full addresses) of the relays that answered.
+    pub answered_hosts: Vec<String>,
     /// Distinct, verified envelopes.
     pub envelopes: Vec<Vec<u8>>,
 }
@@ -432,6 +438,7 @@ impl<C: Connector> Client<C> {
             first_ms: r.first_ms,
             second_ms: r.second_ms,
             finished,
+            stored_hosts: r.stored_hosts.clone(),
         };
         let mut pending: FuturesUnordered<BoxFuture<'static, (String, Result<(), String>)>> =
             FuturesUnordered::new();
@@ -455,6 +462,7 @@ impl<C: Connector> Client<C> {
             match result {
                 Ok(()) => {
                     report.stored += 1;
+                    report.stored_hosts.push(short(&url));
                     let at = started.elapsed().as_millis() as u64;
                     if report.stored == 1 {
                         report.first_ms = at;
@@ -472,12 +480,13 @@ impl<C: Connector> Client<C> {
                     // The rest finish on their own and are heard through the observer.
                     let (mut tail, observer) = (progress(&report, false), observer.clone());
                     tokio::spawn(async move {
-                        while let Some((_, result)) = pending.next().await {
+                        while let Some((url, result)) = pending.next().await {
                             tail.tried += 1;
                             if result.is_ok() {
                                 tail.stored += 1;
+                                tail.stored_hosts.push(short(&url));
                             }
-                            observer(tail);
+                            observer(tail.clone());
                         }
                         tail.finished = true;
                         observer(tail);
@@ -517,8 +526,10 @@ impl<C: Connector> Client<C> {
             ..Default::default()
         };
         let mut seen: HashSet<EventId> = HashSet::new();
-        for events in answers.into_iter().flatten() {
+        for (url, events) in asked.iter().zip(answers) {
+            let Ok(events) = events else { continue };
             result.answered += 1;
+            result.answered_hosts.push(short(url));
             for ev in events {
                 if !seen.insert(ev.id) {
                     continue;

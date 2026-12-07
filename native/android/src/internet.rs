@@ -3,9 +3,9 @@
 //! and take none of its locks, so a slow network cannot hold up a message being written. The
 //! host calls them from a background thread, never the main thread.
 //!
-//! * `internet_post {path, bytes}` gives `{stored, tried, failures}`.
+//! * `internet_post {path, bytes}` gives `{stored, tried, failures, stored_hosts}`.
 //! * `internet_collect {path, labels:[{label, since}]}` gives `{results:[{label, answered,
-//!   count}], envelopes:[bytes]}`; `label` is 32 hex characters and `since` is in seconds.
+//!   answered_hosts, count}], envelopes:[bytes]}`; `label` is 32 hex characters and `since` is in seconds.
 //!
 //! Stage 2 (docs/proposals/internet-v2-stage2.md):
 //! * `internet_push {path, url}` sends an empty HTTPS POST through Tor and gives `{status}`.
@@ -32,7 +32,7 @@
 //!   use, on that label's own circuit group, and gives `{opened, ms}`. They close after 60 s idle.
 //! * `internet_post_start {path, bytes}` posts in the background and gives `{id}`;
 //!   `internet_post_wait {path, id, target, wait_ms}` waits until `target` relays have stored it (or
-//!   the post is over) and gives `{stored, tried, finished, error, ready_ms, first_ms, second_ms}`.
+//!   the post is over) and gives `{stored, tried, finished, error, stored_hosts, ready_ms, first_ms, second_ms}`.
 //!   Numbers only: no relay names. `internet_post` is the same in one blocking call.
 //!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
@@ -142,6 +142,7 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 Err(_) => anyhow::bail!("posting timed out"),
             };
             json!({"stored":report.stored,"tried":report.tried,"failures":report.failures,
+                "stored_hosts":report.stored_hosts,
                 "ready_ms":report.ready_ms,"first_ms":report.first_ms,"second_ms":report.second_ms})
         }
         "internet_ready" => {
@@ -253,6 +254,7 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
             }
             json!({"stored":state.progress.stored,"tried":state.progress.tried,
                 "finished":state.finished(),"error":state.error,
+                "stored_hosts":state.progress.stored_hosts,
                 "ready_ms":state.progress.ready_ms,"first_ms":state.progress.first_ms,
                 "second_ms":state.progress.second_ms})
         }
@@ -283,7 +285,7 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 .iter()
                 .map(|r| {
                     envelopes.extend(r.envelopes.iter().map(|e| bytes::encode(e)));
-                    json!({"label":bytes::hex(&r.label),"answered":r.answered,"count":r.envelopes.len()})
+                    json!({"label":bytes::hex(&r.label),"answered":r.answered,"answered_hosts":r.answered_hosts,"count":r.envelopes.len()})
                 })
                 .collect();
             json!({"results":summary,"envelopes":envelopes})
