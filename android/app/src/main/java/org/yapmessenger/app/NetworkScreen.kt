@@ -165,31 +165,20 @@ internal fun NetworkScreen(
                                 icon = Icons.Outlined.Sensors
                             )
                         }
-                        val tor = InternetActivity.tor
-                        val post = InternetActivity.lastPost
-                        val check = InternetActivity.lastCollect
-                        val relayCount = InternetActivity.relayTimes.values.count { nowMs - it in 0..RELAY_LIST_MS }
-                        if (tor != TorState.Idle || post != null || check != null || relayCount > 0) {
+                        if (internet) {
+                            val tor = InternetActivity.tor
+                            val post = InternetActivity.lastPost
+                            val relayTimes = InternetActivity.relayTimes
                             HorizontalDivider(color = YapSheetPalette.SheetDivider)
                             YapSheetSectionLabel("Internet", Modifier.padding(top = 4.dp))
                             Column {
-                                var shown = 0
-                                if (tor != TorState.Idle) {
-                                    shown++
-                                    NetworkPeerRow("Tor", if (tor == TorState.Ready) "Ready" else "Starting…", Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
-                                }
+                                NetworkPeerRow("Tor", when (tor) { TorState.Ready -> "Ready"; TorState.Starting -> "Starting…"; TorState.Idle -> "Waiting to connect" }, Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
                                 if (post != null) {
-                                    if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
                                     NetworkPeerRow("Last message sent", postLine(post, nowMs), Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
                                 }
-                                if (check != null) {
-                                    if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                                    NetworkPeerRow("Last check", collectLine(check, nowMs), Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
-                                }
-                                if (relayCount > 0) {
-                                    if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                                    NetworkPeerRow("Relays", relayCountLabel(relayCount), Icons.Outlined.Dns, accent = YapSheetPalette.SheetCobalt, onClick = openRelays)
-                                }
+                                HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                NetworkPeerRow("Relays", relaysLine(relayTimes, nowMs, tor), Icons.Outlined.Dns, accent = YapSheetPalette.SheetCobalt, onClick = openRelays)
                             }
                         }
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
@@ -475,7 +464,7 @@ internal fun NetworkVisualisation(
     val relayStrengths = if (preview) emptyList() else InternetActivity.relayTimes.values
         .map { relayStrength(it, nowMs) }
         .filter { it > 0f }
-    val relayHosts = relayStrengths
+    val relaysSeen = if (preview) 0 else relaysSeenCount(InternetActivity.relayTimes, nowMs)
     val baseNodes = if (preview) listOf(
         VisualNode("You", "", .5f, .5f, true, myColour),
         VisualNode("Ravi", "Local mesh", .2f, .24f, tint = Blue),
@@ -487,7 +476,7 @@ internal fun NetworkVisualisation(
             VisualNode("Node 2", if (meshPeers > 1) radio(1) else "", .8f, .76f, tint = Coral),
             VisualNode("Node 3", if (meshPeers > 2) radio(2) else "", .2f, .76f, tint = violet)
         ).take(meshPeers.coerceAtMost(3)) +
-        if (internet && relayHosts.isEmpty()) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink, relay = true)) else emptyList()
+        if (internet && relaysSeen == 0) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink, relay = true)) else emptyList()
     else listOf(VisualNode("You", "", .5f, .5f, true, myColour))
     // Friends reached directly through Tor: only those the app has recorded, fading over the hour after the last contact.
     val directSpots = listOf(Offset(.5f, .16f), Offset(.5f, .84f), Offset(.88f, .5f))
@@ -496,11 +485,11 @@ internal fun NetworkVisualisation(
         .filter { it.second > 0f }
         .take(directSpots.size)
         .mapIndexed { i, (friend, strength) -> VisualNode(friend.name, if (friend.reach.connectedNow) "Connected" else friend.reach.label.removePrefix("Reached directly").trim(), directSpots[i].x, directSpots[i].y, tint = NetLink, strength = strength, tag = "Direct") }
-    val relayNodes = if (relayStrengths.isEmpty()) emptyList() else listOf(
-        VisualNode("Relays", relayCountLabel(relayStrengths.size), relaySpot.x, relaySpot.y, tint = NetLink, strength = relayStrengths.max(), relay = true)
+    val relayNodes = if (relaysSeen == 0) emptyList() else listOf(
+        VisualNode("Relays", relayCountLabel(relaysSeen), relaySpot.x, relaySpot.y, tint = NetLink, strength = (relayStrengths.maxOrNull() ?: 0f).coerceAtLeast(0.15f), relay = true)
     )
     val nodes = baseNodes + relayNodes + directNodes
-    val relayIndex = if (!preview && internet && relayHosts.isEmpty()) baseNodes.lastIndex else -1
+    val relayIndex = if (!preview && internet && relaysSeen == 0) baseNodes.lastIndex else -1
     val nodeSignature = nodes.map { it.name }
     val basePositions = remember(nodeSignature) {
         mutableStateListOf(*nodes.map { Offset(it.x, it.y) }.toTypedArray())

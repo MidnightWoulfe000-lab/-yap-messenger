@@ -75,4 +75,34 @@ class InternetActivityTest {
         assertEquals(listOf("damus · 8 s ago"), recentRelayLines(times, now, max = 1))
         assertEquals(emptyList<String>(), recentRelayLines(emptyMap(), now))
     }
+
+    @Test fun relaysSeenCountsDistinctHostsInTheLastHour() {
+        val now = 10_000_000L
+        val times = mapOf("a" to now, "b" to now - 30 * 60_000L, "c" to now - 61 * 60_000L, "d" to now + 5_000)
+        assertEquals(2, relaysSeenCount(times, now))
+        assertEquals(0, relaysSeenCount(emptyMap(), now))
+    }
+
+    @Test fun relaysLineIsSteady() {
+        val now = 10_000_000L
+        assertEquals("Connecting…", relaysLine(emptyMap(), now, TorState.Starting))
+        assertEquals("Connecting…", relaysLine(emptyMap(), now, TorState.Ready))
+        assertEquals("None heard yet", relaysLine(emptyMap(), now, TorState.Idle))
+        val times = mapOf("a" to now - 4_000, "b" to now - 20_000)
+        assertEquals("2 relays · last answer just now", relaysLine(times, now, TorState.Ready))
+        assertEquals("2 relays · last answer 14 s ago", relaysLine(times, now + 10_000, TorState.Ready))
+        assertEquals("1 relay · last answer 5 min ago", relaysLine(mapOf("a" to now - 300_000), now, TorState.Ready))
+    }
+
+    @Test fun mergeOnlyGrowsAndNeverBlanks() {
+        val first = mergeRelayTimes(emptyMap(), listOf(" A.io ", "b.io", ""), 1_000)
+        assertEquals(mapOf("a.io" to 1_000L, "b.io" to 1_000L), first)
+        assertEquals(first, mergeRelayTimes(first, emptyList(), 2_000))
+        val later = mergeRelayTimes(first, listOf("a.io"), 5_000)
+        assertEquals(5_000L, later["a.io"])
+        assertEquals(1_000L, later["b.io"])
+        assertEquals(5_000L, mergeRelayTimes(later, listOf("a.io"), 3_000)["a.io"])
+        val old = mergeRelayTimes(later, listOf("c.io"), 5_000 + RELAY_LIST_MS + 1)
+        assertEquals(setOf("c.io"), old.keys)
+    }
 }
