@@ -644,7 +644,7 @@ internal fun YapAppContent(
                 }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() }, openRelays = { screen = "relays" },
-                    meshPeers = host.localPeers, internet = host.internetConnected, meshVisible = host.meshDiscoverable,
+                    meshPeers = host.localPeers, internet = host.internetConnected || host.internetMessages, meshVisible = host.meshDiscoverable,
                     meshLinks = host.localLinks, myName = host.myName, myColour = avatarColour(host.myColour),
                     myPhoto = host.myPhoto, myAvatar = host.myAvatar,
                     directPhase = host.directStatus.phase,
