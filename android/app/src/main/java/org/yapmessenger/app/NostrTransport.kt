@@ -156,6 +156,7 @@ internal class NostrTransport(
             if (data.optInt("stored") < 2 && !data.optBoolean("finished")) data = waitFor(2)
             val count = data.optInt("stored")
             log("post timing: thread wait ${started - offeredAt} ms, tor ready ${data.optLong("ready_ms")} ms, first relay ${data.optLong("first_ms")} ms, second relay ${data.optLong("second_ms")} ms, offer to now ${elapsed() - offeredAt} ms")
+            InternetActivity.notePost(count, data.optInt("tried"), wall())
             if (count >= 2) {
                 failures.remove(key)
                 holds[key] = elapsed() + 600_000
@@ -208,6 +209,8 @@ internal class NostrTransport(
         val errors = AtomicInteger()
         val firstSeen = AtomicBoolean(false)
         val started = elapsed()
+        val bestAnswered = AtomicInteger()
+        val returned = AtomicInteger()
         fun chunk(items: List<LabelAsk>) {
             if (!enabled()) return
             try {
@@ -215,6 +218,8 @@ internal class NostrTransport(
                 val labels = JSONArray().also { list -> items.forEach { list.put(JSONObject().put("label", it.label).put("since", it.since)) } }
                 val data = native("internet_collect", JSONObject().put("path", directory.absolutePath).put("labels", labels))
                 val envelopes = data.optJSONArray("envelopes") ?: JSONArray()
+                returned.incrementAndGet()
+                data.optJSONArray("results")?.let { rs -> for (i in 0 until rs.length()) bestAnswered.accumulateAndGet(rs.getJSONObject(i).optInt("answered"), ::maxOf) }
                 var queued = true
                 for (i in 0 until envelopes.length().coerceAtMost(200)) {
                     if (!deliver(decodeToken(envelopes.getString(i)))) { queued = false; break }
@@ -242,6 +247,7 @@ internal class NostrTransport(
         round(hot.chunked(2))
         if (hot.isNotEmpty()) log("hot labels (${hot.size}) done in ${elapsed() - started} ms" + if (wokenAt >= 0) ", ${elapsed() - wokenAt} ms after the wake-up" else "")
         round(asks.filter { !it.hot }.chunked(6))
+        if (returned.get() > 0) InternetActivity.noteCollect(bestAnswered.get(), wall())
         collectFailures = if (answered.get() > 0) 0 else collectFailures + 1
         save()
         log("collected: ${answered.get()} of ${asks.size} labels answered, ${delivered.get()} envelopes, ${elapsed() - started} ms" + if (wokenAt >= 0) "; woken to round finished: ${elapsed() - wokenAt} ms" else "")
@@ -270,18 +276,20 @@ internal class NostrTransport(
     fun keepReady() {
         if (!enabled() || torReady || elapsed() < torRetryAt) return
         if (!torStarting.compareAndSet(false, true)) return
+        InternetActivity.noteTor(TorState.Starting)
         try {
             warmer.execute {
                 try {
                     val data = native("internet_ready", JSONObject().put("path", directory.absolutePath))
-                    if (data.optBoolean("ready")) { torReady = true; log("tor is ready (${data.optLong("ms")} ms to start)") }
-                    else { torRetryAt = elapsed() + 60_000; log("tor was not ready: ${data.optString("reason").take(60)}") }
+                    if (data.optBoolean("ready")) { torReady = true; InternetActivity.noteTor(TorState.Ready); log("tor is ready (${data.optLong("ms")} ms to start)") }
+                    else { torRetryAt = elapsed() + 60_000; InternetActivity.noteTor(TorState.Idle); log("tor was not ready: ${data.optString("reason").take(60)}") }
                 } catch (error: Exception) {
                     torRetryAt = elapsed() + 60_000
+                    InternetActivity.noteTor(TorState.Idle)
                     log("tor start failed: ${error.message.orEmpty().take(60)}")
                 } finally { torStarting.set(false) }
             }
-        } catch (_: RejectedExecutionException) { torStarting.set(false) }
+        } catch (_: RejectedExecutionException) { torStarting.set(false); InternetActivity.noteTor(TorState.Idle) }
     }
 
     private fun rememberLabel(contact: String, label: Pair<String, Long>) = synchronized(labels) {
