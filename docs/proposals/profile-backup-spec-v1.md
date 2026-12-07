@@ -17,6 +17,16 @@ on a phone, audited or shown to be secure. Owner decisions of 7 December: Easy s
 scope; one outside review has been done; friends are added only in person; messages,
 attachments and ratchet state are not backed up in version 1; there is no iPhone version.
 
+**Version 1.2 (7 December 2026).** This revision answers the outside check of 7 December,
+[2026-12-07-profile-backup-v1.1-check.md](../audit/2026-12-07-profile-backup-v1.1-check.md)
+(verdict "not ready"; A5, A7, A9 and A11 still blockers), as set out in the "Second response (v1.2)" section of the
+[response](../audit/2026-12-07-profile-backup-v1-response.md). Text marked "Changed in v1.2 (7 December 2026,
+answering check A#)" is Claude's own proposal and **needs a third review**: late kind 2 replies (sections 9.2 and 9.4),
+membership terms and the `YGH2` binding to the selected return (section 10.2), and the new phone's proof to the old phone
+(section 12.3). The owner also asked that a move can start with an NFC tap (section 12.4); it adds no new
+cryptography. Q15 to Q19 were answered by the owner (option 1 each). No new open question is added. Nothing here has been built, tested on a phone,
+audited or shown to be secure.
+
 **Audience:** the project owner, who decides section 16, and reviewers and coding agents,
 who check the design.
 
@@ -57,9 +67,10 @@ decisions of 3 December 2026), [SECURITY.md](../SECURITY.md),
   that still holds the identity key cannot be stopped (section 11). The person who loses a
   phone to an attacker should leave their groups and start a new identity, as before.
 - **Phone to phone** moves the same contents over a direct local connection, with a Noise
-  handshake keyed by a one-time key in the new phone's QR code and a confirmation step that
-  checks it is the right phone (open, Q18; v1's six-digit code is withdrawn). It does not touch
-  the protected mesh code.
+  handshake keyed by a one-time key in the new phone's QR code (or an NFC tap carrying the same text) and a
+  confirmation step that checks it is the right phone: the old phone shows a second code, and releases
+  nothing until the new phone proves, inside the encrypted connection, that it scanned it (Q18 option 1;
+  v1's six-digit code is withdrawn). It does not touch the protected mesh code.
 
 ## 2. Rules that hold everywhere
 
@@ -761,6 +772,16 @@ retrying the notice, and moves the contact to `awaiting_bootstrap` (section 9.4)
 a contact ready and never ends the wait for the bootstrap.** At most 4 reply attempts per contact per
 day are charged before the signature check.
 
+**Changed in v1.2 (7 December 2026, answering check A5).** The sentence above that moves the contact to
+`awaiting_bootstrap` is corrected: a valid kind 2 **only ever raises** a contact's state, and only from
+`notice_sent` to `awaiting_bootstrap`. In every other state a valid kind 2 changes **no** state, installs no
+hint over one already in use, and cancels nothing. The order of states for this rule is
+`notice_sent` < `awaiting_bootstrap` < `bootstrapping` < `ready`. `needs_scan` and `normal` are outside it: a
+kind 2 never leaves either. A kind 2 may arrive late, twice, or after the bootstrap it was meant to precede;
+none of these can move a contact backwards or expire a working exchange. The transition rows are in section 9.4
+(rows 4 to 4d, 16, 18 and 19). On every valid kind 2 the phone also records `reply_seen` (see section 9.4), which
+only stops notice retries.
+
 **Kind 3, superseded (friend to the old phone).** Exactly **1,939** bytes: `YNP1`, kind `03`,
 then the exact 1,934 notice bytes. Section 11 says when it is sent.
 
@@ -808,7 +829,14 @@ second review, and the engine's code does not do it yet.
 - `reply_cache`: the exact kind 2 bytes sent for the accepted notice;
 - `session_tag`: the digest of the notice whose bundle the contact's current session was built from.
   A session made by ordinary pairing has no tag;
-- a state: `normal`, `notice_sent`, `awaiting_bootstrap`, `bootstrapping`, `ready`, `needs_scan`.
+- a state: `normal`, `notice_sent`, `awaiting_bootstrap`, `bootstrapping`, `ready`, `needs_scan`;
+- (v1.2) `reply_seen`: whether a valid kind 2 for `own_notice` has arrived. It has no other effect than
+  stopping notice retries, and it never decides the state.
+
+**Changed in v1.2 (7 December 2026, answering check A5).** Rule for the whole table: a kind 2 can only raise a
+contact from `notice_sent` to `awaiting_bootstrap`. It never lowers a state and never starts the deadline of row 16.
+The deadline counts from the notice's signed `created` time and is cancelled by `ready`, not by anything a
+reply does.
 
 **Who opens the session.** Exactly one session is built per accepted notice, by the phone that holds
 the other's bundle. When only one phone restored, the friend opens it to the restored phone's bundle.
@@ -831,7 +859,11 @@ listed here and keeps the restored friend (B2).
 | 1 | Valid notice (section 9.3) from a friend, and this phone **did not restore** | Retire older or untagged sessions. Record `peer_epoch`, digest, hint. Build and cache the kind 2 reply and send it. Open a session to the notice's bundle and send the bootstrap (existing bootstrap rules: empty first message, reply `04`), tagged with the notice digest. | `bootstrapping` |
 | 2 | Valid notice, this phone **restored** (has `own_notice`), and its identity key is the **smaller** | As row 1. Keep `own_notice` and its keys. | `bootstrapping` |
 | 3 | Valid notice, this phone restored, identity key the **larger** | Record, cache and send kind 2. Do **not** open a session. Start the 24-hour fallback timer. | `awaiting_bootstrap` |
-| 4 | Kind 2 arrives (section 9.2 checks pass) | Stop notice retries. Keep the bundle private keys. Install the hint. | `awaiting_bootstrap` |
+| 4 | Valid kind 2 (section 9.2 checks pass), state `notice_sent`. **Changed in v1.2 (answering check A5).** | Stop notice retries. Record `reply_seen`. Keep the bundle private keys. Install the hint. | `awaiting_bootstrap` |
+| 4a | Valid kind 2 again (a duplicate), state `awaiting_bootstrap`. **Changed in v1.2.** | Nothing changes (the hint is already installed). It is charged to the daily reply limit like any other. | `awaiting_bootstrap` |
+| 4b | Valid kind 2 **after** the exchange has moved on: state `bootstrapping` or `ready`, or a session tagged with `own_notice`'s digest exists. **Changed in v1.2.** | Record `reply_seen` and stop any remaining notice retries. **Do not** change the state, **do not** replace the hint in use, **do not** retire, create or tag any session, and **do not** touch the bundle's private keys or the deadline of row 16. | unchanged |
+| 4c | Kind 2 in `needs_scan` or `normal`, or whose digest is not that of the current `own_notice` (stale, crossed, or for a notice replaced by row 9). **Changed in v1.2.** | Drop it. No effect beyond the daily reply charge. (After row 16 the bundle keys are gone, so there is nothing to wait for.) | unchanged |
+| 4d | The same valid kind 2 arrives in any order relative to a bootstrap (row 5), a notice from the peer (rows 1 to 3 and 7), a restart, or the deadline of row 16. **Changed in v1.2.** | Each arrival is its own transaction, decided only by the stored state at that moment under rows 4 to 4c. The result of any order of kind 2, bootstrap and restart is the same as row 5 followed or preceded by row 4, 4a or 4b. | as the row |
 | 5 | A bootstrap arrives from the contact, built on `own_notice`'s bundle, in `notice_sent`, `awaiting_bootstrap` or (rows 3 and 7) before the peer's own notice | Accept by the existing bootstrap rules, using the pinned identity key. Tag the session with `own_notice`'s digest. Send reply `04`. A bootstrap on this bundle proves the sender accepted this phone's notice, even if the kind 2 was lost. | `ready` after the existing readiness rule (first confirmed reply) |
 | 6 | A bootstrap arrives that is **not** built on `own_notice`'s bundle, or arrives with no outstanding notice | Refuse. No session is made. | unchanged |
 | 7 | Bootstrap (row 5) arrives **before** the peer's notice (both restored) | Accept as row 5. When the peer's notice arrives later: record it, send kind 2, retire **nothing tagged**, and do not open a second session. | `ready` |
@@ -843,8 +875,10 @@ listed here and keeps the restored friend (B2).
 | 13 | A notice is lost | The restored phone retries (1 hour, then daily) until a kind 2 arrives or 30 days after `created`. | `notice_sent` |
 | 14 | A kind 2 is lost | The retried notice (row 10) gets the cached reply again. | unchanged |
 | 15 | A bootstrap is lost | The opener retries by the existing bootstrap retry rules, no longer than 30 days after the notice's `created`. | unchanged |
-| 16 | The 30-day deadline passes without `ready` | Delete the bundle's private keys and replay record. Show "Scan to reconnect". | `needs_scan` |
+| 16 | The 30-day deadline passes, and the stored state is `notice_sent` or `awaiting_bootstrap` (with no session tagged by `own_notice`'s digest), or `bootstrapping` without `ready`. **Changed in v1.2 (answering check A5).** | Delete the bundle's private keys and replay record. Show "Scan to reconnect". The deadline never applies to a contact that is `ready`, and a contact whose state a late kind 2 left alone (row 4b) is judged on that state. | `needs_scan` |
 | 17 | The phone restarts at any row | Every row's change is in one snapshot transaction, so it resumes in the stored state. Nothing is sent before the commit. | as stored |
+| 18 | **(v1.2)** The deadline of row 16 is evaluated at the same moment as an arriving bootstrap or kind 2 | The state is read **inside** the transaction that would apply row 16. If it reads `ready` (or a tagged session now exists), row 16 does nothing. Two transactions never act on a state read before the other committed. | as the rows decide |
+| 19 | **(v1.2)** A kind 2 arrives after `needs_scan` and the person has since scanned in person | The contact has been re-paired (section 8), which clears the exchange. The kind 2 matches no `own_notice` and is dropped (row 4c). | unchanged |
 
 **Pre-key retention.** `own_notice`'s bundle private keys and replay record are kept until a session
 has been made from the bundle, or 30 days after `created`, or the supersession of row 9. They are not
@@ -934,8 +968,35 @@ verifies, belongs to the author and has purpose 1. There is **no** wall-clock te
 "last return in the log" test in validity. An event that fails is stored and ignored, as for any invalid
 event. A stranger with a copied group ID cannot author one.
 
+**The membership term** (Changed in v1.2, 7 December 2026, answering check A7). A member can be in a group,
+leave or be removed, and be admitted again. Each stay is a **term**. A return only has meaning inside the
+term it was made in. The term is identified using **only events and state the group log already has**:
+
+- A member's **term identifier** is the hash of the event that admitted them for that stay: genesis for a
+  founder, otherwise the admitting event (`Admit`, or `AdminAdd` in a normal group). The group's resolved state
+  already records this per member as `joined_at`, and records ended stays as `earlier_terms`, each ended by a
+  revocation or `Leave` (`groups/src/state.rs`, `Member` and `EarlierTerm`). Whether a re-admission replaces
+  `joined_at` in exactly this way is checked against the code at build time (a build item, not assumed).
+- The **term of a return** is the author's term identifier in the state resolved at the return's **parents**
+  (the same parent-relative state the validity check already uses). It is not a field in the return, so nobody
+  can claim a term.
+- The member's **current term** is the `joined_at` in the state resolved from the whole log, and only while
+  that member is `Active`.
+- A return is **term-eligible** only if the member is `Active` in the current resolved state and the return's
+  term equals the member's current term. A return from any earlier term, and a return whose parents show the
+  author in a term that has since ended, is **stored and ignored**: it is not a candidate for the effective
+  return, it releases no keys, and it counts toward no high-water mark. A return concurrent with a re-admission
+  (parents before the new `joined_at`) belongs to the old term and is ignored the same way.
+
+This closes the trace in check A7. A returns at epoch 9 in term 1, leaves, is admitted again (term 2) and later
+returns at epoch 3 in term 2: only the epoch 3 return is eligible, so the epoch 9 return cannot win again and its
+address material is not used. A member with no eligible return in the current term has **no effective return**, and
+their address material is what the admission itself gave (the existing admission and rejoin rules, group
+encryption section 3.8), never anything from a previous term. When the term changes, a receiver discards address
+material, retained keys and any high-water mark it held from the earlier term's return.
+
 **The effective return** (deterministic, from the set of events alone). For each member, the effective
-`MemberReturn` is the valid one with the **highest epoch**. Equal epochs: the one with the **lowest
+`MemberReturn` is the **term-eligible** valid one with the **highest epoch**. Equal epochs: the one with the **lowest
 event hash**. It does not depend on arrival order. Tests insert the same events in every order and
 compare both `insert_with_state` and a full replay: the results must be identical.
 
@@ -945,19 +1006,35 @@ hold the event. A held event is neither invalid nor lost, and the log's validity
 time passes.
 
 **Before releasing keys** a receiver requires that the member is **currently active** in its resolved
-state and that this is their effective return. An author who was active at the cited parents but has
+state, that this is their effective return, and (v1.2, check A7) that the return is **term-eligible**. An author who was active at the cited parents but has
 since left or been removed gets nothing. A return that is concurrent with a removal is stored, has no
 effect on membership, and releases no keys while the removal stands.
 
 **Key generations and the epoch** (A9). v1's line "ordered by (epoch, generation)" was not tied to the wire
 format. Proposed, for review:
 
-- The sender-key hand-over gets version 2, `YGH2`: `YGH1`'s fields plus an **8-byte epoch inside the
-  already-authenticated body**. A `YGH1` is read as epoch 0.
-- Order is `(epoch, generation)`, epoch first. Each member's high-water mark is that pair. It is
-  never reset to admit a lower epoch, which keeps old queued hand-overs powerless.
-- A hand-over whose epoch is below the member's effective-return epoch is refused. One above any return
-  seen is held for at most 24 hours (the old-key retention) and at most 4 per member, until the return arrives.
+- The sender-key hand-over gets version 2, `YGH2`: `YGH1`'s fields plus, **inside the already-authenticated
+  body**, an **8-byte epoch** and (Changed in v1.2, 7 December 2026, answering check A9) a **32-byte return hash**: the
+  event hash of the sender's effective return, or 32 zero bytes meaning "no return" (then the epoch must be 0).
+  This adds 40 bytes to `YGH1`'s body. A `YGH1` is read as epoch 0 with a zero return hash.
+- **A hand-over is bound to the return it names, not only to an epoch.** A receiver validates a `YGH2` in this
+  order, after the existing checks: (1) the epoch equals the epoch of the return the hash names, or is 0 with a
+  zero hash; (2) if the hash names a return the receiver does not have, the hand-over is **held** (below) and the
+  log is asked for it; (3) the named return must be valid, term-eligible (above) and the sender's **effective
+  return at this receiver now**. Anything else is **refused with no effect**: a hand-over naming a return that
+  is not the effective one (an earlier epoch, or the **loser of an equal-epoch tie**), a return of an earlier term,
+  or a zero hash from a member who has an effective return. A refused hand-over is not stored, is not
+  acknowledged, and changes **no** high-water mark.
+- Order is `(epoch, generation)`, epoch first, **within the named return**. The high-water mark is kept per
+  member **and per return hash**: the triple `(epoch, return hash, generation)`. A hand-over is compared only
+  against the mark of the return it names, so a hand-over for a losing return can never advance the winner's
+  mark: it never reaches the comparison. A mark is never reset to admit a lower generation under the same return,
+  which keeps old queued hand-overs powerless. Marks of returns that are no longer effective are dropped when
+  they stop being effective (below), and their hand-overs are refused by step (3), so no record of them is needed.
+- A hand-over whose epoch is below the member's effective-return epoch is refused. One naming a return the
+  receiver has not yet seen is held for at most 24 hours (the old-key retention) and at most 4 per member, keyed
+  by the return hash, until that return arrives. When it arrives it is judged by steps (1) to (3); a held
+  hand-over for a return that turns out not to be effective is dropped.
 - Every record indexed by generation (duplicate records, acknowledgements, retained keys, the
   identities behind labels and inboxes) is indexed by `(epoch, generation)`. Existing records mean epoch 0.
 - Once a member's effective return with epoch E is applied, messages from that member under an epoch below E are
@@ -966,6 +1043,22 @@ format. Proposed, for review:
 - **Rotation (Q3).** Every continuing member rotates their own sending key when they **apply another
   member's effective return**. The signed return in the log is the evidence. Rotation follows the removal
   schedule of group encryption section 3.9. A member's own device epoch does not change.
+- **When the effective return changes** (Changed in v1.2, answering check A9). Receivers can see returns in
+  different orders, so the effective return at one receiver can change when a later event arrives: a higher epoch,
+  an equal epoch with a lower hash, or a term change. This is the **rotation evidence**: the two signed returns in the log
+  and the deterministic rule above, which every receiver evaluates the same way. On such a change the receiver:
+  drops the old return's address material, retained keys and mark; applies the new return exactly as a first
+  return (replace bundle and inbox key, session order below, resynchronise); refuses messages under the old
+  return's distribution IDs **at once, with no 24-hour grace** (as for a lower epoch); and rotates its own
+  sending key. To bound the cost of one hostile identity key signing many returns, a receiver rotates **at most once per
+  hour per member**, folding changes inside that hour into one rotation that uses the effective return at the time. This
+  does not stop an identity-key holder (section 11.4); it only bounds the work. The hour is Claude's proposal for review.
+- **Equal-epoch returns, in plain steps.** Two valid, eligible returns R1 and R2 with the same epoch; R1 has
+  the lower hash and so wins everywhere. A receiver that has only seen R2 accepts hand-overs naming R2. When R1
+  arrives it becomes effective, the receiver rotates as above and drops R2's mark. A hand-over naming R2 now
+  fails step (3) and changes nothing. A receiver that has seen both from the start never accepts a hand-over
+  naming R2. In every arrival order the end state is the same: only hand-overs naming R1 are accepted and R1's mark
+  is untouched by R2.
 - **Session order.** The new catch-up session with the returned member is made and its answer decrypted
   **before** the older session with that member is retired, and processing the return never retires the very session needed to answer it.
 
@@ -1003,7 +1096,7 @@ that are not causally after their return. See section 11.4.
    its own sending key, resynchronises the log, and sends its **current sending key** as for a late joiner
    (sections 3.7 and 3.3 step 6 of group encryption). The returned member never receives older keys, so
    **messages sent while they were away stay unreadable** and the chat starts fresh, as the plan says.
-6. The returned member's phone sends its **own new** sending key (a `YGH2` at its new epoch) to each
+6. The returned member's phone sends its **own new** sending key (a `YGH2` at its new epoch, naming its own return by hash, section 10.2) to each
    member that answered, as every member does after admission.
 7. Until a member answers, the group shows "Waiting for members". After 7 days with no answer it
    shows "This group may have changed. Ask a member." The person can leave it.
@@ -1194,6 +1287,21 @@ The old phone refuses a code that has expired (by its own working time), has any
 version or transport, has trailing bytes, or whose address is not on a private range
 (a transfer never connects to the public internet).
 
+**The second code: `YTC1`** (Changed in v1.2, answering check A11). Shown by the **old** phone after the handshake;
+read by the new phone. Text form `yap:t2:` then base64url without padding.
+
+| Field | Bytes | Rule |
+| --- | --- | --- |
+| tag `YTC1` | 4 | |
+| version | 1 | `1` |
+| attempt nonce | 16 | must equal the new phone's own attempt nonce |
+| `r` | 32 | random, from the secure source, never sent over any connection |
+
+Exactly 53 bytes. The new phone refuses any other tag, version, length, trailing bytes, or a nonce that is not its
+own. Strict base64url, as for `YTR1`. A scan of `yap:t2:` text is accepted only while a handshake with an
+attempt in progress exists; at any other time it is refused. Pairing screens refuse `yap:t1:` and `yap:t2:` text
+and the transfer screens refuse pairing text, by prefix.
+
 ### 12.3 The connection and its checks
 
 1. **Handshake.** `Noise_NNpsk0_25519_ChaChaPoly_SHA256`, as in encrypted pairing section 2,
@@ -1215,17 +1323,64 @@ version or transport, has trailing bytes, or whose address is not on a private r
    different handshake hashes can give the same six digits. Shortening a full channel-binding hash to six digits
    is not made safe by being a hash. The target is: **an active attacker on the local network, who has
    photographed the first QR, cannot make either phone accept a handshake the other did not make.**
-   - **Option 1 (recommended): a second scan.** After the handshake both phones compute
-     `confirm = HKDF-SHA256(ikm = handshake hash, salt = "Yap transfer confirm v1", info = "")`, all 32 bytes.
-     The **old phone shows it as a QR; the new phone scans it** and compares it with its own value.
-     A mismatch aborts and nothing moves. No person compares digits. To pass, the attacker needs the same
-     256-bit handshake hash on both legs, which means relaying the real keys, not interposing.
+   - **Option 1 (recommended; the owner chose it, 7 December 2026): a second scan.** The v1.1 form is
+     **replaced in v1.2** (below). Reason, from check A11: v1.1 had the old phone show
+     `HKDF-SHA256(handshake hash, ...)`, which the **new** phone compared with its own value. That protects only the
+     new phone. An attacker who photographed the first QR can terminate the old phone's Noise connection as the
+     responder, and send `02 confirmed` itself. The old phone had no way to learn that the real new phone had
+     rejected the scan, so after the person tapped "Move" it released the backup to the attacker. Worse, the old
+     phone's value was computable by that attacker, since the attacker held the very handshake hash it derived from.
+
+   **Changed in v1.2 (7 December 2026, answering check A11): the new phone proves it scanned a secret that only
+   the old phone's screen shows.** Only Noise `NNpsk0`, HKDF-SHA256 and HMAC-SHA256 (inside HKDF) are used. There is
+   no new primitive and no commitment is needed. The first QR needs no change.
+
+   1. **Handshake.** As in step 1. Each phone has the final handshake hash `h` (32 bytes) of **its own**
+      connection. If someone sits between the phones, the two `h` values differ. If nobody does, they are equal.
+   2. **The old phone's secret.** After the handshake the old phone draws `r` (32 random bytes from the secure
+      random source). `r` is **never sent over any connection**. It exists in the old phone's memory and on its
+      screen only. The old phone shows a second QR, `YTC1` (section 12.2), which carries `r` and the attempt nonce.
+      The new phone scans it (or reads it by NFC tap, section 12.4). It is valid for at most 2 minutes, for one
+      attempt, and is wiped on success, failure or expiry.
+   3. **The two keys and proofs.** Both phones derive
+      `kc = HKDF-SHA256(ikm = r, salt = "Yap transfer confirm key v2", info = attempt nonce)`, 32 bytes, and
+      compute, over **their own** `h`:
+      - `proof_new = HMAC-SHA256(kc, "Yap transfer new-phone proof v2" || 0x00 || h)`;
+      - `proof_old = HMAC-SHA256(kc, "Yap transfer old-phone proof v2" || 0x00 || h)`.
+      The two labels differ, so one phone's proof can never be returned to it as the other's.
+   4. **New phone proves first.** The new phone, once it has scanned `r`, sends `02 confirmed` inside Noise,
+      carrying `proof_new` (32 bytes). The old phone compares it, in constant time, with the value it computes
+      from its own `r` and its own `h`. **The old phone releases nothing, and prepares no data message, until this
+      matches and the person has also confirmed on its screen.** A mismatch, an early `03`, a wrong length or an
+      absent proof ends the attempt: nothing moves, `r` is wiped, and the old phone says "Couldn't confirm that phone.
+      Nothing moved. Start again."
+   5. **Old phone answers.** After a match the old phone sends `02 confirmed` carrying `proof_old`. The new phone
+      checks it against its own `h` and `kc` and **accepts no data message until it matches**. This gives the new phone the
+      assurance v1.1 gave it: a phone that is not the one whose screen it scanned cannot push an identity at it.
+   6. **Data.** Only now may the old phone send `03` data (after the person's on-screen "Move <name>'s Yap to this
+      new phone?").
+
+   **Why an attacker holding only a photo of the first QR cannot complete this.** What the photo gives the
+   attacker is the one-time key, the attempt nonce and the address, so the attacker can run Noise as the responder to the
+   old phone and as the initiator to the new phone (two handshakes, `h_old_leg` and `h_new_leg`, which differ). Everything
+   that matters then turns on `r`. `r` is random, never transmitted, and appears only on the old phone's screen
+   and on the new phone after it scans that screen. The attacker has no way to learn it from the network, and no way to
+   derive it from `h` (unlike v1.1's value). Without `r` it cannot compute `kc`, so it cannot make `proof_new` for
+   the old phone's leg. It cannot reuse the real new phone's proof either, since that proof is over `h_new_leg`
+   and the old phone checks it against `h_old_leg`; the two differ, and an HMAC under a 256-bit key cannot be adjusted.
+   Guessing a proof succeeds with probability 2 to the power of -256 per try, and the attempt ends on the first failure.
+   If the attacker does not interpose and only relays bytes, it learns nothing, since `h` is the same on both
+   sides and everything after the handshake is encrypted. In the other direction, the attacker cannot make the
+   real new phone accept its leg, since `proof_old` needs `r` too. **What this does not protect against:** an
+   attacker who photographs or reads **both** the first QR and the second (the old phone's screen, or an NFC tap
+   that carried it), or who is shown the second one by a person who is persuaded to scan it. The person
+   is told to scan only their own phone's screen (section 12.4). The screens are described there.
    - **Option 2:** a long comparison by eye (24 digits, about 80 bits, in groups of four).
    - **Option 3:** keep six digits. Not recommended: the review's trace applies.
    The old phone's on-screen "Move <name>'s Yap to this new phone?" confirmation is still required
    before anything moves. Whatever is chosen is reviewed before it is built.
 4. **Messages** inside Noise (one type byte, then fixed fields, trailing bytes refused, wrong
-   phase aborts): `01` ready (new to old), `02` confirmed (each side, 1 byte), `03` data
+   phase aborts): `01` ready (new to old), `02` confirmed (each side; **33 bytes in v1.2**: the type and the 32-byte proof of step 3 above, new phone first, then old phone; any other length is refused), `03` data
    (`seq` 4, `len` 2, bytes; at most 60,000 bytes per message), `04` end (total length 4,
    SHA-256 of the body), `05` committed (new to old), `06` refused (new to old, one reason
    byte). The phase and record table, exact handshake lengths, sequence order and duplicates, cumulative
@@ -1258,6 +1413,54 @@ version or transport, has trailing bytes, or whose address is not on a private r
 7. **What it does not move:** messages, queued outgoing messages and anything section 3.1 does not
    hold. The old phone says so before the confirmation: "Messages still waiting to send will
    not move."
+
+### 12.4 Starting a move with an NFC tap (Proposed; added in v1.2 at the owner's request, 7 December 2026)
+
+Pairing already works this way. Read-only from `NfcPairing.kt`, `NfcRead` and `MainActivity.kt`: the phone showing
+a pairing code also answers as an NFC card (host card emulation, `YapNfcService`) that hands over **exactly the
+text the QR shows**, only while the screen is on, the phone is unlocked and the code panel is open. The other phone
+reads it in reader mode, and the text goes through **the same import as a scanned QR** (`scannedQr`). No new
+payload and no new cryptography. A move uses the same idea.
+
+- **Two exchanges, two taps, opposite directions.** A card only gives; a reader only takes. So the first exchange
+  (the new phone's `YTR1` text to the old phone) has the **new phone as the card** and the old phone as the reader. The
+  second (the old phone's `YTC1` text to the new phone, section 12.3) has the **old phone as the card** and the new
+  phone as the reader. Between them the network handshake runs. Each exchange can alternatively be a QR scan.
+  They are independent: the first may be a tap and the second a scan, or the other way round.
+- **Same payloads, same checks.** What is read is the exact text of `YTR1` or `YTC1`, parsed and refused by the
+  same strict rules (sections 12.2 and 12.3), including expiry, the private-address rule and the attempt nonce. The
+  Noise `NNpsk0` handshake, the HKDF key, the proofs and every refusal are unchanged. Nothing in section 12.3 is
+  weakened or skipped because a tap was used.
+- **Security does not depend on NFC being secret.** An NFC exchange is treated as **observable by a nearby
+  attacker with equipment**, exactly like a photographed QR. The one-time key in `YTR1` is protected by the old phone's
+  confirmation and the proofs of section 12.3, not by the tap. The tap's few-centimetre range makes casual
+  capture much harder than a QR shown across a room, and that is the only thing it adds. It is not relied on.
+- **Only the codes ride NFC.** The backup itself (`YBK1`) never travels by NFC. It goes over the local encrypted
+  connection of section 12.3 after both proofs match. NFC carries at most about 115 to 250 characters of
+  `YTR1` text and 78 characters of `YTC1` text, in the existing 240-byte slices.
+- **Same card service.** The proposal is to reuse the existing card service, so the manifest needs no change. A transfer
+  code is served only while a transfer screen shows it, and cannot be served at the same time as a pairing code
+  (one payload at a time, `NfcPairing.serving`). Pairing screens ignore `yap:t1:` and `yap:t2:` text, and
+  transfer screens ignore pairing text, by prefix. If review prefers a separate application identifier, that is a
+  manifest and service change in a protected file and would need its own approval. `NfcPairing.kt` is a screen
+  file and is not changed by this document either.
+- **QR is the fallback**, for a phone without NFC (`NfcState.None`) or with NFC off (`NfcState.Off`, with the existing
+  link to the NFC settings). Either side may be the one that lacks NFC: each exchange falls back separately.
+
+**What the screens say** (wording for the build, to keep the style of the pairing screens):
+
+| Screen | NFC on both | Fallback |
+| --- | --- | --- |
+| New phone, first exchange | "Hold the phones back to back." Under it, small: "Scan a code instead." | Shows its code (`YTR1`) for the old phone to scan |
+| Old phone, first exchange | "Hold the phones back to back." Under it: "Scan a code instead." | Camera opens to scan the new phone's code |
+| Old phone, second exchange | "Hold the phones back to back again to check it is the right phone." Under it: "Show a code instead." | Shows the code (`YTC1`) on screen |
+| New phone, second exchange | "Hold the phones back to back again." Under it: "Scan a code instead." | Camera opens to scan the old phone's code |
+| Either, NFC off | "Turn on NFC to tap, or scan a code." with the link to NFC settings | The QR route |
+| Either, tap interrupted | "The phones moved apart. Hold them together until it finishes, or scan a code." | The QR route |
+| Either, a wrong phone | "That's not the other phone's move code." | Try again, or the QR route |
+
+Never shown: any claim that NFC makes the move private, or that a tap proves distance. The old phone's
+"Move <name>'s Yap to this new phone?" confirmation is unchanged and is still required. A tap on its own never moves anything.
 
 ## 13. Threat model and stated limits
 
@@ -1343,7 +1546,14 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   notice, kind 2 and bootstrap (section 9.4 table), including a bootstrap before the peer's notice;
 - a notice created in week W, resent in week W+4 and accepted by a friend who deleted week W's secret; a notice
   across a week boundary; one older than 30 days is not accepted;
-- a rolled-back friend store accepting the same notice twice does not repeat a message key.
+- a rolled-back friend store accepting the same notice twice does not repeat a message key;
+- (v1.2, check A5) **late and reordered replies**, all with a vector of the exact bytes: a valid kind 2 after the
+  bootstrap and after `ready` leaves the state, the hint in use, the session and its tag unchanged (row 4b); a
+  duplicate kind 2 changes nothing (row 4a); a kind 2 after `needs_scan`, after re-pairing, or with another
+  notice's digest is dropped (row 4c); every ordering of kind 2, bootstrap, the peer's notice and a restart (row
+  4d) ends in the same state; the 30-day deadline never moves a `ready` contact to `needs_scan`, including with
+  the deadline and an arriving bootstrap or kind 2 in the same moment (rows 16 and 18); `reply_seen` stops retries
+  and nothing else; a persisted state is the same after a crash at each commit.
 
 **Groups:**
 - a returning member gets the **current** keys, and **cannot** read messages sent while away;
@@ -1362,6 +1572,22 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   bundles, a return concurrent with a removal, and a leave made after the backup: the effective return is the same
   in every insertion order and for `insert_with_state` against full replay, and a leave is never undone;
 - (v1.1) a delayed old `YGH1` hand-over after a return is refused, and a new generation 1 at the restored epoch is accepted.
+- (v1.2, check A7) **membership terms**, replayed in every insertion order and compared with `insert_with_state`
+  against full replay: a member's return at epoch 9 in term 1, then `Leave`, then re-admission, then a return at
+  epoch 3 in term 2: only the term 2 return is effective, and the term 1 return releases no keys and its address
+  material is not used; the same with a removal in place of `Leave`; a founder's term (genesis) and a term from each admitting event
+  kind the group type uses; a return concurrent with the re-admission is ignored as an earlier-term return; a
+  member readmitted and never returning has no effective return and keeps the admission's address material; the term
+  change discards the earlier term's retained keys and marks; the code's `joined_at` really changes on re-admission
+  (a build check); a term-1 `YGH2` is refused after term 2 begins.
+- (v1.2, check A9) **hand-overs bound to the selected return**: a `YGH2` carrying an epoch but naming a different
+  return hash is refused; **equal-epoch returns R1 (lower hash) and R2**: a hand-over naming R2 is refused whether R2 or
+  R1 was seen first, never advances R1's mark, and R1's mark is byte-identical before and after; a receiver that
+  accepted an R2 hand-over and then sees R1 rotates, drops R2's mark and refuses later R2 hand-overs; hand-overs
+  naming an unknown return are held (24 hours, 4 per member) and dropped if that return is not effective; the zero
+  hash is refused from a member with an effective return; a `YGH1` is epoch 0 with a zero hash; at most one
+  rotation per member per hour, and the final state is the same in every arrival order; messages under the old
+  return's distribution ID are refused at once after the change.
 
 **The old phone:**
 - it locks (`moved`) on a valid higher-epoch notice and refuses every operation afterwards,
@@ -1382,7 +1608,32 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
 **Phone to phone:**
 - a code that has been used, has expired, has trailing bytes or is on a public address is refused;
 - after the QR is photographed, an interposed device that completes one handshake on each leg cannot make the
-  confirmation of section 12.3 match, and nothing moves (the form of the check is Q18);
+  confirmation of section 12.3 match, and nothing moves;
+- (v1.2, check A11) **fixed vectors** for `kc`, `proof_new` and `proof_old` (inputs: a fixed `r`, attempt nonce and
+  `h`; the output bytes are fixed when the vectors are written and checked by a second implementation); the two
+  labels give different proofs for the same `h`; a one-bit change in `r`, the nonce or `h` changes the proof;
+- (v1.2, check A11) **the trace of the check**: an attacker who holds the first QR's text runs the handshake as
+  responder to the old phone and as initiator to the real new phone, and sends `02` itself with any 32 bytes, with a
+  proof computed from `h` alone, with the real new phone's proof relayed, with the old phone's own proof relayed back,
+  and with a replayed proof from an earlier attempt: in every case the old phone releases **no** data message,
+  wipes `r`, and reports "Couldn't confirm that phone"; and the real new phone, shown the old phone's real second
+  code, rejects the attacker's `proof_old`;
+- (v1.2) the old phone sends no `03` before both a matching `proof_new` and the person's confirmation, in either order
+  of the two; `02` of any length other than 33 is refused; a `03` before `02` is refused; one failed proof ends
+  the attempt; `YTC1` refused for a wrong tag, version, length, trailing bytes, another attempt's nonce, an expired
+  code (2 minutes), a reused code, or when no handshake is in progress; the new phone accepts no data before
+  `proof_old` matches;
+- (v1.2) a second scan of a code from a different old phone (a different `r`) fails the old phone's check;
+- (v1.2, section 12.4) **NFC**: a tap carries the byte-identical text of `YTR1` and `YTC1` that a QR does, and
+  a tap-read code and a scan-read code give the same result in the same parser; a tap **interrupted** before the whole
+  text is read gives "The phones moved apart" and changes nothing on either phone (as `NfcRead.PulledApart`), and a
+  fresh tap works; a tap from a **third phone** (one that is not the other half of the move) can read only what the
+  card serves, and a third phone offering a card text to the reader gives a refusal by prefix, nonce or
+  expiry, never a move; a tap that reads a pairing code on a transfer screen, or a transfer code on a pairing screen, is
+  refused; **NFC off** on either phone, or no NFC, leads to the QR route and the NFC settings link with the same
+  checks; each exchange falls back separately; the card answers only with the screen on, the phone unlocked and a
+  transfer code on screen, and serves nothing after the attempt ends; the backup is never sent over NFC (a
+  capture of the tap shows only the two code texts); no check of section 12.3 is skipped when a tap was used;
 - **nothing moves until the old phone confirms**; refusing on either side moves nothing and
   changes nothing on the old phone;
 - a connection dropped at each boundary of the section 12.3 table leaves the stated state on both phones,
@@ -1478,7 +1729,8 @@ and accepted the rest.
 Changed in v1.1: the build-stage items of review B1 to B7 are placed in the stage they belong to. Q15 to Q19
 must be answered, and the changed sections reviewed a second time, before the stages they affect start.
 
-1. **Answer Q15 to Q19.** Get the second review of the v1.1 changes. Nothing below starts before that.
+1. **Q15 to Q19 are answered** (option 1 each, 7 December 2026). Get the review of the v1.2 changes (checks A5, A7, A9
+   and A11, and the NFC addition of section 12.4). Nothing below starts before that.
 2. **Engine, with tests, no Android:** `YBK1`, `YBS1`, the recovery code and the vectors; the
    export and restore operations; the device epoch; session retirement; notices (`YNP1`).
    - **B1 Exact parsing and canonical rules.** Checked integer arithmetic and overflow refusal (counters,

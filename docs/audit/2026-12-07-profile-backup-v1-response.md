@@ -338,3 +338,41 @@ and on restart. Points:
 - It does not touch protected code, the manifest or the XML.
 - The changed sections are new constructions from existing parts (HKDF-SHA256, XChaCha20-Poly1305, identity signatures,
   Android Keystore, Noise `NNpsk0`) and need the second review before anything is built.
+
+## Second response (v1.2, 7 December 2026)
+
+This answers [Codex's check of v1.1](2026-12-07-profile-backup-v1.1-check.md), which kept four blockers (A5, A7, A9
+and A11) and resolved the rest. The owner chose option 1 for Q15 to Q19. The specification is now version 1.2
+([profile-backup-spec-v1.md](../proposals/profile-backup-spec-v1.md)); each changed passage is marked "Changed in
+v1.2 (7 December 2026, answering check A#)". Everything below is a proposal from Claude. It needs a third review. Nothing
+has been built, tested on a phone, audited or shown to be secure.
+
+- **A5, late replies.** A valid kind 2 can now only lift a contact from `notice_sent` to `awaiting_bootstrap`. In any
+  other state (`bootstrapping`, `ready`, a duplicate, after the deadline) it changes nothing, keeps the hint already in
+  use, and only stops retries. The 30-day deadline never applies to a contact that is `ready`, and it re-reads the
+  state inside its own transaction, so a late reply cannot expire a working exchange. New transition rows 4a to 4d, 18 and
+  19 (sections 9.2 and 9.4).
+- **A7, membership terms.** A return only counts inside the member's current stay in the group. The stay is
+  identified by the hash of the event that admitted them (the `joined_at` the group state already records), taken at the return's
+  parents. A return from an earlier stay is stored and ignored, so a higher-numbered return from before a leave or
+  removal cannot win again after re-admission. No new log event is needed (section 10.2).
+- **A9, hand-overs tied to the return.** A `YGH2` hand-over now names the exact return (its event hash) inside the
+  authenticated body, besides the epoch. A receiver accepts it only if that return is valid, from the current stay,
+  and the effective one for that receiver. Marks are kept per return, so a hand-over for the losing return of an
+  equal-epoch tie is refused and cannot move the winner's mark. If the effective return changes, the signed returns in
+  the log are the evidence: the receiver swaps address material, refuses the old return's keys at once, and rotates
+  its own key (at most once an hour per member, a figure for review).
+- **A11, the old phone's assurance.** The old phone now shows a second code holding a fresh random value that is
+  never sent over the network. The new phone scans it and, inside the encrypted connection, sends a keyed proof
+  over the connection's handshake hash. The old phone releases nothing until that proof matches, and the new phone
+  accepts nothing until the old phone's matching proof arrives. Someone with only a photo of the first code can sit in
+  the middle, but cannot produce the proof without the second value, which is on the old phone's screen only. Only
+  Noise `NNpsk0`, HKDF-SHA256 and HMAC-SHA256 are used (section 12.3).
+- **NFC taps (owner request, not a check finding).** Both exchanges of a move can be an NFC tap instead of a scan, in the
+  way pairing already works: the same code text, the same checks, QR as the fallback for phones without NFC or with it
+  turned off. Security does not depend on NFC being secret, and the backup never travels by NFC (section 12.4).
+
+**Owner questions.** None new. Nothing here changes what a person must decide. The NFC screens' wording follows the pairing
+screens and the same card service is proposed, so no manifest change is asked for.
+
+Tests and vectors for each item are in section 14 of the specification.
