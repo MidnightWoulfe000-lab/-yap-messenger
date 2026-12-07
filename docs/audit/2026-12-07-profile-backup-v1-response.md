@@ -17,7 +17,7 @@ is no iPhone version.
 
 ## For the owner
 
-Five questions. Plain words; my pick is marked **Recommended**. Nothing is decided until you answer.
+Five questions. Plain words; my pick is marked **Recommended**. On 7 December 2026 the owner accepted all five recommended answers (Q15–Q19, option 1 each).
 
 **1. Automatic backups with a recovery code (Strict and "a place you choose").** The code is shown once and
 thrown away, so Yap cannot make the next backup by itself. The "secure vault" below is the phone's own

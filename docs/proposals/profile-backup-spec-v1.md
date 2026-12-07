@@ -375,7 +375,7 @@ ciphertext || tag = XChaCha20-Poly1305(key, nonce, plaintext = padded body,
   code does not open this backup." The reader never says which, writes nothing, and keeps no
   count: the file is offline, so a counter protects nothing, and 300 bits does.
 
-### 5.3.1 Later backups: where the sealing key comes from (open, Q15)
+### 5.3.1 Later backups: where the sealing key comes from (Q15: owner chose option 1, 7 December 2026)
 
 **Changed in v1.1 (7 December 2026, answering review A1).** v1 showed the code once, discarded it, and still promised automatic
 rewrites. Every rewrite needs a fresh salt and header, so it needs a key derived from the code. Nothing
@@ -470,7 +470,7 @@ on deletes the Easy file, and the reverse. The Off, Strict and "place" screens s
 Yap did: the file is gone from the phone. They cannot promise Google or the other cloud has
 erased every copy (Decided, plan).
 
-### 6.2 How long the readable copy exists (open, Q16)
+### 6.2 How long the readable copy exists (Q16: owner chose option 1, 7 December 2026)
 
 **Changed in v1.1 (7 December 2026, answering review A2).** v1 required that the plain body exist on storage only while Android runs the
 backup, via a cache-directory copy and a `finally` delete. That cannot be met as written:
@@ -1114,7 +1114,7 @@ survives a restart:
   sending a notice. Locking gives them the same power to **lock** it, which is already part of the
   threat in section 13.
 
-### 11.4 If the old phone keeps sending (open, Q17)
+### 11.4 If the old phone keeps sending (Q17: owner chose option 1, 7 December 2026)
 
 - To a friend that has retired it: the failed inner decryption of section 11.2, which may send one
   kind 3.
@@ -1439,11 +1439,11 @@ marked and are the ones the text above assumes unless it says otherwise.
 | **Q12** | Phone to phone: same network only first, or also the local-only hotspot (new manifest permissions); the six-digit comparison code. | Same network first; keep the code |
 | **Q13** | Every item in section 5.4's "new" list needs an outside review before it is built. Which review route, and the order. | Review the container and notice first |
 | **Q14** | When the docs in section 15 are corrected: now, or when the feature ships. | When the first part ships |
-| **Q15** (v1.1, A1) | How Strict and a place write **later** backups when the code is shown once and discarded: option 1, keep a key made from the code in the phone's Keystore-protected store; option 2, ask for the code at each backup and drop the daily automatic write. Section 5.3.1. | Option 1 |
-| **Q16** (v1.1, A2) | Easy needs a readable file for the moments Android takes it: option 1, allow a short-lived file with the safeguards of section 6.2 and say what can linger; option 2, hold Easy back until a route without one is shown on real phones. Section 6.2. | Option 1 |
-| **Q17** (v1.1, A8) | Q4: option 1, drop it from v1 (it can undo a leave and does not stop a hostile old phone); option 2, keep it narrowed and hold the feature until a governance specification is reviewed. Section 11.4. | Option 1 |
-| **Q18** (v1.1, A11) | How phone to phone checks it is the right phone: option 1, a second scan of a full-strength value; option 2, a 24-digit comparison by eye; option 3, keep six digits. Section 12.3. | Option 1 |
-| **Q19** (v1.1, A12) | If a move is cut off at the last moment: option 1, the old phone stays active until it hears or the person taps; option 2, it locks as soon as it has sent everything. Section 12.3. | Option 1 |
+| **Q15** (v1.1, A1) | How Strict and a place write **later** backups when the code is shown once and discarded: option 1, keep a key made from the code in the phone's Keystore-protected store; option 2, ask for the code at each backup and drop the daily automatic write. Section 5.3.1. | Option 1 (owner chose, 7 December 2026) |
+| **Q16** (v1.1, A2) | Easy needs a readable file for the moments Android takes it: option 1, allow a short-lived file with the safeguards of section 6.2 and say what can linger; option 2, hold Easy back until a route without one is shown on real phones. Section 6.2. | Option 1 (owner chose, 7 December 2026) |
+| **Q17** (v1.1, A8) | Q4: option 1, drop it from v1 (it can undo a leave and does not stop a hostile old phone); option 2, keep it narrowed and hold the feature until a governance specification is reviewed. Section 11.4. | Option 1 (owner chose, 7 December 2026) |
+| **Q18** (v1.1, A11) | How phone to phone checks it is the right phone: option 1, a second scan of a full-strength value; option 2, a 24-digit comparison by eye; option 3, keep six digits. Section 12.3. | Option 1 (owner chose, 7 December 2026) |
+| **Q19** (v1.1, A12) | If a move is cut off at the last moment: option 1, the old phone stays active until it hears or the person taps; option 2, it locks as soon as it has sent everything. Section 12.3. | Option 1 (owner chose, 7 December 2026) |
 
 Q15 to Q19 answer the review's blockers A1, A2, A8, A11 and A12 and are the only new owner decisions;
 see the [response](../audit/2026-12-07-profile-backup-v1-response.md). Q4 and Q8 above are **reopened** by
