@@ -136,6 +136,8 @@ internal class NostrTransport(
         }
     }
 
+    private fun hostsOf(array: JSONArray?): List<String> = if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optString(it).takeIf { h -> h.isNotEmpty() } }
+
     /**
      * Posts in the background and follows it: the wake-up goes as soon as the first relay has the
      * envelope, and it counts as stored when the second does (native carries on with the third).
@@ -157,6 +159,7 @@ internal class NostrTransport(
             val count = data.optInt("stored")
             log("post timing: thread wait ${started - offeredAt} ms, tor ready ${data.optLong("ready_ms")} ms, first relay ${data.optLong("first_ms")} ms, second relay ${data.optLong("second_ms")} ms, offer to now ${elapsed() - offeredAt} ms")
             InternetActivity.notePost(count, data.optInt("tried"), wall())
+            InternetActivity.noteRelayHosts(hostsOf(data.optJSONArray("stored_hosts")), wall())
             if (count >= 2) {
                 failures.remove(key)
                 holds[key] = elapsed() + 600_000
@@ -219,7 +222,10 @@ internal class NostrTransport(
                 val data = native("internet_collect", JSONObject().put("path", directory.absolutePath).put("labels", labels))
                 val envelopes = data.optJSONArray("envelopes") ?: JSONArray()
                 returned.incrementAndGet()
-                data.optJSONArray("results")?.let { rs -> for (i in 0 until rs.length()) bestAnswered.accumulateAndGet(rs.getJSONObject(i).optInt("answered"), ::maxOf) }
+                data.optJSONArray("results")?.let { rs -> for (i in 0 until rs.length()) {
+                    bestAnswered.accumulateAndGet(rs.getJSONObject(i).optInt("answered"), ::maxOf)
+                    InternetActivity.noteRelayHosts(hostsOf(rs.getJSONObject(i).optJSONArray("answered_hosts")), wall())
+                } }
                 var queued = true
                 for (i in 0 until envelopes.length().coerceAtMost(200)) {
                     if (!deliver(decodeToken(envelopes.getString(i)))) { queued = false; break }

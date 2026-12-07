@@ -1,6 +1,7 @@
 package org.yapmessenger.app
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -22,9 +23,22 @@ internal object InternetActivity {
     var lastPost by mutableStateOf<PostRecord?>(null); private set
     var lastCollect by mutableStateOf<CollectRecord?>(null); private set
 
+    /** Relay host to the wall-clock time it last stored a post or answered a check. Only real answers go in. */
+    val relayTimes = mutableStateMapOf<String, Long>()
+
     fun noteTor(state: TorState) { if (tor != state) tor = state }
     fun notePost(stored: Int, tried: Int, atMs: Long) { lastPost = PostRecord(stored, tried, atMs) }
     fun noteCollect(answered: Int, atMs: Long) { lastCollect = CollectRecord(answered, atMs) }
+
+    /** Relays that stored a post or answered a check just now. */
+    fun noteRelayHosts(hosts: Collection<String>, atMs: Long) {
+        for (host in hosts) {
+            val clean = host.trim().lowercase()
+            if (clean.isNotEmpty() && (relayTimes[clean] ?: 0L) < atMs) relayTimes[clean] = atMs
+        }
+        // Forget hosts that have long since faded, so the map stays small.
+        relayTimes.entries.removeAll { atMs - it.value > RELAY_FADE_MS * 12 }
+    }
 }
 
 /** "just now", "12 s ago", "5 min ago", "2 h ago". */
@@ -70,4 +84,29 @@ internal fun directStrength(connectedNow: Boolean, minutesAgo: Int?): Float = wh
     connectedNow -> 1f
     minutesAgo == null || minutesAgo >= 60 -> 0f
     else -> 0.25f + 0.65f * (1f - minutesAgo / 60f)
+}
+
+/** Relay nodes on the radar fade out over this long after the relay last stored or answered. */
+internal const val RELAY_FADE_MS = 5 * 60_000L
+
+/** How strongly a relay host is drawn: full just now, nothing once [RELAY_FADE_MS] has passed. */
+internal fun relayStrength(lastMs: Long, nowMs: Long): Float {
+    val age = (nowMs - lastMs).coerceAtLeast(0)
+    return if (age >= RELAY_FADE_MS) 0f else 1f - age.toFloat() / RELAY_FADE_MS
+}
+
+/**
+ * A short label for a relay host: a leading "relay." or "nostr." and the final TLD are dropped when
+ * something readable is left ("relay.damus.io" is "damus", "nostr.mom" stays "nostr.mom"). IP addresses
+ * and anything that would shrink to nothing are kept whole.
+ */
+internal fun relayShortName(host: String): String {
+    val clean = host.trim().lowercase()
+    if (clean.isEmpty() || clean.all { it.isDigit() || it == '.' || it == ':' } || clean.contains(':') || clean.endsWith(".onion")) return clean
+    var parts = clean.split('.').filter { it.isNotEmpty() }
+    if (parts.size > 2 && (parts[0] == "relay" || parts[0] == "nostr")) parts = parts.drop(1)
+    // A two-part host such as "nos.lol" is already short; the TLD only goes when more than that is left.
+    if (parts.size > 2 || (parts.size == 2 && clean.split('.').size > 2)) parts = parts.dropLast(1)
+    val name = parts.joinToString(".")
+    return if (name.length >= 3) name else clean
 }

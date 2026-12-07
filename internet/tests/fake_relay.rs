@@ -216,6 +216,8 @@ async fn a_post_is_stored_by_three_relays_and_collected_with_one_circuit_per_lab
         "found once, not once per relay"
     );
     assert!(got[0].answered >= 1);
+    assert_eq!(got[0].answered_hosts.len(), got[0].answered);
+    assert!(got[0].answered_hosts.iter().all(|h| h == "127.0.0.1"), "hosts only, no ports or paths");
     assert!(got[1].envelopes.is_empty());
     assert_eq!(got[1].answered, 5, "the first five relays were asked");
 
@@ -327,6 +329,7 @@ async fn an_early_post_does_not_wait_for_a_silent_third_relay_and_still_hears_th
         .unwrap();
     assert_eq!(report.stored, 2);
     assert!(report.first_ms <= report.second_ms);
+    assert_eq!(report.stored_hosts, vec!["127.0.0.1"; 2]);
     assert!(
         started.elapsed() < std::time::Duration::from_millis(500),
         "waited {:?} for a silent relay",
@@ -337,6 +340,7 @@ async fn an_early_post_does_not_wait_for_a_silent_third_relay_and_still_hears_th
     let progress = seen.lock().unwrap().clone();
     assert!(progress.iter().any(|p| p.stored == 1), "the first relay is heard");
     assert!(progress.iter().any(|p| p.stored == 2));
+    assert!(progress.iter().all(|p| p.stored_hosts.len() == p.stored));
     assert_eq!(progress.iter().filter(|p| p.finished).count(), 1);
     assert!(progress.last().unwrap().finished);
 }
@@ -360,6 +364,7 @@ async fn warmed_connections_are_used_by_the_post_and_closed_when_idle() {
         .await
         .unwrap();
     assert_eq!(report.stored, 3);
+    assert_eq!(report.stored_hosts.len(), 3);
     assert_eq!(
         connects.load(std::sync::atomic::Ordering::Relaxed),
         after_warm,

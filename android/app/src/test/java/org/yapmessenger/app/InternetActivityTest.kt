@@ -37,4 +37,24 @@ class InternetActivityTest {
         assertTrue(directStrength(false, 5) > directStrength(false, 30))
         assertTrue(directStrength(false, 59) > 0f)
     }
+
+    @Test fun relayStrengthFadesOverFiveMinutes() {
+        assertEquals(1f, relayStrength(1_000, 1_000), 0f)
+        assertEquals(0f, relayStrength(0, RELAY_FADE_MS), 0f)
+        assertEquals(0f, relayStrength(0, RELAY_FADE_MS * 2), 0f)
+        assertEquals(0.5f, relayStrength(0, RELAY_FADE_MS / 2), 0.001f)
+        assertEquals(1f, relayStrength(5_000, 1_000), 0f)
+        assertTrue(relayStrength(0, 60_000) > relayStrength(0, 120_000))
+    }
+
+    @Test fun relayShortNameDropsPrefixAndTldOnlyWhenReadable() {
+        assertEquals("damus", relayShortName("relay.damus.io"))
+        assertEquals("snort", relayShortName("relay.snort.social"))
+        assertEquals("nostr.mom", relayShortName("nostr.mom"))
+        assertEquals("nos.lol", relayShortName("nos.lol"))
+        assertEquals("nostr-pub.wellorder", relayShortName("nostr-pub.wellorder.net"))
+        assertEquals("127.0.0.1", relayShortName("127.0.0.1"))
+        assertEquals("damus", relayShortName("Relay.Damus.IO"))
+        assertEquals("", relayShortName(""))
+    }
 }

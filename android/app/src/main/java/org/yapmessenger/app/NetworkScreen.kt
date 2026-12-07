@@ -88,7 +88,8 @@ internal fun NetworkScreen(
                 myColour = myColour,
                 myPhoto = myPhoto,
                 myAvatar = myAvatar,
-                directFriends = if (preview) emptyList() else directFriends
+                directFriends = if (preview) emptyList() else directFriends,
+                nowMs = nowMs
             )
 
             YapSheetSurface(modifier = Modifier.weight(1f)) {
@@ -281,6 +282,9 @@ private fun ConnectionLegend(label: String, colour: Color, dashed: Boolean) {
     }
 }
 
+/** Places on an outer orbit for relay hosts, clear of the mesh, direct and single-relay spots. */
+private val relaySpots = listOf(Offset(.13f, .5f), Offset(.17f, .33f), Offset(.17f, .67f), Offset(.31f, .2f), Offset(.31f, .8f))
+
 private data class VisualNode(val name: String, val subtitle: String, val x: Float, val y: Float, val local: Boolean = false, val tint: Color = Blue, val strength: Float = 1f, val tag: String = "")
 
 private data class WaveRipple(val center: Offset, val startNanos: Long, val strength: Float = 1f)
@@ -445,7 +449,8 @@ internal fun NetworkVisualisation(
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
     myAvatar: AvatarSpec? = null,
-    directFriends: List<DirectFriendLine> = emptyList()
+    directFriends: List<DirectFriendLine> = emptyList(),
+    nowMs: Long = 0L
 ) {
     fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
     // One motion flag, and the loops also stop while the app is not on screen (the fabric is the costliest draw in the app).
@@ -459,6 +464,13 @@ internal fun NetworkVisualisation(
         transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = YapMotion.Ambient)), label = "Radar phase").value
     } else -1f
     val violet = Violet
+    // One cobalt node per relay host that stored or answered in the last five minutes, fading with age.
+    val relayHosts = if (preview) emptyList() else InternetActivity.relayTimes.entries
+        .map { it.key to relayStrength(it.value, nowMs) }
+        .filter { it.second > 0f }
+        .sortedByDescending { it.second }
+        .take(relaySpots.size)
+        .sortedBy { it.first }
     val baseNodes = if (preview) listOf(
         VisualNode("You", "", .5f, .5f, true, myColour),
         VisualNode("Ravi", "Local mesh", .2f, .24f, tint = Blue),
@@ -470,7 +482,7 @@ internal fun NetworkVisualisation(
             VisualNode("Node 2", if (meshPeers > 1) radio(1) else "", .8f, .76f, tint = Coral),
             VisualNode("Node 3", if (meshPeers > 2) radio(2) else "", .2f, .76f, tint = violet)
         ).take(meshPeers.coerceAtMost(3)) +
-        if (internet) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink)) else emptyList()
+        if (internet && relayHosts.isEmpty()) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink)) else emptyList()
     else listOf(VisualNode("You", "", .5f, .5f, true, myColour))
     // Friends reached directly through Tor: only those the app has recorded, fading over the hour after the last contact.
     val directSpots = listOf(Offset(.5f, .16f), Offset(.5f, .84f), Offset(.88f, .5f))
@@ -479,8 +491,9 @@ internal fun NetworkVisualisation(
         .filter { it.second > 0f }
         .take(directSpots.size)
         .mapIndexed { i, (friend, strength) -> VisualNode(friend.name, if (friend.reach.connectedNow) "Connected" else friend.reach.label.removePrefix("Reached directly").trim(), directSpots[i].x, directSpots[i].y, tint = NetLink, strength = strength, tag = "Direct") }
-    val nodes = baseNodes + directNodes
-    val relayIndex = if (!preview && internet) baseNodes.lastIndex else -1
+    val relayNodes = relayHosts.mapIndexed { i, (host, strength) -> VisualNode(relayShortName(host), "Relay", relaySpots[i].x, relaySpots[i].y, tint = NetLink, strength = strength) }
+    val nodes = baseNodes + relayNodes + directNodes
+    val relayIndex = if (!preview && internet && relayHosts.isEmpty()) baseNodes.lastIndex else -1
     val nodeSignature = nodes.map { it.name }
     val basePositions = remember(nodeSignature) {
         mutableStateListOf(*nodes.map { Offset(it.x, it.y) }.toTypedArray())
@@ -836,7 +849,7 @@ internal fun NetworkVisualisation(
                 link(0, 3, true)
             } else if (meshPeers > 0 || internet) {
                 for (index in 1..meshPeers.coerceAtMost(3)) link(0, index)
-                if (internet) link(0, relayIndex, true)
+                if (relayIndex >= 0) link(0, relayIndex, true)
             }
             if (!preview) for (index in baseNodes.size until nodes.size) {
                 connectionLine(NetLink.copy(alpha = nodes[index].strength), point(0), point(index), true)
