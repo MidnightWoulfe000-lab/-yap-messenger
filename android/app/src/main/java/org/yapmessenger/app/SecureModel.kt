@@ -160,9 +160,6 @@ internal class SecureModel(private val application: Application) {
     /** What carries each nearby link, so screens can say Bluetooth, Wi-Fi Aware or Wi-Fi Direct. */
     var localLinks by mutableStateOf(emptyList<MeshLink>()); private set
     var meshDiscoverable by mutableStateOf(false); private set
-    var internetConnected by mutableStateOf(false); private set
-    var relayUrl by mutableStateOf(""); private set
-    var relayConfigured by mutableStateOf(false); private set
     var relayQueued by mutableIntStateOf(0); private set
     /** Messages also travel over the internet (public relays through Tor). Off means no internet calls at all. */
     var internetMessages by mutableStateOf(true); private set
@@ -239,17 +236,10 @@ internal class SecureModel(private val application: Application) {
     private val floodGuard = FloodGuard({ SystemClock.elapsedRealtime() })
     // Effort stamps of our own envelopes (worker thread only), made once each and handed to native.
     private val ownStamps = LinkedHashMap<String, ByteArray>()
-    private var nextRelayAttempt = 0L
-    private var relayFailures = 0
     private val radio = LocalMesh(application,
         report = { say(it) }, changed = { count -> main.post { localPeers = count } },
         visibility = { visible -> main.post { meshDiscoverable = visible } }, record = ::localRecord,
         links = { links -> main.post { localLinks = links } })
-    private val internet = InternetRelay(
-        status = { connected, message -> main.post { internetConnected = connected; status = message } },
-        incoming = { bytes, key, acknowledge -> receiveInternet(bytes, key) { acknowledge() } },
-        custody = { key -> acknowledged(key, "internet") })
-
     private val nostr = NostrTransport(
         directory = File(application.noBackupFilesDir, "tor"),
         enabled = { internetOn && !closed.get() },
@@ -290,7 +280,7 @@ internal class SecureModel(private val application: Application) {
                 // The real reason goes to the nearby log (events only: no keys, addresses or content).
                 MeshLog.i("endpoint: ${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}")
                 if (repository.locked) {
-                    initialized = false; radio.stop(); internet.stop()
+                    initialized = false; radio.stop()
                     val why = error.message.orEmpty().take(100)
                     main.post { locked = true; status = "Protected identity could not be committed/opened. Retry opening it; no send was published." + if (why.isNotEmpty()) " ($why)" else "" }
                 } else if (!silent) say(error.message ?: "Operation could not be completed")
@@ -509,7 +499,7 @@ internal class SecureModel(private val application: Application) {
         val unifiedPushHere = UnifiedPushWakeUps.available(application)
         main.post { wakeUpChoice = choice.id; wakeUpsAvailable = unifiedPushHere; directMessages = directOn }
         syncWakeUps()
-        main.post { internetMessages = internetOn; meshEnabled = settings.optBoolean("mesh"); relayUrl = settings.optString("relay_url"); relayConfigured = settings.optString("relay_url").isNotEmpty(); locked = false }
+        main.post { internetMessages = internetOn; meshEnabled = settings.optBoolean("mesh"); locked = false }
         say("Identity ready · experimental debug build")
         if (settings.optBoolean("mesh") && foreground) MeshService.start(application)
         if (active) resumeConfigured()
@@ -541,11 +531,10 @@ internal class SecureModel(private val application: Application) {
         syncWakeUps()
         if (value) submit(silent = true) { if (initialized) { resumeConfigured(); nostr.keepReady() } }
     }
-    private fun stopTransports() { radio.stop(); internet.stop(); main.post { localPeers = 0; localLinks = emptyList(); internetConnected = false } }
+    private fun stopTransports() { radio.stop(); main.post { localPeers = 0; localLinks = emptyList() } }
     private fun resumeConfigured() = synchronized(lifecycleLock) {
         if (!active) return@synchronized
         if (repository.settings().optBoolean("mesh")) radio.start(bluetoothAllowed = permissions(), proximityWifiAllowed = proximityWifiPermission())
-        nextRelayAttempt = 0
     }
     private fun permissions(): Boolean {
         val required = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
@@ -886,15 +875,6 @@ internal class SecureModel(private val application: Application) {
     fun markGroupRead(group: String) { submit(silent = true) { call("mark_group_read", JSONObject().put("group", group)) } }
     /** Also called when a chat is opened: the relay connections for a message to this friend are opened ahead of the send. */
     fun markRead(contact: String) { submit(silent = true) { call("mark_read", JSONObject().put("contact", contact)); nostr.warmFor(contact) } }
-    fun saveRelay(url: String, credential: String, ca: String = "") { submit {
-        val settings = repository.settings()
-        val secret = credential.ifBlank { if (settings.optString("relay_url") == url.trim()) settings.optString("relay_credential") else "" }
-        val certificate = ca.ifBlank { if (settings.optString("relay_url") == url.trim()) settings.optString("relay_ca") else "" }
-        InternetRelay.validate(url.trim(), secret, certificate)
-        settings.put("relay_url", url.trim()).put("relay_credential", secret).put("relay_ca", certificate); repository.saveSettings(settings)
-        internet.stop(); nextRelayAttempt = 0; relayFailures = 0
-        main.post { relayUrl = url.trim(); relayConfigured = true }; say("Relay configuration protected and saved")
-    } }
     /** The Settings switch: with it off nothing here touches the internet. */
     fun switchInternetMessages(on: Boolean) {
         internetOn = on
@@ -1017,10 +997,6 @@ internal class SecureModel(private val application: Application) {
             groupTick()
         }
     }
-    fun removeRelay() { internet.stop(); submit {
-        val settings = repository.settings(); settings.remove("relay_url"); settings.remove("relay_credential"); settings.remove("relay_ca"); repository.saveSettings(settings)
-        main.post { relayUrl = ""; relayConfigured = false; internetConnected = false }; say("Internet relay disabled")
-    } }
     private fun mesh(operation: String, args: JSONObject = JSONObject()): JSONObject = repository.mesh(operation, args)
     private fun acknowledged(key: String, via: String) { submit(silent = true) { call("ack", JSONObject().put("key", key).put("via", via)) } }
     /** Carrier link numbers (worker thread only): one per nearby link while it is up. */
@@ -1035,18 +1011,6 @@ internal class SecureModel(private val application: Application) {
         val live = local.map { it.token }.toSet()
         meshLinks.entries.removeAll { (token, number) ->
             (token !in live).also { gone -> if (gone) { sentOffers.remove(token); mesh("mesh_link_close", JSONObject().put("link", number)) } }
-        }
-    }
-    /** An envelope from the internet relay: delivered if it is ours. The relay keeps custody of anything else. */
-    private fun receiveInternet(bytes: ByteArray, expectedKey: String?, ack: () -> Unit) {
-        if (!active || !initialized || bytes.size !in 76..65_536 || !EndpointAdmission.packet("internet-relay", bytes.size)) return
-        submit(silent = true) {
-            if (!active || !initialized) return@submit
-            // Ours when its rotating label belongs to a contact (or one of this phone's groups).
-            val known = repository.call("group_label_known", JSONObject().put("bytes", encodeToken(bytes))).optJSONObject("data")?.optBoolean("known") == true
-            if (!known) return@submit
-            val key = call("receive", JSONObject().put("bytes", encodeToken(bytes)).put("via", "internet")).optString("custody")
-            if (key.isNotEmpty() && (expectedKey == null || key == expectedKey)) ack()
         }
     }
     /** An `ENVELOPE` or `GROUP_ENVELOPE` frame whose stamp and size checks passed. The `ACK` is sent whatever was done with it. */
@@ -1138,23 +1102,15 @@ internal class SecureModel(private val application: Application) {
     }
     private fun pump(force: Boolean = false) {
         if (!awake || !initialized || repository.locked) return
-        val settings = repository.settings()
         val nostrOn = internetOn
         if (nostrOn) { nostr.keepReady(); nostr.tick(); refreshFriends() }
         direct.maintain(foreground || SystemClock.elapsedRealtime() < wakeUntil)
         publishDirect()
-        // The old single relay is not used while messages go over the internet (stage 2 removes it).
-        val url = if (nostrOn) "" else settings.optString("relay_url")
-        if (url.isNotEmpty() && !internet.connected && SystemClock.elapsedRealtime() >= nextRelayAttempt) {
-            nextRelayAttempt = SystemClock.elapsedRealtime() + (5_000L shl relayFailures.coerceAtMost(4)).coerceAtMost(60_000)
-            relayFailures++; synchronized(lifecycleLock) { if (active) internet.connect(url, settings.getString("relay_credential"), settings.optString("relay_ca")) }
-        }
-        if (internet.connected) { relayFailures = 0; internet.poll() }
         val local = radio.connections()
         pairTick()
         if (publicState.groups.isNotEmpty() || publicState.waiting.isNotEmpty()) groupTick()
         syncMeshLinks(local)
-        if (local.isEmpty() && !internet.connected && !nostrOn) return
+        if (local.isEmpty() && !nostrOn) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {
             val packets = call("pending", JSONObject().put("force", force)).optJSONArray("packets")
             if (packets != null) for (i in 0 until packets.length()) {
@@ -1167,7 +1123,6 @@ internal class SecureModel(private val application: Application) {
                     ownStamps[key] = stamp
                     mesh("mesh_stamp", JSONObject().put("key", key).put("stamp", encodeToken(stamp)))
                 }
-                if (internet.connected) internet.offer(raw, key)
                 if (nostrOn) nostr.offer(raw, key, packet.optString("contact"))
             }
         }
@@ -1187,7 +1142,7 @@ internal class SecureModel(private val application: Application) {
     }
     /** Only for tests that create their own instance; the process-wide one lives until the process ends. */
     fun close() {
-        closed.set(true); foreground = false; background = false; radio.close(); internet.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
+        closed.set(true); foreground = false; background = false; radio.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
     }
 }
 

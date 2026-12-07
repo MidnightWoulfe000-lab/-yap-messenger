@@ -24,11 +24,10 @@ means custody only. **Delivered** requires an authenticated recipient receipt.
 There is no read receipt. Retiring a session rejects its old keys and hints;
 already forwarded ciphertext cannot be recalled.
 
-Internet messaging requires an operator-provisioned TLS relay, this phone's
-mailbox token and a bearer credential. Configure its `wss://host:port/yap/v1`
-address under Connections. A private public CA certificate can be supplied;
-hostname verification remains enabled. Operator instructions are in
-[relay-server/README.md](../relay-server/README.md).
+**Removed on 7 December 2026:** the old operator-provisioned TLS relay (the
+`wss://host:port/yap/v1` address under Connections, its credential and the `relay-server/`
+crate) no longer exists. Messages over the internet now use public Nostr relays through Tor
+(see the README and [internet-v2-stage2.md](proposals/internet-v2-stage2.md)).
 
 The old unencrypted 20-byte Bluetooth chat has been removed; all messaging uses the
 encrypted endpoint. Design preview screens use labelled sample data and cannot send.

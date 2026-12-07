@@ -141,7 +141,7 @@ internal fun NetworkScreen(
                         }
                     } else {
                         val labels = if (meshLinks.size == meshPeers) meshLinks.map { it.label } else List(meshPeers) { "local link" }
-                        val hasPeers = labels.isNotEmpty() || internet
+                        val hasPeers = labels.isNotEmpty()
                         if (hasPeers) {
                             YapSheetSectionLabel("Connections", Modifier.padding(top = 4.dp))
                         }
@@ -150,10 +150,6 @@ internal fun NetworkScreen(
                             labels.forEachIndexed { index, label ->
                                 if (rendered++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
                                 NetworkPeerRow("Mesh node ${index + 1}", "Connected · $label", Icons.Outlined.Hub, accent = Lime)
-                            }
-                            if (internet) {
-                                if (rendered++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                                NetworkPeerRow("Configured relay", "Connected · TLS", Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
                             }
                         }
                         if (meshPeers > 3) {
@@ -448,7 +444,7 @@ internal fun NetworkVisualisation(
     directFriends: List<DirectFriendLine> = emptyList(),
     nowMs: Long = 0L
 ) {
-    fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
+    fun radio(i: Int) = if (meshLinks.size == meshPeers) (meshLinks.getOrNull(i)?.label ?: "") else "Local link"
     // One motion flag, and the loops also stop while the app is not on screen (the fabric is the costliest draw in the app).
     val motion = yapMotionAllowed() && !reduceMotion && rememberAppVisible()
     val phase = if (motion) {

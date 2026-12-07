@@ -51,15 +51,12 @@ internal interface YapAppHost {
     val locked: Boolean
     val searching: Boolean
     val status: String
-    val internetConnected: Boolean
     val meshEnabled: Boolean
     /** Nearby messaging is running only for a pairing in progress. */
     val pairingOnly: Boolean get() = false
     val localPeers: Int
     val localLinks: List<MeshLink>
     val meshDiscoverable: Boolean
-    val relayUrl: String
-    val relayConfigured: Boolean
     /** Whether messages also travel over the internet (public relays through Tor). */
     val internetMessages: Boolean
     fun switchInternetMessages(on: Boolean)
@@ -107,8 +104,6 @@ internal interface YapAppHost {
     fun setHideNames(hide: Boolean)
     fun reopen()
     fun disableMesh()
-    fun saveRelay(url: String, credential: String, ca: String)
-    fun removeRelay()
     fun retry()
     fun clearHistory()
     fun setAttachmentLimit(limit: Long)
@@ -180,14 +175,11 @@ private fun rememberSecureAppHost(
             override val locked get() = secure.locked
             override val searching get() = secure.searching
             override val status get() = secure.status
-            override val internetConnected get() = secure.internetConnected
             override val meshEnabled get() = secure.meshEnabled
             override val pairingOnly get() = secure.pairingOnly
             override val localPeers get() = secure.localPeers
             override val localLinks get() = secure.localLinks
             override val meshDiscoverable get() = secure.meshDiscoverable
-            override val relayUrl get() = secure.relayUrl
-            override val relayConfigured get() = secure.relayConfigured
             override val internetMessages get() = secure.internetMessages
             override fun switchInternetMessages(on: Boolean) = secure.switchInternetMessages(on)
             override val internetOptions get() = secure.internetOptions
@@ -245,8 +237,6 @@ private fun rememberSecureAppHost(
             override fun setHideNames(hide: Boolean) = secure.setHideNames(hide)
             override fun reopen() = secure.reopen()
             override fun disableMesh() = secure.disableMesh()
-            override fun saveRelay(url: String, credential: String, ca: String) = secure.saveRelay(url, credential, ca)
-            override fun removeRelay() = secure.removeRelay()
             override fun retry() = secure.retry()
             override fun clearHistory() = secure.clearHistory()
             override fun setAttachmentLimit(limit: Long) = secure.setAttachmentLimit(limit)
@@ -537,8 +527,7 @@ internal fun YapAppContent(
             Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     } else {
-    val meshLine = if (host.internetConnected) "Internet relay connected"
-        else if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
+    val meshLine = if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
         else if (host.pairingOnly) "Nearby on for pairing"
         else "Mesh is off"
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()) {
@@ -600,7 +589,7 @@ internal fun YapAppContent(
                     pairFirst = !preview && snapshot.contacts.isEmpty() && snapshot.groups.isEmpty(),
                     newGroup = { screen = "group_create" }, joinGroup = { joinGroupFlow() },
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar, meshLine = meshLine,
-                    meshActive = host.internetConnected || host.localPeers > 0,
+                    meshActive = host.localPeers > 0,
                     openProfile = { settingsScreen() }, openNetwork = { screen = "network" },
                     dismissWaiting = { host.removeWaiting(it) })
                 "conversation" -> {
@@ -644,7 +633,7 @@ internal fun YapAppContent(
                 }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() }, openRelays = { screen = "relays" },
-                    meshPeers = host.localPeers, internet = host.internetConnected || host.internetMessages, meshVisible = host.meshDiscoverable,
+                    meshPeers = host.localPeers, internet = host.internetMessages, meshVisible = host.meshDiscoverable,
                     meshLinks = host.localLinks, myName = host.myName, myColour = avatarColour(host.myColour),
                     myPhoto = host.myPhoto, myAvatar = host.myAvatar,
                     directPhase = host.directStatus.phase,
@@ -670,12 +659,11 @@ internal fun YapAppContent(
                         attachmentRefused = snapshot.attachmentRefused, setAttachmentLimit = host::setAttachmentLimit
                     )
                     !preview && settingsPage == "Network & connections" -> SecureConnectionsContent(
-                        relayUrl = host.relayUrl, localLinks = host.localLinks, localPeers = host.localPeers,
+                        localLinks = host.localLinks, localPeers = host.localPeers,
                         meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
-                        internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
-                        route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
-                        reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
-                        removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
+                                                route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
+                        reopen = host::reopen, disableMesh = host::disableMesh, 
+                        internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                     )
                     !preview && settingsPage == "Enhanced security" -> EnhancedSecurityContent(
                         appLockEnabled = host.appLockEnabled, appLockUnavailable = host.appLockUnavailable, onAppLock = host::setAppLock,
@@ -697,12 +685,11 @@ internal fun YapAppContent(
                         darkMode = darkTheme, onDarkMode = host::updateDarkMode)
                 }
                 "connections" -> SecureConnectionsContent(
-                    relayUrl = host.relayUrl, localLinks = host.localLinks, localPeers = host.localPeers,
+                    localLinks = host.localLinks, localPeers = host.localPeers,
                     meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
-                    internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
-                    route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
-                    reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
-                    removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
+                                        route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
+                    reopen = host::reopen, disableMesh = host::disableMesh, 
+                    internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                 )
                 "group_invite" -> run {
                     val id = inviteGroupId.ifEmpty { null }
@@ -999,13 +986,10 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override val locked = false
     override val searching = false
     override val status = "Identity ready"
-    override var internetConnected by mutableStateOf(true)
     override var meshEnabled by mutableStateOf(true)
     override var localPeers by mutableIntStateOf(2)
     override var localLinks by mutableStateOf(listOf(MeshLink.BLUETOOTH, MeshLink.WIFI_AWARE))
     override var meshDiscoverable by mutableStateOf(true)
-    override var relayUrl by mutableStateOf("")
-    override var relayConfigured by mutableStateOf(false)
     override var internetMessages by mutableStateOf(true)
     override fun switchInternetMessages(on: Boolean) { internetMessages = on }
     override val internetOptions get() = InternetOptions.None
@@ -1097,10 +1081,6 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun setHideNames(hide: Boolean) { snapshot = snapshot.copy(hideNames = hide) }
     override fun reopen() {}
     override fun disableMesh() { meshEnabled = false; meshDiscoverable = false; localPeers = 0; localLinks = emptyList() }
-    override fun saveRelay(url: String, credential: String, ca: String) {
-        relayUrl = url; relayConfigured = url.isNotBlank(); internetConnected = url.isNotBlank()
-    }
-    override fun removeRelay() { relayUrl = ""; relayConfigured = false; internetConnected = false }
     override fun retry() {}
     override fun clearHistory() { snapshot = snapshot.copy(history = emptyList(), groupChats = emptyMap()) }
     override fun setAttachmentLimit(limit: Long) { snapshot = snapshot.copy(attachmentLimit = limit) }
