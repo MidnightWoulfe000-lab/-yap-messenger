@@ -110,3 +110,17 @@ internal fun relayShortName(host: String): String {
     val name = parts.joinToString(".")
     return if (name.length >= 3) name else clean
 }
+
+/** Relays seen within this long are listed in the Internet section. */
+internal const val RELAY_LIST_MS = 60 * 60_000L
+
+/** "1 relay", "3 relays". */
+internal fun relayCountLabel(count: Int): String = if (count == 1) "1 relay" else "$count relays"
+
+/** "damus · 8 s ago" lines, newest first, at most [max], only relays seen within [RELAY_LIST_MS]. */
+internal fun recentRelayLines(times: Map<String, Long>, nowMs: Long, max: Int = 5): List<String> =
+    times.entries
+        .filter { nowMs - it.value in 0..RELAY_LIST_MS }
+        .sortedByDescending { it.value }
+        .take(max)
+        .map { "${relayShortName(it.key)} · ${agoLabel(nowMs - it.value)}" }
