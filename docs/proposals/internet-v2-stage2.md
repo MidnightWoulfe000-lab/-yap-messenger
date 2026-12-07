@@ -227,13 +227,27 @@ after the others.
 
 ### Onion relays
 
-A relay entry may carry an onion address. It is the same relay with the same storage, so it does
-not change the rendezvous: the ranking still uses the clearnet URL only. When an address is
-listed the client connects to it first (through the existing Arti connector, the same onion
-client support `direct.rs` uses, with a 15 second limit) and falls back to the clearnet `wss://`
-address if that fails. A failed onion connection is recorded as `connect-failed` for the onion
-route only, and does not count against the relay itself; the onion route is then skipped for 5
-minutes, then 15, then 60, and tried again after a success resets it.
+A relay entry may carry an onion address (the onion host; the scheme is found by probing). It is
+the same relay with the same storage, so it does not change the rendezvous: the ranking still
+uses the clearnet URL only.
+
+**The onion route never slows a send or receive.** Every real post, collect and live connection
+uses the clearnet address until the onion route has been proved. Proving is a background probe,
+run beside the Tor warm-up (once Tor is ready, and then from the periodic tick), never inside a
+send. It tries `ws://` and then `wss://` on the onion host through the existing Arti connector
+(the onion client support `direct.rs` uses), with a 5 second limit each. Only a probe that has
+completed a WebSocket handshake with the relay makes the onion route preferred, with the scheme
+that worked. A probe runs at most once per back-off period (5 minutes, then 15, then 60 after
+each failed probe), and the app logs the result once per period: "internet: <host> onion route
+works (ws)" or "onion route not reachable".
+
+Once preferred, a real connection tries the onion route first with the same 5 second limit. If
+it fails, the same call goes straight on to clearnet, the preference is dropped, and the route is
+probed again only after the back-off. A failed onion connection is recorded as `connect-failed`
+for the onion route only and does not count against the relay itself. Native op:
+`internet_onion_probe {path}` gives `{probed:[{host, scheme}]}`. Tests in `fake_relay.rs` show
+that a hanging onion service is never dialled by real traffic, that a probe tries `ws` then
+`wss`, that a proved route is used, and that a failing preferred route falls back at once.
 
 An address may only be added when it can be sourced (the relay's NIP-11 document, or its
 operator's own documentation), with the source in a comment beside it. Checked on 7 December
@@ -243,12 +257,9 @@ operator's own documentation), with the source in a comment beside it. Checked o
 | --- | --- | --- |
 | relay.nostr.net | `gpatxsm6gqqehe4i7ibqihhtannmhzxrj3zcp7vxrresj4hpeypdrdyd.onion` | its own NIP-11 description: "Available over tor: ..." |
 
-The other 15 relays' documents name no onion address, and none is listed for them. The
-operator documents no scheme or port, so the entry uses `wss://`; an onion service normally has no
-certificate for its `.onion` name, so this route may well fail and fall back to clearnet each
-time (costing at most the 15 second limit, then the back-off). **Not tried through Tor:** whether
-`wss://` or `ws://` on port 80 works for it needs the operator's word or a real-phone check; only
-then should the entry change.
+The other 15 relays' documents name no onion address, and none is listed for them. The operator
+documents no scheme or port, which is why the probe tries both. **Not tried through Tor:**
+whether this onion service answers at all needs a real-phone check (the log line above says).
 
 ## Not in stage 2
 

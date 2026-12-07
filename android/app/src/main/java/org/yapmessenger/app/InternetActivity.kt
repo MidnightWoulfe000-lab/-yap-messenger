@@ -117,6 +117,10 @@ internal fun relayHealthLine(h: RelayHealth, nowMs: Long): String? {
     }
 }
 
+/** The log line for one onion probe: "relay.example onion route works (ws)" or "... not reachable". [scheme] is empty when none worked. */
+internal fun onionProbeLine(host: String, scheme: String): String =
+    if (scheme.isEmpty()) "$host onion route not reachable" else "$host onion route works ($scheme)"
+
 /** Lets a refusal be logged once per relay and kind in each [windowMs] (ten minutes). */
 internal class RefusalLog(private val windowMs: Long = 600_000L) {
     private val last = HashMap<String, Long>()

@@ -157,8 +157,10 @@ pub struct HostHealth {
     pub unhealthy_until_ms: u64,
     consecutive: u32,
     level: usize,
-    /// The onion route (when the relay lists one): skipped until this time after a failure.
-    pub onion_skip_until_ms: u64,
+    /// The onion route (when the relay lists one): the scheme a probe proved, if any; real
+    /// traffic uses the clearnet address until then.
+    pub onion_scheme: Option<&'static str>,
+    onion_probe_after_ms: u64,
     onion_level: usize,
 }
 
@@ -214,28 +216,45 @@ impl Health {
         })
     }
 
-    /// The onion route of a relay failed (the clearnet route is tried next). Counted as a
+    /// An onion route that was preferred (or probed) failed: the preference is dropped and the
+    /// route is probed again only after the back-off (5, 15, then 60 minutes). Counted as a
     /// connection failure of the onion route only: the host's own consecutive count is untouched.
     pub fn onion_failed(&self, host: &str, reason: &str, now: u64) {
         self.with(host, |h| {
             h.connect_failed += 1;
             let raw: String = reason.chars().take(REASON_CHARS).collect();
             h.last_reason = format!("{}: onion: {raw}", Kind::ConnectFailed.name());
-            h.onion_skip_until_ms = now + BACKOFF_MS[h.onion_level.min(BACKOFF_MS.len() - 1)];
+            h.onion_scheme = None;
+            h.onion_probe_after_ms = now + BACKOFF_MS[h.onion_level.min(BACKOFF_MS.len() - 1)];
             h.onion_level = (h.onion_level + 1).min(BACKOFF_MS.len() - 1);
         });
     }
 
-    pub fn onion_ok(&self, host: &str) {
+    /// A probe completed a WebSocket handshake over the onion address with this scheme (`ws` or
+    /// `wss`): real traffic may now prefer the onion route.
+    pub fn onion_proved(&self, host: &str, scheme: &'static str) {
         self.with(host, |h| {
-            h.onion_skip_until_ms = 0;
+            h.onion_scheme = Some(scheme);
+            h.onion_probe_after_ms = 0;
             h.onion_level = 0;
         });
     }
 
-    /// Whether the onion route should be tried now.
-    pub fn onion_usable(&self, host: &str, now: u64) -> bool {
-        self.with(host, |h| h.onion_skip_until_ms <= now)
+    /// The scheme to use for the onion route, only once a probe has proved it works.
+    pub fn onion_scheme(&self, host: &str) -> Option<&'static str> {
+        self.with(host, |h| h.onion_scheme)
+    }
+
+    /// Claims a probe: true when the route is not proven and its back-off is over. The next probe
+    /// is not due for a back-off period, so a probe runs at most once per period.
+    pub fn try_start_probe(&self, host: &str, now: u64) -> bool {
+        self.with(host, |h| {
+            if h.onion_scheme.is_some() || now < h.onion_probe_after_ms {
+                return false;
+            }
+            h.onion_probe_after_ms = now + BACKOFF_MS[h.onion_level.min(BACKOFF_MS.len() - 1)];
+            true
+        })
     }
 
     pub fn is_unhealthy(&self, host: &str, now: u64) -> bool {
@@ -342,14 +361,30 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_onion_route_is_skipped_for_a_while_without_hurting_the_host() {
+    fn the_onion_route_is_preferred_only_after_a_probe_and_probed_once_per_backoff() {
         let h = Health::default();
-        h.onion_failed("a", "timed out", 0);
-        assert!(!h.onion_usable("a", 1));
-        assert!(h.onion_usable("a", 5 * 60_000));
-        assert!(!h.is_unhealthy("a", 0));
-        h.onion_ok("a");
-        assert!(h.onion_usable("a", 1));
-        assert_eq!(h.snapshot()[0].1.connect_failed, 1);
+        let min = 60_000;
+        assert_eq!(h.onion_scheme("a"), None);
+        assert!(h.try_start_probe("a", 0));
+        assert!(!h.try_start_probe("a", 1), "one probe at a time");
+        h.onion_failed("a", "timed out", 10);
+        assert!(!h.try_start_probe("a", 4 * min));
+        assert!(
+            h.try_start_probe("a", 5 * min + 10),
+            "again after five minutes"
+        );
+        h.onion_failed("a", "timed out", 5 * min + 10);
+        assert!(!h.try_start_probe("a", 15 * min));
+        assert!(h.try_start_probe("a", 20 * min + 10), "then fifteen");
+        h.onion_proved("a", "ws");
+        assert_eq!(h.onion_scheme("a"), Some("ws"));
+        assert!(!h.try_start_probe("a", 999 * min), "nothing to prove");
+        // A real failure drops the preference and starts the back-off over from five minutes.
+        h.onion_failed("a", "closed", 1000 * min);
+        assert_eq!(h.onion_scheme("a"), None);
+        assert!(!h.try_start_probe("a", 1004 * min));
+        assert!(h.try_start_probe("a", 1005 * min));
+        assert!(!h.is_unhealthy("a", 0), "the relay itself is not unhealthy");
+        assert_eq!(h.snapshot()[0].1.connect_failed, 3);
     }
 }

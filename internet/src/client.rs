@@ -49,8 +49,8 @@ pub trait Connector: Send + Sync + 'static {
 pub struct Timeouts {
     /// Opening the stream and the WebSocket.
     pub connect: Duration,
-    /// Opening the stream and the WebSocket to a relay's onion address, before falling back to
-    /// its clearnet address.
+    /// Opening a connection to a relay's onion address (a probe, or real traffic once a probe has
+    /// proved it), before going to clearnet. Short: the onion route must never slow anything down.
     pub onion: Duration,
     /// Waiting for a relay's answer to one post or one request.
     pub request: Duration,
@@ -60,10 +60,18 @@ impl Default for Timeouts {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(20),
-            onion: Duration::from_secs(15),
+            onion: Duration::from_secs(5),
             request: Duration::from_secs(15),
         }
     }
+}
+
+/// One onion probe: the relay's host and the scheme that completed a handshake (`ws` or `wss`),
+/// or `None` when neither did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnionProbe {
+    pub host: String,
+    pub works: Option<&'static str>,
 }
 
 /// A relay that said no to a post, for the host's log: its host and the kind of reason.
@@ -239,7 +247,7 @@ struct Inner<C: Connector> {
     live_backoff_ms: Mutex<Vec<u64>>,
     /// What this phone has seen of each relay (memory only; see `health.rs`).
     health: Arc<Health>,
-    /// Clearnet relay URL to its onion URL, for the relays that list one.
+    /// Clearnet relay URL to its onion host, for the relays that list one.
     onions: HashMap<String, String>,
 }
 
@@ -296,19 +304,22 @@ impl<C: Connector> Inner<C> {
         }
     }
 
-    /// Opens a connection to a relay: its onion address first when it lists one (and that route
-    /// has not just failed), then its clearnet address. An onion failure is recorded for the onion
-    /// route only; the relay is the same either way, so which route answered changes nothing
-    /// about where messages are stored.
+    /// Opens a connection to a relay. Real traffic uses the clearnet address, unless a probe
+    /// (see [`Client::probe_onions`]) has completed a WebSocket handshake with the relay's onion
+    /// address: then the onion route is tried first, with the short onion limit, and on any
+    /// failure the same call goes straight on to clearnet and the preference is dropped until a
+    /// later probe proves it again. An onion failure is recorded for the onion route only; the
+    /// relay is the same either way, so the route changes nothing about where messages are stored.
     async fn open(&self, url: &str, isolation: &C::Isolation) -> Result<Ws, Failure> {
-        if let Some(onion) = self.onions.get(url) {
+        if let Some(host) = self.onions.get(url) {
             let key = health_key(url);
-            if self.health.onion_usable(&key, now_ms()) {
-                match self.open_route(onion, isolation, self.timeouts.onion).await {
-                    Ok(ws) => {
-                        self.health.onion_ok(&key);
-                        return Ok(ws);
-                    }
+            if let Some(scheme) = self.health.onion_scheme(&key) {
+                let onion = format!("{scheme}://{host}");
+                match self
+                    .open_route(&onion, isolation, self.timeouts.onion)
+                    .await
+                {
+                    Ok(ws) => return Ok(ws),
                     Err(failure) => self.health.onion_failed(&key, &failure.reason, now_ms()),
                 }
             }
@@ -432,7 +443,7 @@ impl<C: Connector> Client<C> {
         Self::with_onions(connector, relays, timeouts, Vec::new())
     }
 
-    /// As [`Client::new`], with onion addresses for some relays: `(clearnet URL, onion URL)`.
+    /// As [`Client::new`], with onion addresses for some relays: `(clearnet URL, onion host)`.
     /// The ranking still uses the clearnet URLs only, so the onion addresses move nothing.
     pub fn with_onions(
         connector: C,
@@ -461,6 +472,53 @@ impl<C: Connector> Client<C> {
     /// What this phone has seen of each relay.
     pub fn health(&self) -> &Arc<Health> {
         &self.inner.health
+    }
+
+    /// Probes the onion address of each relay that lists one and is due (not proven, and its
+    /// back-off is over; so at most once per back-off period). A probe tries `ws://` then `wss://`
+    /// with the short onion limit on its own isolation group, and only a completed WebSocket
+    /// handshake makes the onion route preferred, with that scheme. It carries no label or
+    /// message. Meant to run in the background beside the warm-up; real posts and collects never
+    /// wait for it. Gives the relays probed this time.
+    pub async fn probe_onions(&self) -> Result<Vec<OnionProbe>, String> {
+        let mut due: Vec<(String, String, String)> = Vec::new();
+        for (clear, host) in &self.inner.onions {
+            let key = health_key(clear);
+            if self.inner.health.try_start_probe(&key, now_ms()) {
+                due.push((key, clear.clone(), host.clone()));
+            }
+        }
+        if due.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.connector.ready().await?;
+        let mut probed = Vec::new();
+        for (key, _, host) in due {
+            let isolation = self.connector.isolation();
+            let mut works = None;
+            let mut reason = String::new();
+            for scheme in ["ws", "wss"] {
+                let url = format!("{scheme}://{host}");
+                match self
+                    .inner
+                    .open_route(&url, &isolation, self.inner.timeouts.onion)
+                    .await
+                {
+                    Ok(mut ws) => {
+                        let _ = ws.close(None).await;
+                        works = Some(scheme);
+                        break;
+                    }
+                    Err(failure) => reason = failure.reason,
+                }
+            }
+            match works {
+                Some(scheme) => self.inner.health.onion_proved(&key, scheme),
+                None => self.inner.health.onion_failed(&key, &reason, now_ms()),
+            }
+            probed.push(OnionProbe { host: key, works });
+        }
+        Ok(probed)
     }
 
     /// The connector, for direct hand-over and wake-ups.

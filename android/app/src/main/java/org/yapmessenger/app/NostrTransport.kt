@@ -258,6 +258,7 @@ internal class NostrTransport(
         if (!enabled()) { if (window.close()) stopLive(); return }
         val now_ = elapsed()
         if (healthAt < 0 || now_ - healthAt >= 30_000) refreshHealth() // refusals seen by the live requests
+        probeOnions() // does nothing unless a relay's onion probe is due
         if (wokenAt >= 0) { window.noteWake(now_); wokenPending.set(wokenAt) }
         var openedNow = false
         when (window.update(now_, foreground())) {
@@ -476,7 +477,7 @@ internal class NostrTransport(
             warmer.execute {
                 try {
                     val data = native("internet_ready", JSONObject().put("path", directory.absolutePath))
-                    if (data.optBoolean("ready")) { torReady = true; InternetActivity.noteTor(TorState.Ready); log("tor is ready (${data.optLong("ms")} ms to start)") }
+                    if (data.optBoolean("ready")) { torReady = true; InternetActivity.noteTor(TorState.Ready); log("tor is ready (${data.optLong("ms")} ms to start)"); probeOnions() }
                     else { torRetryAt = elapsed() + 60_000; InternetActivity.noteTor(TorState.Idle); log("tor was not ready: ${data.optString("reason").take(60)}") }
                 } catch (error: Exception) {
                     torRetryAt = elapsed() + 60_000
@@ -485,6 +486,36 @@ internal class NostrTransport(
                 } finally { torStarting.set(false) }
             }
         } catch (_: RejectedExecutionException) { torStarting.set(false); InternetActivity.noteTor(TorState.Idle) }
+    }
+
+    private val probing = AtomicBoolean(false)
+    @Volatile private var probeAt = -1L
+
+    /**
+     * Tries the onion address of relays that list one, in the background (never in a send). Native
+     * probes each relay at most once per back-off period, so each result here is logged once per
+     * back-off. Real traffic keeps using clearnet until a probe has completed a handshake.
+     */
+    private fun probeOnions() {
+        if (!enabled() || !torReady) return
+        val now = elapsed()
+        if (probeAt >= 0 && now - probeAt < 60_000) return
+        if (!probing.compareAndSet(false, true)) return
+        probeAt = now
+        try {
+            warmer.execute {
+                try {
+                    val list = native("internet_onion_probe", JSONObject().put("path", directory.absolutePath)).optJSONArray("probed")
+                    if (list != null) for (i in 0 until list.length()) {
+                        val item = list.optJSONObject(i) ?: continue
+                        val scheme = if (item.isNull("scheme")) "" else item.optString("scheme")
+                        log(onionProbeLine(item.optString("host"), scheme))
+                    }
+                } catch (error: Exception) {
+                    log("onion probe failed: ${error.message.orEmpty().take(60)}")
+                } finally { probing.set(false) }
+            }
+        } catch (_: RejectedExecutionException) { probing.set(false) }
     }
 
     private fun rememberLabel(contact: String, label: Pair<String, Long>) = synchronized(labels) {

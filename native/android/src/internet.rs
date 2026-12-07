@@ -55,6 +55,10 @@
 //!   last_reason, unhealthy_until_ms}]}` for every relay this phone has used since Yap started;
 //!   `unhealthy_until_ms` is unix milliseconds, 0 when the relay is not backed off. Also in
 //!   `internet_post_wait`: `refused:[{host, kind}]`.
+//! * `internet_onion_probe {path}` gives `{probed:[{host, scheme}]}`: it tries `ws://` then
+//!   `wss://` on the onion address of each relay that lists one and is due (at most once per
+//!   back-off period), and `scheme` is `"ws"`, `"wss"` or null. Only a completed probe makes the
+//!   onion route preferred for real traffic. The host calls it in the background, never in a send.
 //!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
@@ -97,6 +101,8 @@ const MAX_LIVE_LABELS: usize = 32;
 const MAX_LIVE: usize = 4;
 /// The longest one live poll waits.
 const LIVE_POLL_MAX_MS: u64 = 5_000;
+/// Probing relays' onion addresses (two tries of a few seconds each per relay).
+const ONION_PROBE_LIMIT: Duration = Duration::from_secs(60);
 /// Opening a label's relay connections ahead of a post.
 const WARM_LIMIT: Duration = Duration::from_secs(40);
 
@@ -342,6 +348,23 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 })
                 .collect();
             json!({"relays":relays})
+        }
+        "internet_onion_probe" => {
+            // Background only: tries the onion address of each relay that lists one and is due
+            // (at most once per back-off). Real posts and collects never wait for it. Gives the
+            // relays probed now, with the scheme that worked (null when none did).
+            let probed = runtime.block_on(async {
+                tokio::time::timeout(ONION_PROBE_LIMIT, client.probe_onions()).await
+            });
+            let probed = match probed {
+                Ok(probed) => probed.map_err(|e| anyhow::anyhow!(e))?,
+                Err(_) => anyhow::bail!("probing timed out"),
+            };
+            let list: Vec<Value> = probed
+                .iter()
+                .map(|p| json!({"host":p.host,"scheme":p.works}))
+                .collect();
+            json!({"probed":list})
         }
         "internet_collect" => {
             let labels = args["labels"]

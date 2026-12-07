@@ -48,25 +48,28 @@ pub fn rank<S: AsRef<str>>(label: &[u8; 16], relays: &[S]) -> Vec<String> {
     scored.into_iter().map(|(_, url)| url).collect()
 }
 
-/// Relays that publish an onion address: `(clearnet URL, onion URL)`. The ranking is always
+/// Relays that publish an onion address: `(clearnet URL, onion host)`. The ranking is always
 /// computed from the clearnet URL, so adding or removing an onion address never moves a relay in
 /// any label's ranking, and an onion address reaches the same relay with the same storage, so it
 /// does not change where a message is found. Each entry needs a source: a relay's NIP-11
 /// document (`curl -H "Accept: application/nostr+json" https://<host>`) or its operator's own
 /// documentation, named in a comment beside it. Never guess an address.
 ///
+/// Real traffic keeps using the clearnet address. A background probe tries `ws://` then `wss://`
+/// on the onion host (the operators document no scheme); only a probe that completes a WebSocket
+/// handshake makes the onion route preferred, with the scheme that worked.
+///
 /// Checked on 7 December 2026: all 16 relays' NIP-11 documents (see
 /// docs/proposals/internet-v2-stage2.md, "Relay health and onion relays"); only one names an
-/// onion address. The operators document no scheme, so it is `wss://`; if the onion route does
-/// not connect, the clearnet address is used.
+/// onion address.
 pub const ONIONS: [(&str, &str); 1] = [(
     "wss://relay.nostr.net",
     // Source: https://relay.nostr.net (NIP-11 document, Accept: application/nostr+json),
     // description: "Available over tor: gpatxsm6gqqehe4i7ibqihhtannmhzxrj3zcp7vxrresj4hpeypdrdyd.onion"
-    "wss://gpatxsm6gqqehe4i7ibqihhtannmhzxrj3zcp7vxrresj4hpeypdrdyd.onion",
+    "gpatxsm6gqqehe4i7ibqihhtannmhzxrj3zcp7vxrresj4hpeypdrdyd.onion",
 )];
 
-/// The onion URL for a clearnet relay URL, if the relay lists one.
+/// The onion host for a clearnet relay URL, if the relay lists one.
 pub fn onion_for(url: &str) -> Option<&'static str> {
     ONIONS
         .iter()
@@ -297,7 +300,7 @@ mod tests {
         for (clear, onion) in ONIONS {
             assert!(RELAYS.contains(&clear), "{clear} is not a listed relay");
             assert_eq!(onion_for(clear), Some(onion));
-            let address = Address::parse(onion).unwrap();
+            let address = Address::parse(&format!("ws://{onion}")).unwrap();
             assert!(address.host.ends_with(".onion") && address.host.len() == 62);
         }
         assert_eq!(onion_for("wss://not.listed"), None);

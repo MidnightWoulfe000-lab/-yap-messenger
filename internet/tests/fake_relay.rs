@@ -220,6 +220,13 @@ impl Connector for Local {
             .unwrap()
             .push(format!("{}:{}", address.host, address.port));
         if address.host.ends_with(".onion") {
+            // Stand-ins: one that never answers, and one that only takes TLS (`wss`).
+            if address.host.starts_with("hang") {
+                std::future::pending::<()>().await;
+            }
+            if address.host.starts_with("tls-only") && !address.tls {
+                return Err("onion service refused plain connection".into());
+            }
             let port = self.onion_ports.lock().unwrap().get(&address.host).copied();
             let port = port.ok_or("onion service not reachable")?;
             let tcp = TcpStream::connect(("127.0.0.1", port))
@@ -928,63 +935,132 @@ async fn a_live_spare_opens_only_while_a_ranked_relay_is_unhealthy() {
 }
 
 fn onion_pair(relay: &FakeRelay, name: &str) -> (String, String) {
-    (relay.url.clone(), format!("ws://{name}.onion:80"))
+    (relay.url.clone(), format!("{name}.onion"))
+}
+
+fn port_of(relay: &FakeRelay) -> u16 {
+    relay.url.rsplit(':').next().unwrap().parse().unwrap()
 }
 
 #[tokio::test]
-async fn an_onion_address_is_used_when_it_connects_and_clearnet_is_the_fallback() {
+async fn the_clearnet_address_is_used_until_a_probe_has_proved_the_onion_route() {
     let relay = start(Mode::Normal).await;
-    let (client, _, _, _, dialled) =
-        client_with_onions(&[&relay], vec![onion_pair(&relay, "stand-in")]);
-    let clear = health_key(&relay);
-
-    // The onion address is not reachable: the post still stores, through the clearnet address.
+    let (client, _, _, ports, dialled) =
+        client_with_onions(&[&relay], vec![onion_pair(&relay, "hang-forever")]);
+    // A hanging onion service is never dialled by real traffic, so nothing waits for it.
+    let started = std::time::Instant::now();
     let report = client
         .post(b"first", &LABEL, 1_900_000_000_000)
         .await
         .unwrap();
+    let got = client.collect(&[(LABEL, 0)]).await.unwrap();
     assert_eq!(report.stored, 1);
-    assert_eq!(
-        *dialled.lock().unwrap(),
-        vec!["stand-in.onion:80".to_owned(), clear.clone()],
-        "onion first, then clearnet"
+    assert_eq!(got[0].envelopes, vec![b"first".to_vec()]);
+    assert!(started.elapsed() < Duration::from_millis(900));
+    assert_eq!(*dialled.lock().unwrap(), vec![health_key(&relay); 2]);
+
+    // The probe is the only thing that dials it: it fails (short limit), is not repeated within the
+    // back-off, and real traffic still goes to clearnet.
+    let probed = client.probe_onions().await.unwrap();
+    assert_eq!(probed.len(), 1);
+    assert_eq!(probed[0].works, None);
+    assert!(
+        client.probe_onions().await.unwrap().is_empty(),
+        "once per back-off"
     );
-    let snapshot = client.health().snapshot();
-    let seen = &snapshot.iter().find(|(k, _)| *k == clear).unwrap().1;
-    assert_eq!(seen.connect_failed, 1, "a failure of the onion route");
-    assert!(seen.last_reason.starts_with("connect-failed: onion:"));
+    let seen = &client.health().snapshot()[0].1;
+    assert!(
+        seen.last_reason.starts_with("connect-failed: onion:")
+            || seen.last_reason.starts_with("timeout")
+    );
+    assert_eq!(seen.onion_scheme, None);
     assert_eq!(
         seen.unhealthy_until_ms, 0,
         "the relay itself is not unhealthy"
     );
-    assert_eq!(seen.ok, 1);
-
-    // The failed onion route is not tried again straight away.
     dialled.lock().unwrap().clear();
     let got = client.collect(&[(LABEL, 0)]).await.unwrap();
     assert_eq!(got[0].envelopes, vec![b"first".to_vec()]);
-    assert_eq!(*dialled.lock().unwrap(), vec![clear.clone()]);
+    assert_eq!(*dialled.lock().unwrap(), vec![health_key(&relay)]);
+    let _ = ports;
+}
 
-    // A relay whose onion address works is reached through it, and holds the same events.
-    let relay2 = start(Mode::Normal).await;
-    let port2: u16 = relay2.url.rsplit(':').next().unwrap().parse().unwrap();
-    let (client2, _, _, ports2, dialled2) =
-        client_with_onions(&[&relay2], vec![onion_pair(&relay2, "reachable")]);
-    ports2
+#[tokio::test]
+async fn a_probe_that_connects_makes_the_onion_route_preferred_with_the_scheme_that_worked() {
+    // Plain `ws` works.
+    let relay = start(Mode::Normal).await;
+    let (client, _, _, ports, dialled) =
+        client_with_onions(&[&relay], vec![onion_pair(&relay, "plain")]);
+    ports
         .lock()
         .unwrap()
-        .insert("reachable.onion".into(), port2);
-    let report = client2
-        .post(b"second", &LABEL, 1_900_000_000_000)
+        .insert("plain.onion".into(), port_of(&relay));
+    let probed = client.probe_onions().await.unwrap();
+    assert_eq!(probed[0].works, Some("ws"));
+    assert_eq!(client.health().snapshot()[0].1.onion_scheme, Some("ws"));
+    dialled.lock().unwrap().clear();
+    let report = client
+        .post(b"via onion", &LABEL, 1_900_000_000_000)
         .await
         .unwrap();
     assert_eq!(report.stored, 1);
-    assert_eq!(
-        *dialled2.lock().unwrap(),
-        vec!["reachable.onion:80".to_owned()]
+    assert_eq!(*dialled.lock().unwrap(), vec!["plain.onion:80".to_owned()]);
+    assert_eq!(held(&relay), 1, "the same relay and the same storage");
+    assert!(
+        client.probe_onions().await.unwrap().is_empty(),
+        "nothing left to prove"
     );
-    assert_eq!(held(&relay2), 1);
-    let got = client2.collect(&[(LABEL, 0)]).await.unwrap();
-    assert_eq!(got[0].envelopes, vec![b"second".to_vec()]);
-    assert_eq!(client2.health().snapshot()[0].1.connect_failed, 0);
+
+    // Only TLS works: `ws` is tried first, then `wss`.
+    let relay = start(Mode::Normal).await;
+    let (client, _, _, ports, dialled) =
+        client_with_onions(&[&relay], vec![onion_pair(&relay, "tls-only")]);
+    ports
+        .lock()
+        .unwrap()
+        .insert("tls-only.onion".into(), port_of(&relay));
+    let probed = client.probe_onions().await.unwrap();
+    assert_eq!(probed[0].works, Some("wss"));
+    assert_eq!(
+        *dialled.lock().unwrap(),
+        vec![
+            "tls-only.onion:80".to_owned(),
+            "tls-only.onion:443".to_owned()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_preferred_onion_route_that_fails_falls_straight_back_and_is_dropped() {
+    let relay = start(Mode::Normal).await;
+    let (client, _, _, ports, dialled) =
+        client_with_onions(&[&relay], vec![onion_pair(&relay, "plain")]);
+    ports
+        .lock()
+        .unwrap()
+        .insert("plain.onion".into(), port_of(&relay));
+    assert_eq!(client.probe_onions().await.unwrap()[0].works, Some("ws"));
+    // The onion service goes away.
+    ports.lock().unwrap().clear();
+    dialled.lock().unwrap().clear();
+    let started = std::time::Instant::now();
+    let report = client
+        .post(b"still sent", &LABEL, 1_900_000_000_000)
+        .await
+        .unwrap();
+    assert_eq!(report.stored, 1);
+    assert!(started.elapsed() < Duration::from_millis(900));
+    assert_eq!(
+        *dialled.lock().unwrap(),
+        vec!["plain.onion:80".to_owned(), health_key(&relay)],
+        "one onion try, then clearnet in the same post"
+    );
+    let seen = &client.health().snapshot()[0].1;
+    assert_eq!(seen.onion_scheme, None, "preference dropped");
+    assert_eq!(seen.connect_failed, 1);
+    assert_eq!(seen.unhealthy_until_ms, 0);
+    // The next connection does not try the onion route again.
+    dialled.lock().unwrap().clear();
+    client.collect(&[(LABEL, 0)]).await.unwrap();
+    assert_eq!(*dialled.lock().unwrap(), vec![health_key(&relay)]);
 }

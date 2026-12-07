@@ -47,6 +47,12 @@ class RelayHealthTest {
     }
 
     @Test
+    fun onionProbeResultsReadPlainly() {
+        assertEquals("relay.nostr.net onion route works (ws)", onionProbeLine("relay.nostr.net", "ws"))
+        assertEquals("relay.nostr.net onion route not reachable", onionProbeLine("relay.nostr.net", ""))
+    }
+
+    @Test
     fun aRefusalIsLoggedOncePerRelayAndKindInTenMinutes() {
         val log = RefusalLog()
         assertTrue(log.shouldLog("relay.damus.io", "rate-limited", 0))

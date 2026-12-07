@@ -15,7 +15,7 @@ pub mod tor;
 
 pub use client::{
     Client, Connector, LabelResult, LiveLabelState, LivePoll, LiveSubscription, Observer,
-    PostProgress, PostReport, Refusal, Timeouts, WARM_IDLE,
+    OnionProbe, PostProgress, PostReport, Refusal, Timeouts, WARM_IDLE,
 };
 pub use tor::{OnionHost, TorConnector};
 
