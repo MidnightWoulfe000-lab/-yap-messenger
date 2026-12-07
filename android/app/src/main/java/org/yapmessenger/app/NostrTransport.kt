@@ -106,11 +106,46 @@ internal class NostrTransport(
     private val asked = HashMap<String, Long>()
     private var loaded = false
 
-    /** True while a post is running or waiting for a thread. */
-    val busy: Boolean get() = inFlight.get() > 0
+    /**
+     * True while a post is running or waiting for a thread, or while the live window is open, so the
+     * pump keeps running and the process is kept going for it. Reading this also notices Yap going to
+     * the background and closes an expired window, because nothing else runs once Yap is closed.
+     */
+    val busy: Boolean get() = inFlight.get() > 0 || keepLiveWindow()
 
-    /** A message was just queued by the person: starts the "send pressed to offered" timer. */
-    fun noteQueued() { queuedAt = elapsed() }
+    /** A message was just queued by the person: starts the "send pressed to offered" timer and the live window. */
+    fun noteQueued() { val now = elapsed(); queuedAt = now; window.noteSend(now) }
+
+    // ---- Live subscriptions: see docs/proposals/internet-v2-stage2.md, "Live subscriptions" ----
+    private val window = LiveWindow()
+    private val holders = AtomicInteger(0)
+    private val liveThread = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1)) { r -> Thread(r, "yap-internet-live").apply { isDaemon = true } }
+    /** Which run of the live thread is current; changing it ends the older one. */
+    private val liveGeneration = AtomicInteger(0)
+    private val liveRunning = AtomicBoolean(false)
+    @Volatile private var liveId = -1L
+    @Volatile private var liveRetryAt = 0L
+    @Volatile private var liveLabelsAt = -1L
+    private var liveSet: Set<String> = emptySet()
+    /** When the last wake-up arrived (elapsed) and no envelope has been delivered since; -1 when none waits. */
+    private val wokenPending = java.util.concurrent.atomic.AtomicLong(-1L)
+
+    private fun holdOn() { if (holders.incrementAndGet() == 1) hold(true) }
+    private fun holdOff() { if (holders.decrementAndGet() == 0) hold(false) }
+
+    /** Keeps an open window going (or closes it) without opening one. True while it is open. */
+    private fun keepLiveWindow(): Boolean {
+        if (!enabled()) { if (window.close()) stopLive(); return false }
+        if (window.update(elapsed(), foreground(), allowOpen = false) == LiveChange.Closed) stopLive()
+        return window.isOpen
+    }
+
+    /** Called with each envelope handed to the endpoint: logs the first after a wake-up and extends the window. */
+    private fun noteDelivered() {
+        window.noteEnvelope(elapsed())
+        val woken = wokenPending.getAndSet(-1L)
+        if (woken >= 0) log("woken to first envelope delivered: ${elapsed() - woken} ms")
+    }
 
     /** Posts one pending envelope unless it is already being posted or was posted a moment ago. */
     fun offer(envelope: ByteArray, key: String, contact: String = "") {
@@ -123,9 +158,9 @@ internal class NostrTransport(
         val pressed = queuedAt
         if (pressed >= 0) { queuedAt = -1; log("send pressed to offered: ${now - pressed} ms") }
         if (contact.isNotEmpty()) envelopeLabel(envelope)?.let { rememberLabel(contact, it) }
-        if (inFlight.incrementAndGet() == 1) hold(true)
-        try { poster.execute { try { post(envelope, key, contact, now) } finally { if (inFlight.decrementAndGet() == 0) hold(false) } } }
-        catch (_: RejectedExecutionException) { holds.remove(key); if (inFlight.decrementAndGet() == 0) hold(false); return }
+        if (inFlight.incrementAndGet() == 1) holdOn()
+        try { poster.execute { try { post(envelope, key, contact, now) } finally { if (inFlight.decrementAndGet() == 0) holdOff() } } }
+        catch (_: RejectedExecutionException) { holds.remove(key); if (inFlight.decrementAndGet() == 0) holdOff(); return }
         if (contact.isNotEmpty()) {
             try {
                 directing.execute {
@@ -179,24 +214,143 @@ internal class NostrTransport(
 
     private fun backoff(failures: Int): Long = (60_000L shl (failures - 1).coerceIn(0, 4)).coerceAtMost(900_000)
 
-    /** Called every few seconds on the messaging worker: starts a collection when one is due (at once with [now]). */
+    /**
+     * Called every few seconds on the messaging worker. Keeps the live window and its subscriptions
+     * up to date, and starts a catch-up collection when one is due. A wake-up ([now]) starts a
+     * catch-up at once only when no live window was open: open subscriptions see a new message
+     * themselves, and a wake-up never waits for a running collection.
+     */
     fun tick(now: Boolean = false, wokenAt: Long = -1L) {
-        if (!enabled()) return
+        if (!enabled()) { if (window.close()) stopLive(); return }
         val now_ = elapsed()
-        val interval = if (foreground()) 30_000L else 900_000L
+        if (wokenAt >= 0) { window.noteWake(now_); wokenPending.set(wokenAt) }
+        var openedNow = false
+        when (window.update(now_, foreground())) {
+            LiveChange.Opened -> openedNow = true
+            LiveChange.Closed -> stopLive()
+            LiveChange.None -> {}
+        }
+        val liveOpen = window.isOpen
+        if (liveOpen && !foreground()) hold(true) // refreshes the wake lock's timeout while the window is open
+        if (openedNow) {
+            // The window has just opened: subscribe to every hot label now, and catch up beside it.
+            val asks = try { currentAsks() } catch (error: Exception) { liveLabelsAt = -1; throw error }
+            startLive(asks, now_)
+            catchUp(asks, wokenAt)
+            return
+        }
+        if (liveOpen) syncLive(now_)
+        val interval = if (liveOpen) 300_000L else if (foreground()) 30_000L else 900_000L
         val wait = if (collectFailures == 0) interval else maxOf(interval, backoff(collectFailures))
-        if (!now && lastCollectEnd >= 0 && now_ - lastCollectEnd < wait) return
+        val force = now && !liveOpen
+        if (!force && lastCollectEnd >= 0 && now_ - lastCollectEnd < wait) return
+        if (collecting.get()) return
+        catchUp(currentAsks(), wokenAt)
+    }
+
+    /** What to ask for now: the labels the endpoint expects, chosen by [chooseAsks]. */
+    private fun currentAsks(): List<LabelAsk> {
+        val nowMs = wall()
+        ensureLoaded()
+        val wanted = expected(nowMs - 26 * HOUR_MS, nowMs + HOUR_MS)
+        val live = wanted.map { it.label }.toSet()
+        return synchronized(asked) { asked.keys.retainAll(live); chooseAsks(wanted, nowMs, HashMap(asked)) }
+    }
+
+    /** The catch-up collection, on its own thread; skipped when one is already running. */
+    private fun catchUp(asks: List<LabelAsk>, wokenAt: Long) {
         if (!collecting.compareAndSet(false, true)) return
-        val asks = try {
-            val nowMs = wall()
-            ensureLoaded()
-            val wanted = expected(nowMs - 26 * HOUR_MS, nowMs + HOUR_MS)
-            val live = wanted.map { it.label }.toSet()
-            synchronized(asked) { asked.keys.retainAll(live); chooseAsks(wanted, nowMs, HashMap(asked)) }
-        } catch (error: Exception) { collecting.set(false); throw error }
         if (asks.isEmpty()) { lastCollectEnd = elapsed(); collecting.set(false); return }
         try { collector.execute { try { collect(asks, wokenAt) } finally { lastCollectEnd = elapsed(); collecting.set(false) } } }
         catch (_: RejectedExecutionException) { collecting.set(false) }
+    }
+
+    // ---- Live subscriptions ----
+
+    /** The labels worth holding a live request for: the hot ones, which are where a new message can appear. */
+    private fun liveAsks(asks: List<LabelAsk>): List<LabelAsk> = asks.filter { it.hot }.take(LIVE_LABELS)
+
+    /** Starts the poll thread (if it is not running) with these labels. */
+    private fun startLive(asks: List<LabelAsk>, now_: Long) {
+        if (liveRunning.get() || now_ < liveRetryAt) return
+        val labels = liveAsks(asks)
+        if (labels.isEmpty()) return
+        val generation = liveGeneration.incrementAndGet()
+        liveSet = labels.map { it.label }.toSet()
+        liveLabelsAt = now_
+        if (!liveRunning.compareAndSet(false, true)) return
+        holdOn()
+        try { liveThread.execute { try { runLive(generation, labels) } finally { liveRunning.set(false); holdOff() } } }
+        catch (_: RejectedExecutionException) { liveRunning.set(false); holdOff() }
+    }
+
+    /** Restarts a live subscription that ended, and every 30 seconds follows the hot labels (hour changes, new friends). */
+    private fun syncLive(now_: Long) {
+        if (!liveRunning.get()) {
+            if (now_ >= liveRetryAt) startLive(currentAsks(), now_)
+            return
+        }
+        if (now_ - liveLabelsAt < 30_000) return
+        liveLabelsAt = now_
+        val labels = liveAsks(currentAsks())
+        val set = labels.map { it.label }.toSet()
+        if (set == liveSet || liveId < 0) return
+        liveSet = set
+        val id = liveId
+        val list = JSONArray().also { a -> labels.forEach { a.put(JSONObject().put("label", it.label).put("since", it.since)) } }
+        try { warmer.execute { runCatching { native("internet_live_update", JSONObject().put("path", directory.absolutePath).put("id", id).put("labels", list)) } } }
+        catch (_: RejectedExecutionException) {}
+    }
+
+    private fun stopLive() {
+        liveGeneration.incrementAndGet()
+        liveSet = emptySet()
+        val id = liveId
+        if (id < 0) return
+        try { warmer.execute { runCatching { native("internet_live_stop", JSONObject().put("path", directory.absolutePath).put("id", id)) } } }
+        catch (_: RejectedExecutionException) {}
+    }
+
+    /**
+     * Opens the subscriptions, then hands each envelope to [deliver] the moment native has one. Ends
+     * when the generation changes (the window closed), on repeated failures, or when native says the
+     * subscription is closed; after a failure the next tick may restart it once 15 seconds have passed.
+     */
+    private fun runLive(generation: Int, labels: List<LabelAsk>) {
+        val path = directory.absolutePath
+        var id = -1L
+        var failures = 0
+        try {
+            val list = JSONArray().also { a -> labels.forEach { a.put(JSONObject().put("label", it.label).put("since", it.since)) } }
+            id = native("internet_live_start", JSONObject().put("path", path).put("labels", list)).getLong("id")
+            liveId = id
+            log("live: subscribed to ${labels.size} labels")
+            var best = 0
+            while (generation == liveGeneration.get() && enabled()) {
+                val data = try { native("internet_live_poll", JSONObject().put("path", path).put("id", id).put("wait_ms", LIVE_POLL_MS)) }
+                catch (error: Exception) {
+                    if (++failures >= 3) { log("live: stopped: ${error.message.orEmpty().take(100)}"); liveRetryAt = elapsed() + 15_000; return }
+                    Thread.sleep(1_000); continue
+                }
+                failures = 0
+                val hosts = LinkedHashSet<String>()
+                data.optJSONArray("results")?.let { rs -> for (i in 0 until rs.length()) hosts.addAll(hostsOf(rs.getJSONObject(i).optJSONArray("answered_hosts"))) }
+                if (hosts.isNotEmpty()) { InternetActivity.noteRelayHosts(hosts, wall()); if (hosts.size != best) { best = hosts.size; InternetActivity.noteCollect(hosts.size, wall()) } }
+                val envelopes = data.optJSONArray("envelopes") ?: JSONArray()
+                var delivered = 0
+                for (i in 0 until envelopes.length().coerceAtMost(500)) {
+                    // One that cannot be queued is found again by the catch-up collection.
+                    if (deliver(decodeToken(envelopes.getString(i)))) { delivered++; noteDelivered() }
+                }
+                if (envelopes.length() > 0) log("live: $delivered envelopes from ${hosts.joinToString(", ").ifEmpty { "relays" }}")
+                if (!data.optBoolean("open", true)) break
+            }
+        } catch (error: Exception) {
+            log("live failed: ${error.message.orEmpty().take(100)}")
+            liveRetryAt = elapsed() + 15_000
+        } finally {
+            if (id >= 0) { runCatching { native("internet_live_stop", JSONObject().put("path", path).put("id", id)) }; if (liveId == id) liveId = -1 }
+        }
     }
 
     /**
@@ -210,7 +364,6 @@ internal class NostrTransport(
         val answered = AtomicInteger()
         val delivered = AtomicInteger()
         val errors = AtomicInteger()
-        val firstSeen = AtomicBoolean(false)
         val started = elapsed()
         val bestAnswered = AtomicInteger()
         val returned = AtomicInteger()
@@ -230,7 +383,7 @@ internal class NostrTransport(
                 for (i in 0 until envelopes.length().coerceAtMost(200)) {
                     if (!deliver(decodeToken(envelopes.getString(i)))) { queued = false; break }
                     delivered.incrementAndGet()
-                    if (wokenAt >= 0 && firstSeen.compareAndSet(false, true)) log("woken to first envelope delivered: ${elapsed() - wokenAt} ms")
+                    noteDelivered()
                 }
                 // A label counts as asked only when a relay answered and every envelope got in.
                 if (queued) {
@@ -342,8 +495,12 @@ internal class NostrTransport(
         } catch (_: RejectedExecutionException) {}
     }
 
-    fun close() { poster.shutdownNow(); directing.shutdownNow(); collector.shutdownNow(); warmer.shutdownNow(); chunkPool.shutdownNow() }
+    fun close() { liveGeneration.incrementAndGet(); liveThread.shutdownNow(); poster.shutdownNow(); directing.shutdownNow(); collector.shutdownNow(); warmer.shutdownNow(); chunkPool.shutdownNow() }
 }
+
+/** Labels held open live at once, and how long one live poll waits for an envelope. */
+private const val LIVE_LABELS = 32
+private const val LIVE_POLL_MS = 5_000L
 
 /** Longest one wait for a relay answer lasts (native also limits the whole post to four minutes). */
 private const val POST_WAIT_MS = 250_000L

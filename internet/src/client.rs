@@ -9,11 +9,11 @@ use futures_util::{
 use nostr::prelude::{Event, EventId};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -217,6 +217,9 @@ struct Inner<C: Connector> {
     connector: Arc<C>,
     timeouts: Timeouts,
     pool: Arc<Pool<C::Isolation>>,
+    /// Waits (milliseconds) before a live subscription's dropped relay is tried again; the last
+    /// one repeats.
+    live_backoff_ms: Mutex<Vec<u64>>,
 }
 
 impl<C: Connector> Inner<C> {
@@ -327,6 +330,7 @@ impl<C: Connector> Client<C> {
                     slots: Mutex::default(),
                     idle_ms: AtomicU64::new(WARM_IDLE.as_millis() as u64),
                 }),
+                live_backoff_ms: Mutex::new(LIVE_BACKOFF_MS.to_vec()),
             }),
             connector,
             relays,
@@ -344,6 +348,18 @@ impl<C: Connector> Client<C> {
             .pool
             .idle_ms
             .store(idle.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Replaces the waits before a live subscription retries a dropped relay (the last repeats).
+    pub fn set_live_backoff(&self, waits: Vec<Duration>) {
+        let ms: Vec<u64> = waits.iter().map(|d| d.as_millis() as u64).collect();
+        if !ms.is_empty() {
+            *self
+                .inner
+                .live_backoff_ms
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = ms;
+        }
     }
 
     /// Relay connections currently kept ready.
@@ -589,6 +605,322 @@ impl<C: Connector> Client<C> {
             // Out of time: keep what arrived, but do not count the relay as having answered fully.
             Err(_) if !finished && !events.is_empty() => Ok(events),
             Err(_) => Err("no answer in time".into()),
+        }
+    }
+}
+
+// ---- Live subscriptions -------------------------------------------------------------------
+
+/// Waits before a dropped relay is tried again: 1 s, 2 s, 5 s, 15 s, then 30 s each time.
+const LIVE_BACKOFF_MS: [u64; 5] = [1_000, 2_000, 5_000, 15_000, 30_000];
+/// Envelopes waiting for the host; when more arrive the oldest are dropped.
+const LIVE_QUEUE: usize = 500;
+/// Event ids remembered for removing duplicates across relays and reconnects.
+const LIVE_SEEN: usize = 4096;
+/// The relays asked for each label while live: the ones a post goes to first.
+const LIVE_RELAYS: usize = POST_TO;
+/// A ping goes out this often so an idle connection that has died is noticed.
+const LIVE_PING: Duration = Duration::from_secs(40);
+/// A reconnect asks from this long before the newest event seen.
+const LIVE_OVERLAP: u64 = 60;
+const LIVE_SUB: &str = "yap-live";
+
+/// What a [`LiveSubscription`] holds for one label.
+struct LiveLabel {
+    /// Seconds: the newest `created_at` seen, 0 when none.
+    newest: u64,
+    /// Relay hosts that have sent EOSE on a connection that is still up.
+    answered: Vec<String>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct LiveState {
+    labels: HashMap<[u8; 16], LiveLabel>,
+    queue: VecDeque<Vec<u8>>,
+    seen: HashSet<EventId>,
+    order: VecDeque<EventId>,
+}
+
+struct LiveShared {
+    state: Mutex<LiveState>,
+    notify: tokio::sync::Notify,
+    stopped: AtomicBool,
+}
+
+impl LiveShared {
+    fn lock(&self) -> std::sync::MutexGuard<'_, LiveState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn already(&self, id: &EventId) -> bool {
+        self.lock().seen.contains(id)
+    }
+
+    /// Queues a verified envelope once, however many relays send it.
+    fn accept(&self, label: &[u8; 16], id: EventId, created: u64, bytes: Vec<u8>) {
+        {
+            let mut state = self.lock();
+            if !state.seen.insert(id) {
+                return;
+            }
+            state.order.push_back(id);
+            if state.order.len() > LIVE_SEEN
+                && let Some(old) = state.order.pop_front()
+            {
+                state.seen.remove(&old);
+            }
+            if let Some(l) = state.labels.get_mut(label) {
+                l.newest = l.newest.max(created);
+            }
+            state.queue.push_back(bytes);
+            while state.queue.len() > LIVE_QUEUE {
+                state.queue.pop_front();
+            }
+        }
+        self.notify.notify_one();
+    }
+
+    /// Where a reconnect asks from: a minute before the newest event seen, else `first`.
+    fn resume_since(&self, label: &[u8; 16], first: u64) -> u64 {
+        match self.lock().labels.get(label) {
+            Some(l) if l.newest > 0 => l.newest.saturating_sub(LIVE_OVERLAP).max(first),
+            _ => first,
+        }
+    }
+
+    fn set_answered(&self, label: &[u8; 16], host: &str, answered: bool) {
+        if let Some(l) = self.lock().labels.get_mut(label) {
+            l.answered.retain(|h| h != host);
+            if answered {
+                l.answered.push(host.to_owned());
+            }
+        }
+    }
+}
+
+/// What one live poll found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LivePoll {
+    pub envelopes: Vec<Vec<u8>>,
+    /// For each label, the relays that have sent EOSE for it so far.
+    pub results: Vec<LiveLabelState>,
+    /// False once the subscription has been stopped.
+    pub open: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LiveLabelState {
+    pub label: [u8; 16],
+    pub answered_hosts: Vec<String>,
+}
+
+/// Open subscriptions for some labels on their relays, kept open after the stored events so new
+/// ones arrive at once. Each label has its own isolation group (so its own Tor circuit) for all of
+/// its relays, as in [`Client::collect`]. Dropping or stopping it closes every connection.
+pub struct LiveSubscription<C: Connector> {
+    inner: Arc<Inner<C>>,
+    relays: Vec<String>,
+    shared: Arc<LiveShared>,
+    handle: tokio::runtime::Handle,
+}
+
+impl<C: Connector> Client<C> {
+    /// Starts a live subscription for each `(label, since)` (seconds). Returns at once: Tor and the
+    /// relays are reached in the background. Must be called inside a tokio runtime.
+    pub fn live_start(&self, wanted: &[([u8; 16], u64)]) -> LiveSubscription<C> {
+        let live = LiveSubscription {
+            inner: self.inner.clone(),
+            relays: self.relays.clone(),
+            shared: Arc::new(LiveShared {
+                state: Mutex::default(),
+                notify: tokio::sync::Notify::new(),
+                stopped: AtomicBool::new(false),
+            }),
+            handle: tokio::runtime::Handle::current(),
+        };
+        live.update(wanted);
+        live
+    }
+}
+
+impl<C: Connector> LiveSubscription<C> {
+    /// Makes the subscribed labels exactly `wanted`: new ones start, missing ones close. A label
+    /// already subscribed keeps its connections and its `since`.
+    pub fn update(&self, wanted: &[([u8; 16], u64)]) {
+        if self.shared.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut state = self.shared.lock();
+        let keep: HashSet<[u8; 16]> = wanted.iter().map(|(l, _)| *l).collect();
+        state.labels.retain(|label, l| {
+            let kept = keep.contains(label);
+            if !kept {
+                l.tasks.iter().for_each(|t| t.abort());
+            }
+            kept
+        });
+        for (label, since) in wanted {
+            if state.labels.contains_key(label) {
+                continue;
+            }
+            // One isolation group for this label, whichever relay and however often it reconnects.
+            let isolation = self.inner.connector.isolation();
+            let tasks = relays::rank(label, &self.relays)
+                .into_iter()
+                .take(LIVE_RELAYS)
+                .map(|url| {
+                    self.handle.spawn(live_relay(
+                        self.inner.clone(),
+                        self.shared.clone(),
+                        *label,
+                        url,
+                        isolation.clone(),
+                        *since,
+                    ))
+                })
+                .collect();
+            state.labels.insert(
+                *label,
+                LiveLabel {
+                    newest: 0,
+                    answered: Vec::new(),
+                    tasks,
+                },
+            );
+        }
+    }
+
+    /// Envelopes that have arrived, waiting up to `wait` for the first when none has.
+    pub async fn poll(&self, wait: Duration) -> LivePoll {
+        let take = || self.shared.lock().queue.drain(..).collect::<Vec<_>>();
+        let mut envelopes = take();
+        if envelopes.is_empty() && !wait.is_zero() && !self.shared.stopped.load(Ordering::Relaxed)
+        {
+            let _ = tokio::time::timeout(wait, self.shared.notify.notified()).await;
+            envelopes = take();
+        }
+        let state = self.shared.lock();
+        let mut results: Vec<LiveLabelState> = state
+            .labels
+            .iter()
+            .map(|(label, l)| LiveLabelState {
+                label: *label,
+                answered_hosts: l.answered.clone(),
+            })
+            .collect();
+        results.sort_by_key(|r| r.label);
+        LivePoll {
+            envelopes,
+            results,
+            open: !self.shared.stopped.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Closes every connection and ends the subscription.
+    pub fn stop(&self) {
+        self.shared.stopped.store(true, Ordering::Relaxed);
+        let mut state = self.shared.lock();
+        for l in state.labels.values() {
+            l.tasks.iter().for_each(|t| t.abort());
+        }
+        state.labels.clear();
+        drop(state);
+        self.shared.notify.notify_one();
+    }
+}
+
+impl<C: Connector> Drop for LiveSubscription<C> {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// One label on one relay for as long as the subscription lives: connect, ask, hand over what
+/// arrives, and on any drop wait (1 s, 2 s, 5 s, ... 30 s) and ask again from a minute before the
+/// newest event seen.
+async fn live_relay<C: Connector>(
+    inner: Arc<Inner<C>>,
+    shared: Arc<LiveShared>,
+    label: [u8; 16],
+    url: String,
+    isolation: C::Isolation,
+    first_since: u64,
+) {
+    let host = short(&url);
+    let mut failures = 0usize;
+    loop {
+        let since = shared.resume_since(&label, first_since);
+        let healthy = live_session(&inner, &shared, &label, &url, &host, &isolation, since).await;
+        shared.set_answered(&label, &host, false);
+        if healthy {
+            failures = 0;
+        }
+        let wait = {
+            let waits = inner
+                .live_backoff_ms
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            waits[failures.min(waits.len() - 1)]
+        };
+        failures += 1;
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+}
+
+/// One connection. True when the relay got as far as EOSE before it ended.
+async fn live_session<C: Connector>(
+    inner: &Arc<Inner<C>>,
+    shared: &Arc<LiveShared>,
+    label: &[u8; 16],
+    url: &str,
+    host: &str,
+    isolation: &C::Isolation,
+    since: u64,
+) -> bool {
+    if inner.connector.ready().await.is_err() {
+        return false;
+    }
+    let Ok(mut ws) = inner.open(url, isolation).await else {
+        return false;
+    };
+    let request = json!(["REQ", LIVE_SUB, {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
+    if ws.send(Message::text(request.to_string())).await.is_err() {
+        return false;
+    }
+    let mut healthy = false;
+    let mut ping = tokio::time::interval(LIVE_PING);
+    ping.tick().await;
+    loop {
+        tokio::select! {
+            _ = ping.tick() => {
+                if ws.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return healthy;
+                }
+            }
+            message = ws.next() => {
+                let text = match message {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return healthy,
+                    Some(Ok(_)) => continue,
+                };
+                let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+                if v[0] == "EVENT" && v[1] == LIVE_SUB {
+                    let Ok(ev) = Event::from_json(v[2].to_string()) else { continue };
+                    if shared.already(&ev.id) {
+                        continue;
+                    }
+                    // The same checks as a collect: id, signature, kind, label tag and size.
+                    if let Ok(bytes) = event::parse(&ev, label) {
+                        shared.accept(label, ev.id, ev.created_at.as_secs(), bytes);
+                    }
+                } else if v[0] == "EOSE" && v[1] == LIVE_SUB {
+                    healthy = true;
+                    shared.set_answered(label, host, true);
+                } else if v[0] == "CLOSED" || v[0] == "NOTICE" {
+                    return healthy;
+                }
+            }
         }
     }
 }
