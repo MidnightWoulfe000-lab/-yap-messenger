@@ -294,7 +294,10 @@ async fn a_post_is_stored_by_three_relays_and_collected_with_one_circuit_per_lab
     );
     assert!(got[0].answered >= 1);
     assert_eq!(got[0].answered_hosts.len(), got[0].answered);
-    assert!(got[0].answered_hosts.iter().all(|h| h == "127.0.0.1"), "hosts only, no ports or paths");
+    assert!(
+        got[0].answered_hosts.iter().all(|h| h == "127.0.0.1"),
+        "hosts only, no ports or paths"
+    );
     assert!(got[1].envelopes.is_empty());
     assert_eq!(got[1].answered, 5, "the first five relays were asked");
 
@@ -413,7 +416,10 @@ async fn an_early_post_does_not_wait_for_a_silent_third_relay_and_still_hears_th
     // The silent relay gives up after the 800 ms answer limit; the observer then hears the end.
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let progress = seen.lock().unwrap().clone();
-    assert!(progress.iter().any(|p| p.stored == 1), "the first relay is heard");
+    assert!(
+        progress.iter().any(|p| p.stored == 1),
+        "the first relay is heard"
+    );
     assert!(progress.iter().any(|p| p.stored == 2));
     assert!(progress.iter().all(|p| p.stored_hosts.len() == p.stored));
     assert_eq!(progress.iter().filter(|p| p.finished).count(), 1);
@@ -540,8 +546,15 @@ async fn a_live_subscription_gives_stored_events_then_new_ones_and_each_once() {
     let (got, _) = poll_until(&live, 1, Duration::from_secs(5)).await;
     assert_eq!(got, vec![b"after-eose".to_vec()]);
     let more = live.poll(Duration::from_millis(300)).await;
-    assert!(more.envelopes.is_empty(), "delivered once, not once per relay");
-    assert_eq!(*groups.lock().unwrap(), 1, "no new isolation group was made");
+    assert!(
+        more.envelopes.is_empty(),
+        "delivered once, not once per relay"
+    );
+    assert_eq!(
+        *groups.lock().unwrap(),
+        1,
+        "no new isolation group was made"
+    );
 
     // A poll with nothing waiting returns at the limit; one with an event returns at once.
     let started = std::time::Instant::now();
@@ -582,7 +595,12 @@ async fn live_events_are_checked_like_a_collect_and_other_labels_are_not_asked()
     // An event for another label is not sent to this subscription at all.
     let other = event::build(b"other", &[3u8; 16], 1_900_000_000_000).unwrap();
     relay.publish(other);
-    assert!(live.poll(Duration::from_millis(300)).await.envelopes.is_empty());
+    assert!(
+        live.poll(Duration::from_millis(300))
+            .await
+            .envelopes
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -627,7 +645,12 @@ async fn a_dropped_relay_reconnects_and_does_not_repeat_what_was_delivered() {
     relays[1].publish(second);
     let (got, _) = poll_until(&live, 1, Duration::from_secs(5)).await;
     assert_eq!(got, vec![b"two".to_vec()]);
-    assert!(live.poll(Duration::from_millis(300)).await.envelopes.is_empty());
+    assert!(
+        live.poll(Duration::from_millis(300))
+            .await
+            .envelopes
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -684,5 +707,8 @@ async fn the_live_queue_is_bounded_and_keeps_the_newest() {
     tokio::time::sleep(Duration::from_millis(2000)).await;
     let poll = live.poll(Duration::ZERO).await;
     assert_eq!(poll.envelopes.len(), 500);
-    assert_eq!(poll.envelopes.last().unwrap(), &599u32.to_be_bytes().to_vec());
+    assert_eq!(
+        poll.envelopes.last().unwrap(),
+        &599u32.to_be_bytes().to_vec()
+    );
 }

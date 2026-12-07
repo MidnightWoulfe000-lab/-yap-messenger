@@ -795,8 +795,7 @@ impl<C: Connector> LiveSubscription<C> {
     pub async fn poll(&self, wait: Duration) -> LivePoll {
         let take = || self.shared.lock().queue.drain(..).collect::<Vec<_>>();
         let mut envelopes = take();
-        if envelopes.is_empty() && !wait.is_zero() && !self.shared.stopped.load(Ordering::Relaxed)
-        {
+        if envelopes.is_empty() && !wait.is_zero() && !self.shared.stopped.load(Ordering::Relaxed) {
             let _ = tokio::time::timeout(wait, self.shared.notify.notified()).await;
             envelopes = take();
         }
@@ -884,7 +883,8 @@ async fn live_session<C: Connector>(
     let Ok(mut ws) = inner.open(url, isolation).await else {
         return false;
     };
-    let request = json!(["REQ", LIVE_SUB, {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
+    let request =
+        json!(["REQ", LIVE_SUB, {"kinds":[event::KIND], "#t":[event::hex(label)], "since":since}]);
     if ws.send(Message::text(request.to_string())).await.is_err() {
         return false;
     }

@@ -12,7 +12,10 @@ pub mod push;
 pub mod relays;
 pub mod tor;
 
-pub use client::{Client, Connector, LabelResult, LiveLabelState, LivePoll, LiveSubscription, Observer, PostProgress, PostReport, Timeouts, WARM_IDLE};
+pub use client::{
+    Client, Connector, LabelResult, LiveLabelState, LivePoll, LiveSubscription, Observer,
+    PostProgress, PostReport, Timeouts, WARM_IDLE,
+};
 pub use tor::{OnionHost, TorConnector};
 
 /// The client the app uses: Tor, the built-in relay list, the default timeouts.

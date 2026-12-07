@@ -197,9 +197,8 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
         "internet_ready" => {
             // Starts Tor (or confirms it is running) so a later post never waits for it.
             let started = Instant::now();
-            let ready = runtime.block_on(async {
-                tokio::time::timeout(READY_LIMIT, client.ready()).await
-            });
+            let ready =
+                runtime.block_on(async { tokio::time::timeout(READY_LIMIT, client.ready()).await });
             match ready {
                 Ok(Ok(())) => json!({"ready":true,"ms":started.elapsed().as_millis() as u64}),
                 Ok(Err(reason)) => json!({"ready":false,"reason":reason}),
@@ -220,8 +219,9 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                     .as_str()
                     .and_then(parse_hex_label)
                     .ok_or_else(|| anyhow::anyhow!("invalid label"))?;
-                let one = runtime
-                    .block_on(async { tokio::time::timeout(WARM_LIMIT, client.warm(&label)).await });
+                let one = runtime.block_on(async {
+                    tokio::time::timeout(WARM_LIMIT, client.warm(&label)).await
+                });
                 match one {
                     Ok(Ok(n)) => opened += n,
                     Ok(Err(e)) => anyhow::bail!(e),
@@ -283,7 +283,8 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 .as_u64()
                 .ok_or_else(|| anyhow::anyhow!("id missing"))?;
             let target = args["target"].as_u64().unwrap_or(2) as usize;
-            let wait = Duration::from_millis(args["wait_ms"].as_u64().unwrap_or(30_000).min(300_000));
+            let wait =
+                Duration::from_millis(args["wait_ms"].as_u64().unwrap_or(30_000).min(300_000));
             let mut rx = JOBS
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -293,7 +294,9 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
             let _ = runtime.block_on(async {
                 tokio::time::timeout(
                     wait,
-                    rx.wait_for(|s| s.error.is_some() || s.finished() || s.progress.stored >= target),
+                    rx.wait_for(|s| {
+                        s.error.is_some() || s.finished() || s.progress.stored >= target
+                    }),
                 )
                 .await
             });
@@ -357,7 +360,10 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
         "internet_live_poll" => {
             let live = live_find(args)?;
             let wait = Duration::from_millis(
-                args["wait_ms"].as_u64().unwrap_or(LIVE_POLL_MAX_MS).min(LIVE_POLL_MAX_MS),
+                args["wait_ms"]
+                    .as_u64()
+                    .unwrap_or(LIVE_POLL_MAX_MS)
+                    .min(LIVE_POLL_MAX_MS),
             );
             let polled = runtime.block_on(live.poll(wait));
             let results: Vec<Value> = polled
@@ -365,7 +371,8 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 .iter()
                 .map(|r| json!({"label":bytes::hex(&r.label),"answered_hosts":r.answered_hosts}))
                 .collect();
-            let envelopes: Vec<String> = polled.envelopes.iter().map(|e| bytes::encode(e)).collect();
+            let envelopes: Vec<String> =
+                polled.envelopes.iter().map(|e| bytes::encode(e)).collect();
             json!({"envelopes":envelopes,"results":results,"open":polled.open})
         }
         "internet_live_update" => {
