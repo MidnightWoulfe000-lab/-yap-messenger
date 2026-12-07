@@ -18,6 +18,7 @@ use yap_core::attachment::{CLASS_SMALL, OuterKind, Piece, Yam1};
 use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token};
 
 mod authoring;
+mod backup;
 mod catchup;
 mod friends;
 mod group_info;
@@ -61,6 +62,9 @@ pub struct State {
     /// Friend requests sent and received through groups, by request ID (encrypted pairing §5).
     #[serde(default)]
     friends: BTreeMap<String, friends::FriendRequest>,
+    /// Profile backup, restore and the new phone notice (spec `profile-backup-spec-v1.md`).
+    #[serde(default)]
+    backup: backup::BackupState,
     /// The route the envelope being handled now arrived by ("nearby", "internet", "direct"),
     /// if the host said. Set for the length of one `receive` call, never saved.
     #[serde(skip)]
@@ -252,6 +256,7 @@ impl State {
             pending_reactions: Vec::new(),
             arriving_via: None,
             friends: BTreeMap::new(),
+            backup: Default::default(),
         };
         result.make_offer(now, false).await?;
         Ok(result)
@@ -438,6 +443,10 @@ impl State {
         payload: &[u8],
         now: u64,
     ) -> Result<Envelope> {
+        ensure!(
+            !self.backup.reconnecting(id),
+            "Waiting to reconnect: this friend has a new phone"
+        );
         let remote = PublicBundle::decode(&contact.remote.0)?;
         // The session bootstrap travels on the pairing link by route and hint. Everything else is
         // addressed by the hour's label with a random hint (rotating address labels).
@@ -870,7 +879,9 @@ impl State {
             return Ok(match self.receive_labelled(&envelope, found, now).await {
                 Ok(v) => v,
                 Err(e) => {
+                    let budget = self.backup.budget_kept();
                     *self = before;
+                    self.backup.set_budget(budget);
                     self.gt(format!("labelled message refused: {e}"));
                     json!({"dropped": e.to_string()})
                 }
@@ -1278,6 +1289,7 @@ impl State {
             .remove(id)
             .ok_or_else(|| anyhow::anyhow!("contact not found"))?;
         self.attempts.remove(id);
+        self.backup_scanned(id);
         self.crypto.sessions.0.remove(id);
         self.crypto.identity.retire(&pairing::address(id));
         let local = PublicBundle::decode(&contact.local.0)?;
@@ -1337,10 +1349,10 @@ impl State {
         let contacts=self.contacts.iter().filter(|(_,c)|!c.hidden).map(|(id,c)|->Result<Value>{let remote=PublicBundle::decode(&c.remote.0)?;
             let unread=self.messages.iter().filter(|m|m.contact==*id && !m.mine && m.ui_id>*self.read.get(id).unwrap_or(&0) && m.attachment.as_ref().is_none_or(|a|!is_profile_file(&a.name))).count();
             let local=PublicBundle::decode(&c.local.0)?;Ok(json!({"id":id,"name":c.name,"ready":c.ready,"phase":c.phase,"unread":unread,
-                "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint),"through":c.through}))}).collect::<Result<Vec<_>>>()?;
+                "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint),"through":c.through,"reconnecting":self.backup.reconnecting(id),"needs_scan":self.backup.needs_scan(id)}))}).collect::<Result<Vec<_>>>()?;
         Ok(
             json!({"identity":fingerprint,"route":bytes::encode(&self.route),"route_bytes":self.route,"offer":offer,
-            "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"groups":self.groups_view()?,"version":1}),
+            "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"groups":self.groups_view()?,"backup":self.backup_view(),"version":1}),
         )
     }
 }
@@ -1374,8 +1386,21 @@ pub async fn transact(
     args: &Value,
     now: u64,
 ) -> Result<(State, Value)> {
+    // A restore builds the whole state from a backup and runs only on an empty store (spec 7).
+    let mut restored = None;
     let mut state = match state {
-        Some(value) => value,
+        Some(value) => {
+            ensure!(
+                op != "backup_restore",
+                "This phone already has a Yap identity."
+            );
+            value
+        }
+        None if op == "backup_restore" => {
+            let (made, data) = State::backup_restore(args, now).await?;
+            restored = Some(data);
+            made
+        }
         None => {
             ensure!(
                 op == "init",
@@ -1385,6 +1410,7 @@ pub async fn transact(
         }
     };
     state.check(now)?;
+    state.ensure_not_moved(op)?;
     state.prune(now)?;
     let text = |key: &str| -> Result<&str> {
         args.get(key)
@@ -1393,6 +1419,15 @@ pub async fn transact(
     };
     let mut data = match op {
         "init" | "view" => json!({}),
+        "backup_restore" => restored
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("restore data missing"))?,
+        "backup_key_set" => state.backup_key_set(text("code")?)?,
+        "backup_key_clear" => state.backup_key_clear(),
+        "backup_export" => state.backup_export(args, now)?,
+        "backup_verify" => state.backup_verify(args)?,
+        "backup_status" => state.backup_view(),
+        "backup_tick" => state.backup_tick(now).await?,
         "offer" => {
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
             state.make_offer(now, force).await?;
@@ -1657,6 +1692,7 @@ pub async fn transact(
             let distributed = step!(group_distribute);
             let connected = step!(group_connect);
             let friends = step!(friend_tick);
+            let backup = step!(backup_tick);
             let retried = {
                 let mut trial = state.clone();
                 match trial.group_catchup_tick(now) {
@@ -1689,7 +1725,7 @@ pub async fn transact(
                     announced["announced"]
                 ));
             }
-            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried, "friends": friends})
+            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried, "friends": friends, "backup": backup})
         }
         "friend_request" => {
             state

@@ -20,6 +20,7 @@ sha2 = "=0.10.9"
 anyhow = "1"
 snow = { version = "=0.10.0", default-features = false, features = ["use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
 hkdf = "=0.12.4"
+chacha20poly1305 = "=0.10.1"
 hmac = "=0.12.1"
 uuid = "1"
 

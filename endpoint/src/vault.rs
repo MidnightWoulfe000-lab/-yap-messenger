@@ -471,6 +471,25 @@ impl Vault {
         } else {
             request.args.clone()
         };
+        // A backup is made from what the vault holds: the profile name and photo live in `meta`.
+        let args = if request.op == "backup_export" {
+            let mut args = args;
+            if let Some(map) = args.as_object_mut() {
+                if !map.contains_key("name")
+                    && let Some(n) = self.meta_get(PROFILE_NAME_KEY)
+                {
+                    map.insert("name".into(), json!(String::from_utf8_lossy(&n)));
+                }
+                if !map.contains_key("photo")
+                    && let Some(p) = self.meta_get(PHOTO_KEY)
+                {
+                    map.insert("photo".into(), json!(bytes::encode(&p)));
+                }
+            }
+            args
+        } else {
+            args
+        };
         let result = self.step(&request.op, &args, now);
         if result.is_err()
             && sending
@@ -514,6 +533,12 @@ impl Vault {
         };
         let (mut state, mut data) =
             futures::executor::block_on(engine::transact(state.take(), op, args, now))?;
+        // A restore brings the profile name and photo with it; they are stored in the same
+        // transaction as the state, so a crash leaves an empty store or a complete one.
+        let restored_meta = data
+            .as_object_mut()
+            .and_then(|m| m.remove("_meta"))
+            .filter(|_| op == "backup_restore");
         let view = state.view()?;
         let queued = state.take_new_outbox();
         let kept = state.outbox_keys();
@@ -547,6 +572,30 @@ impl Vault {
             "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
             params![STATE_KEY, snapshot],
         )?;
+        if let Some(meta) = restored_meta {
+            let name: String = meta["name"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect();
+            let name: String = name.trim().chars().take(32).collect();
+            if !name.is_empty() {
+                tx.execute(
+                    "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                    params![PROFILE_NAME_KEY, name.as_bytes()],
+                )?;
+            }
+            if let Some(photo) = meta["photo"].as_str()
+                && let Ok(photo) = bytes::decode(photo, SMALL_PLAINTEXT_MAX)
+                && !photo.is_empty()
+            {
+                tx.execute(
+                    "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                    params![PHOTO_KEY, photo],
+                )?;
+            }
+        }
         if deletes_keys {
             set_erasure_pending(&tx, now as i64)?;
         }

@@ -25,6 +25,16 @@ impl IdentityStore {
             known: BTreeMap::new(),
         }
     }
+    /// The identity of a restored backup: the given key pair and a **new** random registration ID.
+    /// Nothing else is carried over (spec section 4).
+    pub fn restored(pair: &IdentityKeyPair) -> Self {
+        let mut rng = OsRng.unwrap_err();
+        Self {
+            private: Bytes(pair.serialize().to_vec()),
+            registration: rng.random::<u32>() % 16383 + 1,
+            known: BTreeMap::new(),
+        }
+    }
     pub fn pair(&self) -> Result<IdentityKeyPair> {
         IdentityKeyPair::try_from(self.private.0.as_slice())
     }

@@ -259,7 +259,7 @@ impl State {
 
     /// The catch-up bundle and fallback inbox key `member` signed into the log when they joined
     /// (the request their admitting proposal carried, or their founder entry).
-    fn member_join_data(log: &Log, member: &MemberKey) -> Option<(Vec<u8>, [u8; 32])> {
+    pub(super) fn member_join_data(log: &Log, member: &MemberKey) -> Option<(Vec<u8>, [u8; 32])> {
         let state = log.state().ok()?;
         let m = state.members.get(member)?;
         let admitted = log.get(&m.joined_at)?;

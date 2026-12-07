@@ -2065,6 +2065,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64",
+ "chacha20poly1305",
  "futures",
  "hkdf 0.12.4",
  "hmac 0.12.1",
