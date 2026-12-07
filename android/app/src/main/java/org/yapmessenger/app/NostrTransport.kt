@@ -367,7 +367,10 @@ internal class PostWakeLock(private val context: android.content.Context) : (Boo
 /** One internet operation in native code; throws with the native error text when it fails. */
 internal fun nativeInternetCall(operation: String, args: JSONObject): JSONObject {
     val request = JSONObject().put("op", operation).put("args", args)
-    val result = JSONObject(NativeBridge.execute(request.toString(), System.currentTimeMillis()))
+    // A library that cannot load is an Error, which the callers (background threads that catch Exception) would let kill the app.
+    val raw = try { NativeBridge.execute(request.toString(), System.currentTimeMillis()) }
+    catch (error: LinkageError) { throw IllegalStateException("native library unavailable (${error.javaClass.simpleName})") }
+    val result = JSONObject(raw)
     check(result.optBoolean("ok")) { result.optString("error", "Native operation rejected") }
     return result.optJSONObject("data") ?: JSONObject()
 }

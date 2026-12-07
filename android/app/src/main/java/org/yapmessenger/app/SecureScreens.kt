@@ -744,14 +744,14 @@ internal fun SecureConnectionsContent(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Mesh log", style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
                         Text(
-                            "Recent Bluetooth and Wi-Fi steps, to help fix connection problems. It lists events only, never names, addresses or messages, and is cleared when Yap closes.",
+                            "Recent Bluetooth and Wi-Fi steps, to help fix connection problems. It lists events only, never names, addresses or messages, and is cleared when Yap closes. If Yap crashed, the last crash is added at the end.",
                             color = YapSheetPalette.SheetMuted,
                             style = MaterialTheme.typography.bodyMedium
                         )
                         androidx.compose.material3.OutlinedButton(
                             onClick = {
                                 val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap mesh log", MeshLog.text()))
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Yap mesh log", CrashLog.withLog(context, MeshLog.text())))
                                 copied = true
                             },
                             shape = YapShapes.Medium,
