@@ -49,7 +49,7 @@ with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6, strict
     config = (args.vendor_root / ".cargo/config.toml").read_text(encoding="utf-8-sig")
     config = config.replace(str((args.vendor_root / "vendor").resolve()).replace("\\", "/"), "vendor")
     bundle.writestr(prefix + ".cargo/config.toml", config)
-    bundle.write(root / "experiments/signal-mesh/LICENSE", prefix + "LICENSE-AGPL-3.0")
+    bundle.write(root / "LICENSE-AGPL-3.0", prefix + "LICENSE-AGPL-3.0")
     bundle.writestr(prefix + "source-sha256.json", json.dumps(manifest, indent=2))
     bundle.writestr(prefix + "SOURCE-BUILD.txt", "Build instructions: android/README.md. Vendored Rust sources and .cargo/config.toml permit locked Cargo dependency resolution without GitHub/crates.io. Install the documented Rust/JDK/Android SDK/NDK/protoc tools separately. Gradle obtains pinned Android dependencies from their repositories. The combined native endpoint uses AGPL-3.0-only; retain all dependency copyright and licence notices. Public localhost TLS fixtures are test-only. No production secrets or debug signing private key are included.\n")
 with zipfile.ZipFile(archive) as bundle:

@@ -107,9 +107,9 @@ and expiry, clock rollback, restart and abrupt exit after a custody commit.
 Server integration tests use real local TLS sockets and cover mailbox access,
 certificate rejection, oversized requests, polling budgets and typed-client I/O.
 
-The [Signal experiment](../experiments/signal-mesh/README.md) rejects tampering,
-outer/inner metadata mismatch and replay, and returns an encrypted receipt. Its
-endpoint stores are in memory. It does not implement durable endpoint receipt
+The Signal experiment (`experiments/signal-mesh`, removed on 7 December 2026 with the old relay it used) rejected tampering,
+outer/inner metadata mismatch and replay, and returned an encrypted receipt. Its
+endpoint stores were in memory. It did not implement durable endpoint receipt
 creation, QR scanning, sender-hint lookup, secure erasure, restore handling or
 long-running SPQR state bounds. The iOS distribution review remains open. These
 remain limitations of that isolated experiment. The Android endpoint separately
