@@ -300,6 +300,9 @@ internal fun YapAppContent(
     var selectedMessage by rememberSaveable { mutableStateOf(0L) }
     var settingsPage by rememberSaveable { mutableStateOf("") }
     var controlsBack by rememberSaveable { mutableStateOf("network") }
+    // Where Back goes from Wake-ups and Advanced: the Connections screen or the Settings page that shows it.
+    var connectionsSubBack by rememberSaveable { mutableStateOf("connections") }
+    var identityFromSecurity by rememberSaveable { mutableStateOf(false) }
     var pairingBack by rememberSaveable { mutableStateOf("chats") }
     var showOnboardingAvatarSheet by rememberSaveable { mutableStateOf(false) }
     var showProfileAvatarSheet by rememberSaveable { mutableStateOf(false) }
@@ -354,7 +357,9 @@ internal fun YapAppContent(
             "profile" -> "settings"
             "licences" -> "preference"
             "connections" -> controlsBack
-            "preference" -> "settings"
+            "relays" -> "network"
+            "wakeups", "advanced_connections" -> connectionsSubBack
+            "preference" -> if (identityFromSecurity && settingsPage == "Privacy & identity") { identityFromSecurity = false; settingsPage = "Enhanced security"; "preference" } else "settings"
             "settings" -> "chats"
             else -> "chats"
         }
@@ -472,6 +477,7 @@ internal fun YapAppContent(
         send = ::sendPicked
     ) else null
     fun connections(parent: String) { controlsBack = parent; screen = "connections" }
+    fun connectionsSub(page: String) { connectionsSubBack = screen; screen = page }
     fun pair() { host.beginPairing(); pairingBack = screen; screen = "pairing" }
     fun inviteTo(group: String) { host.beginGroupInvite(group); inviteGroupId = group; pairingBack = "chats"; screen = "group_invite" }
     fun joinGroupFlow() { host.beginGroupJoin(); pairingBack = "chats"; screen = "group_join" }
@@ -637,7 +643,7 @@ internal fun YapAppContent(
                     }
                 }
                 "network" -> NetworkScreen(
-                    preview, reduceMotion, manage = { connections("network") }, back = { back() },
+                    preview, reduceMotion, manage = { connections("network") }, back = { back() }, openRelays = { screen = "relays" },
                     meshPeers = host.localPeers, internet = host.internetConnected, meshVisible = host.meshDiscoverable,
                     meshLinks = host.localLinks, myName = host.myName, myColour = avatarColour(host.myColour),
                     myPhoto = host.myPhoto, myAvatar = host.myAvatar,
@@ -651,21 +657,6 @@ internal fun YapAppContent(
                     back = { back() },
                     preview = if (host.offerDesignPreview) ({ preview = true; selectedChat = "ravi"; screen = "chats" }) else null,
                     inPreview = preview,
-                    darkMode = darkTheme,
-                    onDarkMode = host::updateDarkMode,
-                    reduceMotion = reduceMotion,
-                    onReduceMotion = host::updateReduceMotion,
-                    appLockEnabled = host.appLockEnabled,
-                    appLockUnavailable = host.appLockUnavailable,
-                    onAppLock = host::setAppLock,
-                    hideNames = snapshot.hideNames,
-                    onHideNames = host::setHideNames,
-                    messageAlerts = host.messageAlerts,
-                    onMessageAlerts = { host.messageAlerts = it },
-                    joinAlerts = host.joinAlerts,
-                    onJoinAlerts = { host.joinAlerts = it },
-                    showText = host.showText,
-                    onShowText = { host.showText = it },
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar,
                     openProfile = { screen = "profile" },
                     addFriend = if (preview) null else ({ pair() })
@@ -684,7 +675,15 @@ internal fun YapAppContent(
                         internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
                         route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                         reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
-                        removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, back = { back() }
+                        removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
+                    )
+                    !preview && settingsPage == "Enhanced security" -> EnhancedSecurityContent(
+                        appLockEnabled = host.appLockEnabled, appLockUnavailable = host.appLockUnavailable, onAppLock = host::setAppLock,
+                        hideNames = snapshot.hideNames, onHideNames = host::setHideNames,
+                        showText = host.showText, onShowText = { host.showText = it },
+                        options = host.internetOptions, locked = host.locked,
+                        openIdentity = { identityFromSecurity = true; settingsPage = "Privacy & identity" },
+                        back = { back() }
                     )
                     !preview && settingsPage == "About Yap" -> AboutMessagingScreen(licences = { screen = "licences" }, back = { back() })
                     else -> PreferenceScreen(settingsPage, preview, reduceMotion,
@@ -703,7 +702,7 @@ internal fun YapAppContent(
                     internetConnected = host.internetConnected, relayConfigured = host.relayConfigured,
                     route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                     reopen = host::reopen, disableMesh = host::disableMesh, saveRelay = host::saveRelay,
-                    removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, back = { back() }
+                    removeRelay = host::removeRelay, internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                 )
                 "group_invite" -> run {
                     val id = inviteGroupId.ifEmpty { null }
@@ -795,6 +794,9 @@ internal fun YapAppContent(
                     )
                 }
                 "licences" -> MessagingLicencesScreen(back = { back() })
+                "relays" -> RelaysPage(back = { back() })
+                "wakeups" -> WakeUpsPage(host.internetOptions, host.locked, back = { back() })
+                "advanced_connections" -> AdvancedConnectionsPage(host.status, host.locked, back = { back() })
                 "details" -> messages.firstOrNull { it.id == selectedMessage }?.let { MessageDetailsScreen(it, preview) { back() } }
                     ?: MissingMessageScreen { back() }
                 "group_edit" -> {
