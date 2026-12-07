@@ -1,5 +1,6 @@
 //! Small JNI host boundary. Endpoint secrets are committed by Android Keystore;
 //! the separate native relay database contains only opaque envelopes.
+mod backup;
 mod internet;
 
 use anyhow::{ensure, Result};
@@ -414,6 +415,10 @@ pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_execute(
             );
             std::fs::File::open(path)?.sync_all()?;
             Ok(json!({"ok":true}).to_string())
+        } else if backup::handles(&operation.op) {
+            // Profile backup operations that need no stored state (the rest go to the endpoint).
+            let request: Value = serde_json::from_str(&input)?;
+            Ok(backup::call(&operation.op, &request["args"])?.to_string())
         } else if operation.op.starts_with("mesh_") {
             Ok(mesh_call(&input, now as u64)?.to_string())
         } else if operation.op.starts_with("internet_") {
