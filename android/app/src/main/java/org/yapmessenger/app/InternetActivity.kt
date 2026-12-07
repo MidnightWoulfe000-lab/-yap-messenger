@@ -53,13 +53,13 @@ internal fun mergeRelayTimes(times: Map<String, Long>, hosts: Collection<String>
 }
 
 /** Distinct relays seen in the last hour. The sheet row, the radar node and the Relays page all use this. */
-internal fun relaysSeenCount(times: Map<String, Long>, nowMs: Long): Int = times.values.count { nowMs - it in 0..RELAY_LIST_MS }
+internal fun relaysSeenCount(times: Map<String, Long>, nowMs: Long): Int = times.values.count { nowMs - it <= RELAY_LIST_MS }
 
 /** The Relays row text: "16 relays · last answer 4 s ago", or "Connecting…" while nothing has been heard. */
 internal fun relaysLine(times: Map<String, Long>, nowMs: Long, tor: TorState): String {
     val count = relaysSeenCount(times, nowMs)
     if (count == 0) return if (tor == TorState.Idle) "None heard yet" else "Connecting…"
-    val newest = times.values.filter { nowMs - it in 0..RELAY_LIST_MS }.max()
+    val newest = times.values.filter { nowMs - it <= RELAY_LIST_MS }.max()
     return "${relayCountLabel(count)} · last answer ${agoLabel(nowMs - newest)}"
 }
 
@@ -142,7 +142,7 @@ internal fun relayCountLabel(count: Int): String = if (count == 1) "1 relay" els
 /** "damus · 8 s ago" lines, newest first, at most [max], only relays seen within [RELAY_LIST_MS]. */
 internal fun recentRelayLines(times: Map<String, Long>, nowMs: Long, max: Int = 5): List<String> =
     times.entries
-        .filter { nowMs - it.value in 0..RELAY_LIST_MS }
+        .filter { nowMs - it.value <= RELAY_LIST_MS }
         .sortedByDescending { it.value }
         .take(max)
         .map { "${relayShortName(it.key)} · ${agoLabel(nowMs - it.value)}" }

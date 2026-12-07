@@ -79,7 +79,9 @@ class InternetActivityTest {
     @Test fun relaysSeenCountsDistinctHostsInTheLastHour() {
         val now = 10_000_000L
         val times = mapOf("a" to now, "b" to now - 30 * 60_000L, "c" to now - 61 * 60_000L, "d" to now + 5_000)
-        assertEquals(2, relaysSeenCount(times, now))
+        // "d" answered after the screen's clock last ticked (it ticks every 5 s): it still counts.
+        assertEquals(3, relaysSeenCount(times, now))
+        assertEquals(1, recentRelayLines(mapOf("e" to now + 3_000), now).size)
         assertEquals(0, relaysSeenCount(emptyMap(), now))
     }
 
