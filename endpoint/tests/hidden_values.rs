@@ -276,7 +276,11 @@ fn an_onion_address_set_repeatedly_after_a_wake_up_address_still_arrives() {
     settle(&mut a, &mut b);
     let list = friends(&mut b);
     assert_eq!(list[0]["push"], PUSH);
-    assert_eq!(list[0]["onion"], addr.as_str(), "friend got the onion address: {list:?}");
+    assert_eq!(
+        list[0]["onion"],
+        addr.as_str(),
+        "friend got the onion address: {list:?}"
+    );
     nothing_shown(&mut b);
 }
 
@@ -293,7 +297,11 @@ fn values_set_before_pairing_reach_the_friend_in_both_directions() {
     let addr_b = format!("{}.onion", "r".repeat(56));
     call(&mut a, "push_endpoint_set", json!({"url":PUSH}));
     call(&mut a, "onion_set", json!({"address":addr_a,"week":week}));
-    call(&mut b, "push_endpoint_set", json!({"url":"https://ntfy.example/bobbob"}));
+    call(
+        &mut b,
+        "push_endpoint_set",
+        json!({"url":"https://ntfy.example/bobbob"}),
+    );
     call(&mut b, "onion_set", json!({"address":addr_b,"week":week}));
     pair(&mut a, &mut b);
     settle(&mut a, &mut b);
@@ -341,8 +349,16 @@ fn a_hidden_value_arrives_when_its_piece_comes_before_its_manifest() {
         .clone();
     packets.reverse();
     for p in packets {
-        let r = call(&mut b, "receive", json!({"bytes":p["bytes"],"via":"internet"}));
-        call(&mut a, "ack", json!({"key":r["data"]["custody"],"via":"internet"}));
+        let r = call(
+            &mut b,
+            "receive",
+            json!({"bytes":p["bytes"],"via":"internet"}),
+        );
+        call(
+            &mut a,
+            "ack",
+            json!({"key":r["data"]["custody"],"via":"internet"}),
+        );
         call(&mut b, "view", json!({}));
     }
     settle(&mut a, &mut b);
@@ -353,14 +369,28 @@ fn a_hidden_value_arrives_when_its_piece_comes_before_its_manifest() {
 #[test]
 fn values_survive_chat_traffic_in_both_directions() {
     let (mut a, mut b) = paired("traffic");
-    let cid_a = view(&mut a)["contacts"][0]["id"].as_str().unwrap().to_owned();
-    let cid_b = view(&mut b)["contacts"][0]["id"].as_str().unwrap().to_owned();
+    let cid_a = view(&mut a)["contacts"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cid_b = view(&mut b)["contacts"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     call(&mut a, "push_endpoint_set", json!({"url":PUSH}));
     let (addr, week) = onion("2026-W49");
     call(&mut a, "onion_set", json!({"address":addr,"week":week}));
     for i in 0..3 {
-        call(&mut a, "send", json!({"contact":cid_a,"text":format!("hi {i}")}));
-        call(&mut b, "send", json!({"contact":cid_b,"text":format!("yo {i}")}));
+        call(
+            &mut a,
+            "send",
+            json!({"contact":cid_a,"text":format!("hi {i}")}),
+        );
+        call(
+            &mut b,
+            "send",
+            json!({"contact":cid_b,"text":format!("yo {i}")}),
+        );
         settle(&mut a, &mut b);
     }
     let list = friends(&mut b);
