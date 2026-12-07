@@ -376,3 +376,61 @@ has been built, tested on a phone, audited or shown to be secure.
 screens and the same card service is proposed, so no manifest change is asked for.
 
 Tests and vectors for each item are in section 14 of the specification.
+
+## Third response (v1.3, 7 December 2026)
+
+This answers [Codex's check of v1.2](2026-12-07-profile-backup-v1.2-check.md). It resolved A5, A7 and A11 and kept
+two blockers: A9, and the NFC addition. The specification is now version 1.3
+([profile-backup-spec-v1.md](../proposals/profile-backup-spec-v1.md)); each changed passage is marked "Changed in v1.3
+(7 December 2026, answering check A9 / NFC)". Everything below is a proposal from Claude. It needs a fourth review.
+Nothing has been built, tested on a phone, audited or shown to be secure.
+
+### A9. Duplicate records, acknowledgements and labels still ignored the return
+
+**The problem.** v1.2 tied hand-overs and the high-water mark to the return they name, but still kept duplicate
+records, acknowledgements and the identities behind labels and inboxes under `(epoch, generation)`. Take two returns with
+the same epoch, R1 with the lower hash and R2. A phone accepts R2's generation 1, then R1 arrives and is chosen. R2's entry
+for generation 1 can then be mistaken for R1's generation 1: R1's hand-over looks like a duplicate, or an acknowledgement
+or label lands on R2's key.
+
+**Answer: rule changed.** Every such record is now keyed by `(epoch, return hash, generation)`: duplicate records,
+acknowledgements (on both the sending and receiving side), retained keys, and the identities behind labels and inboxes. Any
+lookup first checks that the return hash is the member's effective return now, and ignores the record if not. When the
+effective return changes, the old return's entries are dropped. The key alone also stops the mix-up, even if a stale entry were
+left behind. The trace is walked through step by step in section 10.2 and is now a named test (accept R2 generation 1,
+then select R1, in both arrival orders, with and without the clean-up). One loose end is stated, not invented: how the existing
+label and inbox derivations carry the return hash is left to the build, to be settled with group encryption's authors.
+
+### The NFC addition and the "both codes" limit
+
+**The problem.** v1.2's second code carried a secret value `r`, and the old phone trusted the new phone's proof made
+with it. That held against someone who had only photographed the first code. But the spec says a tap can be watched by someone
+with equipment. Anyone who watches both exchanges learns the first key and `r`, can sit between the phones, and
+can make a valid proof on each side. v1.2 answered this with a stated limit, and the check said that cannot also be the
+NFC security claim.
+
+**Answer: the second exchange no longer uses a secret.** Each phone's code now holds a public value worked out from
+its own end of the encrypted connection (HKDF-SHA256 over the handshake hash, with a fixed label for each phone and the attempt
+number). The other phone works out the same value from its own end and accepts only if they are equal. Someone sitting between the
+phones has two separate connections with different handshake hashes, so the two phones can never both see a matching value, whatever the
+attacker has recorded. Recording gives it nothing, because the values are not secret. A value from an earlier attempt does not match,
+because every handshake hash is fresh. Only Noise `NNpsk0` and HKDF-SHA256 are used.
+
+The old phone also has to know that the real new phone saw a match, and a report over the connection can be faked by someone in the
+middle. Two ways were possible: the new phone shows its own value for the old phone to read (chosen), or the new phone's screen says
+"matched" and the person confirms on the old phone. The second depends on a person reading one phone and acting on the other, so the
+first was chosen, and A11 stays resolved. The new phone only shows its code after it has checked the old phone's.
+
+The stated limit is replaced. "Both codes captured" no longer defeats it. What remains is **substitution**: an attacker who
+makes the person hold the phone against the attacker's device, scan the attacker's screen, or rewrite a tap as it happens. That is the same
+trust the first QR and pairing already need (the person's own two phones). Section 12.4's NFC claim and the threat table
+(section 13) say so.
+
+**What the person sees changes by one step.** A move was two taps or scans (new phone's code to the old phone, then the old phone's code
+to the new phone). It is now three (the new phone's code, the old phone's code, then the new phone's code again). Each can still be a tap or a
+scan, and QR remains the fallback. Nothing else changes on screen except the wording for the extra step. The owner can ask for the
+cheaper person-confirms variant instead; Claude recommends against it for the reason above. This is not raised as a new question.
+
+**Owner questions.** None new.
+
+Tests and vectors for both items are in section 14 of the specification.

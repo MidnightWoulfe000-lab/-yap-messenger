@@ -27,6 +27,18 @@ membership terms and the `YGH2` binding to the selected return (section 10.2), a
 cryptography. Q15 to Q19 were answered by the owner (option 1 each). No new open question is added. Nothing here has been built, tested on a phone,
 audited or shown to be secure.
 
+**Version 1.3 (7 December 2026).** This revision answers the outside check of 7 December,
+[2026-12-07-profile-backup-v1.2-check.md](../audit/2026-12-07-profile-backup-v1.2-check.md)
+(verdict "not ready"; A5, A7 and A11 resolved; A9 and the NFC addition still blockers), as set out in the "Third
+response (v1.3)" section of the [response](../audit/2026-12-07-profile-backup-v1-response.md). Text marked "Changed in v1.3
+(7 December 2026, answering check A9 / NFC)" is Claude's own proposal and **needs a fourth review**: every
+return-related record is keyed by the return hash as well as the epoch and generation (section 10.2), and the
+phone-to-phone check no longer uses a secret at all: each phone's code carries a public binding to its own Noise
+handshake hash, and each phone checks the other's, so recording both exchanges gives an interposer nothing
+(sections 12.2 to 12.4). The second exchange of v1.2 becomes two, so a move has three taps or scans instead of two.
+No new cryptography is added, and no new open question. Nothing here has been built, tested on a phone, audited or
+shown to be secure.
+
 **Audience:** the project owner, who decides section 16, and reviewers and coding agents,
 who check the design.
 
@@ -68,9 +80,10 @@ decisions of 3 December 2026), [SECURITY.md](../SECURITY.md),
   phone to an attacker should leave their groups and start a new identity, as before.
 - **Phone to phone** moves the same contents over a direct local connection, with a Noise
   handshake keyed by a one-time key in the new phone's QR code (or an NFC tap carrying the same text) and a
-  confirmation step that checks it is the right phone: the old phone shows a second code, and releases
-  nothing until the new phone proves, inside the encrypted connection, that it scanned it (Q18 option 1;
-  v1's six-digit code is withdrawn). It does not touch the protected mesh code.
+  confirmation step that checks it is the right phone: each phone shows a code holding a public value computed
+  from its own end of the encrypted connection, the other phone reads it and checks it, and the old phone
+  releases nothing until it has read the new phone's (Q18 option 1; v1's six-digit code is withdrawn; changed in v1.3). It
+  does not touch the protected mesh code.
 
 ## 2. Rules that hold everywhere
 
@@ -1035,8 +1048,21 @@ format. Proposed, for review:
   receiver has not yet seen is held for at most 24 hours (the old-key retention) and at most 4 per member, keyed
   by the return hash, until that return arrives. When it arrives it is judged by steps (1) to (3); a held
   hand-over for a return that turns out not to be effective is dropped.
-- Every record indexed by generation (duplicate records, acknowledgements, retained keys, the
-  identities behind labels and inboxes) is indexed by `(epoch, generation)`. Existing records mean epoch 0.
+- **Every record indexed by generation is indexed by `(epoch, return hash, generation)`** (Changed in v1.3,
+  7 December 2026, answering check A9; v1.2 said `(epoch, generation)`, which let two equal-epoch returns share
+  entries). This covers, with no exception: the **duplicate records** for hand-overs; the **acknowledgements** a
+  receiver sends and the sent-hand-over records a sender matches them against; **retained keys**; the
+  **identities behind labels and inboxes** (a label or inbox identifier resolves to one triple when it is
+  registered, and a lookup that finds a triple is then validated, not trusted); and the high-water mark above. Existing
+  records mean epoch 0 and the zero return hash.
+- **Validation of any record starts with the return hash.** Before a duplicate check, an acknowledgement match, a
+  key lookup or a label or inbox resolution acts on a triple, the receiver requires that the triple's return hash is
+  the member's effective return **now** (or the zero hash with epoch 0 for a member who has none). Otherwise the
+  record is **ignored with no effect**. An acknowledgement names the triple of the hand-over it answers, and the
+  sender accepts it only if that triple is one it sent under its own current effective return. A label or inbox
+  identifier already registered to a different triple is not re-registered while that entry exists; it can be
+  registered afresh after the entry is dropped. (How the existing label and inbox derivations carry the return
+  hash is a `groups/` build item to settle with group encryption's authors; this document does not invent a new derivation.)
 - Once a member's effective return with epoch E is applied, messages from that member under an epoch below E are
   refused at once, with no 24-hour grace. Other members' pre-return generations keep their usual 24
   hours.
@@ -1059,6 +1085,17 @@ format. Proposed, for review:
   fails step (3) and changes nothing. A receiver that has seen both from the start never accepts a hand-over
   naming R2. In every arrival order the end state is the same: only hand-overs naming R1 are accepted and R1's mark
   is untouched by R2.
+- **The trace of check A9, walked through** (Changed in v1.3). R1 and R2 are valid, term-eligible returns of one member
+  with the same epoch E; R1 has the lower hash. A receiver sees R2 first and accepts a hand-over naming R2 at
+  generation 1. It now holds entries under `(E, R2, 1)`: a duplicate record, an acknowledgement sent, a retained key, a
+  label and an inbox identity. Then R1 arrives and becomes effective. In v1.2 these entries were keyed `(E, 1)`, so
+  R1's own generation 1 hand-over would have found "already seen" and been treated as a duplicate of R2's, its
+  acknowledgement could have been answered by R2's entry, and a label could have resolved to R2's key. In v1.3: (1) the receiver
+  drops every `(E, R2, ·)` entry on the change; (2) even if one were left behind, R1's hand-over is looked up under
+  `(E, R1, 1)`, which holds nothing, so it is not a duplicate, is accepted and acknowledged under `(E, R1, 1)`; (3) a
+  replay of the R2 hand-over fails the return-hash check first and creates no entry; (4) an acknowledgement
+  naming `(E, R2, 1)` arriving at the sender is ignored because R2 is not the sender's effective return; (5) a label that resolved to R2's key is
+  gone, and a label for R1's generation 1 resolves only to `(E, R1, 1)`. The R2-first order and the R1-first order end in the same state.
 - **Session order.** The new catch-up session with the returned member is made and its answer decrypted
   **before** the older session with that member is retired, and processing the return never retires the very session needed to answer it.
 
@@ -1287,20 +1324,23 @@ The old phone refuses a code that has expired (by its own working time), has any
 version or transport, has trailing bytes, or whose address is not on a private range
 (a transfer never connects to the public internet).
 
-**The second code: `YTC1`** (Changed in v1.2, answering check A11). Shown by the **old** phone after the handshake;
-read by the new phone. Text form `yap:t2:` then base64url without padding.
+**The confirmation codes: `YTC1`** (Changed in v1.3, 7 December 2026, answering check A9 / NFC; v1.2's `YTC1` held a
+random secret `r`. Nothing was built, so the tag is kept and its contents are replaced). Each phone shows one, **after
+the handshake**, and the other phone reads it. Text form `yap:t2:` then base64url without padding. **Nothing in it is
+secret.**
 
 | Field | Bytes | Rule |
 | --- | --- | --- |
 | tag `YTC1` | 4 | |
 | version | 1 | `1` |
+| role | 1 | `1` shown by the **old** phone, `2` shown by the **new** phone |
 | attempt nonce | 16 | must equal the new phone's own attempt nonce |
-| `r` | 32 | random, from the secure source, never sent over any connection |
+| binding | 32 | `bind(role, h, attempt nonce)` of the showing phone's own handshake hash `h` (section 12.3 step 3) |
 
-Exactly 53 bytes. The new phone refuses any other tag, version, length, trailing bytes, or a nonce that is not its
-own. Strict base64url, as for `YTR1`. A scan of `yap:t2:` text is accepted only while a handshake with an
-attempt in progress exists; at any other time it is refused. Pairing screens refuse `yap:t1:` and `yap:t2:` text
-and the transfer screens refuse pairing text, by prefix.
+Exactly 54 bytes (79 characters of text with the prefix). The reader refuses any other tag, version, length, trailing bytes, a role that is
+not the one it expects at that point, or a nonce that is not the attempt's own. Strict base64url, as for `YTR1`. A scan
+of `yap:t2:` text is accepted only while a handshake with an attempt in progress exists; at any other time it is
+refused. Pairing screens refuse `yap:t1:` and `yap:t2:` text and the transfer screens refuse pairing text, by prefix.
 
 ### 12.3 The connection and its checks
 
@@ -1323,64 +1363,87 @@ and the transfer screens refuse pairing text, by prefix.
    different handshake hashes can give the same six digits. Shortening a full channel-binding hash to six digits
    is not made safe by being a hash. The target is: **an active attacker on the local network, who has
    photographed the first QR, cannot make either phone accept a handshake the other did not make.**
-   - **Option 1 (recommended; the owner chose it, 7 December 2026): a second scan.** The v1.1 form is
-     **replaced in v1.2** (below). Reason, from check A11: v1.1 had the old phone show
+   - **Option 1 (recommended; the owner chose it, 7 December 2026): a second scan.** The v1.1 form was
+     replaced in v1.2 and the v1.2 form is replaced in v1.3 (below). The choice (a second scan of full-strength values) is unchanged. Reason, from check A11: v1.1 had the old phone show
      `HKDF-SHA256(handshake hash, ...)`, which the **new** phone compared with its own value. That protects only the
      new phone. An attacker who photographed the first QR can terminate the old phone's Noise connection as the
      responder, and send `02 confirmed` itself. The old phone had no way to learn that the real new phone had
      rejected the scan, so after the person tapped "Move" it released the backup to the attacker. Worse, the old
      phone's value was computable by that attacker, since the attacker held the very handshake hash it derived from.
 
-   **Changed in v1.2 (7 December 2026, answering check A11): the new phone proves it scanned a secret that only
-   the old phone's screen shows.** Only Noise `NNpsk0`, HKDF-SHA256 and HMAC-SHA256 (inside HKDF) are used. There is
-   no new primitive and no commitment is needed. The first QR needs no change.
+   **Changed in v1.3 (7 December 2026, answering check A9 / NFC): no secret is used. Each phone's code carries a
+   public binding to that phone's own handshake hash, and each phone checks the other's.** Only Noise `NNpsk0` and
+   HKDF-SHA256 are used (HMAC-SHA256 only inside HKDF). There is no new primitive and no commitment is needed. The first
+   QR needs no change. **Why v1.2's form is replaced.** v1.2's second code carried a secret `r`. Its check (A11) held for
+   an attacker who saw only the first code, but the check of 7 December (NFC addition) showed the limit: an attacker who
+   observes **both** exchanges, which section 12.4 treats as possible for a tap, learns the PSK input and `r`, and can compute valid proofs on
+   both legs. A scheme that needs a secret travelling by an observable route cannot be made safe by saying "it is
+   not observed". v1.3 removes the secret, so there is nothing to observe.
 
    1. **Handshake.** As in step 1. Each phone has the final handshake hash `h` (32 bytes) of **its own**
       connection. If someone sits between the phones, the two `h` values differ. If nobody does, they are equal.
-   2. **The old phone's secret.** After the handshake the old phone draws `r` (32 random bytes from the secure
-      random source). `r` is **never sent over any connection**. It exists in the old phone's memory and on its
-      screen only. The old phone shows a second QR, `YTC1` (section 12.2), which carries `r` and the attempt nonce.
-      The new phone scans it (or reads it by NFC tap, section 12.4). It is valid for at most 2 minutes, for one
-      attempt, and is wiped on success, failure or expiry.
-   3. **The two keys and proofs.** Both phones derive
-      `kc = HKDF-SHA256(ikm = r, salt = "Yap transfer confirm key v2", info = attempt nonce)`, 32 bytes, and
-      compute, over **their own** `h`:
-      - `proof_new = HMAC-SHA256(kc, "Yap transfer new-phone proof v2" || 0x00 || h)`;
-      - `proof_old = HMAC-SHA256(kc, "Yap transfer old-phone proof v2" || 0x00 || h)`.
-      The two labels differ, so one phone's proof can never be returned to it as the other's.
-   4. **New phone proves first.** The new phone, once it has scanned `r`, sends `02 confirmed` inside Noise,
-      carrying `proof_new` (32 bytes). The old phone compares it, in constant time, with the value it computes
-      from its own `r` and its own `h`. **The old phone releases nothing, and prepares no data message, until this
-      matches and the person has also confirmed on its screen.** A mismatch, an early `03`, a wrong length or an
-      absent proof ends the attempt: nothing moves, `r` is wiped, and the old phone says "Couldn't confirm that phone.
-      Nothing moved. Start again."
-   5. **Old phone answers.** After a match the old phone sends `02 confirmed` carrying `proof_old`. The new phone
-      checks it against its own `h` and `kc` and **accepts no data message until it matches**. This gives the new phone the
-      assurance v1.1 gave it: a phone that is not the one whose screen it scanned cannot push an identity at it.
-   6. **Data.** Only now may the old phone send `03` data (after the person's on-screen "Move <name>'s Yap to this
-      new phone?").
+   2. **The binding.** For a role (`old` or `new`), a handshake hash `h` and the attempt nonce:
+      `bind(role, h, nonce) = HKDF-SHA256(ikm = h, salt = "Yap transfer binding salt v3", info = "Yap transfer " || role || " phone binding v3" || 0x00 || nonce)`,
+      32 bytes (`role` is the ASCII `old` or `new`). The two roles give different values for the same `h`, so a phone's
+      own value can never be played back to it as the other phone's. `h` is different in every handshake (it includes
+      both fresh ephemeral keys), so a value from an earlier attempt can never match: **no separate replay nonce is needed**.
+      The attempt nonce in the code only routes it to the right attempt.
+   3. **First check: the old phone's code, read by the new phone.** After the handshake the old phone shows (or
+      serves by NFC) a `YTC1` with role 1 and `bind(old, h_old, nonce)`, valid for at most 2 minutes. The new phone
+      reads it and compares it, in constant time, with `bind(old, h_new, nonce)` computed from its **own** `h`. On a mismatch
+      it ends the attempt, sends `06 refused` if it can, shows "Couldn't confirm that phone. Nothing moved. Start
+      again.", and **shows no code**. On a match it records "old phone checked" and sends `02 checked`
+      (progress only, below).
+   4. **Second check: the new phone's code, read by the old phone.** Only after the first check passes the new phone
+      shows (or serves by NFC) a `YTC1` with role 2 and `bind(new, h_new, nonce)`. The old phone reads it and compares
+      it with `bind(new, h_old, nonce)` from its own `h`. **The old phone releases nothing, and prepares no data message,
+      until this matches and the person has also confirmed on its screen.** A mismatch, a code that never arrives within 2 minutes,
+      an early `03`, or a second failure ends the attempt: nothing moves, and the old phone says "Couldn't confirm that
+      phone. Nothing moved. Start again."
+   5. **Data.** Only now may the old phone send `03` data (after the person's on-screen "Move <name>'s Yap to this
+      new phone?"). The new phone **accepts no data message until its own first check has passed**.
+   6. **What the channel messages mean.** `02 checked` (new to old, one byte) only tells the old phone's screen to
+      open its reader for the second code. It **carries no authority**: the old phone's decision rests on its own local
+      check of step 4, never on anything received over the connection, because anything received over the connection may have been
+      sent by an interposer.
 
-   **Why an attacker holding only a photo of the first QR cannot complete this.** What the photo gives the
-   attacker is the one-time key, the attempt nonce and the address, so the attacker can run Noise as the responder to the
-   old phone and as the initiator to the new phone (two handshakes, `h_old_leg` and `h_new_leg`, which differ). Everything
-   that matters then turns on `r`. `r` is random, never transmitted, and appears only on the old phone's screen
-   and on the new phone after it scans that screen. The attacker has no way to learn it from the network, and no way to
-   derive it from `h` (unlike v1.1's value). Without `r` it cannot compute `kc`, so it cannot make `proof_new` for
-   the old phone's leg. It cannot reuse the real new phone's proof either, since that proof is over `h_new_leg`
-   and the old phone checks it against `h_old_leg`; the two differ, and an HMAC under a 256-bit key cannot be adjusted.
-   Guessing a proof succeeds with probability 2 to the power of -256 per try, and the attempt ends on the first failure.
-   If the attacker does not interpose and only relays bytes, it learns nothing, since `h` is the same on both
-   sides and everything after the handshake is encrypted. In the other direction, the attacker cannot make the
-   real new phone accept its leg, since `proof_old` needs `r` too. **What this does not protect against:** an
-   attacker who photographs or reads **both** the first QR and the second (the old phone's screen, or an NFC tap
-   that carried it), or who is shown the second one by a person who is persuaded to scan it. The person
-   is told to scan only their own phone's screen (section 12.4). The screens are described there.
+   **Why an interposer cannot complete this, whatever it observes.** An attacker who photographed the first QR knows the PSK
+   input, the attempt nonce and the address, so it can run Noise as responder to the old phone and as initiator to the new phone:
+   two handshakes with hashes `h_old_leg` and `h_new_leg`. The two hashes **cannot be equal while the attacker can read
+   or change anything**: `h` mixes in the prologue, both ephemeral public keys and every handshake message, so equal hashes
+   on both legs mean the attacker forwarded the very same handshake messages. Then the shared secret from the
+   two ephemeral keys was made only by the two real phones (the attacker knows the PSK, which is not enough, as `NNpsk0` mixes the
+   ephemeral secret in as well) and it can neither read nor change the traffic. If it uses its own ephemeral key on either leg, the hashes
+   differ. Different hashes give different bindings (equal bindings would need two different `h` with the same HKDF-SHA256 output,
+   which is a SHA-256 collision). So: the real new phone, reading the real old phone's code, computes `bind(old, h_new_leg, nonce)`
+   and the code holds `bind(old, h_old_leg, nonce)`: **mismatch, the new phone aborts and shows nothing**. Even if it were
+   made to show its own code, the old phone computes `bind(new, h_old_leg, nonce)` and the code holds
+   `bind(new, h_new_leg, nonce)`: mismatch. This does not depend on secrecy. The attacker may record both exchanges, in full,
+   from the first QR through every tap or scan: the values are public functions of each leg's `h`, the attacker already knows
+   both `h`, and **knowing them gives it no way to make the real phones compute them from the same hash**. A replayed code from an earlier attempt
+   has an older `h`. A relay that only passes bytes is not an interposer: the hashes are equal and everything is
+   encrypted to the two real phones.
+   **What this does not protect against (replaces v1.2's "both codes captured" limit):** a code that **reaches the
+   wrong reader or comes from the wrong screen**. If the person holds the new phone against the attacker's device instead of their old phone, or
+   scans the attacker's screen, or an attacker relays or rewrites an NFC exchange while it happens, the attacker can supply
+   `bind(·, h_that_leg, nonce)` for the leg it wants matched. This is the same trust the first QR and
+   pairing already rely on: **the person's two codes are exchanged between their own two phones.** It is not a
+   passive capture and a recording of either exchange is useless; it needs an active attacker at the phone, rewriting the exchange.
+   The person is told to hold or scan only their own phone (section 12.4).
+
+   **Why the old phone reads a code too, rather than the person confirming "matched".** Check A11 is that the old
+   phone must know the physical new phone saw a matching value. Anything the new phone reports over the connection can be sent by an
+   interposer. Two ways remain: (a) the new phone shows its own binding for the old phone to read (**chosen**), or (b) the new phone's
+   screen says "Matched" and the person confirms on the old phone. (b) rests on a person reading one phone and acting on the other, and an
+   inattentive person taps "Move" anyway; (a) is checked by the phone and needs no attention. The cost of (a) is one more tap or scan (three in
+   all, instead of two). **A11 stays resolved.** The new phone also gets its assurance (step 3), so a phone that is not the one
+   whose screen it read cannot push an identity at it.
    - **Option 2:** a long comparison by eye (24 digits, about 80 bits, in groups of four).
    - **Option 3:** keep six digits. Not recommended: the review's trace applies.
    The old phone's on-screen "Move <name>'s Yap to this new phone?" confirmation is still required
    before anything moves. Whatever is chosen is reviewed before it is built.
 4. **Messages** inside Noise (one type byte, then fixed fields, trailing bytes refused, wrong
-   phase aborts): `01` ready (new to old), `02` confirmed (each side; **33 bytes in v1.2**: the type and the 32-byte proof of step 3 above, new phone first, then old phone; any other length is refused), `03` data
+   phase aborts): `01` ready (new to old), `02` checked (new to old only; **1 byte in v1.3**, the type alone: progress, no authority, step 6 above; any other length is refused), `03` data
    (`seq` 4, `len` 2, bytes; at most 60,000 bytes per message), `04` end (total length 4,
    SHA-256 of the body), `05` committed (new to old), `06` refused (new to old, one reason
    byte). The phase and record table, exact handshake lengths, sequence order and duplicates, cumulative
@@ -1422,22 +1485,29 @@ text the QR shows**, only while the screen is on, the phone is unlocked and the 
 reads it in reader mode, and the text goes through **the same import as a scanned QR** (`scannedQr`). No new
 payload and no new cryptography. A move uses the same idea.
 
-- **Two exchanges, two taps, opposite directions.** A card only gives; a reader only takes. So the first exchange
-  (the new phone's `YTR1` text to the old phone) has the **new phone as the card** and the old phone as the reader. The
-  second (the old phone's `YTC1` text to the new phone, section 12.3) has the **old phone as the card** and the new
-  phone as the reader. Between them the network handshake runs. Each exchange can alternatively be a QR scan.
-  They are independent: the first may be a tap and the second a scan, or the other way round.
+- **Three exchanges, three taps, alternating directions** (Changed in v1.3: two became three). A card only gives; a
+  reader only takes. The first exchange (the new phone's `YTR1` text to the old phone) has the **new phone as the card**
+  and the old phone as the reader. The network handshake then runs. The second (the old phone's `YTC1` text, role 1, to the
+  new phone, section 12.3 step 3) has the **old phone as the card** and the new phone as the reader. The third (the new
+  phone's `YTC1` text, role 2, to the old phone, step 4) has the **new phone as the card** again, and is shown only after the new phone
+  has checked the second. Each exchange can alternatively be a QR scan. They are independent: any can be a tap and any a scan.
 - **Same payloads, same checks.** What is read is the exact text of `YTR1` or `YTC1`, parsed and refused by the
   same strict rules (sections 12.2 and 12.3), including expiry, the private-address rule and the attempt nonce. The
-  Noise `NNpsk0` handshake, the HKDF key, the proofs and every refusal are unchanged. Nothing in section 12.3 is
+  Noise `NNpsk0` handshake, the HKDF key, the binding checks and every refusal are unchanged. Nothing in section 12.3 is
   weakened or skipped because a tap was used.
-- **Security does not depend on NFC being secret.** An NFC exchange is treated as **observable by a nearby
-  attacker with equipment**, exactly like a photographed QR. The one-time key in `YTR1` is protected by the old phone's
-  confirmation and the proofs of section 12.3, not by the tap. The tap's few-centimetre range makes casual
-  capture much harder than a QR shown across a room, and that is the only thing it adds. It is not relied on.
+- **Security does not depend on NFC being secret, and now holds when every exchange is observed** (Changed in v1.3).
+  An NFC exchange is treated as **observable by a nearby attacker with equipment**, exactly like a photographed QR, and
+  this document claims safety against an attacker who records **all three** exchanges. That claim now holds, because
+  nothing in the second and third exchanges is secret: each carries a public binding to the showing phone's own
+  handshake hash, and a phone accepts only a value that equals the one it computes from its own handshake hash
+  (section 12.3). An interposer has two handshakes with different hashes, so no recording lets it make the real
+  phones agree. v1.2's weaker statement (that both codes captured defeats it) is withdrawn. What remains is
+  **substitution at the tap**: a code that reaches the wrong reader or comes from the wrong device, which is the trust the first QR and pairing already
+  rely on (the person holds their own two phones together). The tap's few-centimetre range makes that harder than a QR
+  shown across a room. It is not relied on for secrecy.
 - **Only the codes ride NFC.** The backup itself (`YBK1`) never travels by NFC. It goes over the local encrypted
   connection of section 12.3 after both proofs match. NFC carries at most about 115 to 250 characters of
-  `YTR1` text and 78 characters of `YTC1` text, in the existing 240-byte slices.
+  `YTR1` text and 79 characters of `YTC1` text, in the existing 240-byte slices.
 - **Same card service.** The proposal is to reuse the existing card service, so the manifest needs no change. A transfer
   code is served only while a transfer screen shows it, and cannot be served at the same time as a pairing code
   (one payload at a time, `NfcPairing.serving`). Pairing screens ignore `yap:t1:` and `yap:t2:` text, and
@@ -1453,8 +1523,10 @@ payload and no new cryptography. A move uses the same idea.
 | --- | --- | --- |
 | New phone, first exchange | "Hold the phones back to back." Under it, small: "Scan a code instead." | Shows its code (`YTR1`) for the old phone to scan |
 | Old phone, first exchange | "Hold the phones back to back." Under it: "Scan a code instead." | Camera opens to scan the new phone's code |
-| Old phone, second exchange | "Hold the phones back to back again to check it is the right phone." Under it: "Show a code instead." | Shows the code (`YTC1`) on screen |
+| Old phone, second exchange | "Hold the phones back to back again to check it is the right phone." Under it: "Show a code instead." | Shows the code (`YTC1`, role 1) on screen |
 | New phone, second exchange | "Hold the phones back to back again." Under it: "Scan a code instead." | Camera opens to scan the old phone's code |
+| New phone, third exchange (only after it matched) | "That's the right phone. Hold the phones back to back once more." Under it: "Show a code instead." | Shows the code (`YTC1`, role 2) on screen |
+| Old phone, third exchange | "Hold the phones back to back once more." Under it: "Scan a code instead." | Camera opens to scan the new phone's code |
 | Either, NFC off | "Turn on NFC to tap, or scan a code." with the link to NFC settings | The QR route |
 | Either, tap interrupted | "The phones moved apart. Hold them together until it finishes, or scan a code." | The QR route |
 | Either, a wrong phone | "That's not the other phone's move code." | Try again, or the QR route |
@@ -1487,6 +1559,7 @@ nothing happened; a stranger who has only a group ID.
 | **Restored verified marks** | They are assertions recovered with the identity backup, not a new in-person verification. |
 | **A large photo** | A small compressed image can decode to a large one. The reader limits decoded size before showing it. |
 | **Rolled-back receiver store** (audit finding 4) | Not solved here (section 9.5, item 6). |
+| **A code shown to, or read from, the wrong device during a move** (v1.3) | An active attacker who makes the person hold a phone against the attacker's device, scan the attacker's screen, or who rewrites an NFC exchange as it happens, can supply the binding for the leg it wants matched and receive the backup. Recording any or all exchanges does not do this, because no code is secret (section 12.3). The first QR and pairing rely on the same trust. |
 | **A modified app** | Can ignore `BackupPolicy`, keep an old backup, and ignore the epoch on its own phone. |
 | **A readable body during a backup** | A body is built briefly to be handed to Android (section 6.2). A process dump at that moment could see it. Yap's secrets are in memory anyway (audit finding 6, JNI). |
 | **Metadata** | A friend learns a person moved. A group learns it. The notice and set-ups follow the usual mesh visibility rules. Nothing here hides that from a member. |
@@ -1588,6 +1661,17 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   hash is refused from a member with an effective return; a `YGH1` is epoch 0 with a zero hash; at most one
   rotation per member per hour, and the final state is the same in every arrival order; messages under the old
   return's distribution ID are refused at once after the change.
+- (v1.3, check A9) **records keyed by the return hash**, with the check's trace as a vector and a test: **accept a
+  hand-over naming R2 at generation 1, then select R1 (equal epoch E, lower hash)**. Assert: before R1 arrives the
+  receiver holds duplicate, acknowledgement, retained-key, label and inbox entries only under `(E, R2, 1)`; after R1
+  becomes effective all `(E, R2, ·)` entries are dropped; a hand-over naming R1 at generation 1 is **not** treated as a
+  duplicate, is accepted, and its acknowledgement names `(E, R1, 1)`; a replayed R2 hand-over is refused at the
+  return-hash check and creates no entry; an acknowledgement naming `(E, R2, 1)` reaching the sender is ignored; a
+  label for R1's generation 1 resolves to `(E, R1, 1)` and never to R2's key; and the same end state follows from R1
+  first and from R2 first. A second run **suppresses the drop on the change** and asserts the lookups for `(E, R1, 1)`
+  still find nothing from R2, so the aliasing is excluded by the key itself and not only by cleaning up. Records are
+  inspected by decoding the store, and the same insertion orders are compared with `insert_with_state` against full
+  replay.
 
 **The old phone:**
 - it locks (`moved`) on a valid higher-epoch notice and refuses every operation afterwards,
@@ -1609,22 +1693,29 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
 - a code that has been used, has expired, has trailing bytes or is on a public address is refused;
 - after the QR is photographed, an interposed device that completes one handshake on each leg cannot make the
   confirmation of section 12.3 match, and nothing moves;
-- (v1.2, check A11) **fixed vectors** for `kc`, `proof_new` and `proof_old` (inputs: a fixed `r`, attempt nonce and
-  `h`; the output bytes are fixed when the vectors are written and checked by a second implementation); the two
-  labels give different proofs for the same `h`; a one-bit change in `r`, the nonce or `h` changes the proof;
-- (v1.2, check A11) **the trace of the check**: an attacker who holds the first QR's text runs the handshake as
-  responder to the old phone and as initiator to the real new phone, and sends `02` itself with any 32 bytes, with a
-  proof computed from `h` alone, with the real new phone's proof relayed, with the old phone's own proof relayed back,
-  and with a replayed proof from an earlier attempt: in every case the old phone releases **no** data message,
-  wipes `r`, and reports "Couldn't confirm that phone"; and the real new phone, shown the old phone's real second
-  code, rejects the attacker's `proof_old`;
-- (v1.2) the old phone sends no `03` before both a matching `proof_new` and the person's confirmation, in either order
-  of the two; `02` of any length other than 33 is refused; a `03` before `02` is refused; one failed proof ends
-  the attempt; `YTC1` refused for a wrong tag, version, length, trailing bytes, another attempt's nonce, an expired
-  code (2 minutes), a reused code, or when no handshake is in progress; the new phone accepts no data before
-  `proof_old` matches;
-- (v1.2) a second scan of a code from a different old phone (a different `r`) fails the old phone's check;
-- (v1.2, section 12.4) **NFC**: a tap carries the byte-identical text of `YTR1` and `YTC1` that a QR does, and
+- (v1.3, replaces v1.2's `kc`, `r` and proof tests) **fixed vectors** for `bind` (inputs: a fixed `h` and attempt nonce
+  for each role; output bytes fixed when the vectors are written and checked by a second implementation); the two
+  roles give different values for the same `h` and nonce; a one-bit change in `h`, the nonce or the role changes
+  the value; the exact 54 bytes and the 79-character text of `YTC1` for each role;
+- (v1.3, answering check A11 and the NFC addition) **interposition with full observation**, for **QR and for NFC**:
+  an attacker holds the first code's text, runs the handshake as responder to the real old phone and as initiator to
+  the real new phone (two different `h`), and **records every exchange in full**, the first code and both `YTC1`
+  codes, and tries each of: relaying the old phone's code to the new phone; relaying the new phone's code to the old
+  phone; computing and presenting `bind` for either leg from its own knowledge of both `h` values on a *recorded* or
+  replayed exchange (not substituted at the tap); sending `02` itself; replaying the codes of an earlier attempt, and
+  replaying a code with the roles swapped. In every case the real new phone refuses the first check and shows no
+  code, or the old phone refuses the second check, and the old phone releases **no** data message and reports
+  "Couldn't confirm that phone"; and a `03` from the attacker to the real new phone is refused before its first check
+  has passed. A control case with no interposer (equal `h`) passes both checks. A separate case documents the stated
+  limit: a `bind` for the old phone's leg **substituted at the old phone's reader** by an attacker present at the tap
+  is accepted, and the test asserts it is described as a limit, not a pass;
+- (v1.3) the old phone sends no `03` before both a matching new-phone code and the person's confirmation, in either
+  order of the two; `02` of any length other than 1 is refused; a `03` before the second check is refused; one failed check ends
+  the attempt; `YTC1` refused for a wrong tag, version, length, trailing bytes, a role that is not the one expected,
+  another attempt's nonce, an expired code (2 minutes), a reused code, or when no handshake is in progress; the new
+  phone shows no code and accepts no data before its own check passes;
+- (v1.3) a code from a different old phone (a different `h`) fails the new phone's check;
+- (v1.2, section 12.4, updated in v1.3 for three exchanges) **NFC**: a tap carries the byte-identical text of `YTR1` and `YTC1` that a QR does, and
   a tap-read code and a scan-read code give the same result in the same parser; a tap **interrupted** before the whole
   text is read gives "The phones moved apart" and changes nothing on either phone (as `NfcRead.PulledApart`), and a
   fresh tap works; a tap from a **third phone** (one that is not the other half of the move) can read only what the
@@ -1633,7 +1724,7 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   refused; **NFC off** on either phone, or no NFC, leads to the QR route and the NFC settings link with the same
   checks; each exchange falls back separately; the card answers only with the screen on, the phone unlocked and a
   transfer code on screen, and serves nothing after the attempt ends; the backup is never sent over NFC (a
-  capture of the tap shows only the two code texts); no check of section 12.3 is skipped when a tap was used;
+  capture of the taps shows only the three code texts, and holds no secret); no check of section 12.3 is skipped when a tap was used;
 - **nothing moves until the old phone confirms**; refusing on either side moves nothing and
   changes nothing on the old phone;
 - a connection dropped at each boundary of the section 12.3 table leaves the stated state on both phones,
@@ -1729,8 +1820,9 @@ and accepted the rest.
 Changed in v1.1: the build-stage items of review B1 to B7 are placed in the stage they belong to. Q15 to Q19
 must be answered, and the changed sections reviewed a second time, before the stages they affect start.
 
-1. **Q15 to Q19 are answered** (option 1 each, 7 December 2026). Get the review of the v1.2 changes (checks A5, A7, A9
-   and A11, and the NFC addition of section 12.4). Nothing below starts before that.
+1. **Q15 to Q19 are answered** (option 1 each, 7 December 2026). Get the review of the v1.3 changes (check A9, keyed records in
+   section 10.2, and the NFC addition with its binding-based confirmation, sections 12.2 to 12.4; A5, A7 and A11 were
+   resolved by the v1.2 check, though A11's mechanism changed in v1.3). Nothing below starts before that.
 2. **Engine, with tests, no Android:** `YBK1`, `YBS1`, the recovery code and the vectors; the
    export and restore operations; the device epoch; session retirement; notices (`YNP1`).
    - **B1 Exact parsing and canonical rules.** Checked integer arithmetic and overflow refusal (counters,
