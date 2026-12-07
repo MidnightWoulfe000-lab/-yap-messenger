@@ -26,7 +26,7 @@ fn without_type_byte(key: &[u8; 33]) -> [u8; 32] {
 
 impl Contact {
     /// This phone's identity key and the contact's, as 33-byte canonical encodings.
-    fn identities(&self) -> Result<([u8; 33], [u8; 33])> {
+    pub(super) fn identities(&self) -> Result<([u8; 33], [u8; 33])> {
         let mine = PublicBundle::decode(&self.local.0)?.identity;
         let theirs = PublicBundle::decode(&self.remote.0)?.identity;
         Ok((key33(&mine)?, key33(&theirs)?))
@@ -75,7 +75,7 @@ impl Contact {
     }
 }
 
-fn outer_key(
+pub(super) fn outer_key(
     label_key: &[u8; 32],
     sender: &[u8; 33],
     recipient: &[u8; 33],
@@ -109,6 +109,7 @@ impl State {
                 failed += 1;
             }
         }
+        failed += self.backup.step_restored_secrets(now);
         if failed > 0 {
             self.gt(format!(
                 "clock error: {failed} contact(s) are more than {} weeks behind the clock",
@@ -148,6 +149,10 @@ impl State {
                 found.push((id.clone(), key));
             }
         }
+        found.extend(
+            self.backup
+                .restored_matches(&self.crypto, header, week, hour),
+        );
         if found.len() > MAX_MATCHES {
             return Vec::new();
         }
@@ -181,6 +186,7 @@ impl State {
                     out.push((crate::bytes::hex(&tag), hour));
                 }
             }
+            out.extend(self.backup.restored_labels(&self.crypto, first, last));
             for (slot, keys) in &self.groups.keys.peers {
                 let Some((group, _)) = slot.split_once(':') else {
                     continue;
@@ -218,23 +224,47 @@ impl State {
     ) -> Result<Value> {
         let header = envelope.header();
         for (id, label_key) in found {
+            if !self.contacts.contains_key(&id) && self.backup.is_restored(&id) {
+                // A friend restored from a backup: only new phone notices (content type 0x04)
+                // can arrive, since there is no session yet.
+                if let Some(body) =
+                    self.backup
+                        .open_restored(&self.crypto, &id, &label_key, envelope)
+                {
+                    return self.receive_new_phone(envelope, &id, &body, now);
+                }
+                continue;
+            }
             let Some(contact) = self.contacts.get(&id).cloned() else {
                 continue;
             };
             let (mine, theirs) = contact.identities()?;
             let key = outer_key(&label_key, &theirs, &mine, header.created_ms);
-            let Ok((outer::CT_MESSAGE, cipher)) = outer::open(
+            match outer::open(
                 &key,
                 &header.binding(),
                 outer::KIND_CONTACT,
                 false,
                 envelope.ciphertext(),
-            ) else {
-                continue;
-            };
-            return self
-                .receive_from(envelope, id, contact, &cipher, true, now)
-                .await;
+            ) {
+                Ok((outer::CT_MESSAGE, cipher)) => {
+                    return self
+                        .receive_after_outer(envelope, id, contact, &cipher, now)
+                        .await;
+                }
+                // Authenticated under this contact's key, but a content type `yap_core` does not
+                // know: the new phone notice messages (spec 9.1).
+                Err(outer::OpenError::ContentType(crate::backup::notice::CT_NEW_PHONE)) => {
+                    if let Some(body) = crate::backup::notice::open_outer(
+                        &key,
+                        &header.binding(),
+                        envelope.ciphertext(),
+                    ) {
+                        return self.receive_new_phone(envelope, &id, &body, now);
+                    }
+                }
+                _ => {}
+            }
         }
         bail!("no matching contact could open the outer layer")
     }

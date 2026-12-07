@@ -1291,6 +1291,10 @@ impl State {
         } else {
             at.name.clone()
         };
+        if at.group_join.is_none() {
+            // Pairing in person again replaces a friend restored from a backup (spec 8, row 19).
+            self.backup_scanned(&id);
+        }
         self.contacts.insert(
             id.clone(),
             Contact {
