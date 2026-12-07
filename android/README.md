@@ -3,8 +3,8 @@
 The dev build has encrypted one-to-one chats, in-person QR pairing, encrypted
 storage, and nearby messaging over Bluetooth and Wi-Fi (same network or hotspot)
 that keeps running in the background. Messages hop through other phones. Link IDs
-rotate so phones can't be tracked, and floods get slowed down. There's also an
-optional private internet relay.
+rotate so phones can't be tracked, and floods get slowed down. Messages can also go
+over the internet through public relays and Tor.
 
 What's done and what's left is in the [main README](../README.md). How nearby
 messaging works is in [local mesh v2](../docs/proposals/local-mesh-v2.md).

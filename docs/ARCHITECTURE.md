@@ -31,6 +31,9 @@ This is a handover of decisions from the Yap planning conversations, not a claim
 - Conversation history, encrypted rooms, group messaging, contacts and message details are planned features, not currently available.
 - Prefer minimal metadata and user control over storage and retention. Storage limits and expiry policy need a written decision.
 
+## Old internet relay
+The old operator-provisioned WebSocket relay (`relay-server/`, `InternetRelay.kt`, `BoundedWebSocket.kt`) was removed on 7 December 2026 with the owner's approval. Messages over the internet use public Nostr relays through Tor ([stage 1](proposals/internet-v2-stage1.md), [stage 2](proposals/internet-v2-stage2.md)).
+
 ## Current implementation, November 2026
 - Android proof of concept exchanges short messages between two physical phones using BLE GATT, limited to 20 UTF-8 bytes.
 - Foreground-only, no verified peer identity, no end-to-end encryption, no persistent history, no relays or group governance.

@@ -13,7 +13,7 @@ they are combined is what the review must check.
 ## Why
 
 Yap works nearby today. Over the internet it does nothing: the old relay
-([relay-server/](../../relay-server/)) is switched off because it files every message
+(`relay-server/`, removed on 7 December 2026) was switched off because it files every message
 under one fixed mailbox, which would link the [hourly addresses](rotating-address-labels.md)
 back together, it cannot deliver to groups, and a fixed mailbox must never reach nearby
 traffic ([local mesh v3.1](local-mesh-v3.1-group-envelopes.md), "Not covered"). Flare's

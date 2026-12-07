@@ -473,22 +473,17 @@ private fun SecureField(
 @Composable
 internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit, back: () -> Unit) {
     SecureConnectionsContent(
-        relayUrl = model.relayUrl,
         localLinks = model.localLinks,
         localPeers = model.localPeers,
         meshEnabled = model.meshEnabled,
         pairingOnly = model.pairingOnly,
         locked = model.locked,
         identity = model.snapshot.identity,
-        internetConnected = model.internetConnected,
-        relayConfigured = model.relayConfigured,
         route = model.snapshot.route,
         status = model.status,
         enableMesh = enableMesh,
         reopen = model::reopen,
         disableMesh = model::disableMesh,
-        saveRelay = model::saveRelay,
-        removeRelay = model::removeRelay,
         internetMessages = model.internetMessages,
         setInternetMessages = model::switchInternetMessages,
         internetOptions = model.internetOptions,
@@ -530,21 +525,16 @@ internal fun BuiltInChoices(options: InternetOptions, locked: Boolean) {
 
 @Composable
 internal fun SecureConnectionsContent(
-    relayUrl: String,
     localLinks: List<MeshLink>,
     localPeers: Int,
     meshEnabled: Boolean,
     locked: Boolean,
     identity: String,
-    internetConnected: Boolean,
-    relayConfigured: Boolean,
     route: String,
     status: String,
     enableMesh: () -> Unit,
     reopen: () -> Unit,
     disableMesh: () -> Unit,
-    saveRelay: (String, String, String) -> Unit,
-    removeRelay: () -> Unit,
     /** Nearby messaging is running only for a pairing in progress (not switched on by the person). */
     pairingOnly: Boolean = false,
     internetMessages: Boolean = true,
@@ -554,8 +544,6 @@ internal fun SecureConnectionsContent(
     openAdvanced: () -> Unit = {},
     back: () -> Unit
 ) {
-    // The old single-relay settings are hidden: messages over the internet now use public relays
-    // through Tor. The parameters stay until the old relay code is removed.
     val byRadio = localLinks.groupingBy { it.label }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
     val connected = when (localPeers) {
         0 -> "No phones connected"
@@ -727,7 +715,7 @@ internal fun SecureIdentityContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("What Yap can't do yet", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
                     Text("Pairing checks keys directly when you scan each other's codes, not who someone is legally.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
-                    Text("If you use an internet relay, its operator can see when and how much you send, not what.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+                    Text("With messages over the internet on, the relays can see when and how much you send, not what.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
                     Text("Recovering a lost phone and using several phones aren't available yet.", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
                 }
                 StatusNoteText(status, locked, onlyProblems = true)
@@ -1119,21 +1107,16 @@ fun MessagingLicencesScreenPreview() {
 fun SecureConnectionsScreenPreview() {
     YapTheme(darkTheme = false) {
         SecureConnectionsContent(
-            relayUrl = "",
             localLinks = listOf(MeshLink.BLUETOOTH, MeshLink.WIFI_DIRECT),
             localPeers = 2,
             meshEnabled = true,
             locked = false,
             identity = "A1B2C3D4E5F60718293A4B5C6D7E8F90",
-            internetConnected = false,
-            relayConfigured = false,
             route = "preview-mailbox-token",
             status = "Identity ready",
             enableMesh = {},
             reopen = {},
             disableMesh = {},
-            saveRelay = { _, _, _ -> },
-            removeRelay = {},
             back = {}
         )
     }

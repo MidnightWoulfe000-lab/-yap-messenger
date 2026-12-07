@@ -13,10 +13,10 @@ Security audit findings, status and rules for follow-up work are in [docs/audit/
 The nearby messaging system (Bluetooth, Wi-Fi, Wi-Fi Aware, Wi-Fi Direct and the mesh that joins them) took a lot of work and is working. **UI and design work must not change it.** Screens may call it as they do now, but must not edit, move, rename, reformat or delete these files, or change their behaviour:
 
 - Android mesh and transport: `LocalMesh.kt`, `MeshHub.kt`, `MeshService.kt`, `MeshLog.kt`, `MeshBluetooth.kt`, `MeshWifi.kt`, `MeshWifiAware.kt`, `MeshWifiDirect.kt`, `FloodGuard.kt`, `EffortStamp.kt`
-- Android encryption, relay and storage: `SecureModel.kt`, `EndpointRepository.kt`, `NativeBridge.kt`, `InternetRelay.kt`, `BoundedWebSocket.kt`
+- Android encryption, relay and storage: `SecureModel.kt`, `EndpointRepository.kt`, `NativeBridge.kt`
 - Their tests in `android/app/src/test/` and `android/app/src/androidTest/`
 - Permissions, services and receivers in `AndroidManifest.xml`
-- The Rust code: `core/`, `endpoint/`, `native/`, `relay-server/`, `groups/`
+- The Rust code: `core/`, `endpoint/`, `native/`, `groups/`
 
 (The Android files are in `android/app/src/main/java/org/yapmessenger/app/`.)
 

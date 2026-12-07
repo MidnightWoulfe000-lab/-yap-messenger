@@ -163,7 +163,6 @@ Nobody outside the project has reviewed Yap's security. Until that happens, trea
 | `endpoint/` | The Rust encrypted messaging endpoint |
 | `native/` | The bridge between the Android app and the Rust code |
 | `internet/` | Held-for-later messages on public Nostr relays through Tor (stage 1) |
-| `relay-server/` | The old internet relay (set aside for now) |
 | `groups/` | Group rules and engine, used by the app's group chats |
 | `experiments/` | Isolated, tested experiments for the v3.1 update. Not in the app |
 | `docs/` | Architecture, security, proposals and audit notes |
@@ -177,7 +176,7 @@ The Android build steps are in [android/README.md](android/README.md). The main 
 ./gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-The second command needs an emulator or phone. For manual testing on phones, see [testing on Android](docs/testing-android.md). The relay, set aside for now, has its own notes in [relay-server/README.md](relay-server/README.md).
+The second command needs an emulator or phone. For manual testing on phones, see [testing on Android](docs/testing-android.md). The old internet relay (`relay-server/` and its app code) was removed on 7 December 2026; messages over the internet use the Nostr relays described above.
 
 ### Read before changing things
 
