@@ -66,6 +66,7 @@ internal interface YapAppHost {
     /** Wake-ups and Direct, shown under Messages over the internet. */
     val internetOptions: InternetOptions
     val directReach: List<DirectReach>
+    val directStatus: DirectStatus
     val relayQueued: Int
     val createdGroup: String?
     fun clearCreatedGroup()
@@ -191,6 +192,7 @@ private fun rememberSecureAppHost(
             override fun switchInternetMessages(on: Boolean) = secure.switchInternetMessages(on)
             override val internetOptions get() = secure.internetOptions
             override val directReach get() = secure.directReach
+            override val directStatus get() = secure.directStatus
             override val relayQueued get() = secure.relayQueued
             override val createdGroup get() = secure.createdGroup
             override fun clearCreatedGroup() { secure.createdGroup = null }
@@ -639,6 +641,7 @@ internal fun YapAppContent(
                     meshPeers = host.localPeers, internet = host.internetConnected, meshVisible = host.meshDiscoverable,
                     meshLinks = host.localLinks, myName = host.myName, myColour = avatarColour(host.myColour),
                     myPhoto = host.myPhoto, myAvatar = host.myAvatar,
+                    directPhase = host.directStatus.phase,
                     directFriends = host.directReach.mapNotNull { reach ->
                         snapshot.contacts.firstOrNull { it.id == reach.contact }?.let { DirectFriendLine(it.name, snapshot.avatars[it.id]?.let { h -> host.images[h] }, reach) }
                     }
@@ -1005,6 +1008,7 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun switchInternetMessages(on: Boolean) { internetMessages = on }
     override val internetOptions get() = InternetOptions.None
     override val directReach: List<DirectReach> get() = emptyList()
+    override val directStatus: DirectStatus get() = DirectStatus(DirectPhase.Off)
     override val relayQueued = 0
     override var createdGroup by mutableStateOf<String?>(null)
     override fun clearCreatedGroup() { createdGroup = null }

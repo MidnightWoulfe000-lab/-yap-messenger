@@ -22,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,9 +63,12 @@ internal fun NetworkScreen(
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
     myAvatar: AvatarSpec? = null,
-    directFriends: List<DirectFriendLine> = emptyList()
+    directFriends: List<DirectFriendLine> = emptyList(),
+    directPhase: DirectPhase = DirectPhase.Off
 ) {
     val on = meshVisible
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(preview) { while (!preview) { nowMs = System.currentTimeMillis(); kotlinx.coroutines.delay(5_000) } }
     val active = preview || meshPeers > 0 || internet
     Box(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         Column(Modifier.fillMaxSize()) {
@@ -83,7 +87,8 @@ internal fun NetworkScreen(
                 myName = myName,
                 myColour = myColour,
                 myPhoto = myPhoto,
-                myAvatar = myAvatar
+                myAvatar = myAvatar,
+                directFriends = if (preview) emptyList() else directFriends
             )
 
             YapSheetSurface(modifier = Modifier.weight(1f)) {
@@ -100,8 +105,8 @@ internal fun NetworkScreen(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Box(Modifier.size(7.dp).background(if (active || on) Lime else YapSheetPalette.SheetMuted, CircleShape))
-                                Text(
-                                    if (preview) "Sample data · not live devices" else "Only connections this phone can see are shown.",
+                                if (preview) Text(
+                                    "Sample data · not live devices",
                                     color = YapSheetPalette.SheetMuted,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -161,8 +166,33 @@ internal fun NetworkScreen(
                                 icon = Icons.Outlined.Sensors
                             )
                         }
+                        val tor = InternetActivity.tor
+                        val post = InternetActivity.lastPost
+                        val check = InternetActivity.lastCollect
+                        if (tor != TorState.Idle || post != null || check != null) {
+                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                            YapSheetSectionLabel("Internet", Modifier.padding(top = 4.dp))
+                            Column {
+                                var shown = 0
+                                if (tor != TorState.Idle) {
+                                    shown++
+                                    NetworkPeerRow("Tor", if (tor == TorState.Ready) "Ready" else "Starting…", Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
+                                }
+                                if (post != null) {
+                                    if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                    NetworkPeerRow("Last message sent", postLine(post, nowMs), Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
+                                }
+                                if (check != null) {
+                                    if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                                    NetworkPeerRow("Last check", collectLine(check, nowMs), Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
+                                }
+                            }
+                        }
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
                         YapSheetSectionLabel("Direct through Tor", Modifier.padding(top = 4.dp))
+                        directLine(directPhase, directFriends.map { it.name to it.reach })?.let {
+                            Text(it, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        }
                         if (directFriends.isEmpty()) {
                             Text(
                                 "No friends reached directly yet. This works when both of you have Yap open.",
@@ -251,7 +281,7 @@ private fun ConnectionLegend(label: String, colour: Color, dashed: Boolean) {
     }
 }
 
-private data class VisualNode(val name: String, val subtitle: String, val x: Float, val y: Float, val local: Boolean = false, val tint: Color = Blue)
+private data class VisualNode(val name: String, val subtitle: String, val x: Float, val y: Float, val local: Boolean = false, val tint: Color = Blue, val strength: Float = 1f, val tag: String = "")
 
 private data class WaveRipple(val center: Offset, val startNanos: Long, val strength: Float = 1f)
 
@@ -414,7 +444,8 @@ internal fun NetworkVisualisation(
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
-    myAvatar: AvatarSpec? = null
+    myAvatar: AvatarSpec? = null,
+    directFriends: List<DirectFriendLine> = emptyList()
 ) {
     fun radio(i: Int) = if (meshLinks.size == meshPeers) meshLinks[i].label else "Local link"
     // One motion flag, and the loops also stop while the app is not on screen (the fabric is the costliest draw in the app).
@@ -428,7 +459,7 @@ internal fun NetworkVisualisation(
         transition.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = YapMotion.Ambient)), label = "Radar phase").value
     } else -1f
     val violet = Violet
-    val nodes = if (preview) listOf(
+    val baseNodes = if (preview) listOf(
         VisualNode("You", "", .5f, .5f, true, myColour),
         VisualNode("Ravi", "Local mesh", .2f, .24f, tint = Blue),
         VisualNode("Priya", "Via Ravi", .8f, .24f, tint = Coral),
@@ -441,6 +472,15 @@ internal fun NetworkVisualisation(
         ).take(meshPeers.coerceAtMost(3)) +
         if (internet) listOf(VisualNode("Relay", "Internet", .2f, .24f, tint = NetLink)) else emptyList()
     else listOf(VisualNode("You", "", .5f, .5f, true, myColour))
+    // Friends reached directly through Tor: only those the app has recorded, fading over the hour after the last contact.
+    val directSpots = listOf(Offset(.5f, .16f), Offset(.5f, .84f), Offset(.88f, .5f))
+    val directNodes = if (preview) emptyList() else directFriends
+        .map { it to directStrength(it.reach.connectedNow, it.reach.minutesAgo) }
+        .filter { it.second > 0f }
+        .take(directSpots.size)
+        .mapIndexed { i, (friend, strength) -> VisualNode(friend.name, if (friend.reach.connectedNow) "Connected" else friend.reach.label.removePrefix("Reached directly").trim(), directSpots[i].x, directSpots[i].y, tint = NetLink, strength = strength, tag = "Direct") }
+    val nodes = baseNodes + directNodes
+    val relayIndex = if (!preview && internet) baseNodes.lastIndex else -1
     val nodeSignature = nodes.map { it.name }
     val basePositions = remember(nodeSignature) {
         mutableStateListOf(*nodes.map { Offset(it.x, it.y) }.toTypedArray())
@@ -796,11 +836,14 @@ internal fun NetworkVisualisation(
                 link(0, 3, true)
             } else if (meshPeers > 0 || internet) {
                 for (index in 1..meshPeers.coerceAtMost(3)) link(0, index)
-                if (internet) link(0, nodes.lastIndex, true)
+                if (internet) link(0, relayIndex, true)
+            }
+            if (!preview) for (index in baseNodes.size until nodes.size) {
+                connectionLine(NetLink.copy(alpha = nodes[index].strength), point(0), point(index), true)
             }
             nodes.forEachIndexed { index, node ->
                 val center = point(index)
-                val colour = node.tint
+                val colour = node.tint.copy(alpha = node.strength)
                 val activeDrag = draggedIndex == index
                 val radius = (if (node.local) 27 else 22).dp.toPx()
                 drawCircle(
@@ -817,7 +860,7 @@ internal fun NetworkVisualisation(
         nodes.forEachIndexed { index, node ->
             val pos = nodePos(index)
             val diameter = if (node.local) 52.dp else 42.dp
-            Column(Modifier.offset(x = w * pos.x - 58.dp, y = h * pos.y - diameter / 2).width(116.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.offset(x = w * pos.x - 58.dp, y = h * pos.y - diameter / 2).width(116.dp).alpha(node.strength), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (node.local) {
                     Box(
                         Modifier.size(diameter)
@@ -848,6 +891,7 @@ internal fun NetworkVisualisation(
                         modifier = Modifier.padding(top = 7.dp)
                     )
                     if (node.subtitle.isNotEmpty()) Text(node.subtitle, color = Soft, style = MaterialTheme.typography.labelSmall)
+                    if (node.tag.isNotEmpty()) Text(node.tag, color = White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp).background(NetLink.copy(alpha = .55f), CircleShape).padding(horizontal = 7.dp, vertical = 1.dp))
                 }
             }
         }
