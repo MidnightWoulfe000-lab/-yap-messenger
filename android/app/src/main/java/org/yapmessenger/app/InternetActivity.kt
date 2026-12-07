@@ -30,6 +30,11 @@ internal object InternetActivity {
     var relayTimes by mutableStateOf<Map<String, Long>>(emptyMap()); private set
     private val relayLock = Any()
 
+    /** What native has seen of each relay since Yap started (host to health), for the Relays page. */
+    var relayHealth by mutableStateOf<Map<String, RelayHealth>>(emptyMap()); private set
+
+    fun noteRelayHealth(list: List<RelayHealth>) { relayHealth = list.associateBy { it.host.lowercase() } }
+
     fun noteTor(state: TorState) { if (tor != state) tor = state }
     fun notePost(stored: Int, tried: Int, atMs: Long) { lastPost = PostRecord(stored, tried, atMs) }
     fun noteCollect(answered: Int, atMs: Long) { lastCollect = CollectRecord(answered, atMs) }
@@ -61,6 +66,71 @@ internal fun relaysLine(times: Map<String, Long>, nowMs: Long, tor: TorState): S
     if (count == 0) return if (tor == TorState.Idle) "None heard yet" else "Connecting…"
     val newest = times.values.filter { nowMs - it <= RELAY_LIST_MS }.max()
     return "${relayCountLabel(count)} · last answer ${agoLabel(nowMs - newest)}"
+}
+
+/** What this phone has seen of one relay (native `internet_relay_health`). Times are wall clock milliseconds. */
+internal data class RelayHealth(
+    val host: String,
+    val ok: Long,
+    val refused: Long,
+    val timeouts: Long,
+    val connectFailed: Long,
+    /** Kind and the first part of the relay's own words, e.g. "rate-limited: slow down". */
+    val lastReason: String,
+    /** When the relay is tried again; 0 or in the past when it is not backed off. */
+    val unhealthyUntilMs: Long,
+)
+
+internal fun parseRelayHealth(array: org.json.JSONArray?): List<RelayHealth> =
+    if (array == null) emptyList() else (0 until array.length()).mapNotNull { i ->
+        val o = array.optJSONObject(i) ?: return@mapNotNull null
+        val host = o.optString("host").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        RelayHealth(host, o.optLong("ok"), o.optLong("refused"), o.optLong("timeouts"), o.optLong("connect_failed"), o.optString("last_reason"), o.optLong("unhealthy_until_ms"))
+    }
+
+private val REFUSAL_KINDS = setOf("rate-limited", "too-large", "blocked", "invalid", "other")
+
+/** The kind of the latest failure when it was a refusal by the relay ("blocked: restricted" is "blocked"), else null. */
+internal fun refusalKind(lastReason: String): String? = lastReason.substringBefore(':', "").takeIf { it in REFUSAL_KINDS }
+
+/** "4 min", "1 h": how long until a relay is tried again, rounded up. */
+internal fun waitLabel(remainingMs: Long): String {
+    val minutes = ((remainingMs.coerceAtLeast(0) + 59_999) / 60_000).coerceAtLeast(1)
+    return if (minutes >= 60) "${minutes / 60} h" else "$minutes min"
+}
+
+/**
+ * One factual line for a relay, or null when there is nothing to say: "Refused 3 · rate-limited",
+ * "Not answering · trying again in 4 min". Counts are since Yap started.
+ */
+internal fun relayHealthLine(h: RelayHealth, nowMs: Long): String? {
+    val backedOff = h.unhealthyUntilMs > nowMs
+    val kind = refusalKind(h.lastReason)
+    val failedToAnswer = h.timeouts + h.connectFailed
+    val retry = if (backedOff) " · trying again in ${waitLabel(h.unhealthyUntilMs - nowMs)}" else ""
+    return when {
+        h.refused > 0 && kind != null -> "Refused ${h.refused} · $kind$retry"
+        backedOff -> "Not answering$retry"
+        failedToAnswer > 0 && h.ok == 0L -> "Not answering"
+        h.refused > 0 -> "Refused ${h.refused}"
+        else -> null
+    }
+}
+
+/** The log line for one onion probe: "relay.example onion route works (ws)" or "... not reachable". [scheme] is empty when none worked. */
+internal fun onionProbeLine(host: String, scheme: String): String =
+    if (scheme.isEmpty()) "$host onion route not reachable" else "$host onion route works ($scheme)"
+
+/** Lets a refusal be logged once per relay and kind in each [windowMs] (ten minutes). */
+internal class RefusalLog(private val windowMs: Long = 600_000L) {
+    private val last = HashMap<String, Long>()
+    @Synchronized fun shouldLog(host: String, kind: String, atMs: Long): Boolean {
+        val key = "$host|$kind"
+        val before = last[key]
+        if (before != null && atMs - before < windowMs) return false
+        last[key] = atMs
+        return true
+    }
 }
 
 /** "just now", "12 s ago", "5 min ago", "2 h ago". */

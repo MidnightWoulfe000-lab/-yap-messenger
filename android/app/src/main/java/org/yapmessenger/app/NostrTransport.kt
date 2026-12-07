@@ -171,6 +171,35 @@ internal class NostrTransport(
         }
     }
 
+    private val refusalLog = RefusalLog()
+    private val seenRefused = HashMap<String, Long>()
+    @Volatile private var healthAt = -1L
+
+    /** Logs a relay's refusal to the nearby log, once per relay and kind in ten minutes. Never a label or content. */
+    private fun noteRefusal(host: String, kind: String) {
+        if (host.isEmpty() || kind.isEmpty()) return
+        if (refusalLog.shouldLog(host, kind, elapsed())) log("$host refused: $kind")
+    }
+
+    /**
+     * Reads what native has seen of each relay (memory only, no network) for the Relays page, and logs
+     * refusals native saw while collecting or listening. At most every five seconds.
+     */
+    private fun refreshHealth() {
+        if (!enabled()) return
+        val now = elapsed()
+        if (healthAt >= 0 && now - healthAt < 5_000) return
+        healthAt = now
+        val list = try { parseRelayHealth(native("internet_relay_health", JSONObject().put("path", directory.absolutePath)).optJSONArray("relays")) } catch (_: Exception) { return }
+        InternetActivity.noteRelayHealth(list)
+        synchronized(seenRefused) {
+            for (h in list) {
+                val before = seenRefused.put(h.host, h.refused) ?: 0L
+                if (h.refused > before) refusalKind(h.lastReason)?.let { noteRefusal(h.host, it) }
+            }
+        }
+    }
+
     private fun hostsOf(array: JSONArray?): List<String> = if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optString(it).takeIf { h -> h.isNotEmpty() } }
 
     /**
@@ -195,6 +224,11 @@ internal class NostrTransport(
             log("post timing: thread wait ${started - offeredAt} ms, tor ready ${data.optLong("ready_ms")} ms, first relay ${data.optLong("first_ms")} ms, second relay ${data.optLong("second_ms")} ms, offer to now ${elapsed() - offeredAt} ms")
             InternetActivity.notePost(count, data.optInt("tried"), wall())
             InternetActivity.noteRelayHosts(hostsOf(data.optJSONArray("stored_hosts")), wall())
+            data.optJSONArray("refused")?.let { list -> for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                noteRefusal(item.optString("host"), item.optString("kind"))
+            } }
+            refreshHealth()
             if (count >= 2) {
                 failures.remove(key)
                 holds[key] = elapsed() + 600_000
@@ -223,6 +257,8 @@ internal class NostrTransport(
     fun tick(now: Boolean = false, wokenAt: Long = -1L) {
         if (!enabled()) { if (window.close()) stopLive(); return }
         val now_ = elapsed()
+        if (healthAt < 0 || now_ - healthAt >= 30_000) refreshHealth() // refusals seen by the live requests
+        probeOnions() // does nothing unless a relay's onion probe is due
         if (wokenAt >= 0) { window.noteWake(now_); wokenPending.set(wokenAt) }
         var openedNow = false
         when (window.update(now_, foreground())) {
@@ -406,6 +442,7 @@ internal class NostrTransport(
         round(hot.chunked(2))
         if (hot.isNotEmpty()) log("hot labels (${hot.size}) done in ${elapsed() - started} ms" + if (wokenAt >= 0) ", ${elapsed() - wokenAt} ms after the wake-up" else "")
         round(asks.filter { !it.hot }.chunked(6))
+        refreshHealth()
         if (returned.get() > 0) InternetActivity.noteCollect(bestAnswered.get(), wall())
         collectFailures = if (answered.get() > 0) 0 else collectFailures + 1
         save()
@@ -440,7 +477,7 @@ internal class NostrTransport(
             warmer.execute {
                 try {
                     val data = native("internet_ready", JSONObject().put("path", directory.absolutePath))
-                    if (data.optBoolean("ready")) { torReady = true; InternetActivity.noteTor(TorState.Ready); log("tor is ready (${data.optLong("ms")} ms to start)") }
+                    if (data.optBoolean("ready")) { torReady = true; InternetActivity.noteTor(TorState.Ready); log("tor is ready (${data.optLong("ms")} ms to start)"); probeOnions() }
                     else { torRetryAt = elapsed() + 60_000; InternetActivity.noteTor(TorState.Idle); log("tor was not ready: ${data.optString("reason").take(60)}") }
                 } catch (error: Exception) {
                     torRetryAt = elapsed() + 60_000
@@ -449,6 +486,36 @@ internal class NostrTransport(
                 } finally { torStarting.set(false) }
             }
         } catch (_: RejectedExecutionException) { torStarting.set(false); InternetActivity.noteTor(TorState.Idle) }
+    }
+
+    private val probing = AtomicBoolean(false)
+    @Volatile private var probeAt = -1L
+
+    /**
+     * Tries the onion address of relays that list one, in the background (never in a send). Native
+     * probes each relay at most once per back-off period, so each result here is logged once per
+     * back-off. Real traffic keeps using clearnet until a probe has completed a handshake.
+     */
+    private fun probeOnions() {
+        if (!enabled() || !torReady) return
+        val now = elapsed()
+        if (probeAt >= 0 && now - probeAt < 60_000) return
+        if (!probing.compareAndSet(false, true)) return
+        probeAt = now
+        try {
+            warmer.execute {
+                try {
+                    val list = native("internet_onion_probe", JSONObject().put("path", directory.absolutePath)).optJSONArray("probed")
+                    if (list != null) for (i in 0 until list.length()) {
+                        val item = list.optJSONObject(i) ?: continue
+                        val scheme = if (item.isNull("scheme")) "" else item.optString("scheme")
+                        log(onionProbeLine(item.optString("host"), scheme))
+                    }
+                } catch (error: Exception) {
+                    log("onion probe failed: ${error.message.orEmpty().take(60)}")
+                } finally { probing.set(false) }
+            }
+        } catch (_: RejectedExecutionException) { probing.set(false) }
     }
 
     private fun rememberLabel(contact: String, label: Pair<String, Long>) = synchronized(labels) {
