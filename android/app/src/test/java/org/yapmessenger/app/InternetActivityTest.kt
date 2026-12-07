@@ -57,4 +57,22 @@ class InternetActivityTest {
         assertEquals("damus", relayShortName("Relay.Damus.IO"))
         assertEquals("", relayShortName(""))
     }
+
+    @Test fun relayCountLabelPluralises() {
+        assertEquals("1 relay", relayCountLabel(1))
+        assertEquals("3 relays", relayCountLabel(3))
+    }
+
+    @Test fun recentRelayLinesAreNewestFirstCappedAndWithinTheHour() {
+        val now = 10_000_000L
+        val times = mapOf(
+            "relay.damus.io" to now - 8_000,
+            "nos.lol" to now - 120_000,
+            "old.example.com" to now - RELAY_LIST_MS - 1,
+            "relay.snort.social" to now - 30_000
+        )
+        assertEquals(listOf("damus · 8 s ago", "snort · 30 s ago", "nos.lol · 2 min ago"), recentRelayLines(times, now))
+        assertEquals(listOf("damus · 8 s ago"), recentRelayLines(times, now, max = 1))
+        assertEquals(emptyList<String>(), recentRelayLines(emptyMap(), now))
+    }
 }
