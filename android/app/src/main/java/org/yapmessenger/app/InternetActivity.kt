@@ -1,7 +1,6 @@
 package org.yapmessenger.app
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -23,22 +22,45 @@ internal object InternetActivity {
     var lastPost by mutableStateOf<PostRecord?>(null); private set
     var lastCollect by mutableStateOf<CollectRecord?>(null); private set
 
-    /** Relay host to the wall-clock time it last stored a post or answered a check. Only real answers go in. */
-    val relayTimes = mutableStateMapOf<String, Long>()
+    /**
+     * Relay host to the wall-clock time it last stored a post or answered a check. Only real answers go in.
+     * An immutable map replaced under a lock: several network threads write, and pruning a shared mutable
+     * state map from them could leave readers with an emptied or half-pruned list.
+     */
+    var relayTimes by mutableStateOf<Map<String, Long>>(emptyMap()); private set
+    private val relayLock = Any()
 
     fun noteTor(state: TorState) { if (tor != state) tor = state }
     fun notePost(stored: Int, tried: Int, atMs: Long) { lastPost = PostRecord(stored, tried, atMs) }
     fun noteCollect(answered: Int, atMs: Long) { lastCollect = CollectRecord(answered, atMs) }
 
-    /** Relays that stored a post or answered a check just now. */
+    /** Relays that stored a post or answered a check just now. Times only move forward; an empty list changes nothing. */
     fun noteRelayHosts(hosts: Collection<String>, atMs: Long) {
-        for (host in hosts) {
-            val clean = host.trim().lowercase()
-            if (clean.isNotEmpty() && (relayTimes[clean] ?: 0L) < atMs) relayTimes[clean] = atMs
-        }
-        // Forget hosts that have long since faded, so the map stays small.
-        relayTimes.entries.removeAll { atMs - it.value > RELAY_FADE_MS * 12 }
+        if (hosts.isEmpty()) return
+        synchronized(relayLock) { relayTimes = mergeRelayTimes(relayTimes, hosts, atMs) }
     }
+}
+
+/** [times] with [hosts] seen at [atMs]. A host's time never goes back; hosts unseen for over an hour are dropped. */
+internal fun mergeRelayTimes(times: Map<String, Long>, hosts: Collection<String>, atMs: Long): Map<String, Long> {
+    val next = HashMap(times)
+    for (host in hosts) {
+        val clean = host.trim().lowercase()
+        if (clean.isNotEmpty() && (next[clean] ?: Long.MIN_VALUE) < atMs) next[clean] = atMs
+    }
+    next.entries.removeAll { atMs - it.value > RELAY_LIST_MS }
+    return next
+}
+
+/** Distinct relays seen in the last hour. The sheet row, the radar node and the Relays page all use this. */
+internal fun relaysSeenCount(times: Map<String, Long>, nowMs: Long): Int = times.values.count { nowMs - it in 0..RELAY_LIST_MS }
+
+/** The Relays row text: "16 relays · last answer 4 s ago", or "Connecting…" while nothing has been heard. */
+internal fun relaysLine(times: Map<String, Long>, nowMs: Long, tor: TorState): String {
+    val count = relaysSeenCount(times, nowMs)
+    if (count == 0) return if (tor == TorState.Idle) "None heard yet" else "Connecting…"
+    val newest = times.values.filter { nowMs - it in 0..RELAY_LIST_MS }.max()
+    return "${relayCountLabel(count)} · last answer ${agoLabel(nowMs - newest)}"
 }
 
 /** "just now", "12 s ago", "5 min ago", "2 h ago". */
