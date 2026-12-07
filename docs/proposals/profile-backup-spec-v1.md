@@ -6,6 +6,17 @@ an independent reviewer). Per `AGENTS.md` and [SECURITY.md](../SECURITY.md),
 nothing here may be built until the open questions in section 16 are answered and the text
 has been reviewed. No code, byte format or group rule in this document is fixed until then.
 
+**Version 1.1 (7 December 2026).** This revision answers the outside review of 7 December,
+[2026-12-03-profile-backup-v1-review.md](../audit/2026-12-03-profile-backup-v1-review.md)
+(verdict "not ready", blockers A1 to A12), as set out in
+[2026-12-07-profile-backup-v1-response.md](../audit/2026-12-07-profile-backup-v1-response.md).
+Sections marked "Changed in v1.1" are Claude's own proposals and **need a second review**.
+Five points are real choices for the owner and are left open as Q15 to Q19 in section 16:
+nothing built may depend on them until they are answered. Nothing here has been built, tested
+on a phone, audited or shown to be secure. Owner decisions of 7 December: Easy stays in
+scope; one outside review has been done; friends are added only in person; messages,
+attachments and ratchet state are not backed up in version 1; there is no iPhone version.
+
 **Audience:** the project owner, who decides section 16, and reviewers and coding agents,
 who check the design.
 
@@ -46,8 +57,9 @@ decisions of 3 December 2026), [SECURITY.md](../SECURITY.md),
   that still holds the identity key cannot be stopped (section 11). The person who loses a
   phone to an attacker should leave their groups and start a new identity, as before.
 - **Phone to phone** moves the same contents over a direct local connection, with a Noise
-  handshake keyed by a one-time key in the new phone's QR code and a six-digit code both
-  people compare. It does not touch the protected mesh code.
+  handshake keyed by a one-time key in the new phone's QR code and a confirmation step that
+  checks it is the right phone (open, Q18; v1's six-digit code is withdrawn). It does not touch
+  the protected mesh code.
 
 ## 2. Rules that hold everywhere
 
@@ -63,8 +75,12 @@ These restate the plan's rules, with the changes this specification needs.
    message key. It is **Open question Q1** and the plan's wording ("no ratchet or session
    state") can be read to forbid it, so it is flagged here and not assumed.
 3. **No message key may ever repeat** (Decided, and section 9.5 states how this is met).
+   **Changed in v1.1 (7 December 2026, answering review B5).** This holds for restores made by this feature: a restored phone draws
+   fresh random keys. It does **not** cover a receiver whose own store is rolled back (audit
+   finding 4), which this feature neither solves nor worsens. Random 24-byte nonces and keys give a
+   negligible chance of a repeat, not an impossibility.
 4. **The engine's own store stays out of the system backup** (Decided). `endpoint-v1.bin`,
-   the SQLCipher database and the relay database stay in `noBackupFilesDir`. The backup file
+   the SQLCipher database and the local carrying stores stay in `noBackupFilesDir`. The backup file
    is built separately, from a read-only copy of the state.
 5. **Honest wording** (Decided). The app says what Yap did ("Handed to Android at 14:02"),
    never "your backup is safe", and never "deleted everywhere".
@@ -75,6 +91,10 @@ These restate the plan's rules, with the changes this specification needs.
    section 15 and are **not edited** by this document.
 7. **Cryptography that already exists is reused, and nothing is improvised.** Section 5.4
    lists exactly what is new.
+8. **Friends are added only in person** (owner, 7 December 2026). A restore must never enable
+   adding someone remotely. Section 7.1 states the rules.
+9. **Easy stays in scope** (owner, 7 December 2026). Sections 5.1, 6.2 and 7 say what that
+   costs in plaintext lifetime. The owner decides Q16.
 
 ## 3. What a backup contains, and its exact bytes
 
@@ -86,13 +106,14 @@ These restate the plan's rules, with the changes this specification needs.
 | Profile | Display name (at most 64 bytes of UTF-8) and profile photo (at most 262,144 bytes). | Attachments. |
 | Privacy | The "Hide my real name in groups" switch. | |
 | Friends | For each friend that is a real contact (not a hidden group-join record): their identity key, the name this person gave them, whether this person verified them, when paired, and (Q1) the pair secret with its week. | The libsignal session, hints, outgoing ciphertext, receipts, accepted-message records, history, attachments. |
-| Groups | For each group the person is an active member of **and that has not opted out**: a **rejoin record** (section 3.3): group ID, the current name and description, this person's own name in the group, up to 16 known log heads and up to 8 **rendezvous members**. | The governance log, sender keys, inbox keys, label keys, group photos, "waiting to be let in" entries, temporary groups. |
+| Groups | For each group the person is an active member of **and that has not opted out**: a **rejoin record** (section 3.3): group ID, the current name and description, this person's own name in the group, up to 16 known log heads and up to 8 **rendezvous members**. | The governance log, this person's own sender keys, inbox keys and label keys (the rendezvous members' fallback inbox keys in section 3.3 **are** kept), group photos, "waiting to be let in" entries, temporary groups. |
 | Small settings | Pins (at most 3), archived chats, mutes (with end time), chat tabs. They name chats by contact ID or group ID. | Drafts, unread marks (they hold message text or state), anything about messages. |
 | Epoch | The identity's **device epoch** at the time of the backup (section 8). | |
 
-Not included, and the screens say so: messages, attachments, voice notes, drafts, relay
-settings and credentials (a credential is a secret for a service the person chose, and
-a new route is made on restore), app-lock settings, and anything from the mesh or relay stores.
+Not included, and the screens say so: messages, attachments, voice notes, drafts, the old
+internet-relay credentials and routes (obsolete: that service was removed on 7 December 2026,
+and any route is made fresh on restore), app-lock settings, Arti or other device-local service
+state, and anything from the mesh or the local carrying stores.
 
 **Why a rejoin record and not the group log** (Proposed). The full log would list every
 member of every group in the backup. The plan's own reason for sealing a backup is that a
@@ -126,7 +147,7 @@ refuses (writes nothing, changes nothing) on any rule in section 3.4.
 | hide names | 1 | `0` or `1` |
 | friend count | 2 | 0 to 64 |
 | friend records | | section 3.2.1 |
-| group count | 2 | 0 to 64 (Proposed; the code has no group cap today, see Q9) |
+| group count | 2 | 0 to 64 (the engine already caps groups at 64, in `endpoint/src/engine/groups.rs`) |
 | group records | | section 3.3 |
 | pin count | 1 | 0 to 3, then that many chat references |
 | archive count | 2 | 0 to 1,024, then that many chat references |
@@ -172,6 +193,11 @@ members, preferring those it heard from most recently. The reader accepts any 1 
 each bundle's signatures and that the bundle's identity key equals the member key, and
 refuses duplicates.
 
+**Changed in v1.1 (7 December 2026, answering review B1).** A rendezvous member key is 33 bytes in this body, while `MemberKey` in the
+group log is 32. One conversion rule is written at build time and tested both ways. The
+restoring identity itself is never chosen as a rendezvous member; a group with no other usable
+member is not written with a rejoin record and says so on the backup screen.
+
 ### 3.4 Strict parsing (every reader, every route)
 
 A reader works on a complete byte string in memory and never partly applies it. It refuses
@@ -189,7 +215,11 @@ the whole body on any of:
   is not a multiple of 4,096;
 - **any bytes after the padding**.
 
-It also refuses a body larger than **2 MiB** (2,097,152 bytes) before parsing. The writer
+It also refuses a body larger than **2 MiB** (2,097,152 bytes), and a container larger than
+2,097,152 + 68 = 2,097,220 bytes, before parsing (changed in v1.1, B1: v1 gave 2 MiB for both,
+which contradicted the container's own 68-byte overhead). The largest body the per-field
+maxima can produce is 1,912,832 bytes after padding, so the cap is a boundary for future
+versions and tests, not a size ordinary use reaches. The writer
 refuses to write one ("Backup too large"), and never silently drops a group to fit. Parsing
 makes no network call and writes nothing. A parse that succeeds is returned as a validated
 structure, which section 7 then applies in one transaction.
@@ -253,30 +283,41 @@ Kyber pre-keys and one-time pre-keys are new, with new IDs that are never reused
 
 ### 5.1 Easy: what Yap adds to Android's encrypted backup
 
+**Changed in v1.1 (7 December 2026, answering review A2).** v1 said a file could be tied to client-side encryption by a per-file
+`requireFlags` attribute in `data_extraction_rules.xml`. That is wrong.
+`requireFlags="clientSideEncryption"` belongs to the older `full-backup-content` file (Android 9
+to 11). On Android 12 and later, `data_extraction_rules.xml` has an encryption-capability
+condition on the whole `cloud-backup` section, not on one file. The exact attribute is checked
+against Android's documentation at build task B3, not assumed.
+
 Android 9 and later can encrypt an app's backup with a key that depends on the phone's
-screen lock, which Google cannot read (client-side encryption). From Android 12, an app can
-mark a file as "include in a cloud backup **only if** client-side encryption is on"
-(`requireFlags="clientSideEncryption"` in `data_extraction_rules.xml`; the exact attribute and
-its behaviour are to be checked against Android's documentation at build time, and the
-check is a build task in section 17).
+screen lock, which Google cannot read (client-side encryption).
 
 Yap adds **no key and no cipher** on top of this. Adding a cipher whose key lives on the
 phone (an Android Keystore key, say) would make the backup unopenable on a new phone, and a
 key derived from the screen lock is not readable by an app. What Yap adds is these rules:
 
-1. **Easy is offered only on Android 12 and later**, where the file can be tied to
-   client-side encryption (`minSdk` is 26; Android 9 to 11 phones are offered Strict or a
-   place of their choosing only). On those older versions the file is **excluded** in
-   `backup_rules.xml`, so a phone that cannot require client-side encryption cannot send it
-   in the clear.
-2. The Easy file is included only through that flag. If client-side encryption is off, **Android
-   leaves the file out**, and Yap cannot tell. The Easy screen says so: "Android decides
-   when and whether to back up" and shows the last time **Yap handed the file to Android**,
-   never "backed up".
-3. The file name is fixed (`yap-profile-backup-v1.ybk`) and says nothing about the person.
-   The body is padded to a multiple of 4 KiB (section 3.2), so its size leaks little.
-4. The body is never left on the phone's storage (section 6.2).
-5. A restored file is deleted after use (section 7).
+1. **Easy is offered only on Android 12 and later.** Android 9 to 11 do support the older
+   per-file flag. Easy is **left out there as a product choice** (fewer paths to test), not
+   because the flag cannot be required. Those phones are offered Strict or a place of their
+   choosing. On them, and on API 26 and 27, the Easy file is excluded in `backup_rules.xml`.
+2. **The decision to include the Easy body is made in code, not in the XML.** The XML condition
+   covers the whole cloud section, and the sealed Strict file must still be backed up for a
+   person who has no client-side encryption. So Yap uses a custom backup agent. On each full
+   backup it reads the transport flags it is given (`FullBackupDataOutput.getTransportFlags()`).
+   It creates and hands over the plain Easy body **only** when the flags say client-side
+   encryption is available **and** the run is not a device-to-device transfer. Otherwise it
+   writes nothing for Easy. This is the transport admission rule the review asked for. It is new
+   and needs review, and real-phone proof (B3).
+3. The flags tell Yap whether the current run **advertises** encryption. They cannot show that
+   the upload finished. The Easy screen says "Android decides when and whether to back up" and
+   shows the last time **Yap handed the file to Android**, never "backed up".
+4. The file name is fixed (`yap-profile-backup-v1.ybk`) and says nothing about the person. The
+   body is padded to a multiple of 4 KiB (section 3.2), so its size leaks little.
+5. How long the plain body exists on storage is section 6.2 (open, Q16). A restored copy is
+   never written to a plain file (section 7).
+6. The `device-transfer` section of `data_extraction_rules.xml` is written out and excludes
+   everything. Leaving it out can mean default inclusion.
 
 What Easy does **not** give, and the Easy screen says: protection stronger than the screen
 lock. A short PIN is weak (section 13). Yap cannot check how Google protects the key.
@@ -300,7 +341,9 @@ a file or write it down.
   and `L` as `1`. A code must be exactly 64 symbols after that.
 - The code is shown **once**, when Strict or a place is turned on. The screen asks the person
   to re-enter two groups chosen at random before it finishes, to show it has been saved. It
-  is not kept: not in the engine snapshot, not in `ChatPrefs`, not in logs.
+  is not kept: not in the engine snapshot, not in `ChatPrefs`, not in logs. (Changed in v1.1,
+  answering review A1: whether a **key made from** the code is kept so later backups can be
+  written is Q15 and section 5.3.1.)
 - A person who loses the code loses the backup. Turning the setting on again makes a new
   code and a new container; the old container cannot be opened with it.
 
@@ -332,6 +375,55 @@ ciphertext || tag = XChaCha20-Poly1305(key, nonce, plaintext = padded body,
   code does not open this backup." The reader never says which, writes nothing, and keeps no
   count: the file is offline, so a counter protects nothing, and 300 bits does.
 
+### 5.3.1 Later backups: where the sealing key comes from (open, Q15)
+
+**Changed in v1.1 (7 December 2026, answering review A1).** v1 showed the code once, discarded it, and still promised automatic
+rewrites. Every rewrite needs a fresh salt and header, so it needs a key derived from the code. Nothing
+kept the code or a secret to derive from, so no later backup could be written, and the read-back in
+section 6.3 could not verify one either. An existing container cannot supply the code, and keeping the
+previous container's key does not help, because each container's key is bound to its own salt and header.
+This affects Strict and "a place you choose" equally.
+
+There are two ways out. The owner chooses (Q15). The text below is written for **option 1**
+(recommended); option 2 is described after it.
+
+**Option 1: keep a derived key.** The same HKDF-SHA256 is used twice:
+
+```
+root = HKDF-SHA256(ikm  = the 60 random symbols as ASCII bytes,
+                   salt = "Yap backup root salt v1",
+                   info = "Yap backup root key v1")                      -> 32 bytes
+key  = HKDF-SHA256(ikm  = root,
+                   salt = the container's 16-byte salt,
+                   info = "Yap backup key v1" || 0x00 || the 52-byte container header) -> 32 bytes
+```
+
+The sealing and header rules of section 5.3 are unchanged. The KDF identifier in the header is `2`
+for this two-step derivation (`1` stays defined for v1 containers). The `root` key, not the code, is
+kept inside the engine's Keystore-protected store beside the identity. Writing a backup uses `root`
+and a fresh salt and nonce. Restoring is unchanged for the person: they type the code, Yap derives
+`root`, then the key from the container header. What this means, said plainly:
+
+- Yap still never stores **the code**. It does store a key made from it, protected like the
+  identity. The screens say so.
+- `root` opens every container ever sealed under that code. Someone who extracts it from an
+  unlocked or imaged phone can open the cloud copies, including older ones that may name friends
+  or groups since removed. That person already holds the identity key from the same phone, so the
+  extra reach is limited to older containers.
+- Turning the mode off deletes `root`. Turning it on again makes a new code and a new `root`.
+- A restore **never** carries `root` to the new phone. After a restore the backup setting is Off
+  (section 7), and turning it on makes a new code.
+- This is a new key arrangement built from existing parts. It needs the reviewer's check before it is built.
+
+**Option 2: keep nothing; ask for the code at each backup.** No `root` is kept. "Back up now"
+asks for the code (held in memory for that call). The scheduled daily write in section 6.3 is
+removed, and the app reminds the person when the last backup is old. The system-backup copy for
+Strict is only as fresh as the last time the person typed the code. Sealing and header rules are unchanged
+and the KDF identifier stays `1`.
+
+In both options the read-back compares the written content against what was intended (backup ID,
+counter and digest), not just that some valid container verifies (section 6.3, B6).
+
 ### 5.4 What is new, and what is not
 
 Reused, unchanged: libsignal identity signing, `YGK1` signed bundles (section 3.2 of group
@@ -349,8 +441,12 @@ New, and each needs the review in the review request:
    `0x04`**, and a new **bundle purpose `3`** (section 9).
 5. The governance events **`MemberReturn`** and **`BackupPolicy`**, and the rule that a
    member's key generations are ordered by epoch first (section 10). These change `groups/`.
-6. The transfer QR `YTR1`, the transfer's use of `Noise_NNpsk0`, and a **six-digit
-   comparison code** derived from the handshake hash (section 12).
+6. The transfer QR `YTR1`, the transfer's use of `Noise_NNpsk0`, and a **confirmation step**
+   derived from the handshake hash (section 12; the form is Q18).
+7. (v1.1) The Easy **transport admission rule** in a custom backup agent (section 5.1), the
+   staged restore (section 7), and, if Q15 is option 1, the two-step key derivation (section 5.3.1).
+8. (v1.1) The `YGH2` hand-over (epoch field) and the effective-return rule (section 10.2), and
+   the transfer states of section 12.3.
 
 ## 6. Where the file goes (Android)
 
@@ -359,13 +455,14 @@ New, and each needs the review in the review request:
 | Setting | File | Path | In the system backup? |
 | --- | --- | --- | --- |
 | Off | none | | no |
-| Easy | plain body `YBK1` | `filesDir/backup/yap-profile-backup-v1.ybk`, **only while a backup runs** (section 6.2) | included with `requireFlags="clientSideEncryption"` (Android 12 and later), excluded earlier |
+| Easy | plain body `YBK1` | `filesDir/backup/yap-profile-backup-v1.ybk`, **only while a backup runs** (section 6.2) | included in the cloud backup only when the agent's transport check passes (section 5.1); Android 12 and later, excluded earlier |
 | Strict | sealed `YBS1` | `filesDir/backup/yap-profile-backup-v1.ybs` | included without a flag (it is sealed) on every version |
 | A place you choose | sealed `YBS1` | the file the person picked (section 6.3) | not in the system backup |
 
 `allowBackup` becomes `true` and both XML rules files gain a single include for the files
 above and keep the existing excludes for everything else. `device-transfer` stays
-**excluded** (phone to phone has its own protocol). The manifest and the rules files are
+**excluded**, with an explicit rule that excludes everything (leaving the rule out can mean default
+inclusion; phone to phone has its own protocol). The manifest and the rules files are
 protected, so this needs the owner's approval in the building session.
 
 Only one of the two backup files exists at a time. **Off** deletes both. Turning Strict
@@ -373,20 +470,44 @@ on deletes the Easy file, and the reverse. The Off, Strict and "place" screens s
 Yap did: the file is gone from the phone. They cannot promise Google or the other cloud has
 erased every copy (Decided, plan).
 
-### 6.2 No readable copy at rest (Proposed requirement)
+### 6.2 How long the readable copy exists (open, Q16)
 
-A plain body contains the identity private key. A file of it left in `filesDir/backup/` would
-sit outside the Android Keystore protection the engine's store has, readable by anything that
-reads the app's files (an image of an unlocked phone, a rooted phone, a debugging bridge).
+**Changed in v1.1 (7 December 2026, answering review A2).** v1 required that the plain body exist on storage only while Android runs the
+backup, via a cache-directory copy and a `finally` delete. That cannot be met as written:
 
-Requirement: **the plain body exists on storage only while Android is running the backup.**
-The intended way is a `BackupAgent` whose `onFullBackup` asks the engine for a fresh body, writes it
-to the cache directory, passes it to the platform and deletes it before returning. If that cannot
-be done reliably on a given Android version, **Easy is not offered there**. A standing plaintext
-file is not an acceptable fallback. This is **Open question Q8** because it is an Android
-behaviour that must be proved on real phones and the owner may prefer to limit Easy.
+- The platform call that hands a file to a backup (`FullBackupDataOutput.fullBackupFile`)
+  takes a real file, and files in excluded directories such as the cache are **not** exported. The
+  cache route was never established by naming a custom agent.
+- A `finally` block does not run if the process is killed.
+- Easy has no Yap-held secret to seal the body with. A Keystore key does not move to a new phone
+  (the reason in section 5.1) and Easy has no code. So no Easy design exists that has **zero**
+  plaintext on storage during a backup.
 
-Strict and "a place" are not affected: their files are sealed.
+A plain body contains the identity private key. A readable file in the app's private storage sits
+outside the Keystore protection the engine's store has: anything that reads the app's files (an image of
+an unlocked phone, a rooted phone, a debugging bridge) can use it. Whether this is acceptable is the
+owner's choice, Q16. A standing readable file is **not** approved by anything here.
+
+**Rules if Q16 is option 1 (allow a short-lived file, recommended):**
+
+1. The plain body exists only as `filesDir/backup/yap-profile-backup-v1.ybk`, the same path the XML
+   includes, created inside the agent's `onFullBackup` after the transport check of section 5.1,
+   and removed before the call returns.
+2. It is removed in a `finally` block **and** by a **start-up sweep**: the first thing the process
+   does at every start, and in the agent's `onCreate`, is delete this file if it exists. A process
+   killed mid-backup therefore leaves a readable file until Yap next starts, which may be a long
+   time. The Easy screen says so.
+3. Overwrite-then-delete is best effort. Flash storage may keep earlier copies. The screen says
+   "Yap cannot make sure no trace stays on this phone's storage".
+4. The file is not created when the transport flags do not advertise encryption, in a
+   device-transfer run, or when Easy is off. Where Android's measurement calls cannot be told apart
+   from a real run (B3), Yap builds and removes the file on each call.
+5. Restoring never writes a plain file (section 7).
+6. Real-phone tests (B3) cover process death during a run, the sweep, and the measurement calls.
+
+**If Q16 is option 2**, Easy does not ship in version 1 and returns when a route without a
+readable file has been shown on real phones. Strict and "a place you choose" are not affected, and
+this section does not apply to them: their files are sealed.
 
 ### 6.3 A place you choose
 
@@ -410,6 +531,15 @@ idle, and also when the person taps "Back up now".
   Yap.
 - Always sealed, always with a recovery code. There is no unsealed form of "a place".
 
+**Changed in v1.1 (7 December 2026, answering review B6).** The folder has two slots written alternately. The durable counter, the choice of
+slot after a restart, ties on the same counter, and a folder holding containers from different
+identities are build-stage rules for stage 5. The read-back compares the intended content (backup ID,
+counter, digest), because validity proves authenticity, not freshness: a stale or hostile provider
+can return an older valid container. The last verified slot is kept untouched while the other is
+written. How the person finds both slots from a picked folder follows the Storage Access Framework
+permission model. Short writes, a revoked permission, a vanished provider and a crash at each
+point are tested. This stage depends on the answer to Q15.
+
 ### 6.4 Who may change the setting
 
 Opening the backup settings, turning a mode on, showing the code and "Back up now" ask for
@@ -422,8 +552,17 @@ turn on a place they control and take the whole identity. See section 13.)
    replace a restored or corrupt identity"). If the phone already has an identity, the
    restore screen says so and offers only "Erase this phone's Yap data first", which uses the
    existing reset path and asks for confirmation.
-2. **Find the file.** Easy and Strict: the file Android put under `filesDir/backup/` before
-   the first launch. A place: the file the person picks. Phone to phone: section 12.
+2. **Find the file.** (Changed in v1.1, answering review A2.)
+   - **Easy:** Yap's backup agent overrides the file-restore callback, so the platform's default (which
+     writes the plain file into `filesDir`) does not run. The agent passes the bytes to the engine.
+     The engine parses and validates them in memory and, **only if the store is empty**, keeps them as a
+     **pending restore** inside the Keystore-protected engine storage, under a new Keystore key.
+     Nothing readable is written to a file. At first launch the person is asked "Restore Ravi's
+     Yap?". Refusing deletes the pending restore. An abandoned one is deleted after 14 days
+     (Proposed). Whether a restore callback can do this before the first ordinary launch, and what else
+     has run by then, is proved on real phones (B3); where it cannot be, Easy is not offered.
+   - **Strict:** the sealed file Android put under `filesDir/backup/`, which is safe to leave there.
+   - **A place:** the file the person picks. **Phone to phone:** section 12.
 3. **Open it.** Easy: parse the plain body. Strict and a place: the person types the code,
    the check group is checked, then the container is opened (section 5.3) and the body parsed
    (section 3.4). A failure ends here with nothing written.
@@ -433,7 +572,7 @@ turn on a place they control and take the whole identity. See section 13.)
 5. **Build the new store in memory.** One engine operation, `backup_restore`, makes:
    - the identity from the body, a new registration ID, and **new** signed pre-key, Kyber
      pre-key and one-time pre-keys with new IDs;
-   - a **new** relay route and destination token, a new profile record, the friends as
+   - a **new** destination token (any internet route is made fresh and is not part of this version), a new profile record, the friends as
      contacts in a new phase **`restored`** (no session, no hint, no outgoing ciphertext),
      the groups in a new phase **`returning`**, the settings, and `device_epoch` from
      section 8;
@@ -444,8 +583,8 @@ turn on a place they control and take the whole identity. See section 13.)
    committed atomically, as every engine transaction is. **Nothing is sent, and no
    notice is scheduled, before the commit.** A crash before it leaves an empty store and the
    same restore can be tried again.
-7. **Delete the restored file** from the phone (overwrite then delete, best effort), and
-   say what Yap cannot check.
+7. **Delete what was restored** from the phone: the pending restore (Easy) or the restored sealed file
+   (Strict), overwritten then deleted, best effort. Say what Yap cannot check.
 8. **Then** the notices of sections 9 and 10 are scheduled, in the same transaction as step 6 so
    a crash cannot leave a restored phone that never tells anyone.
 
@@ -457,11 +596,31 @@ After a restore the new phone has no record of them, so nothing it sends reaches
 nothing they send is readable on it. The restore screen says so, and the person pairs again
 in person. This is a stated limit (section 13).
 
+### 7.1 A restore never enables remote adding
+
+**Added in v1.1 (7 December 2026, owner decision).**
+
+1. Friends are added only in person. A restore recreates only the contacts in the backup, each
+   with the identity key stored there. It adds nobody.
+2. Nothing received creates a contact: not a notice, a kind 2 reply, a kind 3, a bundle, a group
+   message or a catch-up piece. A notice is checked against a contact that already exists. With no
+   such contact there is no pair secret to open it, and it is dropped without work.
+3. A restore creates no invitation, link, QR or findable address that a stranger could use to pair.
+   The new phone's destination token travels only to existing contacts, inside signed notices.
+4. A friend who is not in the backup comes back only by pairing in person again. The same holds
+   for a friend whose notice is refused (section 8).
+5. After a restore, the backup setting is **Off**. No code or sealing key from the old phone is
+   carried over. The person turns a mode on again, which makes a new code (section 5.3.1).
+
+Tests: a stranger's notice and a copied group ID reach nobody and create no contact.
+
 ## 8. The device epoch
 
+**Changed in v1.1 (7 December 2026, answering review A3).** The rule that sets the epoch is unchanged. What is withdrawn is v1's claim that it
+orders stale backups and wrong clocks. It does not, and what it does give is stated below.
+
 Every identity has a **device epoch**, a 64-bit unsigned number kept in the engine state.
-The first phone has epoch `0`. It is the thing friends and groups use to decide which phone
-is current.
+The first phone has epoch `0`.
 
 **Proposed rule:** on restore, the new phone sets
 
@@ -471,36 +630,52 @@ device_epoch = max(backup.device_epoch + 1, floor(effective_time_ms / 1000))
 
 where `effective_time_ms` is the engine's effective time (the maximum of wall time and
 the monotonic clock rule in the endpoint contract), and **never less than the backup's
-epoch plus one**.
+epoch plus one**. The addition must be checked: if `device_epoch + 1` would overflow, the restore is
+refused.
 
-Why a time in seconds and not a plain counter:
+**What this gives, and what it does not.**
 
-- A counter restored from a **stale backup** repeats. Restore from backup A on phone P1,
-  lose P1, restore from the same backup on P2: both would claim the same epoch. A time-based
-  epoch is already larger on P2.
-- Two phones restoring in the **same second** from the same backup can still claim the same
-  epoch. Receivers treat that as a conflict (below), not as a tie to break silently.
+- It is a **time-ordered label**, not a global counter and not a rollback authority. The backup holds
+  the epoch of the day it was written. It does not know about a later restore.
+- Example: restore the backup on P1 at second 1,800,000,000. Friends record that epoch. Restore the same
+  backup on P2 whose clock reads 1,799,999,900. P2's epoch is **lower** than the one friends hold,
+  and they refuse it. P1's clock being two days fast does the same for almost two days.
+  v1 called an early clock harmless. It is not.
+- Two restores in the same second can give the same epoch. Different receivers may keep a
+  different first notice. A conflict message on one phone does not choose a winner on another.
 
-What receivers do (friends and groups, with the same rule):
+**What receivers do** (friends and groups, with the same rule). Each receiver keeps, per contact
+and per group member, `seen_epoch` and the digest of the notice that set it, inside the same
+snapshot transaction as the session change (section 9.4).
 
-- Each receiver keeps, per contact and per group member, `seen_epoch` and the digest of the
-  notice that set it, inside the same snapshot transaction as the session change (section 9.4).
-- **Accept** a notice whose epoch is **greater than** `seen_epoch`, and **not more than 2 days
-  ahead** of the receiver's working time in seconds (the same skew as other time checks
-  in the project).
-- **Refuse** an epoch that is lower than or equal to `seen_epoch`, **except** an exact repeat
-  of the notice already accepted (same digest), which is answered idempotently by re-sending
-  the stored reply.
-- An **equal epoch with a different digest** is shown to the person as "Someone is using
-  Ravi's identity on two phones" and nothing is accepted. It means a stolen backup, a
-  double restore in one second, or a bug. Keep the first until the person acts.
-- A **future** epoch (more than 2 days ahead) is held, not applied, until the receiver's time
-  catches up, up to 30 days, then dropped.
+- **Accept** a notice whose epoch is **greater than** `seen_epoch`, **and not more than 2 days ahead**
+  of the receiver's working time in seconds. This bounds what one receiver will accept against its
+  own clock. It proves nothing globally.
+- **Refuse** an epoch lower than or equal to `seen_epoch`, **except** an exact repeat (same digest),
+  answered by re-sending the stored reply at most once an hour (section 9.4).
+- **Equal epoch, different digest:** shown only **after** the signature has verified, as "Someone is using
+  Ravi's identity on two phones". Nothing is accepted. The first is kept until the person acts.
+  This is a **per-receiver** decision.
+- **A future epoch** (more than 2 days ahead) is **held**, not applied. Only a notice that has passed
+  every check of section 9.3 **except** the time check is held. At most 2 are held per contact, replaced
+  when one with a higher epoch arrives. Each is checked again at every start and whenever the clock
+  moves, and applied through the full section 9.3 when its epoch is within 2 days. A held notice
+  is dropped 30 days after it was received.
+- A notice whose `created` is earlier than the contact's `paired at` is refused: a new in-person
+  pairing starts the contact afresh.
 
-A wrong clock on the new phone is therefore not harmful if too early (the epoch is still at
-least the backup's plus one) and is limited to two days if too late. A phone whose clock is
-more than two days ahead can lock itself out of the *next* restore until real time passes.
-This is the same shape of limit as audit finding 3 and is named in section 13.
+**When an honest restore is refused.** If a friend refuses a notice for being below an epoch it has already
+seen, the restored phone gets no reply, retries for 30 days (section 9.6), then shows "Scan to
+reconnect" for that friend. The person pairs in person. Re-pairing replaces the contact, clears
+`seen_epoch`, and starts the epoch record empty, and the `paired at` rule above stops a notice
+from before the new pairing being replayed. A later restore from a phone with a sound clock gets a
+higher epoch and is accepted. This is the recovery path. It costs one in-person meeting per affected friend.
+
+**What "one device" means.** For each receiver, the notice with the highest accepted epoch is
+the current phone. Receivers can disagree for a while. A person with two phones both claiming to
+be them settles it by acting on the one they hold: a further move or restore carries a higher epoch
+and every receiver it reaches follows it. A time bound limits one receiver, so it cannot give a
+global ordering, and Yap does not claim one.
 
 The epoch is **not** a counter against message-key reuse. Section 9.5 does that.
 
@@ -512,13 +687,25 @@ After a restore the new phone has the friend's identity key, and, if Q1 is yes, 
 secret** the two phones share. The notice is a message in the existing one-to-one outer
 layer, so it uses the existing labels and wrappers:
 
-- The label and the outer key come from the pair secret for the week of the notice's
-  creation, **exactly as for any message** (rotating address labels sections 1, 3 and 5).
+- The label and the outer key come from the pair secret for the week in which **this envelope is
+  sent**, exactly as for any message (rotating address labels sections 1, 3 and 5). Changed in v1.1
+  (answering review A4): v1 said "the week of the notice's creation", which a receiver that has deleted
+  that week's secret cannot open.
 - A new outer-layer **content type `0x04`** ("new phone notice") is added next to `0x01` and
   `0x02`. A receiver accepts `0x04` only under a contact's own outer key.
 - The notice is authenticated by **an identity signature**, not by the outer layer. Anyone who
   holds the pair secret (the friend, the old phone, and the new phone) can wrap; only the
   identity key can sign.
+
+**Two times, kept apart** (answering review A4). The signed notice has one `created` time (inside the
+signature, never changed by a resend). Each transmission is an **envelope** with its own sending
+time, which picks the week for the label and outer key. Acceptance (section 9.3) opens the envelope under
+the receiver's current or previous week, and separately checks `created` against its 30-day rule.
+Kind 3 forwarding is wrapped the same way: by the friend, at the moment it is sent, under the current
+week of the friend's pair secret with the old phone. The restored phone steps its pair secret
+forward to the current week before sending (section 7 step 5, at most 520 steps). Pair secret
+retention is **unchanged**: nobody keeps old weeks longer to make this work. A friend who returns
+29 days later is reached by a notice created in week W and sent in week W+4 under W+4's label.
 
 **If Q1 is no**, there is no pair secret, no label and no outer key, so a notice cannot be
 sent. Each friend's row then shows "Scan to reconnect" and the person pairs again in person
@@ -565,6 +752,15 @@ local mesh v3.1 header at build time is a build task.
 | created (ms) | 8 |
 | signature (friend's identity key) over `"Yap new phone reply v1" || 0x00 ||` all above | 64 |
 
+**Checking a kind 2 reply** (added in v1.1, answering review A5). In this order: the outer layer opens
+(content type `0x04`); length exactly 133; tag and kind; the signature verifies under the **contact's
+stored identity key**; the epoch and the notice digest equal those of **this phone's outstanding notice**
+for that contact (any other digest is a stale or crossed reply and is dropped without effect);
+`created` is within the notice's 30-day window. On success the phone installs the receiver hint, stops
+retrying the notice, and moves the contact to `awaiting_bootstrap` (section 9.4). **A reply never makes
+a contact ready and never ends the wait for the bootstrap.** At most 4 reply attempts per contact per
+day are charged before the signature check.
+
 **Kind 3, superseded (friend to the old phone).** Exactly **1,939** bytes: `YNP1`, kind `03`,
 then the exact 1,934 notice bytes. Section 11 says when it is sent.
 
@@ -580,37 +776,84 @@ refused by libsignal's used-base-key record for the last-resort keys, which Yap 
 
 In this order, cheapest first, and **nothing is changed until all pass**:
 
-1. The outer layer opens under the contact's pair secret for the creation week (current or
-   previous), with content type `0x04`. A stranger cannot produce this.
+1. The outer layer opens under the contact's pair secret for the **envelope's** week (current or
+   previous, section 9.1), with content type `0x04`. A stranger cannot produce this. A notice
+   from a sender who is not an existing contact is dropped here (section 7.1).
 2. The length is exactly 1,934; the tag, kind and purpose are right.
 3. The recipient identity is this phone's own.
-4. `created` is within 30 days before and 2 days after the working time, and the epoch
-   rule of section 8 passes.
+4. `created` is within 30 days before and 2 days after the working time, is not before the
+   contact's `paired at`, and the epoch rule of section 8 passes.
 5. The signature verifies under the **contact's stored identity key**, the key this person
    verified or accepted when pairing, and the bundle's identity key is the same key.
 6. The bundle verifies (the two signatures, the Kyber key length, the purpose).
-7. The attempt count: at most 4 notice attempts per contact per day, counted before steps 5
-   and 6, the same shape as the group set-up limit (group encryption section 3.2).
+7. The attempt count: at most 4 notice attempts per contact per day, the same shape as the group
+   set-up limit (group encryption section 3.2). It is listed last but **runs before steps 5 and 6**
+   (changed in v1.1, B2), as a separate durable, non-refundable charge. A later failure does not give the
+   attempt back. "Nothing is changed" below means security state; this counter is the exception.
 
 A notice that passes means: **whoever holds the identity key signed it.** It does not mean
 the same human holds it, and the person's friends are told so (section 9.6).
 
-### 9.4 What the friend's phone does, in one transaction
+### 9.4 Sessions and acknowledgements: the transitions
 
-1. **Retires the old session** by the operation the endpoint contract already defines for
-   re-pairing: it removes the old hint and session, cancels outgoing ciphertext for that
-   contact, marks affected history "unconfirmed" and removes old pairing control records.
-   It does not recall copies held elsewhere.
-2. Records `seen_epoch`, the notice digest, the new destination token and the new hint.
-3. Builds the kind 2 reply and stores its exact bytes for re-sending.
-4. Opens a new session **to the notice's bundle** and creates the bootstrap, kind `03`, with
-   the existing bootstrap rules (the empty first message; reply kind `04`). The friend is the
-   **initiator** here, whatever the identity order, because it is the only side holding the
-   other's bundle. If both phones sent notices at once (both restored), the smaller identity
-   key initiates and the larger answers. Both then use the bundle in the other's notice.
-5. Shows the note in the chat, and shows it before the first new message.
+**Changed in v1.1 (7 December 2026, answering review A5).** v1 described one friend's side in five steps. That cannot cover both phones
+restoring, crossed messages or restarts. This section replaces it. It is a proposal that needs the
+second review, and the engine's code does not do it yet.
 
-Everything is committed before anything is sent or acknowledged, as in the endpoint contract.
+**What each phone keeps, per contact**, in the same snapshot as everything else:
+
+- `peer_epoch` and `peer_digest` (the notice last accepted) and the peer's receiver hint;
+- `own_notice`: this phone's outstanding notice (bytes, digest, created), with the **private keys
+  and replay record** of its purpose-3 bundle;
+- `reply_cache`: the exact kind 2 bytes sent for the accepted notice;
+- `session_tag`: the digest of the notice whose bundle the contact's current session was built from.
+  A session made by ordinary pairing has no tag;
+- a state: `normal`, `notice_sent`, `awaiting_bootstrap`, `bootstrapping`, `ready`, `needs_scan`.
+
+**Who opens the session.** Exactly one session is built per accepted notice, by the phone that holds
+the other's bundle. When only one phone restored, the friend opens it to the restored phone's bundle.
+When **both** restored, the **smaller identity key opens** to the larger's bundle. The larger never
+opens first. If it has accepted the smaller's notice and **24 hours** pass with no bootstrap, it opens
+its own session as a fallback (the smaller's phone may be lost). If both sessions then exist, the one
+the smaller identity opened is authoritative and the other is retired when its tag is seen. This race
+is the only case where two sessions can briefly exist.
+
+**Retirement is by tag.** Accepting a notice retires the contact's sessions that have **no tag or an
+older tag** (the removal operation that the endpoint contract defines for re-pairing: old hint and
+session removed, outgoing ciphertext for that contact cancelled, affected history marked
+"unconfirmed", old pairing control records removed). It **never** retires a session tagged by the
+exchange in progress, and never one this phone accepted from its own outstanding notice. The current
+`retire` operation also removes the contact and identity pin, so the build extracts only the effects
+listed here and keeps the restored friend (B2).
+
+| # | Event | What the phone does (one transaction, committed before anything is sent) | State after |
+| --- | --- | --- | --- |
+| 1 | Valid notice (section 9.3) from a friend, and this phone **did not restore** | Retire older or untagged sessions. Record `peer_epoch`, digest, hint. Build and cache the kind 2 reply and send it. Open a session to the notice's bundle and send the bootstrap (existing bootstrap rules: empty first message, reply `04`), tagged with the notice digest. | `bootstrapping` |
+| 2 | Valid notice, this phone **restored** (has `own_notice`), and its identity key is the **smaller** | As row 1. Keep `own_notice` and its keys. | `bootstrapping` |
+| 3 | Valid notice, this phone restored, identity key the **larger** | Record, cache and send kind 2. Do **not** open a session. Start the 24-hour fallback timer. | `awaiting_bootstrap` |
+| 4 | Kind 2 arrives (section 9.2 checks pass) | Stop notice retries. Keep the bundle private keys. Install the hint. | `awaiting_bootstrap` |
+| 5 | A bootstrap arrives from the contact, built on `own_notice`'s bundle, in `notice_sent`, `awaiting_bootstrap` or (rows 3 and 7) before the peer's own notice | Accept by the existing bootstrap rules, using the pinned identity key. Tag the session with `own_notice`'s digest. Send reply `04`. A bootstrap on this bundle proves the sender accepted this phone's notice, even if the kind 2 was lost. | `ready` after the existing readiness rule (first confirmed reply) |
+| 6 | A bootstrap arrives that is **not** built on `own_notice`'s bundle, or arrives with no outstanding notice | Refuse. No session is made. | unchanged |
+| 7 | Bootstrap (row 5) arrives **before** the peer's notice (both restored) | Accept as row 5. When the peer's notice arrives later: record it, send kind 2, retire **nothing tagged**, and do not open a second session. | `ready` |
+| 8 | A **newer** notice (higher epoch, different digest) arrives while an earlier exchange is unfinished | Discard the session and cached reply of the earlier notice. Treat as row 1, 2 or 3. | as the row |
+| 9 | This phone's **own** newer notice replaces `own_notice` | Keep the old bundle keys until the kind 2 for the newer notice arrives or the old notice is 30 days old, whichever is first. | `notice_sent` |
+| 10 | Same notice again (same digest) | Re-send `reply_cache`, **at most once per hour per contact**. Nothing else changes. | unchanged |
+| 11 | Equal epoch, different digest | Section 8 (conflict, after the signature verifies). Nothing is applied. | unchanged |
+| 12 | Lower epoch | Refuse without effect. | unchanged |
+| 13 | A notice is lost | The restored phone retries (1 hour, then daily) until a kind 2 arrives or 30 days after `created`. | `notice_sent` |
+| 14 | A kind 2 is lost | The retried notice (row 10) gets the cached reply again. | unchanged |
+| 15 | A bootstrap is lost | The opener retries by the existing bootstrap retry rules, no longer than 30 days after the notice's `created`. | unchanged |
+| 16 | The 30-day deadline passes without `ready` | Delete the bundle's private keys and replay record. Show "Scan to reconnect". | `needs_scan` |
+| 17 | The phone restarts at any row | Every row's change is in one snapshot transaction, so it resumes in the stored state. Nothing is sent before the commit. | as stored |
+
+**Pre-key retention.** `own_notice`'s bundle private keys and replay record are kept until a session
+has been made from the bundle, or 30 days after `created`, or the supersession of row 9. They are not
+deleted when a kind 2 arrives (rows 4 and 5).
+
+**What can be promised.** After `ready`, there is one authoritative session per contact, except in the
+24-hour fallback race of the opener rule. The chat shows the note "Ravi set up Yap on a new phone" before
+the first new message. Everything is committed before anything is sent or acknowledged, as in the endpoint
+contract.
 
 ### 9.5 Why no message key can repeat
 
@@ -647,7 +890,7 @@ It costs one step per friend.
 The new phone sends a notice to each contact and **resends it** with backoff (1 hour, then
 daily) for up to 30 days, or until the friend's reply arrives. The envelope lifetime is
 unchanged (24 hours); each resend is a new envelope with the same notice bytes and a fresh
-outer wrapper under the current hour. A friend who was offline for a week still gets it,
+outer wrapper under the pair secret's week and hour **at the moment it is sent** (section 9.1). A friend who was offline for a week still gets it,
 inside the 30 days.
 
 ## 10. Rejoining groups
@@ -666,7 +909,7 @@ late member: **an address** for them, **current keys** from each other member, a
 
 ### 10.2 A new signed event: `MemberReturn`
 
-**Proposed. Needs the owner's approval and a `groups/` change.** The next free
+**Changed in v1.1 (7 December 2026, answering review A7, A8, A9 and A10).** **Proposed. Needs the owner's approval and a `groups/` change.** The next free
 event number is assigned at build time (numbers 18 to 23 are taken or planned; do not hard
 code this document's choice).
 
@@ -676,27 +919,60 @@ code this document's choice).
 | new **catch-up bundle** (`YGK1`, purpose 1) | 1,784 |
 | new **fallback inbox key** | 32 |
 
-Signed by the member's identity key, like every governance event, with the heads from the
-rejoin record as parents. It is about 1.9 KB, well inside the event limit.
+Signed by the member's identity key, like every governance event, with the heads from the rejoin
+record as parents. With 16 parents under the current event framing it is **2,451 bytes**, not the
+"about 1.9 KB" v1 said.
 
-**Validity** (`check`): the author is an active member at the event's parents; its epoch is
-greater than the member's last `MemberReturn` epoch in the log (0 if none); the bundle
-verifies, belongs to the author, and has purpose 1. A `MemberReturn` by someone who is not an
-active member at its parents is **stored and ignored**, like any other invalid event. So a
-stranger with a copied group ID, a removed member, or a member who has left, cannot use it:
-the stranger has no key that signs as an active member.
+**What it changes, and what it does not.** A `MemberReturn` replaces the member's **address material**
+(catch-up bundle, fallback inbox key) and records their device epoch. It never changes membership, roles,
+votes, proposals or any other governance state. A member who has left or been removed in the resolved
+state stays out, whatever parents the return cites. This is the answer to review A8 for v1.1.
 
-**Apply:** the member's catch-up bundle and fallback inbox key are replaced; their recorded
-`device epoch` is raised.
+**Validity (`check`) is parent-relative and does not depend on time.** It looks only at the event and
+the state at its parents: the author is an active member **at those parents**, and the bundle
+verifies, belongs to the author and has purpose 1. There is **no** wall-clock test and **no**
+"last return in the log" test in validity. An event that fails is stored and ignored, as for any invalid
+event. A stranger with a copied group ID cannot author one.
 
-**Ordering of a member's key generations.** A member's sending-key generation is ordered by
-`(device epoch, generation)`, epoch first. A hand-over under a lower epoch than the one held
-is refused, and a new epoch starts the generation count again (group encryption section 3.6 keeps
-the "never accept an older one in place of a newer one" rule). That is what stops a stale phone's
-keys replacing the new phone's.
+**The effective return** (deterministic, from the set of events alone). For each member, the effective
+`MemberReturn` is the valid one with the **highest epoch**. Equal epochs: the one with the **lowest
+event hash**. It does not depend on arrival order. Tests insert the same events in every order and
+compare both `insert_with_state` and a full replay: the results must be identical.
 
-**Open question Q4:** whether a member's later events that are **not** causally after their
-`MemberReturn` (made on the old phone) are ignored. See section 11.
+**Receive admission is temporary and separate.** A receiver that first sees a return live applies
+the two-day clock rule to decide whether to act **now** (rotate its key, release a hand-over) or
+hold the event. A held event is neither invalid nor lost, and the log's validity never changes as
+time passes.
+
+**Before releasing keys** a receiver requires that the member is **currently active** in its resolved
+state and that this is their effective return. An author who was active at the cited parents but has
+since left or been removed gets nothing. A return that is concurrent with a removal is stored, has no
+effect on membership, and releases no keys while the removal stands.
+
+**Key generations and the epoch** (A9). v1's line "ordered by (epoch, generation)" was not tied to the wire
+format. Proposed, for review:
+
+- The sender-key hand-over gets version 2, `YGH2`: `YGH1`'s fields plus an **8-byte epoch inside the
+  already-authenticated body**. A `YGH1` is read as epoch 0.
+- Order is `(epoch, generation)`, epoch first. Each member's high-water mark is that pair. It is
+  never reset to admit a lower epoch, which keeps old queued hand-overs powerless.
+- A hand-over whose epoch is below the member's effective-return epoch is refused. One above any return
+  seen is held for at most 24 hours (the old-key retention) and at most 4 per member, until the return arrives.
+- Every record indexed by generation (duplicate records, acknowledgements, retained keys, the
+  identities behind labels and inboxes) is indexed by `(epoch, generation)`. Existing records mean epoch 0.
+- Once a member's effective return with epoch E is applied, messages from that member under an epoch below E are
+  refused at once, with no 24-hour grace. Other members' pre-return generations keep their usual 24
+  hours.
+- **Rotation (Q3).** Every continuing member rotates their own sending key when they **apply another
+  member's effective return**. The signed return in the log is the evidence. Rotation follows the removal
+  schedule of group encryption section 3.9. A member's own device epoch does not change.
+- **Session order.** The new catch-up session with the returned member is made and its answer decrypted
+  **before** the older session with that member is retired, and processing the return never retires the very session needed to answer it.
+
+These are protocol rules, not comparison tweaks. They need the review the group request describes.
+
+**Open question Q17:** whether v1.1 drops the v1 group rule (Q4) that ignored a member's later events
+that are not causally after their return. See section 11.4.
 
 ### 10.3 The steps
 
@@ -704,32 +980,43 @@ keys replacing the new phone's.
    not mark itself able to read or write.
 2. For each rendezvous member (up to 8), it opens a fresh session to that member's catch-up
    bundle and sends a **catch-up piece** to that member's fallback inbox, as catch-up works
-   today (group encryption section 3.11). The piece's first payload is the **permitted first
-   payload** (the sender's current bundle and log heads) **plus the `MemberReturn` event**. The
-   event is a signed, public-to-members governance event and carries no key, so it does not
-   widen what a captured catch-up key can open. Whether the first-payload rule allows it is
-   a point for the reviewer, and the group review request says so.
+   today (group encryption section 3.11). Changed in v1.1 (A10): the first payload is **exactly the
+   permitted first payload and nothing more** (the sender's current bundle and log heads). v1 appended
+   the `MemberReturn` to it and said it "carries no key". That was wrong: the return carries a 32-byte
+   fallback inbox key, which would be new traffic-recognition material for anyone who later obtains the
+   rendezvous member's retained catch-up keys. It also cannot fit: the existing first-payload decoder
+   refuses extra bytes, and a 16-parent return (2,451 bytes) plus a 16-head payload (2,304 bytes) total
+   4,755 bytes before encryption and framing, over the 4,096-byte piece. The accepted exposure of the
+   restricted payload is therefore **unchanged**.
 3. Members apply the set-up limits that already exist: the sender must be an **active member**
-   (cheap check before the expensive post-quantum work), at most 4 new sessions a day per
-   member. This is the exact case section 3.2 of group encryption names ("after a restore,
-   say, waits a day"). The new phone therefore spreads its set-ups and may take a day to reach
-   everyone.
-4. A member that processes the event: replaces the bundle and inbox key, **retires** its session
-   and keys for the old phone (the sessions in group encryption sections 3.6 and 3.11), answers
-   with its own bundle and log heads over the new session, and, once the answer is decrypted,
-   resynchronises the log and sends its **current sending key** as for a late joiner (section
-   3.7 and 3.3 step 6). The returned member never receives older keys, so **messages sent while they
-   were away stay unreadable** and the chat starts fresh, as the plan says.
-5. The returned member's phone sends its **own new** sending key to each member that
-   answered, as every member does after admission.
-6. Until a member answers, the group shows "Waiting for members". After 7 days with no answer
-   it shows "This group may have changed. Ask a member." The person can leave it.
+   (cheap check before the expensive post-quantum work). The limit of 4 new sessions a day is **per sender
+   identity on each receiving phone**, shared across groups. It is not a global limit on destinations: a
+   returning member can reach 127 different peers in one group without waiting, and a peer who shares
+   several groups with them can reach its own allowance. Receivers also face the phone-wide limit of
+   64 attempts an hour. The delay is therefore load- and topology-dependent, not "a day".
+4. A member that accepts the session answers with its own bundle and log heads over it, as catch-up
+   does today. **Then** the returning phone sends the `MemberReturn` as an ordinary log piece over the
+   established session (one piece, 2,451 bytes at most, within the 4,096-byte piece). The inbox key
+   therefore travels only inside the established session.
+5. A member that receives and applies the effective return (section 10.2): replaces the bundle and inbox
+   key, **retires** its older session and keys for that member (after the new session is in place), rotates
+   its own sending key, resynchronises the log, and sends its **current sending key** as for a late joiner
+   (sections 3.7 and 3.3 step 6 of group encryption). The returned member never receives older keys, so
+   **messages sent while they were away stay unreadable** and the chat starts fresh, as the plan says.
+6. The returned member's phone sends its **own new** sending key (a `YGH2` at its new epoch) to each
+   member that answered, as every member does after admission.
+7. Until a member answers, the group shows "Waiting for members". After 7 days with no answer it
+   shows "This group may have changed. Ask a member." The person can leave it.
+8. **The returning store has no log.** It must authenticate a full log from genesis, bind it to its
+   saved heads, and enable normal operations only once current membership is established. If every saved
+   rendezvous member has restored or replaced their bundle and inbox, the saved catch-up address no longer
+   works. The group then shows an honest in-person recovery path and does not promise automatic return
+   (B4).
 
-**Key change on a return** (Open, Q3). Every member changing their sending key on a return
-(with no removed party) is what stops the **old phone** reading group messages from then
-on. It costs a full set of hand-overs, as a removal does (group encryption section 3.9: about
-16,000 in a full group of 128). The alternative is to rely on the weekly key change, so the old
-phone could read for up to a week. This is a cost and risk decision for the owner.
+**Key change on a return (Q3, accepted).** Every member changing their sending key on a return
+(with no removed party) is what stops the **old phone** reading group messages from then on. It
+costs a full set of hand-overs, as a removal does (group encryption section 3.9: about 16,000 in
+a full group of 128).
 
 ### 10.4 A returning member, a stranger, and a stolen copy
 
@@ -773,29 +1060,45 @@ flag back (a `GroupInfo` record is whole: the winner decides everything).
 
 ## 11. The old phone
 
+**Changed in v1.1 (7 December 2026, answering review A6 and A8).**
+
 ### 11.1 What friends and groups do
 
-- **Friends:** after a valid notice (section 9.4) they have retired the old session and
-  address all new messages to the new phone only. Anything the old phone sends carries the old
-  receiver hint, which is **unknown**, and unknown hints are dropped without work
-  (endpoint contract).
-- **Groups:** members retire sessions and keys for the old phone (section 10.3 step 4). The old
-  phone's messages arrive under an older epoch and are refused.
+- **Friends:** after a valid notice (section 9.4) they have retired the old session and address
+  all new messages to the new phone only. How they then notice traffic from the old phone is
+  section 11.2. It is **not** by hint: ordinary messages carry fresh random hints, so a retired hint is
+  never seen again, and the tombstone lookup in v1 could not work.
+- **Groups:** members refuse the returned member's older epoch (section 10.2). The old phone's
+  messages under an older epoch are refused.
 
 ### 11.2 How the old phone itself learns
 
 It may be off, lost or in a drawer. If it comes back and is in use:
 
-1. **A friend receives a message under a retired hint** within 30 days of retiring it. The
-   friend keeps a small **tombstone** (the retired hint and the epoch) for that long, so it
-   can recognise it. It sends **one kind 3 message** (section 9.2) to that contact, at most
-   once per 24 hours, wrapped under the pair outer key (which both phones share). Kind 3
-   holds the exact signed notice, so the old phone can check it with **its own** identity key:
-   it needs no trust in the friend. The friend cannot invent one, only replay a real notice,
-   and replay is harmless: the old phone acts only on a notice whose epoch is **greater** than its own.
-2. **A group the old phone is still in** delivers `MemberReturn` as part of the log, if it
-   can still receive it (it cannot after the key change in section 10.3, which is why Q3
-   matters).
+1. **A friend recognises obsolete traffic from a contact.** The friend's phone keeps a **tombstone** per
+   contact for 30 days after accepting a notice (the epoch and the date). Both phones still hold the pair
+   secret, so the old phone's messages pass the labels and the outer layer. When a message passes the outer
+   layer for a contact with a live tombstone, the phone tries the inner message against the **one**
+   current session of that contact. It never makes a session from it, and never reads a bootstrap from
+   it other than one that matches row 5 of section 9.4. If the inner decryption fails, that counts as
+   obsolete traffic. At most **8 failed inner decryptions per contact per hour** are attempted, charged
+   before the work. Beyond that the message is dropped without inner work. Each such failure may
+   send **one kind 3** to that contact, at most once per 24 hours, wrapped under the current week
+   (section 9.1). The new phone may receive that too (for example after a desynchronised ratchet). It
+   ignores it, since the epoch is not greater than its own.
+2. **Checking a kind 3** (the old phone, in this order): the outer layer opens; length exactly 1,939;
+   tag and kind; the embedded 1,934-byte notice names a **recipient equal to the stored identity of
+   the contact that wrapped it**; its signature verifies under **this phone's own identity key**;
+   the bundle verifies and is purpose 3; `created` is within 30 days before and 2 days after the working
+   time; and its epoch is **greater than this phone's own**. At most 4 kind 3 attempts per contact per
+   day are charged durably before the signature work. The outer secret alone is not proof of a restore;
+   the signature is. The friend cannot invent a notice, only replay a real one, and replay is harmless
+   since the old phone acts only on a greater epoch.
+3. **A group** delivers the return to the old phone as part of the log, if it can still receive it (it
+   cannot, after the key change in section 10.2, which is why Q3 matters).
+4. **Limits, stated:** a phone that stays offline longer than the tombstone period is not told;
+   a friend who is not in the backup never learns; and a group whose new keys the old phone cannot receive
+   delivers nothing to it.
 
 ### 11.3 What the old phone does (Proposed)
 
@@ -806,25 +1109,33 @@ survives a restart:
   is refused);
 - the app shows "Yap is now on another phone. This phone is no longer this person's Yap."
   and offers **Erase this phone's Yap data** (the existing reset);
-- it does **not** wipe itself without being asked (**Open question Q6**). Automatic wiping
+- it does **not** wipe itself without being asked (Q6, accepted). Automatic wiping
   would let anyone holding a stolen backup and code wipe the real person's working phone by
   sending a notice. Locking gives them the same power to **lock** it, which is already part of the
   threat in section 13.
 
-### 11.4 If the old phone keeps sending
+### 11.4 If the old phone keeps sending (open, Q17)
 
-- To a friend that has retired it: dropped (unknown hint), and one kind 3 is sent back.
+- To a friend that has retired it: the failed inner decryption of section 11.2, which may send one
+  kind 3.
 - To a group, after the key change: its sending key is refused (a lower epoch), and it cannot
   read the new keys.
-- **Authoring governance events** as the member is the part that is **not** solved by the
-  above. The old phone holds the identity key, so its signed events are valid by signature
-  and by the rules. **Open question Q4:** a rule that an event authored by a member is
-  **ignored** unless it is the member's latest `MemberReturn`, has it as an ancestor, or is
-  an ancestor of it. That rule makes the old phone's later events (votes, proposals, a leave)
-  inert, deterministically, from the log alone. Its cost is that an event made on the old
-  phone *just before* the person moved, and not yet seen by the new phone, is lost. It is a
-  governance rule change and needs the owner's decision. Without it, an old phone that still
-  has the log and can still send is still able to act as the member.
+- **Authoring governance events** as the member is the part the above does not stop. The old
+  phone holds the identity key, so its signed events are valid by signature and by the rules.
+  v1's Q4 proposed ignoring any event by a member that is not the latest `MemberReturn`, its ancestor
+  or its descendant. The review found two faults:
+  1. **It can undo governance.** Take backup heads H, then a valid `Leave` L by member M. M restores from that
+     backup and signs a return R with parents H. L is neither an ancestor nor a descendant of R, so L is
+     ignored, and R passes the parent check. M, who left, is back. A sponsor's admission or a decisive
+     vote can disappear in the same way, leaving other authors' events relying on state that is gone.
+  2. **It does not stop a hostile old phone.** That phone holds the same identity key. It can cite R as an
+     ancestor, or author its own higher-epoch return, and pass the ancestry test. Ancestry is not device
+     authentication.
+  Proposed for v1.1: **Q4 is withdrawn** (Q17, option 1). No event is ignored merely for being made on an old
+  phone, and `MemberReturn` changes no governance state (section 10.2). An honest old phone locks on
+  hearing of the move. An old phone that has not heard acts as the member, like any member, under the
+  group's ordinary rules. A hostile one is a stolen identity (section 13). Option 2 holds the feature until a
+  reviewed governance specification says which effects may be undone.
 
 **The honest summary for the screen and for the owner:** "the old phone stops working" is a
 property of honest software and of the friends and members who follow the epoch. It is **not**
@@ -894,26 +1205,54 @@ version or transport, has trailing bytes, or whose address is not on a private r
 2. **One attempt.** The new phone accepts one connection that passes the handshake, then
    closes the listener. At most 3 failed handshakes end the attempt. The key is wiped on
    success, failure or expiry. A QR is never reused, and a restart makes a new one.
-3. **A comparison code.** After the handshake both phones show six digits made from the
-   handshake hash:
-   `sas = HKDF-SHA256(ikm = handshake hash, salt = "Yap transfer code v1", info = "")`, first 4
-   bytes as a number modulo 1,000,000, shown as `123 456`. The person looks at both screens.
-   **Why:** the QR is on a screen. Someone who photographed it could connect to the new phone
-   before the real old phone. They would get a different handshake hash and a different code,
-   so the person sees two codes that differ. The old phone then also shows "Move <name>'s Yap
-   to this new phone?" and the **old phone's confirmation is required before anything moves**.
+3. **Confirming it is the right phone (open, Q18).** **Changed in v1.1 (7 December 2026, answering review A11).** v1's six-digit code is **withdrawn**.
+   The trace: someone who photographed the QR knows the PSK input and can intercept the local connection.
+   They finish one Noise session as initiator to the new phone, and act as responder to the real old phone.
+   Having learnt the new phone's six digits, they vary their responder ephemeral key on the old-phone leg, offline,
+   until the truncated code matches (about a million tries). `NNpsk0` does not commit that key before it sees
+   the initiator's message, and the "3 failed handshakes" limit counts online attempts, not this search.
+   Matching codes would make both people confirm while the attacker reads the backup. Even without a search, two
+   different handshake hashes can give the same six digits. Shortening a full channel-binding hash to six digits
+   is not made safe by being a hash. The target is: **an active attacker on the local network, who has
+   photographed the first QR, cannot make either phone accept a handshake the other did not make.**
+   - **Option 1 (recommended): a second scan.** After the handshake both phones compute
+     `confirm = HKDF-SHA256(ikm = handshake hash, salt = "Yap transfer confirm v1", info = "")`, all 32 bytes.
+     The **old phone shows it as a QR; the new phone scans it** and compares it with its own value.
+     A mismatch aborts and nothing moves. No person compares digits. To pass, the attacker needs the same
+     256-bit handshake hash on both legs, which means relaying the real keys, not interposing.
+   - **Option 2:** a long comparison by eye (24 digits, about 80 bits, in groups of four).
+   - **Option 3:** keep six digits. Not recommended: the review's trace applies.
+   The old phone's on-screen "Move <name>'s Yap to this new phone?" confirmation is still required
+   before anything moves. Whatever is chosen is reviewed before it is built.
 4. **Messages** inside Noise (one type byte, then fixed fields, trailing bytes refused, wrong
-   phase aborts): `01` ready (new to old), `02` code confirmed (each side, 1 byte), `03` data
+   phase aborts): `01` ready (new to old), `02` confirmed (each side, 1 byte), `03` data
    (`seq` 4, `len` 2, bytes; at most 60,000 bytes per message), `04` end (total length 4,
    SHA-256 of the body), `05` committed (new to old), `06` refused (new to old, one reason
-   byte).
-5. **What moves.** The same `YBK1` body a backup would hold (section 3.2), built in the old
-   phone's engine. Nothing moves until both people confirm. The new phone parses and checks it
-   strictly, commits (section 7 steps 5 and 6) and answers `05`. **The old phone locks itself
-   (section 11.3, `moved`) only after `05`.** If the connection fails before `05`, nothing
-   changes on the old phone, and the new phone has committed nothing. If it fails after the new phone
-   committed but before the old phone heard, the notices and a kind 3 reply (section 11.2)
-   still lock the old phone later.
+   byte). The phase and record table, exact handshake lengths, sequence order and duplicates, cumulative
+   size checked before allocation, timeouts and cancellation are build-stage work (B7).
+5. **What moves, and what is durable.** (Changed in v1.1, answering review A12; the choice in the last
+   row is Q19.) The same `YBK1` body a backup would hold (section 3.2), built in the old phone's
+   engine. Nothing moves until both people confirm. v1 said that if the connection fails before `05` the
+   new phone "has committed nothing". That is false: the new phone can commit and then lose the link
+   before `05` reaches the old phone. An acknowledgement cannot make two separate commits
+   simultaneous, so the text no longer promises it.
+
+   | Boundary | Old phone | New phone | What the person sees |
+   | --- | --- | --- | --- |
+   | Before any data | active | empty | "Didn't start." A new QR is made. |
+   | During data, link drops | active | empty (memory discarded) | "Move interrupted. Nothing changed." True: nothing is committed. |
+   | After the body is received and verified, before commit | writes `transfer_pending` (durably) when it sends `04`, **still active** | verified in memory | progress |
+   | After durable commit, before `05` is sent | `transfer_pending` | `committed`. Notices (sections 9 and 10) are scheduled in the same transaction and start **now**, not after `05`. | new phone: "Yap is now on this phone." |
+   | `05` sent, never received | `transfer_pending` | `committed` | old phone: "Didn't hear back. Check the new phone." with "It worked: lock this phone" and "It didn't: keep using this phone" |
+   | `05` received | `moved` (persisted **before** the screen changes) | `committed` | normal |
+   | Restart | `moved` stays `moved`. `transfer_pending` shows the "Didn't hear back" screen. | `committed` continues its notices | |
+
+   A second transfer into a phone that already holds Yap is refused ("This phone already has Yap").
+   Recovery after a lost `05` does not need the link: the person's tap, or a valid higher-epoch
+   notice or kind 3 reaching the old phone, locks it. Until then **two phones can briefly hold the identity**.
+   That is accepted and stated. Receivers resolve it per section 8, and the old phone's screen tells
+   the person. Whether the old phone stays active while it is in doubt (recommended) or locks as soon as
+   it has sent everything is Q19.
 6. **After.** The new phone sends its notices (sections 9 and 10) with a new device epoch
    (section 8).
 7. **What it does not move:** messages, queued outgoing messages and anything section 3.1 does not
@@ -924,8 +1263,8 @@ version or transport, has trailing bytes, or whose address is not on a private r
 
 **What this protects against:** a cloud provider or someone who copies a backup file (they
 need the screen lock, the recovery code, or both, depending on the setting); a friend, a
-stranger or a replayed notice moving a person to a phone they do not hold; a rolled-back or
-duplicated restore reusing a message key; a phone that is lost and found again acting as if
+stranger or a replayed notice moving a person to a phone they do not hold; a restore, or a second restore of the same backup, repeating a message key (a rolled-back
+receiver store is a separate, unsolved problem); a phone that is lost and found again acting as if
 nothing happened; a stranger who has only a group ID.
 
 **What it does not protect against:**
@@ -939,8 +1278,11 @@ nothing happened; a stranger who has only a group ID.
 | **A lost recovery code** | The backup cannot be opened by anyone, Yap included. Strict then gives nothing. The plan accepts this. |
 | **A cloud provider for "a place"** | Sees a sealed file, its size (padded to 4 KiB steps), and when it changes. It cannot read it. It can delete or hold it back. |
 | **A friend added after the last backup** | Is not in it. After a restore the person pairs with that friend again. |
-| **An old phone that is hostile** | Holds the identity key. Section 11.4 applies: it may still author events as the member unless Q4 is decided yes. |
-| **A wrong clock** | The epoch is at least the backup's plus one, so a too-early clock is harmless. A clock more than two days ahead can block the next restore until real time passes (audit finding 3's shape). |
+| **An old phone that is hostile** | Holds the identity key and can author events as the member. No ancestry rule can tell it apart (section 11.4: ancestry is not device authentication), so v1.1 does not claim one. Honest software on the old phone locks itself. |
+| **A wrong clock, or a stale backup restored twice** | A friend refuses a notice whose epoch is below one it has seen, so an early clock can make an honest restore refused (section 8). The person pairs in person again. A clock more than two days ahead is held, not applied, until time catches up. |
+| **Who can recognise backup holders' traffic** | Someone who holds a backup can recognise that person's pair labels from the saved week onwards, indefinitely, and group catch-up traffic from the saved rendezvous inbox keys. Re-pairing replaces a compromised pair secret. |
+| **Restored verified marks** | They are assertions recovered with the identity backup, not a new in-person verification. |
+| **A large photo** | A small compressed image can decode to a large one. The reader limits decoded size before showing it. |
 | **Rolled-back receiver store** (audit finding 4) | Not solved here (section 9.5, item 6). |
 | **A modified app** | Can ignore `BackupPolicy`, keep an old backup, and ignore the epoch on its own phone. |
 | **A readable body during a backup** | A body is built briefly to be handed to Android (section 6.2). A process dump at that moment could see it. Yap's secrets are in memory anyway (audit finding 6, JNI). |
@@ -957,7 +1299,7 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   limit; non-zero padding; a length that is not a multiple of 4,096; **trailing bytes** after
   the padding, after the tag, after a notice, after a QR; invalid UTF-8; a private key that does
   not make the public key; a duplicate friend or group; a friend equal to oneself;
-- a body or container above 2 MiB is refused before parsing; parsing a refused input changes no
+- a body above 2,097,152 bytes, or a container above 2,097,220, is refused before parsing; parsing a refused input changes no
   state;
 - a backup **never contains ratchet or session state**: decode a real engine's backup and
   assert that it holds exactly the fields in section 3 (checked by decoding it, as the plan asks);
@@ -972,7 +1314,8 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
 - two containers from the same code have different keys (different salts) and nonces;
 - the recovery code is never found in the snapshot, `ChatPrefs`, logs, saved state or the
   restored file;
-- the plain Easy body is not on storage before or after a backup run (check the directory).
+- the plain Easy body is not on storage before or after a backup run (check the directory); a process killed
+  mid-run leaves the file only until the next start, when the sweep removes it (section 6.2).
 
 **Restore:**
 - restore into a non-empty store is refused; into an empty one it succeeds and commits **once**;
@@ -984,7 +1327,8 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   that no (key, nonce) pair and no ratchet public key is shared; restore an older backup after
   a newer one and assert the epoch still rises;
 - a pair secret older than 520 weeks is refused; a normal one steps forward to the same value the friend holds;
-- a clock more than 2 days ahead of `created` is refused with "Check your clock".
+- a backup whose `created` is more than 2 days ahead of the restoring phone's clock is refused with "Check your
+  clock" (v1 wrote this the other way round).
 
 **The notice (friends):**
 - a genuine notice is accepted and the old session is retired in one step; messages queued for the
@@ -995,9 +1339,10 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   with a different digest (shown as a conflict);
 - an exact repeat re-sends the stored reply and changes nothing;
 - the 4-attempts-a-day limit counts attempts, not successes;
-- both friends restored at once: the smaller identity key initiates and exactly one session
-  results;
-- a notice sent to a friend who was offline for 29 days is accepted; one older than 30 days is not;
+- both friends restored at once: the smaller identity key opens, and one session results, in every order of
+  notice, kind 2 and bootstrap (section 9.4 table), including a bootstrap before the peer's notice;
+- a notice created in week W, resent in week W+4 and accepted by a friend who deleted week W's secret; a notice
+  across a week boundary; one older than 30 days is not accepted;
 - a rolled-back friend store accepting the same notice twice does not repeat a message key.
 
 **Groups:**
@@ -1013,19 +1358,22 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   `BackupPolicy` clash rule (SuperAdmin beats other admins, latest wins) and its authority match `GroupInfo`;
 - a returning member in an opted-out group rejoins by the in-person route (if Q5 is yes);
 - three-member test: two stay, one restores, all three then exchange messages;
-- if Q4 is yes: an event authored by the old phone after the return is ignored by every phone
-  and the log still converges.
+- (v1.1) two `MemberReturn` events citing the same parents with different epochs, equal epochs with different
+  bundles, a return concurrent with a removal, and a leave made after the backup: the effective return is the same
+  in every insertion order and for `insert_with_state` against full replay, and a leave is never undone;
+- (v1.1) a delayed old `YGH1` hand-over after a return is refused, and a new generation 1 at the restored epoch is accepted.
 
 **The old phone:**
 - it locks (`moved`) on a valid higher-epoch notice and refuses every operation afterwards,
   including after a restart;
 - it does not lock on a lower or equal epoch, a forged notice, or a notice for another identity;
-- a message from the old phone to a friend that retired it is dropped, and one kind 3 reply
-  per 24 hours is sent;
+- a message from the old phone to a friend that retired it fails the single-session trial, creates no session, is
+  limited to 8 failed trials per contact per hour, and sends at most one kind 3 per 24 hours;
 
 **Android:**
 - the backup rules include only the files in section 6.1, and exclude the engine store, the
-  relay database and `noBackupFilesDir` on every API level used;
+  local carrying stores, Arti and other device-local service state, and `noBackupFilesDir` on every API level
+  used, with an explicit `device-transfer` exclusion;
 - Easy is not offered below Android 12;
 - a place: a removed or unreachable place gives "Backup hasn't worked since", never success; the
   read-back catches a short write; a two-slot (if Q7 yes) restore takes the higher valid counter;
@@ -1033,12 +1381,12 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
 
 **Phone to phone:**
 - a code that has been used, has expired, has trailing bytes or is on a public address is refused;
-- after the QR is photographed and a second device connects first, the six-digit codes differ and
-  nothing moves;
+- after the QR is photographed, an interposed device that completes one handshake on each leg cannot make the
+  confirmation of section 12.3 match, and nothing moves (the form of the check is Q18);
 - **nothing moves until the old phone confirms**; refusing on either side moves nothing and
   changes nothing on the old phone;
-- a connection dropped before the new phone's `committed` leaves the old phone unlocked and the
-  new one empty;
+- a connection dropped at each boundary of the section 12.3 table leaves the stated state on both phones,
+  including after durable commit and before `05`, and after a restart in each;
 - the same body is delivered whatever its size, up to the cap, with a wrong total length or hash refused;
 - no file under the mesh code is changed by the build (a check in review).
 
@@ -1091,6 +1439,16 @@ marked and are the ones the text above assumes unless it says otherwise.
 | **Q12** | Phone to phone: same network only first, or also the local-only hotspot (new manifest permissions); the six-digit comparison code. | Same network first; keep the code |
 | **Q13** | Every item in section 5.4's "new" list needs an outside review before it is built. Which review route, and the order. | Review the container and notice first |
 | **Q14** | When the docs in section 15 are corrected: now, or when the feature ships. | When the first part ships |
+| **Q15** (v1.1, A1) | How Strict and a place write **later** backups when the code is shown once and discarded: option 1, keep a key made from the code in the phone's Keystore-protected store; option 2, ask for the code at each backup and drop the daily automatic write. Section 5.3.1. | Option 1 |
+| **Q16** (v1.1, A2) | Easy needs a readable file for the moments Android takes it: option 1, allow a short-lived file with the safeguards of section 6.2 and say what can linger; option 2, hold Easy back until a route without one is shown on real phones. Section 6.2. | Option 1 |
+| **Q17** (v1.1, A8) | Q4: option 1, drop it from v1 (it can undo a leave and does not stop a hostile old phone); option 2, keep it narrowed and hold the feature until a governance specification is reviewed. Section 11.4. | Option 1 |
+| **Q18** (v1.1, A11) | How phone to phone checks it is the right phone: option 1, a second scan of a full-strength value; option 2, a 24-digit comparison by eye; option 3, keep six digits. Section 12.3. | Option 1 |
+| **Q19** (v1.1, A12) | If a move is cut off at the last moment: option 1, the old phone stays active until it hears or the person taps; option 2, it locks as soon as it has sent everything. Section 12.3. | Option 1 |
+
+Q15 to Q19 answer the review's blockers A1, A2, A8, A11 and A12 and are the only new owner decisions;
+see the [response](../audit/2026-12-07-profile-backup-v1-response.md). Q4 and Q8 above are **reopened** by
+Q17 and Q16. The recommended answers are Claude's, not the reviewer's, except where the response says "reviewer's
+preference".
 
 ### Owner answers (3 December 2026)
 
@@ -1117,17 +1475,70 @@ and accepted the rest.
 
 ## 17. Order of work
 
-1. **Answer Q1 to Q14.** Get the review of this specification (the review request is in
-   `docs/audit/`). Nothing below starts before that.
+Changed in v1.1: the build-stage items of review B1 to B7 are placed in the stage they belong to. Q15 to Q19
+must be answered, and the changed sections reviewed a second time, before the stages they affect start.
+
+1. **Answer Q15 to Q19.** Get the second review of the v1.1 changes. Nothing below starts before that.
 2. **Engine, with tests, no Android:** `YBK1`, `YBS1`, the recovery code and the vectors; the
    export and restore operations; the device epoch; session retirement; notices (`YNP1`).
-3. **Groups, with tests:** `MemberReturn`, `BackupPolicy`, epoch-first generation order, and Q4 if yes.
+   - **B1 Exact parsing and canonical rules.** Checked integer arithmetic and overflow refusal (counters,
+     epoch plus one); duplicate head handling and parent ordering; duplicate pins, mutes and tab
+     references (winner or refusal); the Unicode control-character definition; pair-secret week bounds,
+     including a future week; one 32/33-byte member-key rule; the restoring identity is never a rendezvous
+     choice; exact bit-to-symbol order and vectors for the check group (it detects a bad code and cannot say
+     which group is wrong); canonicalise a typed code before checking or deriving, and refuse non-alphabet
+     symbols afterwards; canonical base64url, accepted private IPv4/IPv6 ranges and scope handling,
+     non-zero port, and a QR lifetime check on the old phone (the QR has an expiry and no creation field,
+     so its maximum lifetime must be decided in stage 6).
+   - **B2 Charges, caches and failure.** The attempt budget is charged before signature or bundle work, as a
+     separate durable, non-refundable counter (group encryption section 3.11); "nothing is changed" means
+     security state, not rate counters. Bound the future-notice queue, conflict records, kind 2 and kind 3
+     retries, and repeated-notice reply amplification. Authenticate before raising conflict UI or
+     recording a takeover allegation. Bound accepted-notice replay records and fix how their expiry
+     interacts with stored replies and pre-keys. Crash and failure injection through engine staging,
+     the encrypted snapshot and SQLCipher commit, notice jobs and file deletion. Reconcile the "no
+     outbox" restore test with scheduling notices at commit. Extract only the retirement effects of
+     section 9.4 and keep the restored friend.
+   - **B5 Randomness and rollback.** Tests for different generated key material and session identifiers on
+     repeated or older restores, saved set-up replay records, and rollback before and after notice acceptance.
+     Define what "new IDs never reused" means when allocation counters are not backed up (registration IDs
+     come from a small domain, so equality is possible and is not key reuse). State the rollback boundary
+     of section 2 rule 3. Do not assert universally rising epochs from stale backups.
+3. **Groups, with tests:** `MemberReturn`, `BackupPolicy`, `YGH2` and epoch-first generation order, the
+   effective-return rule.
+   - **B4 Recovery availability and scale.** Correct the delay claim (done in section 10.3). Test a
+     128-member group, many shared groups, full replay stores, changed membership, missing parents, removed
+     rendezvous members, every saved rendezvous having restored or replaced its bundle and inbox
+     (an honest in-person recovery, no promise of automatic return), how a returning store with no log
+     authenticates a full log from genesis and binds it to its saved heads, that processing a return never
+     deletes the catch-up session needed for its answer, and the in-person existing-member route in both
+     pairing orders. A copied group ID alone gives neither a valid signature nor an inbox secret. No new
+     unauthenticated post-quantum-work route is added. Repeat the capture-and-deletion experiment of group
+     encryption section 3.11 with section 10.3's flow.
 4. **Android: Off, Easy and Strict.** The setup question, settings, the restore screen, the rules
-   XML, the `BackupAgent` and the real-phone checks of what Android restores. Check Android's
-   documentation for `requireFlags` on the versions used, and what runs at restore time.
-5. **A place you choose:** the file picker, the scheduled rewrite, read-back and the warning.
+   XML, the backup agent and the real-phone checks.
+   - **B3 Android platform verification.** Check Android's documentation for the exact cloud encryption
+     condition on the versions used. Test cloud encryption on and off, screen-lock removal and change,
+     OEM and transport variants, API 26 to 27 and 28 to 30 exclusions, API 31 and later rules,
+     custom-agent behaviour, measurement and preflight calls, process death, and restore callbacks
+     (including whether app code has run before first launch). Write the `device-transfer` exclusion.
+     Verify that engine secrets and Arti or other device-local state enter no permitted path. No Android
+     result exists yet.
+5. **A place you choose:** the file picker, the scheduled rewrite (or the on-request write if Q15 is
+   option 2), read-back and the warning.
+   - **B6 Durability and code lifecycle.** The rules written into section 6.3, tested as listed there.
 6. **Phone to phone:** the transfer operations, `YTR1`, the screens, the connection.
 7. **Two-phone and three-member group tests on real phones.**
+   - **B7 Threat model, test assertions, superseded wording.** Add each A finding's adverse trace as a
+     required test or a stated limit: a stale backup after leave or removal, concurrent returns in every
+     arrival order, a return changing dependency validity, retained old-epoch traffic, a 29-day rewrap
+     across weeks, an early bootstrap, active interception after QR capture, loss after commit. Test
+     bounded transfer framing, exact handshake lengths, sequence order and duplicates, cumulative size before
+     allocation, timeout and cancellation. Fix decoded-photo memory limits. Fold the accepted answers Q1 to
+     Q14 into the main text when the first part ships. Treat the old internet-relay credentials and
+     route creation as obsolete requirements to reconcile with the current endpoint, not a relay feature.
+     Keep the local carrying-store backup exclusions. A separate short TCP connection is feasible without
+     editing mesh files, but a review must check that a future implementation does not.
 
 Each protected change goes through the owner's direct approval, one session at a time, and
 an emulator result alone is never read as evidence of Android's backup behaviour, physical
