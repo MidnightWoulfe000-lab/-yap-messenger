@@ -21,6 +21,7 @@
 //!   service published and gives `{published, reason}`; the host announces the address only then.
 //! * `internet_direct_warm {path, address}` connects to a friend's onion service and sends a
 //!   keep-alive frame, so the circuit and descriptor are ready for a later hand-over; gives `{warm}`.
+//!
 //! Built-in wake-ups:
 //! * `internet_listen {path, url, since, wait_ms}` listens to this phone's own ntfy topic through
 //!   Tor for up to `wait_ms` (at most 10 minutes) and gives `{message: bool, id}`; `since` is a
