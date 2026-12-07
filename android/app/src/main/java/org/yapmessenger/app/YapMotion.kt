@@ -165,7 +165,8 @@ internal fun screenLevel(screen: String): Int = when (screen) {
     "chats" -> 0
     "settings", "conversation", "group_join", "group_create" -> 1
     "network", "pairing", "profile", "preference", "details", "group", "contact_identity" -> 2
-    "connections", "licences", "group_settings", "group_edit", "group_invite" -> 3
+    "connections", "licences", "relays", "group_settings", "group_edit", "group_invite" -> 3
+    "wakeups", "advanced_connections" -> 4
     else -> 0
 }
 

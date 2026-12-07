@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
@@ -52,21 +53,6 @@ internal fun SettingsScreen(
     back: () -> Unit,
     preview: (() -> Unit)? = null,
     inPreview: Boolean = false,
-    darkMode: Boolean = isSystemInDarkTheme(),
-    onDarkMode: (Boolean) -> Unit = {},
-    reduceMotion: Boolean = false,
-    onReduceMotion: (Boolean) -> Unit = {},
-    appLockEnabled: Boolean = false,
-    appLockUnavailable: String? = null,
-    onAppLock: (Boolean) -> Unit = {},
-    hideNames: Boolean = false,
-    onHideNames: (Boolean) -> Unit = {},
-    messageAlerts: Boolean = true,
-    onMessageAlerts: (Boolean) -> Unit = {},
-    joinAlerts: Boolean = true,
-    onJoinAlerts: (Boolean) -> Unit = {},
-    showText: Boolean = false,
-    onShowText: (Boolean) -> Unit = {},
     myName: String = "",
     myColour: Color = Lime,
     myPhoto: ImageBitmap? = null,
@@ -146,7 +132,7 @@ internal fun SettingsScreen(
                     Text("Add a friend", color = Ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
-            YapSheetSurface(Modifier.offset { IntOffset(0, pull.roundToInt()) }, showHandle = false) {
+            YapSheetSurface(Modifier.graphicsLayer { translationY = pull }, showHandle = false) {
                 Column(Modifier.fillMaxSize()) {
                     // Pull handle: drag it down as well as the list.
                     Box(
@@ -172,111 +158,19 @@ internal fun SettingsScreen(
                         .padding(horizontal = 22.dp)
                         .padding(bottom = 28.dp)
                 ) {
-                    YapSheetSectionLabel("Privacy & security")
-                    Spacer(Modifier.height(4.dp))
-                    YapSheetSwitchRow(
-                        title = "App lock",
-                        subtitle = if (appLockUnavailable == null) "Fingerprint, face or phone PIN to open Yap" else "Not available on this phone",
-                        icon = Icons.Outlined.Lock,
-                        checked = appLockEnabled,
-                        enabled = appLockUnavailable == null,
-                        switchModifier = Modifier.semantics { contentDescription = "App lock" },
-                        onCheckedChange = onAppLock
-                    )
-                    if (appLockUnavailable != null) {
-                        YapSheetInfoBanner(appLockUnavailable, danger = true, modifier = Modifier.padding(bottom = 8.dp))
-                    }
+                    YapSheetActionRow("Connections", "Mesh, internet messages and wake-ups", Icons.Outlined.Hub, onClick = { open("Network & connections") })
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetSwitchRow(
-                        title = "Hide my real name in groups",
-                        subtitle = "Pick a fresh alias for each group instead of your profile",
-                        icon = Icons.Outlined.VisibilityOff,
-                        checked = hideNames,
-                        switchModifier = Modifier.semantics { contentDescription = "Hide my real name in groups" },
-                        onCheckedChange = onHideNames
-                    )
-                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetActionRow(
-                        title = "Privacy & identity",
-                        subtitle = "Your fingerprint and contacts",
-                        icon = Icons.Outlined.Key,
-                        onClick = { open("Privacy & identity") }
-                    )
-
+                    YapSheetActionRow("Enhanced security", "App lock, names, notification text and Tor", Icons.Outlined.Shield, onClick = { open("Enhanced security") })
                     if (!inPreview) {
-                        Spacer(Modifier.height(16.dp))
-                        YapSheetSectionLabel("Notifications")
-                        Spacer(Modifier.height(4.dp))
-                        YapSheetSwitchRow(
-                            title = "Message notifications",
-                            subtitle = "Alert when new messages arrive",
-                            icon = Icons.Outlined.NotificationsNone,
-                            checked = messageAlerts,
-                            switchModifier = Modifier.semantics { contentDescription = "Message notifications" },
-                            onCheckedChange = onMessageAlerts
-                        )
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                        YapSheetSwitchRow(
-                            title = "Show message text in notifications",
-                            subtitle = "Hidden by default on lock screen & notifications",
-                            checked = showText,
-                            switchModifier = Modifier.semantics { contentDescription = "Show message text in notifications" },
-                            onCheckedChange = onShowText
-                        )
-                        HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                        YapSheetSwitchRow(
-                            title = "Group join requests",
-                            subtitle = "Notify when someone asks to join a group",
-                            checked = joinAlerts,
-                            switchModifier = Modifier.semantics { contentDescription = "Group join request notifications" },
-                            onCheckedChange = onJoinAlerts
-                        )
+                        YapSheetActionRow("Notifications", "Messages and group join requests", Icons.Outlined.NotificationsNone, onClick = { open("Notifications") })
                     }
-
-                    Spacer(Modifier.height(16.dp))
-                    YapSheetSectionLabel("Mesh, appearance & storage")
-                    Spacer(Modifier.height(4.dp))
-                    YapSheetActionRow(
-                        title = "Network & connections",
-                        subtitle = "Mesh and internet relay",
-                        icon = Icons.Outlined.Hub,
-                        onClick = { open("Network & connections") }
-                    )
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetSwitchRow(
-                        title = "Dark mode",
-                        subtitle = "Switch between bright and dark sheets",
-                        icon = Icons.Outlined.DarkMode,
-                        checked = darkMode,
-                        switchModifier = Modifier.semantics { contentDescription = "Dark mode" },
-                        onCheckedChange = onDarkMode
-                    )
+                    YapSheetActionRow("Appearance", "Dark mode and reduce motion", Icons.Outlined.DarkMode, onClick = { open("Appearance") })
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetSwitchRow(
-                        title = "Reduce motion",
-                        subtitle = "Keep the network fabric still",
-                        icon = Icons.Outlined.Animation,
-                        checked = reduceMotion,
-                        switchModifier = Modifier.semantics { contentDescription = "Reduce motion" },
-                        onCheckedChange = onReduceMotion
-                    )
+                    YapSheetActionRow("Data & storage", "History and storage", Icons.Outlined.DataUsage, onClick = { open("Data & storage") })
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                    YapSheetActionRow(
-                        title = "Data & storage",
-                        subtitle = "History and storage",
-                        icon = Icons.Outlined.DataUsage,
-                        onClick = { open("Data & storage") }
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-                    YapSheetSectionLabel("About")
-                    Spacer(Modifier.height(4.dp))
-                    YapSheetActionRow(
-                        title = "About Yap",
-                        subtitle = "Version ${BuildConfig.VERSION_NAME}",
-                        icon = Icons.Outlined.Info,
-                        onClick = { open("About Yap") }
-                    )
+                    YapSheetActionRow("About Yap", "Version ${BuildConfig.VERSION_NAME}", Icons.Outlined.Info, onClick = { open("About Yap") })
                     if (BuildConfig.DEBUG && preview != null) {
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
                         YapSheetActionRow(
@@ -350,18 +244,8 @@ internal fun PreferenceScreen(
                                 switchModifier = Modifier.semantics { contentDescription = "Group join request notifications" },
                                 onCheckedChange = onJoinAlerts
                             )
-                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                            YapSheetSwitchRow(
-                                title = "Show message text in notifications",
-                                subtitle = if (showText) "On" else "Off",
-                                icon = Icons.Outlined.NotificationsNone,
-                                checked = showText,
-                                switchModifier = Modifier.semantics { contentDescription = "Show message text in notifications" },
-                                onCheckedChange = onShowText
-                            )
-                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
                         }
-                        YapSheetInfoBanner("Each chat has its own notification, titled with the friend's or group's name. Muted chats stay silent. Message text is hidden unless you turn on \"Show message text\"; then notifications show the last message (and the sender in groups) and you can reply from them. Android may ask for permission to show notifications.")
+                        YapSheetInfoBanner("Each chat has its own notification, titled with the friend's or group's name. Muted chats stay silent. Message text is hidden unless you turn on \"Show message text in notifications\" under Enhanced security; then notifications show the last message (and the sender in groups) and you can reply from them. Android may ask for permission to show notifications.")
                     }
                     "Appearance" -> {
                         YapSheetSwitchRow(

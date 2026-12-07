@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -64,7 +65,8 @@ internal fun NetworkScreen(
     myPhoto: ImageBitmap? = null,
     myAvatar: AvatarSpec? = null,
     directFriends: List<DirectFriendLine> = emptyList(),
-    directPhase: DirectPhase = DirectPhase.Off
+    directPhase: DirectPhase = DirectPhase.Off,
+    openRelays: () -> Unit = {}
 ) {
     val on = meshVisible
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -166,8 +168,8 @@ internal fun NetworkScreen(
                         val tor = InternetActivity.tor
                         val post = InternetActivity.lastPost
                         val check = InternetActivity.lastCollect
-                        val recentRelays = recentRelayLines(InternetActivity.relayTimes, nowMs)
-                        if (tor != TorState.Idle || post != null || check != null || recentRelays.isNotEmpty()) {
+                        val relayCount = InternetActivity.relayTimes.values.count { nowMs - it in 0..RELAY_LIST_MS }
+                        if (tor != TorState.Idle || post != null || check != null || relayCount > 0) {
                             HorizontalDivider(color = YapSheetPalette.SheetDivider)
                             YapSheetSectionLabel("Internet", Modifier.padding(top = 4.dp))
                             Column {
@@ -184,9 +186,9 @@ internal fun NetworkScreen(
                                     if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
                                     NetworkPeerRow("Last check", collectLine(check, nowMs), Icons.Outlined.Language, accent = YapSheetPalette.SheetCobalt)
                                 }
-                                if (recentRelays.isNotEmpty()) {
+                                if (relayCount > 0) {
                                     if (shown++ > 0) HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                                    NetworkPeerRow("Relays", recentRelays.joinToString(separator = "\u000A"), Icons.Outlined.Dns, accent = YapSheetPalette.SheetCobalt)
+                                    NetworkPeerRow("Relays", relayCountLabel(relayCount), Icons.Outlined.Dns, accent = YapSheetPalette.SheetCobalt, onClick = openRelays)
                                 }
                             }
                         }
@@ -245,10 +247,13 @@ private fun NetworkPeerRow(
     name: String,
     connection: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    accent: Color = Lime
+    accent: Color = Lime,
+    onClick: (() -> Unit)? = null
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
@@ -270,6 +275,7 @@ private fun NetworkPeerRow(
                 Text(connection, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodySmall)
             }
         }
+        if (onClick != null) Icon(Icons.Filled.ChevronRight, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp))
     }
 }
 

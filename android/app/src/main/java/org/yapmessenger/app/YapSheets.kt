@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -100,7 +101,7 @@ internal fun YapBottomSheet(
             Surface(
                 Modifier.fillMaxWidth()
                     .then(if (resizable) Modifier.height(maxHeight * fraction.value) else Modifier.heightIn(max = maxHeight * 0.92f))
-                    .offset { IntOffset(0, pulled.value.toInt()) }
+                    .graphicsLayer { translationY = pulled.value }
                     .imePadding(),
                 shape = YapShapes.Sheet, color = YapSheetPalette.SheetWhite, shadowElevation = 16.dp
             ) {

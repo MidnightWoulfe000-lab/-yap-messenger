@@ -772,7 +772,7 @@ private fun MessageBubble(
         )
     Column(
         Modifier.fillMaxWidth()
-            .offset { androidx.compose.ui.unit.IntOffset(shift.value.toInt(), 0) }
+            .graphicsLayer { translationX = shift.value }
             .background(if (chosen) YapSheetPalette.PillActiveBg else Color.Transparent)
             .semantics { selected = chosen; if (actions.isNotEmpty()) customActions = actions },
         horizontalAlignment = if (message.mine) Alignment.End else Alignment.Start
