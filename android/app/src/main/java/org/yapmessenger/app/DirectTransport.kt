@@ -169,7 +169,8 @@ internal class DirectTransport(
         if (hosting == null) return
         hosting = null
         if (status.phase != DirectPhase.Failed) setStatus(DirectStatus(DirectPhase.Off))
-        hostThread.execute { runCatching { native("internet_onion_stop", JSONObject().put("path", path)) }; log("onion service stopped") }
+        try { hostThread.execute { runCatching { native("internet_onion_stop", JSONObject().put("path", path)) }; log("onion service stopped") } }
+        catch (_: java.util.concurrent.RejectedExecutionException) {}
     }
 
     /** The setting was turned off: friends are told to forget the address, and hosting stops. */
@@ -188,10 +189,13 @@ internal class DirectTransport(
                     catch (_: Exception) { Thread.sleep(2000); continue }
                     val list = data.optJSONArray("envelopes") ?: continue
                     for (i in 0 until list.length()) {
-                        val item = list.getJSONObject(i)
-                        val taken = try { receive(decodeToken(item.getString("bytes"))) } catch (_: Exception) { false }
-                        runCatching { native("internet_onion_verdict", JSONObject().put("path", path).put("id", item.getLong("id")).put("taken", taken)) }
-                        log(if (taken) "took an envelope handed over directly" else "refused an envelope handed over directly")
+                        // One malformed item must not end this thread (an uncaught exception here would close the app).
+                        runCatching {
+                            val item = list.getJSONObject(i)
+                            val taken = try { receive(decodeToken(item.getString("bytes"))) } catch (_: Exception) { false }
+                            runCatching { native("internet_onion_verdict", JSONObject().put("path", path).put("id", item.getLong("id")).put("taken", taken)) }
+                            log(if (taken) "took an envelope handed over directly" else "refused an envelope handed over directly")
+                        }
                     }
                 }
             } finally { pulling.set(false) }
