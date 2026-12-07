@@ -124,7 +124,26 @@ Sending:
   in the same hour. A read-only endpoint operation giving the sending label would make it work
   for the first message too (needs a separate review; not done).
 
-Receiving after a wake-up: the hot labels (this hour, and the neighbouring hour near a boundary)
+Live subscriptions (owner-approved 7 December 2026; not yet tried on real phones): the owner's
+logs showed a collect taking 12 to 28 seconds after a wake-up, and a wake-up that arrived during
+a running round was lost. So Yap now keeps live relay requests open for a window. Each hot label
+has a request open on the first three relays of its ranking, on that label's own isolation group
+(so its own circuit, as before), and stays open after the stored envelopes, so a new one reaches
+the phone as the relay receives it. Envelopes are checked exactly as a collect checks them, shown
+once however many relays send them, and handed to the endpoint at once. A dropped relay is tried
+again after 1, 2, 5, 15, then 30 seconds, asking from a minute before the newest envelope seen.
+The window is open while Yap is in the foreground, and until two minutes after the last of: a
+wake-up, Yap going to the background, a message being sent, an envelope arriving. It then closes
+and the connections are dropped. A wake-up inside the window starts nothing new; one outside it
+opens the window straight away and does not wait for a collect that is already running. The old
+collect round still runs as a catch-up: once when the window opens, beside the live requests, and
+then every 15 minutes with the window closed (every 5 minutes with it open). **Battery trade-off:**
+inside the window the phone holds up to 42 relay connections and the wake lock (at most four
+minutes at a time, renewed while the window is open), and the pump keeps running; in the
+foreground that is the same as before plus the open connections, and a quiet phone costs nothing
+beyond the two minutes after each wake-up, send or message.
+
+Receiving after a wake-up (the catch-up round): the hot labels (this hour, and the neighbouring hour near a boundary)
 are asked first, two to a request and four requests at once, each delivering its envelopes as
 it returns; the cold labels follow, six to a request, also side by side. Receiving connections
 are not kept warm (each label still uses its own circuit, made when asked).

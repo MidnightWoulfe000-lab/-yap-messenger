@@ -33,7 +33,19 @@
 //! * `internet_post_start {path, bytes}` posts in the background and gives `{id}`;
 //!   `internet_post_wait {path, id, target, wait_ms}` waits until `target` relays have stored it (or
 //!   the post is over) and gives `{stored, tried, finished, error, stored_hosts, ready_ms, first_ms, second_ms}`.
-//!   Numbers only: no relay names. `internet_post` is the same in one blocking call.
+//!   `stored_hosts` names the relays (hosts only, no label or content). `internet_post` is the
+//!   same in one blocking call.
+//!
+//! Live subscriptions (docs/proposals/internet-v2-stage2.md, "Speed"): relay requests that stay
+//! open after the stored envelopes, so new ones arrive at once. Each label keeps its own circuit
+//! group for all of its relays, as `internet_collect` does.
+//! * `internet_live_start {path, labels:[{label, since}]}` gives `{id}` at once (Tor and the relays
+//!   are reached in the background); at most four are open, the oldest is closed for a fifth.
+//! * `internet_live_poll {path, id, wait_ms}` waits (up to 5 s) for at least one envelope and gives
+//!   `{envelopes:[bytes], results:[{label, answered_hosts}], open}`; `answered_hosts` are the relays
+//!   that have sent end-of-stored-events for that label so far.
+//! * `internet_live_update {path, id, labels:[{label, since}]}` makes the subscribed labels exactly
+//!   these; `internet_live_stop {path, id}` closes everything.
 //!
 //! `path` is the directory for Arti's state and cache. Arti starts on the first call.
 use anyhow::{ensure, Result};
@@ -71,6 +83,11 @@ const ONION_START_LIMIT: Duration = Duration::from_secs(240);
 
 /// Starting Tor ahead of the first post.
 const READY_LIMIT: Duration = Duration::from_secs(170);
+/// Most labels one live subscription may hold, and most subscriptions open at once.
+const MAX_LIVE_LABELS: usize = 32;
+const MAX_LIVE: usize = 4;
+/// The longest one live poll waits.
+const LIVE_POLL_MAX_MS: u64 = 5_000;
 /// Opening a label's relay connections ahead of a post.
 const WARM_LIMIT: Duration = Duration::from_secs(40);
 
@@ -90,6 +107,38 @@ impl JobState {
 static JOBS: LazyLock<Mutex<HashMap<u64, tokio::sync::watch::Receiver<JobState>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT_JOB: AtomicU64 = AtomicU64::new(1);
+
+type Live = Arc<yap_internet::LiveSubscription<TorConnector>>;
+static LIVE: LazyLock<Mutex<Vec<(u64, Live)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn live_labels(args: &Value) -> Result<Vec<([u8; 16], u64)>> {
+    let labels = args["labels"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("labels missing"))?;
+    ensure!(labels.len() <= MAX_LIVE_LABELS, "too many labels");
+    labels
+        .iter()
+        .map(|item| {
+            let label = item["label"]
+                .as_str()
+                .and_then(parse_hex_label)
+                .ok_or_else(|| anyhow::anyhow!("invalid label"))?;
+            Ok((label, item["since"].as_u64().unwrap_or(0)))
+        })
+        .collect()
+}
+
+fn live_find(args: &Value) -> Result<Live> {
+    let id = args["id"]
+        .as_u64()
+        .ok_or_else(|| anyhow::anyhow!("id missing"))?;
+    LIVE.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, live)| live.clone())
+        .ok_or_else(|| anyhow::anyhow!("unknown live subscription"))
+}
 
 fn runtime() -> Result<&'static tokio::runtime::Runtime> {
     if let Some(runtime) = RUNTIME.get() {
@@ -289,6 +338,50 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
                 })
                 .collect();
             json!({"results":summary,"envelopes":envelopes})
+        }
+        "internet_live_start" => {
+            let wanted = live_labels(args)?;
+            let live: Live = {
+                let _inside = runtime.enter();
+                Arc::new(client.live_start(&wanted))
+            };
+            let id = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
+            let mut open = LIVE.lock().unwrap_or_else(|p| p.into_inner());
+            if open.len() >= MAX_LIVE {
+                // The oldest is closed (dropping the last handle stops it).
+                open.remove(0).1.stop();
+            }
+            open.push((id, live));
+            json!({"id":id})
+        }
+        "internet_live_poll" => {
+            let live = live_find(args)?;
+            let wait = Duration::from_millis(
+                args["wait_ms"].as_u64().unwrap_or(LIVE_POLL_MAX_MS).min(LIVE_POLL_MAX_MS),
+            );
+            let polled = runtime.block_on(live.poll(wait));
+            let results: Vec<Value> = polled
+                .results
+                .iter()
+                .map(|r| json!({"label":bytes::hex(&r.label),"answered_hosts":r.answered_hosts}))
+                .collect();
+            let envelopes: Vec<String> = polled.envelopes.iter().map(|e| bytes::encode(e)).collect();
+            json!({"envelopes":envelopes,"results":results,"open":polled.open})
+        }
+        "internet_live_update" => {
+            let live = live_find(args)?;
+            live.update(&live_labels(args)?);
+            json!({})
+        }
+        "internet_live_stop" => {
+            let id = args["id"]
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("id missing"))?;
+            let mut open = LIVE.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(at) = open.iter().position(|(i, _)| *i == id) {
+                open.remove(at).1.stop();
+            }
+            json!({})
         }
         "internet_push" => {
             let url = args["url"]

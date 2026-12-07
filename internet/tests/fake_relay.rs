@@ -25,9 +25,32 @@ enum Mode {
     Poisoned,
 }
 
+#[derive(Clone)]
+enum Push {
+    /// A stored event, for open subscriptions that match it.
+    Event(Event),
+    /// Drops every connection.
+    Kill,
+}
+
 struct FakeRelay {
     url: String,
     events: Arc<Mutex<Vec<Event>>>,
+    pushes: tokio::sync::broadcast::Sender<Push>,
+    /// Connections accepted so far, and connections still open.
+    accepted: Arc<std::sync::atomic::AtomicUsize>,
+    open: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl FakeRelay {
+    /// Stores an event as if posted, and sends it to open subscriptions.
+    fn publish(&self, ev: Event) {
+        self.events.lock().unwrap().push(ev.clone());
+        let _ = self.pushes.send(Push::Event(ev));
+    }
+    fn kill_connections(&self) {
+        let _ = self.pushes.send(Push::Kill);
+    }
 }
 
 async fn start(mode: Mode) -> FakeRelay {
@@ -35,21 +58,66 @@ async fn start(mode: Mode) -> FakeRelay {
     let url = format!("ws://{}", listener.local_addr().unwrap());
     let events: Arc<Mutex<Vec<Event>>> = Arc::default();
     let store = events.clone();
+    let (pushes, _) = tokio::sync::broadcast::channel::<Push>(64);
+    let accepted: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+    let open: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+    let (tx, count_accepted, count_open) = (pushes.clone(), accepted.clone(), open.clone());
     tokio::spawn(async move {
         loop {
             let Ok((tcp, _)) = listener.accept().await else {
                 return;
             };
             let store = store.clone();
+            let mut pushed = tx.subscribe();
+            let (count_accepted, count_open, tx) =
+                (count_accepted.clone(), count_open.clone(), tx.clone());
             tokio::spawn(async move {
                 let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else {
                     return;
                 };
+                count_accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                count_open.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                struct Leave(Arc<std::sync::atomic::AtomicUsize>);
+                impl Drop for Leave {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                let _leave = Leave(count_open);
+                // Subscriptions on this connection: id and label tag.
+                let mut subs: Vec<(Value, String)> = Vec::new();
                 if mode == Mode::Silent {
                     while ws.next().await.is_some() {}
                     return;
                 }
-                while let Some(Ok(Message::Text(text))) = ws.next().await {
+                loop {
+                    let text = tokio::select! {
+                        message = ws.next() => match message {
+                            Some(Ok(Message::Text(text))) => text,
+                            Some(Ok(_)) => continue,
+                            _ => return,
+                        },
+                        push = pushed.recv() => {
+                            match push {
+                                Ok(Push::Kill) => return,
+                                Ok(Push::Event(ev)) => {
+                                    for (id, tag) in &subs {
+                                        let tagged = ev.tags.iter().any(|t| {
+                                            t.as_slice().first().map(String::as_str) == Some("t")
+                                                && t.content() == Some(tag.as_str())
+                                        });
+                                        if tagged {
+                                            ws.send(Message::text(json!(["EVENT", id, ev]).to_string()))
+                                                .await
+                                                .unwrap();
+                                        }
+                                    }
+                                }
+                                Err(_) => {}
+                            }
+                            continue;
+                        }
+                    };
                     let v: Value = serde_json::from_str(text.as_str()).unwrap();
                     match v[0].as_str() {
                         Some("EVENT") => {
@@ -57,6 +125,7 @@ async fn start(mode: Mode) -> FakeRelay {
                             let ok = mode != Mode::Refuse && ev.verify().is_ok();
                             if ok {
                                 store.lock().unwrap().push(ev.clone());
+                                let _ = tx.send(Push::Event(ev.clone()));
                             }
                             let note = if ok { "" } else { "blocked: not allowed" };
                             ws.send(Message::text(
@@ -69,6 +138,8 @@ async fn start(mode: Mode) -> FakeRelay {
                             let filter = &v[2];
                             let tag = filter["#t"][0].as_str().unwrap().to_owned();
                             let since = filter["since"].as_u64().unwrap_or(0);
+                            subs.retain(|(id, _)| *id != v[1]);
+                            subs.push((v[1].clone(), tag.clone()));
                             assert_eq!(filter["kinds"][0], 4242);
                             let found: Vec<Event> = store
                                 .lock()
@@ -114,7 +185,13 @@ async fn start(mode: Mode) -> FakeRelay {
             });
         }
     });
-    FakeRelay { url, events }
+    FakeRelay {
+        url,
+        events,
+        pushes,
+        accepted,
+        open,
+    }
 }
 
 /// A plain TCP connection to the fake relay; counts how many isolation groups were asked for.
@@ -265,10 +342,8 @@ async fn when_every_relay_fails_nothing_is_stored_and_it_returns() {
     assert_eq!(report.failures.len(), 2);
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     // A dead address does not hang either.
-    let dead = FakeRelay {
-        url: "ws://127.0.0.1:1".into(),
-        events: Arc::default(),
-    };
+    let mut dead = start(Mode::Silent).await;
+    dead.url = "ws://127.0.0.1:1".into();
     let (client, _) = client_for(&dead);
     let report = client
         .post(b"sealed", &LABEL, 1_900_000_000_000)
@@ -382,4 +457,232 @@ async fn warmed_connections_are_used_by_the_post_and_closed_when_idle() {
     // Idle ones are closed.
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     assert_eq!(client.kept_connections(), 0);
+}
+
+// ---- Live subscriptions ---------------------------------------------------------------------
+
+use std::time::Duration;
+use yap_internet::LivePoll;
+
+/// Polls until `want` envelopes have arrived in all (or the time is up).
+async fn poll_until(
+    live: &yap_internet::LiveSubscription<Local>,
+    want: usize,
+    limit: Duration,
+) -> (Vec<Vec<u8>>, LivePoll) {
+    let started = std::time::Instant::now();
+    let mut got: Vec<Vec<u8>> = Vec::new();
+    loop {
+        let mut poll = live.poll(Duration::from_millis(200)).await;
+        got.append(&mut poll.envelopes);
+        if got.len() >= want || started.elapsed() > limit {
+            return (got, poll);
+        }
+    }
+}
+
+async fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let started = std::time::Instant::now();
+    while started.elapsed() < limit {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    done()
+}
+
+fn three_relays_in_ranking(relays: &[FakeRelay]) -> Vec<&FakeRelay> {
+    let urls: Vec<String> = relays.iter().map(|r| r.url.clone()).collect();
+    relays::rank(&LABEL, &urls)
+        .iter()
+        .take(3)
+        .map(|u| relays.iter().find(|r| &r.url == u).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_live_subscription_gives_stored_events_then_new_ones_and_each_once() {
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..4).map(|_| start(Mode::Normal))).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let (client, groups) = client(&refs);
+    let top = three_relays_in_ranking(&relays);
+
+    // One event already stored on two of the three relays (same event id: seen twice).
+    let stored = event::build(b"stored-before", &LABEL, 1_900_000_000_000).unwrap();
+    top[0].events.lock().unwrap().push(stored.clone());
+    top[1].events.lock().unwrap().push(stored);
+
+    let live = client.live_start(&[(LABEL, 0)]);
+    assert_eq!(*groups.lock().unwrap(), 1, "one label, one isolation group");
+    let (got, poll) = poll_until(&live, 1, Duration::from_secs(5)).await;
+    assert_eq!(got, vec![b"stored-before".to_vec()]);
+    assert!(poll.open);
+
+    // A relay has said EOSE (all three share one host name here, so it is listed once).
+    let mut reported = false;
+    for _ in 0..100 {
+        let p = live.poll(Duration::ZERO).await;
+        if p.results.len() == 1 && p.results[0].answered_hosts == ["127.0.0.1"] {
+            reported = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(reported, "EOSE is reported by host");
+
+    // A new event published after EOSE arrives live, and the same event from two relays is
+    // delivered once.
+    let fresh = event::build(b"after-eose", &LABEL, 1_900_000_000_000).unwrap();
+    top[0].publish(fresh.clone());
+    top[2].publish(fresh);
+    let (got, _) = poll_until(&live, 1, Duration::from_secs(5)).await;
+    assert_eq!(got, vec![b"after-eose".to_vec()]);
+    let more = live.poll(Duration::from_millis(300)).await;
+    assert!(more.envelopes.is_empty(), "delivered once, not once per relay");
+    assert_eq!(*groups.lock().unwrap(), 1, "no new isolation group was made");
+
+    // A poll with nothing waiting returns at the limit; one with an event returns at once.
+    let started = std::time::Instant::now();
+    let empty = live.poll(Duration::from_millis(250)).await;
+    assert!(empty.envelopes.is_empty());
+    assert!(started.elapsed() >= Duration::from_millis(240));
+    let late = event::build(b"quick", &LABEL, 1_900_000_000_000).unwrap();
+    let waiting = live.poll(Duration::from_secs(5));
+    let publisher = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        top[1].publish(late);
+    };
+    let started = std::time::Instant::now();
+    let (poll, ()) = tokio::join!(waiting, publisher);
+    assert_eq!(poll.envelopes, vec![b"quick".to_vec()]);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn live_events_are_checked_like_a_collect_and_other_labels_are_not_asked() {
+    let relay = start(Mode::Poisoned).await;
+    let (client, _) = client(&[&relay]);
+    let live = client.live_start(&[(LABEL, 0)]);
+    // The poisoned relay sends a wrong-label event and junk before EOSE; neither is delivered.
+    assert!(
+        wait_for(Duration::from_secs(3), || relay
+            .open
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 1)
+        .await
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(live.poll(Duration::ZERO).await.envelopes.is_empty());
+    let good = event::build(b"genuine", &LABEL, 1_900_000_000_000).unwrap();
+    relay.publish(good);
+    let (got, _) = poll_until(&live, 1, Duration::from_secs(5)).await;
+    assert_eq!(got, vec![b"genuine".to_vec()]);
+    // An event for another label is not sent to this subscription at all.
+    let other = event::build(b"other", &[3u8; 16], 1_900_000_000_000).unwrap();
+    relay.publish(other);
+    assert!(live.poll(Duration::from_millis(300)).await.envelopes.is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_relay_reconnects_and_does_not_repeat_what_was_delivered() {
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..3).map(|_| start(Mode::Normal))).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let (client, _) = client(&refs);
+    client.set_live_backoff(vec![Duration::from_millis(50), Duration::from_millis(100)]);
+    let live = client.live_start(&[(LABEL, 0)]);
+    let accepted = || -> usize {
+        relays
+            .iter()
+            .map(|r| r.accepted.load(std::sync::atomic::Ordering::Relaxed))
+            .sum()
+    };
+    assert!(wait_for(Duration::from_secs(3), || accepted() == 3).await);
+
+    let first = event::build(b"one", &LABEL, 1_900_000_000_000).unwrap();
+    relays[0].publish(first);
+    let (got, _) = poll_until(&live, 1, Duration::from_secs(5)).await;
+    assert_eq!(got, vec![b"one".to_vec()]);
+
+    // Every relay drops its connections; the subscription comes back on its own.
+    for r in &relays {
+        r.kill_connections();
+    }
+    assert!(
+        wait_for(Duration::from_secs(5), || accepted() >= 6).await,
+        "all three reconnected"
+    );
+    assert!(
+        wait_for(Duration::from_secs(5), || relays
+            .iter()
+            .all(|r| r.open.load(std::sync::atomic::Ordering::Relaxed) == 1))
+        .await
+    );
+    // The event already delivered is asked for again (the overlap) but not delivered twice; a new
+    // one published after the reconnect is.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let second = event::build(b"two", &LABEL, 1_900_000_000_000).unwrap();
+    relays[1].publish(second);
+    let (got, _) = poll_until(&live, 1, Duration::from_secs(5)).await;
+    assert_eq!(got, vec![b"two".to_vec()]);
+    assert!(live.poll(Duration::from_millis(300)).await.envelopes.is_empty());
+}
+
+#[tokio::test]
+async fn stopping_or_dropping_a_subscription_closes_its_connections_and_update_changes_labels() {
+    let relays: Vec<FakeRelay> =
+        futures_util::future::join_all((0..3).map(|_| start(Mode::Normal))).await;
+    let refs: Vec<&FakeRelay> = relays.iter().collect();
+    let (client, groups) = client(&refs);
+    let open = || -> usize {
+        relays
+            .iter()
+            .map(|r| r.open.load(std::sync::atomic::Ordering::Relaxed))
+            .sum()
+    };
+    let other = [5u8; 16];
+    let live = client.live_start(&[(LABEL, 0)]);
+    assert!(wait_for(Duration::from_secs(3), || open() == 3).await);
+
+    // Adding a label opens its own connections on its own group; removing one closes them.
+    live.update(&[(LABEL, 0), (other, 0)]);
+    assert!(wait_for(Duration::from_secs(3), || open() == 6).await);
+    assert_eq!(*groups.lock().unwrap(), 2, "one group per label");
+    live.update(&[(other, 0)]);
+    assert!(wait_for(Duration::from_secs(3), || open() == 3).await);
+
+    live.stop();
+    assert!(
+        wait_for(Duration::from_secs(3), || open() == 0).await,
+        "stop closes everything"
+    );
+    let after = live.poll(Duration::from_millis(100)).await;
+    assert!(!after.open);
+
+    // Dropping does the same.
+    let again = client.live_start(&[(LABEL, 0)]);
+    assert!(wait_for(Duration::from_secs(3), || open() == 3).await);
+    drop(again);
+    assert!(wait_for(Duration::from_secs(3), || open() == 0).await);
+}
+
+#[tokio::test]
+async fn the_live_queue_is_bounded_and_keeps_the_newest() {
+    let relay = start(Mode::Normal).await;
+    let (client, _) = client(&[&relay]);
+    // 600 stored events: only the newest 500 are kept if nobody polls.
+    for i in 0..600u32 {
+        relay
+            .events
+            .lock()
+            .unwrap()
+            .push(event::build(&i.to_be_bytes(), &LABEL, 1_900_000_000_000).unwrap());
+    }
+    let live = client.live_start(&[(LABEL, 0)]);
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    let poll = live.poll(Duration::ZERO).await;
+    assert_eq!(poll.envelopes.len(), 500);
+    assert_eq!(poll.envelopes.last().unwrap(), &599u32.to_be_bytes().to_vec());
 }
