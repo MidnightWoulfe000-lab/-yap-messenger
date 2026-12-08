@@ -23,7 +23,7 @@ impl State {
     /// Makes the key change and sends the evidence for every carried removal not yet handled.
     pub(in crate::engine) async fn group_removals_handle(&mut self, now: u64) -> Result<Value> {
         let me = self.me()?;
-        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        let groups: Vec<String> = self.settled_groups();
         let mut report = Vec::new();
         for group in groups {
             let log = self.groups.log(&group)?;
@@ -132,21 +132,36 @@ impl State {
         &self,
         group: &str,
         sender: &MemberKey,
-        generation: u32,
+        under: &super::group_keys::PeerKey,
     ) -> Option<(u64, Vec<Hash>)> {
         let list = self
             .groups
             .keys
             .peers
             .get(&format!("{group}:{}", bytes::hex(&sender.0)))?;
+        // Generations are compared within one return only (epoch, return hash, generation).
         let next = list
             .iter()
-            .filter(|k| k.generation > generation)
+            .filter(|k| {
+                k.epoch == under.epoch
+                    && k.ret_hash() == under.ret_hash()
+                    && k.generation > under.generation
+            })
             .min_by_key(|k| k.generation)?;
+        // A key change names **returns** too (specification 10.2, v1.5: the hand-over sent because
+        // a member's return was applied names it). A return is not a removal, and a generation a
+        // return's key change replaced is not "replaced by a removal": its hashes are ignored here,
+        // so older-generation messages are not wrongly refused (check B2, v1.6).
+        let log = self.groups.log(group).ok();
         let answered: Vec<Hash> = next
             .answered
             .iter()
             .filter_map(|b| <[u8; 32]>::try_from(b.0.as_slice()).ok())
+            .filter(|h| {
+                log.as_ref()
+                    .and_then(|l| l.get(h))
+                    .is_none_or(|e| !matches!(e.body, Body::MemberReturn { .. }))
+            })
             .collect();
         (!answered.is_empty()).then_some((next.installed, answered))
     }

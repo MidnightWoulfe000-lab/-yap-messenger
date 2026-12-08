@@ -21,6 +21,9 @@ use yap_groups::{GroupId, Identity, MemberKey};
 type HmacSha256 = Hmac<Sha256>;
 
 const YGH1: &[u8; 4] = b"YGH1";
+/// Version 2 of the hand-over (profile backup specification 10.2): `YGH1`'s fields plus the
+/// sender's device epoch and the hash of the effective `MemberReturn` it is bound to.
+const YGH2: &[u8; 4] = b"YGH2";
 const YGM1: &[u8; 4] = b"YGM1";
 const KIND_HANDOVER_JUSTIFIED: u8 = 1;
 const KIND_HANDOVER_WEEKLY: u8 = 2;
@@ -79,6 +82,11 @@ pub struct OwnKey {
     /// This generation's current inbox key: the same for every recipient of its hand-overs.
     #[serde(default)]
     pub inbox: Bytes,
+    /// The governance events (returns of other members) this generation answers, kept with the
+    /// generation so that every later send of it, to a session made later, a retry or after a
+    /// restart, names them again (specification 10.2, v1.6). Never rebuilt empty.
+    #[serde(default)]
+    pub answered: Vec<Bytes>,
 }
 
 /// What this phone holds of another member's key for one generation.
@@ -92,6 +100,31 @@ pub struct PeerKey {
     /// before it, which therefore covers them).
     #[serde(default)]
     pub answered: Vec<Bytes>,
+    /// The sender's device epoch and the hash of the `MemberReturn` this generation is bound to
+    /// (profile backup specification 10.2). A key made before any return has epoch 0 and no hash.
+    /// Every record is read as the triple `(epoch, return hash, generation)`.
+    #[serde(default)]
+    pub epoch: u64,
+    #[serde(default)]
+    pub ret: Bytes,
+}
+
+impl PeerKey {
+    /// The return hash this key is bound to, all zeros for none.
+    pub fn ret_hash(&self) -> [u8; 32] {
+        self.ret.0.as_slice().try_into().unwrap_or([0; 32])
+    }
+}
+
+/// A hand-over held until the `MemberReturn` it names arrives (specification 10.2): at most 24
+/// hours and at most 4 per member.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct HeldForReturn {
+    pub group: String,
+    pub member: String,
+    pub ret: Bytes,
+    pub raw: Bytes,
+    pub at: u64,
 }
 
 /// One group text message, mine or received.
@@ -138,6 +171,68 @@ pub struct KeyStore {
     /// Others' keys: "group:member hex" -> installed generations, newest last.
     pub(super) peers: BTreeMap<String, Vec<PeerKey>>,
     pub(super) chats: BTreeMap<String, Vec<GroupMessage>>,
+    /// High-water marks of accepted hand-overs, per member **and per return hash**:
+    /// "group:member:return hex" -> (epoch, generation). Never reset to admit a lower generation.
+    #[serde(default)]
+    pub(super) marks: BTreeMap<String, (u64, u32)>,
+    /// The effective return hash (hex) last applied for each member: "group:member".
+    #[serde(default)]
+    pub(super) applied: BTreeMap<String, String>,
+    /// When this phone last rotated its own key because of a member's return: "group:member".
+    #[serde(default)]
+    pub(super) rotated_at: BTreeMap<String, u64>,
+    /// Groups where a member's return has been applied and this phone's own key still has to
+    /// change (at most once an hour per member, folded into one change).
+    #[serde(default)]
+    pub(super) rotation_due: std::collections::BTreeSet<String>,
+    /// Hand-overs waiting for the return they name.
+    #[serde(default)]
+    pub(super) held_for_return: Vec<HeldForReturn>,
+    /// Hand-overs this phone sent, as "group:member:epoch:return hex:generation". An
+    /// acknowledgement names one of these triples or is ignored.
+    #[serde(default)]
+    pub(super) sent_triples: std::collections::BTreeSet<String>,
+    /// Returns this phone authored that still have to go to one member over their session, as
+    /// (group, member key in hex, the signed event).
+    #[serde(default)]
+    pub(super) return_outbox: Vec<(String, String, Bytes)>,
+    /// The returns of this phone's own member that other members have shown they applied: entries
+    /// "group:member:term:return", all in hex, where the term is the member's membership term when
+    /// they showed it (specification 10.3.4). Only the showings are stored. The old fallback keys
+    /// and who is still outstanding for each are worked out from the signed log and these.
+    #[serde(default)]
+    pub(super) shown: std::collections::BTreeSet<String>,
+    /// Test hook, never saved: fail right after a showing is recorded, so a test can show that
+    /// the whole step is rolled back and then ends in the same state when it is repeated.
+    #[serde(skip)]
+    pub(super) crash_after_showing: bool,
+    /// Test hook, never saved: v1.5's rule, which let a returning group accept only answers.
+    #[serde(skip)]
+    pub(super) answers_only_while_returning: bool,
+    /// Test hook, never saved: address the answer to a first payload to the newest current inbox
+    /// only (stage 3's behaviour before the routing fix), with no fallback copy.
+    #[serde(skip)]
+    pub(super) answer_to_current_only: bool,
+    /// Test hook, never saved: a restore that does not install the saved key as the old fallback.
+    #[serde(skip)]
+    pub(super) no_saved_key: bool,
+    /// Test hook, never saved: v1.4's fixed seven-day deletion of the old key.
+    #[serde(skip)]
+    pub(super) seven_day_deletion: bool,
+    /// When this phone's own return joined its log (working time), read by the seven-day control.
+    #[serde(skip)]
+    pub(super) returned_at: u64,
+    /// Test hook, never saved: a set-up the phone cannot read is not treated as a hint.
+    #[serde(skip)]
+    pub(super) suppress_hint: bool,
+    /// Test hook, never saved: the phone's own key change after a return names nothing (stage 3's
+    /// behaviour before the answered list was stored with the generation).
+    #[serde(skip)]
+    pub(super) rotation_names_nothing: bool,
+    /// Test hook, never saved: when set, a change of effective return does not drop the old
+    /// return's records, so a test can show that the lookups are excluded by the key itself.
+    #[serde(skip)]
+    pub(super) suppress_cleanup: bool,
 }
 
 fn member_name(m: &MemberKey) -> String {
@@ -192,15 +287,27 @@ pub struct Handover {
     pub creation: u64,
     /// The governance events (removal proposals) this key change answers; none for a weekly one.
     pub answered: Vec<[u8; 32]>,
+    /// The sender's device epoch and the hash of its effective `MemberReturn`; epoch 0 and 32
+    /// zero bytes for a member with no return. Written only by a `YGH2`; a `YGH1` reads as this.
+    pub epoch: u64,
+    pub ret: [u8; 32],
 }
 
 impl Handover {
+    /// Version 1 when there is no return to name, version 2 otherwise. Where the two new fields
+    /// sit is this build's choice (right after the generation); the specification gives their
+    /// sizes and that they are inside the authenticated body, not their position.
     pub fn encode(&self) -> Result<Vec<u8>> {
         ensure!(
             !self.skdm.is_empty() && self.skdm.len() <= MAX_SKDM,
             "distribution message size"
         );
-        let mut v = YGH1.to_vec();
+        ensure!(
+            self.ret != [0; 32] || self.epoch == 0,
+            "no return hash means epoch 0"
+        );
+        let v2 = self.ret != [0; 32];
+        let mut v = if v2 { YGH2.to_vec() } else { YGH1.to_vec() };
         v.extend_from_slice(&self.creation.to_be_bytes());
         v.push(if self.answered.is_empty() {
             KIND_HANDOVER_WEEKLY
@@ -210,6 +317,10 @@ impl Handover {
         v.extend_from_slice(&self.group);
         v.extend_from_slice(&self.recipient);
         v.extend_from_slice(&self.generation.to_be_bytes());
+        if v2 {
+            v.extend_from_slice(&self.epoch.to_be_bytes());
+            v.extend_from_slice(&self.ret);
+        }
         v.extend_from_slice(&self.hour_ms.to_be_bytes());
         ensure!(self.answered.len() <= MAX_HEADS, "too many events answered");
         v.push(self.answered.len() as u8);
@@ -226,13 +337,24 @@ impl Handover {
 
     pub fn decode(b: &[u8]) -> Result<Self> {
         let mut r = Rd(b);
-        ensure!(r.take(4)? == YGH1, "not a hand-over");
+        let tag = r.take(4)?;
+        ensure!(tag == YGH1 || tag == YGH2, "not a hand-over");
+        let v2 = tag == YGH2;
         let creation = u64::from_be_bytes(r.take(8)?.try_into()?);
         let kind = r.take(1)?[0];
         ensure!(matches!(kind, 1..=3), "unknown hand-over kind");
         let group = r.take(16)?.try_into()?;
         let recipient = r.take(32)?.try_into()?;
         let generation = u32::from_be_bytes(r.take(4)?.try_into()?);
+        // A `YGH1` is epoch 0 with a zero return hash. A `YGH2` always names a return.
+        let (epoch, ret): (u64, [u8; 32]) = if v2 {
+            let epoch = u64::from_be_bytes(r.take(8)?.try_into()?);
+            let ret: [u8; 32] = r.take(32)?.try_into()?;
+            ensure!(ret != [0; 32], "a YGH2 names a return");
+            (epoch, ret)
+        } else {
+            (0, [0; 32])
+        };
         let hour_ms = u64::from_be_bytes(r.take(8)?.try_into()?);
         let answered = r.take(1)?[0] as usize;
         ensure!(answered <= MAX_HEADS, "too many events answered");
@@ -262,6 +384,8 @@ impl Handover {
             skdm,
             creation,
             answered: hashes,
+            epoch,
+            ret,
         })
     }
 }
@@ -418,11 +542,13 @@ impl State {
                 rand::Rng::fill(&mut rng, &mut label_key);
                 let mut inbox = [0u8; 32];
                 rand::Rng::fill(&mut rng, &mut inbox);
+                // The list of returns this generation answers is made with it and kept with it.
                 let k = OwnKey {
                     generation: next.unwrap_or(1),
                     dist,
                     label_key: Bytes(label_key.to_vec()),
                     inbox: Bytes(inbox.to_vec()),
+                    answered: answered.iter().map(|h| Bytes(h.to_vec())).collect(),
                 };
                 self.groups.keys.own.insert(group.to_owned(), k.clone());
                 k
@@ -442,6 +568,8 @@ impl State {
             rand::Rng::fill(&mut rng, &mut fresh);
             fresh
         };
+        // A member who has returned names the return their hand-overs are bound to.
+        let (epoch, ret) = self.own_return_ref(group)?;
         let handover = Handover {
             group: gid,
             recipient,
@@ -452,7 +580,14 @@ impl State {
             inbox_key: inbox,
             skdm: skdm.serialized().to_vec(),
             creation: now,
-            answered: answered.to_vec(),
+            // Every send of a generation names what it was made to answer, never an empty list.
+            answered: own
+                .answered
+                .iter()
+                .filter_map(|h| <[u8; 32]>::try_from(h.0.as_slice()).ok())
+                .collect(),
+            epoch,
+            ret,
         };
         Ok(json!({"handover": bytes::encode(&handover.encode()?), "generation": own.generation}))
     }
@@ -480,9 +615,43 @@ impl State {
             "the sender is not another member"
         );
         let slot = format!("{group}:{}", member_name(&sender));
+        // Bound to the selected return (specification 10.2): refuse what names a return that is
+        // not the sender's effective one, hold what names one this phone has not seen, and only
+        // then compare generations, under the return's own high-water mark.
+        let log = self.groups.log(&group)?;
+        let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        match yap_groups::generations::judge_handover(&log, &state, &sender, h.epoch, &h.ret) {
+            yap_groups::generations::Verdict::Accept => {}
+            yap_groups::generations::Verdict::Hold { ret } => {
+                self.hold_for_return(&group, &sender, ret, raw, now);
+                self.gt(format!(
+                    "key install from {}: names a return not seen yet, held",
+                    super::pair_ops::h4(&sender.0)
+                ));
+                return Ok(json!({"installed": false, "held": true}));
+            }
+            yap_groups::generations::Verdict::Refuse(why) => {
+                self.gt(format!(
+                    "key install from {}: refused ({why:?})",
+                    super::pair_ops::h4(&sender.0)
+                ));
+                return Ok(json!({"installed": false, "refused": format!("{why:?}")}));
+            }
+        }
+        let mark_key = format!("{slot}:{}", bytes::hex(&h.ret));
         let held = self.groups.keys.peers.get(&slot);
-        if held.is_some_and(|v| v.iter().any(|k| k.generation >= h.generation)) {
-            // At or below a generation already held: dropped, no state change.
+        let same_return = |k: &PeerKey| k.epoch == h.epoch && k.ret_hash() == h.ret;
+        if held.is_some_and(|v| {
+            v.iter()
+                .any(|k| same_return(k) && k.generation >= h.generation)
+        }) || self
+            .groups
+            .keys
+            .marks
+            .get(&mark_key)
+            .is_some_and(|m| *m >= (h.epoch, h.generation))
+        {
+            // At or below a generation already held under this return: dropped, no state change.
             self.gt(format!(
                 "key install from {}: generation {} not newer than the one held",
                 super::pair_ops::h4(&sender.0),
@@ -508,7 +677,17 @@ impl State {
             label_key: Bytes(h.label_key.to_vec()),
             installed: now,
             answered: h.answered.iter().map(|x| Bytes(x.to_vec())).collect(),
+            epoch: h.epoch,
+            ret: Bytes(h.ret.to_vec()),
         });
+        self.groups
+            .keys
+            .marks
+            .insert(mark_key, (h.epoch, h.generation));
+        // The hand-over is installed: only now may it show that the sender applied a return of
+        // mine (specification 10.3.4). It is the same step as the install, so a failure after it
+        // takes both back.
+        self.record_showing(&group, &sender, &h.answered)?;
         self.gt(format!(
             "key installed from {} in group {}: generation {}",
             super::pair_ops::h4(&sender.0),
@@ -888,6 +1067,17 @@ impl State {
         for slot in gone {
             let member = slot[prefix.len()..].to_owned();
             self.groups.keys.peers.remove(&slot);
+            // Their returns, marks and held hand-overs go with them: a later stay starts afresh.
+            self.groups.keys.applied.remove(&slot);
+            self.groups.keys.rotated_at.remove(&slot);
+            self.groups
+                .keys
+                .marks
+                .retain(|k, _| !k.starts_with(&format!("{slot}:")));
+            self.groups
+                .keys
+                .held_for_return
+                .retain(|h| !(h.group == group && h.member == member));
             // They start from nothing if they come back: no inbox key of theirs, nothing handed.
             self.groups.pieces.theirs.remove(&slot);
             self.groups.pieces.handed.remove(&slot);
@@ -961,6 +1151,12 @@ impl State {
                 let lk: [u8; 32] = k.label_key.0.as_slice().try_into()?;
                 for hour in this_hour.saturating_sub(25)..=this_hour + 1 {
                     if &group_label(&lk, &gid, hour) == label {
+                        // A label resolves to one triple, and a lookup that finds one is then
+                        // validated, not trusted: the key must be bound to the member's
+                        // effective return now (specification 10.2).
+                        if !self.peer_key_is_current(group, &MemberKey(hex_to_32(member_hex)?), k) {
+                            continue;
+                        }
                         found.push((
                             group.to_owned(),
                             MemberKey(hex_to_32(member_hex)?),
@@ -1047,8 +1243,7 @@ impl State {
                     "label does not match the creation time"
                 );
                 ensure!(
-                    self.covering_removals(&group, &sender, key.generation)
-                        .is_none(),
+                    self.covering_removals(&group, &sender, &key).is_none(),
                     "no pieces are accepted under a replaced generation"
                 );
                 let mut raw = vec![outer::CT_PIECE];
@@ -1097,7 +1292,7 @@ impl State {
                 sender != me && self.active_member_of(&group, &sender)?,
                 "the sender is not an active member"
             );
-            if let Some(cover) = self.covering_removals(&group, &sender, key.generation) {
+            if let Some(cover) = self.covering_removals(&group, &sender, &key) {
                 // A key change that answered removals replaced this generation: only that
                 // removal's evidence is accepted under it.
                 ensure!(

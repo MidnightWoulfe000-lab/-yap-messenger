@@ -397,6 +397,20 @@ impl GroupStore {
                         && (state.group_type() == yap_groups::GroupType::Collective
                             || state.is_admin(me)),
                     "settings": settings_view(&state.settings),
+                    // "Members can't back up this group" (profile backup specification 10.5).
+                    "members_may_back_up": state.members_may_back_up(),
+                    "can_set_backup_policy": state.is_active(me)
+                        && (state.group_type() == yap_groups::GroupType::Collective
+                            || state.is_admin(me)),
+                    "backup_policy_changes": state.policy_changes.iter().rev().take(20).rev()
+                        .map(|c| json!({"event": bytes::hex(&c.event), "author": bytes::hex(&c.author.0),
+                            "members_may_back_up": c.members_may_back_up}))
+                        .collect::<Vec<_>>(),
+                    // Each active member's effective return, as this phone resolves it.
+                    "returns": state.active_members().iter().filter_map(|m| {
+                        state.effective_return(m).map(|(hash, r)| json!({
+                            "member": bytes::hex(&m.0), "epoch": r.epoch, "event": bytes::hex(&hash)}))
+                    }).collect::<Vec<_>>(),
                     "my_role": role_of(&state, me),
                     "can_change_settings": state.is_super_admin(me),
                     "can_turn_on_collective": state.is_super_admin(me)
@@ -472,8 +486,19 @@ impl State {
             .iter()
             .map(|(id, w)| json!({"group": id, "since": w.since}))
             .collect::<Vec<_>>();
+        // A group still being rejoined shows in the backup part of the view, not as a group.
+        let list: Vec<Value> = self
+            .groups
+            .summary(&me, &friends)
+            .into_iter()
+            .filter(|g| {
+                !g["id"]
+                    .as_str()
+                    .is_some_and(|id| self.backup.is_returning(id))
+            })
+            .collect();
         Ok(json!({
-            "list": self.groups.summary(&me, &friends),
+            "list": list,
             "hide_names": self.groups.hide_names,
             "parked": self.groups.parked.len(),
             "joins": self.group_joins_view(),
@@ -562,14 +587,22 @@ impl State {
         // The group arrived through the ordinary route: the waiting entry becomes the chat.
         let me = self.me()?;
         let member = log.state().map(|s| s.is_active(&me)).unwrap_or(false);
-        if member && self.groups.waiting.remove(&id).is_some() {
+        if member && let Some(waited) = self.groups.waiting.remove(&id) {
             self.gt(format!(
                 "group {} arrived: \"Waiting to be let in\" became the group",
                 super::pair_ops::h4(&event.group.0)
             ));
+            // A restored identity that was already a member (the in-person route of profile
+            // backup specification 10.5) announces its new address material.
+            let sponsor = waited
+                .sponsor
+                .as_ref()
+                .and_then(|s| <[u8; 32]>::try_from(s.0.as_slice()).ok());
+            self.author_return_after_waiting(&id, &log, sponsor);
         }
         self.drop_removed_keys(&id)?;
-        let _ = now;
+        // A member's return changes who they are to this phone at once (specification 10.2).
+        self.group_returns_apply(&id, now);
         Ok(json!({"group": id, "member": member, "events": log.len()}))
     }
 
@@ -630,6 +663,33 @@ impl State {
         }
         self.groups.pieces.forget_group_all(group);
         self.groups.jobs.retain(|_, j| j.group != group);
+        // A group left while it was still being rejoined, and what was kept for returns.
+        self.backup.drop_returning(group);
+        self.groups
+            .keys
+            .applied
+            .retain(|k, _| !k.starts_with(&prefix));
+        self.groups
+            .keys
+            .marks
+            .retain(|k, _| !k.starts_with(&prefix));
+        self.groups
+            .keys
+            .rotated_at
+            .retain(|k, _| !k.starts_with(&prefix));
+        self.groups
+            .keys
+            .rotation_due
+            .retain(|k| !k.starts_with(&prefix));
+        self.groups
+            .keys
+            .held_for_return
+            .retain(|h| h.group != group);
+        self.groups
+            .keys
+            .sent_triples
+            .retain(|k| !k.starts_with(&prefix));
+        self.groups.keys.return_outbox.retain(|(g, ..)| g != group);
         Ok(json!({}))
     }
 

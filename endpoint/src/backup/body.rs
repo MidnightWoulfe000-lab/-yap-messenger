@@ -67,6 +67,7 @@ pub enum Refused {
     FutureWeek,
     Heads,
     Rendezvous,
+    FallbackKey,
     Bundle,
     ChatKind,
     Padding,
@@ -145,6 +146,9 @@ pub struct GroupRecord {
     pub name: String,
     pub description: String,
     pub own_name: String,
+    /// The fallback inbox key the group's log gives for this person (section 3.3, v1.4). It sits
+    /// straight after the own name; never all zero bytes.
+    pub own_fallback: [u8; 32],
     pub heads: Vec<[u8; 32]>,
     pub rendezvous: Vec<Rendezvous>,
 }
@@ -286,7 +290,11 @@ impl Body {
             w.short(&g.name);
             w.u16(g.description.len() as u16);
             w.raw(g.description.as_bytes());
+            if g.own_fallback == [0u8; 32] {
+                return Err(Refused::FallbackKey);
+            }
             w.short(&g.own_name);
+            w.raw(&g.own_fallback);
             w.u8(g.heads.len() as u8);
             for h in &g.heads {
                 w.raw(h);
@@ -498,8 +506,8 @@ impl Body {
             });
         }
 
-        // id + name len + description len + own len + heads + rendezvous
-        let group_min = 16 + 1 + 1 + 2 + 1 + 32 + 1 + 1 + (33 + ygk1::LEN + 32);
+        // id + name len + description len + own len + own fallback key + heads + rendezvous
+        let group_min = 16 + 1 + 1 + 2 + 1 + 32 + 1 + 1 + 32 + (33 + ygk1::LEN + 32);
         let n = r.count(2, GROUPS_MAX, group_min)?;
         let mut groups: Vec<GroupRecord> = Vec::with_capacity(n);
         let mut seen = BTreeSet::new();
@@ -512,6 +520,10 @@ impl Body {
             let d = usize::from(r.u16()?);
             let description = r.text(d, 0, DESCRIPTION_MAX, true)?;
             let own_name = r.short(0, NAME_MAX)?;
+            let own_fallback = r.array::<32>()?;
+            if own_fallback == [0u8; 32] {
+                return Err(Refused::FallbackKey);
+            }
             let heads_n = usize::from(r.u8()?);
             if heads_n == 0 || heads_n > HEADS_MAX {
                 return Err(Refused::Heads);
@@ -553,6 +565,7 @@ impl Body {
                 name,
                 description,
                 own_name,
+                own_fallback,
                 heads,
                 rendezvous,
             });

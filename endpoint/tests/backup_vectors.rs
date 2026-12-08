@@ -480,6 +480,7 @@ mod groups {
             name: "Climbers".into(),
             description: "Line one\nline two".into(),
             own_name: "".into(),
+            own_fallback: [9; 32],
             heads: vec![[1; 32], [2; 32]],
             rendezvous: members,
         }
@@ -493,6 +494,100 @@ mod groups {
         b.tabs = vec![];
         b.groups = vec![g];
         b
+    }
+
+    /// The body of `ybk1-group-body.hex`: one rejoin record with an own name and an own fallback
+    /// inbox key. A bundle holds random post-quantum keys, so the Python script cannot build one:
+    /// the file was written once from Rust (`regenerate_the_group_vector`, run by hand), and
+    /// `make_vectors.py` parses it independently and checks every field offset.
+    fn group_vector_struct(bundle: Vec<u8>, member: [u8; 33]) -> Body {
+        let mut g = record(vec![Rendezvous {
+            member,
+            bundle,
+            inbox: [5; 32],
+        }]);
+        g.own_name = "Ravi G".into();
+        g.own_fallback = [0x77; 32];
+        with(g)
+    }
+
+    #[test]
+    #[ignore = "writes tests/backup_vectors/ybk1-group-body.hex; run by hand"]
+    fn regenerate_the_group_vector() {
+        let m = pair();
+        let r = rendezvous(1, &m);
+        let bytes = group_vector_struct(r.bundle, r.member).encode().unwrap();
+        std::fs::write(
+            format!(
+                "{}/tests/backup_vectors/ybk1-group-body.hex",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+            format!("{}\n", yap_endpoint::bytes::hex(&bytes)),
+        )
+        .unwrap();
+    }
+
+    /// Where the own fallback key starts in the vector: straight after the own name.
+    fn key_offset(body: &[u8]) -> usize {
+        body.windows(7)
+            .position(|w| w == [6, b'R', b'a', b'v', b'i', b' ', b'G'])
+            .unwrap()
+            + 7
+    }
+
+    #[test]
+    fn the_group_vector_decodes_and_encodes_to_the_same_bytes() {
+        let want = hex_file("ybk1-group-body.hex");
+        let parsed = Body::decode(&want).unwrap().body;
+        let g = &parsed.groups[0];
+        assert_eq!(g.own_name, "Ravi G");
+        assert_eq!(g.own_fallback, [0x77; 32]);
+        assert_eq!(g.heads, vec![[1; 32], [2; 32]]);
+        assert_eq!(parsed.encode().unwrap(), want, "re-encoding is exact");
+        // The field sits straight after the own name and before the head count.
+        let at = key_offset(&want);
+        assert_eq!(&want[at..at + 32], &[0x77; 32]);
+        assert_eq!(want[at + 32], 2, "the head count follows");
+    }
+
+    #[test]
+    fn the_own_fallback_key_is_refused_when_zero_and_counted_in_every_length() {
+        let want = hex_file("ybk1-group-body.hex");
+        let at = key_offset(&want);
+        // All zero: refused for that reason alone. One non-zero byte is enough.
+        let mut z = want.clone();
+        z[at..at + 32].fill(0);
+        assert_eq!(Body::decode(&z).map(|_| ()), Err(Refused::FallbackKey));
+        z[at + 31] = 1;
+        assert!(Body::decode(&z).is_ok());
+        // The writer refuses it too.
+        let mut b = Body::decode(&want).unwrap().body;
+        b.groups[0].own_fallback = [0; 32];
+        assert_eq!(b.encode(), Err(Refused::FallbackKey));
+        // One byte short or long of the layout is refused.
+        let mut short = want.clone();
+        short.remove(at);
+        assert!(Body::decode(&short).is_err());
+        let mut long = want.clone();
+        long.insert(at, 0x55);
+        assert!(Body::decode(&long).is_err());
+        // The reader's counts check now counts 32 more bytes per group: a body whose group count
+        // needs more bytes than remain is refused before any group is read. The largest record is
+        // 15,986 bytes (it was 15,954).
+        let largest =
+            16 + 65 + 502 + 65 + 32 + 1 + 16 * 32 + 1 + 8 * (33 + yap_endpoint::ygk1::LEN + 32);
+        assert_eq!(largest, 15_986);
+        // A 64-group body of full records still pads to the stated largest body (467 blocks).
+        assert_eq!(467 * 4096, 1_912_832);
+        assert!(64 * largest < 1_912_832);
+        // A group count past what the remaining bytes can hold is refused: claim 64 groups.
+        let mut many = hex_file("ybk1-group-body.hex");
+        let name_at = many.windows(8).position(|w| w == b"Climbers").unwrap();
+        let id_at = name_at - 1 - 16;
+        assert_eq!(&many[id_at..id_at + 16], [1u8; 16], "the group ID");
+        assert_eq!(&many[id_at - 2..id_at], [0, 1], "the group count is 1");
+        many[id_at - 1] = 64;
+        assert_eq!(Body::decode(&many).map(|_| ()), Err(Refused::Truncated));
     }
 
     #[test]
