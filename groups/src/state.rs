@@ -12,7 +12,8 @@
 //! stands.
 
 use crate::event::{
-    Body, Event, GroupId, GroupType, Hash, Photo, Settings, MAX_MEMBERS, MAX_PARENTS,
+    catch_up_bundle_is_valid_for, Body, Event, GroupId, GroupType, Hash, Photo, Settings,
+    MAX_MEMBERS, MAX_PARENTS,
 };
 use crate::keys::{Identity, MemberKey};
 use crate::{Error, Result};
@@ -243,6 +244,36 @@ pub struct InfoChange {
     pub photo_changed: bool,
 }
 
+/// A valid `MemberReturn` as the state keeps it, with the membership term it was made in
+/// (profile backup specification 10.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnEntry {
+    pub epoch: u64,
+    /// The member's new catch-up bundle (`YGK1`, purpose 1).
+    pub catch_up_bundle: Vec<u8>,
+    pub fallback_inbox_key: [u8; 32],
+    /// The author's term identifier in the state resolved at the return's parents: the event
+    /// that admitted them for that stay. It is not a field of the event, so nobody can claim one.
+    pub term: Hash,
+}
+
+/// The newest winning `BackupPolicy` (profile backup specification 10.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyState {
+    pub members_may_back_up: bool,
+    pub event: Hash,
+    pub author: MemberKey,
+}
+
+/// One change of the backup policy, for the line in the chat. The first policy that only repeats
+/// the default makes no line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyChange {
+    pub event: Hash,
+    pub author: MemberKey,
+    pub members_may_back_up: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupState {
     pub group: GroupId,
@@ -265,12 +296,50 @@ pub struct GroupState {
     pub info: Option<Info>,
     /// Every change to the info, in the log's order.
     pub info_changes: Vec<InfoChange>,
+    /// Every valid `MemberReturn`, by author and event hash, whatever its term. Which one counts
+    /// is [`GroupState::effective_return`]: the choice depends on the final membership, so it is
+    /// made on demand and never stored.
+    pub returns: BTreeMap<MemberKey, BTreeMap<Hash, ReturnEntry>>,
+    /// `None` until the first `BackupPolicy`, which means members may back up (the default).
+    pub backup_policy: Option<PolicyState>,
+    /// Every change of the backup policy, in the log's order.
+    pub policy_changes: Vec<PolicyChange>,
     pub warnings: Vec<Warning>,
 }
 
 impl GroupState {
     pub fn group_type(&self) -> GroupType {
         self.settings.group_type()
+    }
+
+    /// Whether members may keep this group in their profile backups. The default is yes.
+    pub fn members_may_back_up(&self) -> bool {
+        self.backup_policy
+            .as_ref()
+            .is_none_or(|p| p.members_may_back_up)
+    }
+
+    /// The member's **current term**: the event that admitted them for their present stay, and
+    /// only while they are `Active` (specification 10.2, membership terms).
+    pub fn current_term(&self, key: &MemberKey) -> Option<Hash> {
+        self.members
+            .get(key)
+            .filter(|m| m.status == MemberStatus::Active)
+            .map(|m| m.joined_at)
+    }
+
+    /// The effective `MemberReturn` of a member: among the valid returns **made in their current
+    /// term**, the one with the highest epoch, and among equal epochs the lowest event hash. A
+    /// member who is not active, or who has no return in their current term, has none. The answer
+    /// depends only on the set of events, never on the order they arrived in.
+    pub fn effective_return(&self, key: &MemberKey) -> Option<(Hash, &ReturnEntry)> {
+        let term = self.current_term(key)?;
+        self.returns
+            .get(key)?
+            .iter()
+            .filter(|(_, r)| r.term == term)
+            .min_by_key(|(hash, r)| (std::cmp::Reverse(r.epoch), **hash))
+            .map(|(hash, r)| (*hash, r))
     }
 
     /// Admin powers work only in a normal group that has a SuperAdmin. While
@@ -396,6 +465,9 @@ struct Stored {
     /// For an event that starts a vote: its electorate, with an empty list
     /// replaced by every active member in the event's own view.
     electorate: Vec<MemberKey>,
+    /// The author's membership term in this event's own view (the event that admitted them for
+    /// that stay), if they were active. Only a `MemberReturn` uses it.
+    term: Option<Hash>,
 }
 
 /// All governance events this device holds for one group.
@@ -509,6 +581,7 @@ impl Log {
                     active_before: 0,
                     by_super: false,
                     electorate: Vec::new(),
+                    term: None,
                 },
             );
             self.genesis = Some(hash);
@@ -547,6 +620,7 @@ impl Log {
             .electorate()
             .map(<[MemberKey]>::to_vec)
             .unwrap_or_default();
+        let term = state.current_term(&event.author);
         self.events.insert(
             hash,
             Stored {
@@ -556,6 +630,7 @@ impl Log {
                 active_before: state.active_count(),
                 by_super,
                 electorate,
+                term,
             },
         );
         Ok(hash)
@@ -670,6 +745,7 @@ impl Log {
             .electorate()
             .map(<[MemberKey]>::to_vec)
             .unwrap_or_default();
+        let term = state.current_term(&event.author);
         let stored = Stored {
             event,
             depth,
@@ -677,6 +753,7 @@ impl Log {
             active_before: state.active_count(),
             by_super,
             electorate,
+            term,
         };
         let mut next = state.clone();
         if valid {
@@ -758,6 +835,9 @@ impl Log {
             names: BTreeMap::new(),
             info: None,
             info_changes: Vec::new(),
+            returns: BTreeMap::new(),
+            backup_policy: None,
+            policy_changes: Vec::new(),
             warnings: Vec::new(),
         };
         if settings.group_type() == GroupType::Normal {
@@ -829,6 +909,9 @@ impl Log {
 enum About {
     Member(MemberKey),
     Info,
+    /// The backup policy: its own subject, so a name edit by another admin never clashes with it
+    /// (profile backup specification 10.5).
+    Policy,
 }
 
 fn admin_decision_about(body: &Body) -> Option<About> {
@@ -838,6 +921,7 @@ fn admin_decision_about(body: &Body) -> Option<About> {
             Some(About::Member(*target))
         }
         Body::GroupInfo { .. } => Some(About::Info),
+        Body::BackupPolicy { .. } => Some(About::Policy),
         _ => None,
     }
 }
@@ -876,9 +960,14 @@ fn check(state: &GroupState, event: &Event) -> bool {
         Body::ReplaceBundle { .. } | Body::InviteNearby { .. } => true,
         // Group info: an admin (the SuperAdmin counts) of a normal group, any member of a
         // collective (owner decision, 1 December 2026).
-        Body::GroupInfo { .. } => {
+        Body::GroupInfo { .. } | Body::BackupPolicy { .. } => {
             state.group_type() == GroupType::Collective || state.is_admin(&author)
         }
+        // A returning member's bundle must verify, belong to the author and have purpose 1. There
+        // is no clock and no "last return in the log" test here: validity is parent-relative.
+        Body::MemberReturn {
+            catch_up_bundle, ..
+        } => catch_up_bundle_is_valid_for(&author, catch_up_bundle),
         // A member names themselves: the author is already known to be active, and the
         // event is only ever about its author.
         Body::MemberName { .. } => true,
@@ -1013,6 +1102,40 @@ fn apply(state: &mut GroupState, hash: Hash, stored: &Stored) {
         | Body::InviteNearby { .. } => {}
         Body::MemberName { name } => {
             state.names.insert(author, name.clone());
+        }
+        Body::MemberReturn {
+            epoch,
+            catch_up_bundle,
+            fallback_inbox_key,
+        } => {
+            // Recorded with the term it was made in; it changes no membership or governance.
+            if let Some(term) = stored.term {
+                state.returns.entry(author).or_default().insert(
+                    hash,
+                    ReturnEntry {
+                        epoch: *epoch,
+                        catch_up_bundle: catch_up_bundle.clone(),
+                        fallback_inbox_key: *fallback_inbox_key,
+                        term,
+                    },
+                );
+            }
+        }
+        Body::BackupPolicy {
+            members_may_back_up,
+        } => {
+            if state.members_may_back_up() != *members_may_back_up {
+                state.policy_changes.push(PolicyChange {
+                    event: hash,
+                    author,
+                    members_may_back_up: *members_may_back_up,
+                });
+            }
+            state.backup_policy = Some(PolicyState {
+                members_may_back_up: *members_may_back_up,
+                event: hash,
+                author,
+            });
         }
         Body::GroupInfo {
             name,

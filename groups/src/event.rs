@@ -3,6 +3,7 @@
 use crate::keys::{context, Identity, MemberKey};
 use crate::wire::{Reader, Writer};
 use crate::{Error, Result};
+use libsignal_protocol::{kem, IdentityKey, PublicKey};
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 
@@ -35,6 +36,52 @@ const JOIN_CONTEXT: &str = "yap-groups/v1/join-request";
 /// the record as opaque bytes and checks only this length; the record's own
 /// signature and purpose byte are the endpoint's to check.
 pub const BUNDLE_LEN: usize = 1784;
+
+/// Whether `bundle` is a well-formed catch-up bundle (a `YGK1` record of purpose 1) made by
+/// `author`: exact length and tag, purpose 1, non-zero and equal bundle, signed pre-key and
+/// post-quantum pre-key IDs, the author's own identity key, and both pre-key signatures verifying
+/// under that identity. The profile backup specification (10.2) makes this part of the validity of
+/// a `MemberReturn`: "the bundle verifies, belongs to the author and has purpose 1". The
+/// endpoint's `Ygk1` decoder applies the same layout; this copy exists because `groups/` cannot
+/// depend on the endpoint, and the endpoint's tests check the two against each other.
+pub fn catch_up_bundle_is_valid_for(author: &MemberKey, bundle: &[u8]) -> bool {
+    const KYBER_LEN: usize = 1569;
+    if bundle.len() != BUNDLE_LEN || &bundle[..4] != b"YGK1" || bundle[4] != 1 {
+        return false;
+    }
+    let u32at = |i: usize| u32::from_be_bytes(bundle[i..i + 4].try_into().expect("4 bytes"));
+    let (bundle_id, registration_id) = (u32at(5), u32at(9));
+    if bundle_id == 0 || registration_id == 0 {
+        return false;
+    }
+    let identity = &bundle[13..46];
+    if identity[0] != 0x05 || identity[1..] != author.0 {
+        return false;
+    }
+    let (spk_id, spk, spk_sig) = (u32at(46), &bundle[50..83], &bundle[83..147]);
+    let (kyber_id, kyber, kyber_sig) = (u32at(147), &bundle[151..151 + KYBER_LEN], &bundle[1720..]);
+    if spk_id != bundle_id || kyber_id != bundle_id {
+        return false;
+    }
+    let Ok(identity_key) = IdentityKey::decode(identity) else {
+        return false;
+    };
+    let Ok(spk_public) = PublicKey::deserialize(spk) else {
+        return false;
+    };
+    if !identity_key
+        .public_key()
+        .verify_signature(&spk_public.serialize(), spk_sig)
+    {
+        return false;
+    }
+    let Ok(kyber_public) = kem::PublicKey::deserialize(kyber) else {
+        return false;
+    };
+    identity_key
+        .public_key()
+        .verify_signature(&kyber_public.serialize(), kyber_sig)
+}
 
 /// The picture of a group: the content hash and size of an ordinary small attachment.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -414,6 +461,21 @@ pub enum Body {
         invited: MemberKey,
         offer_id: [u8; 16],
     },
+    /// A member who restored their profile on a new phone announces new address material and
+    /// their device epoch (profile backup specification 10.2, event 24). It replaces the
+    /// member's catch-up bundle and fallback inbox key and records the epoch. It never changes
+    /// membership, roles, votes, proposals or any other governance state.
+    MemberReturn {
+        epoch: u64,
+        /// One `YGK1` record of purpose 1, [`BUNDLE_LEN`] bytes, made by the author.
+        catch_up_bundle: Vec<u8>,
+        fallback_inbox_key: [u8; 32],
+    },
+    /// Whether members may keep this group in their profile backups (profile backup
+    /// specification 10.5, event 25). Same authority, order and clash rule as `GroupInfo`.
+    BackupPolicy {
+        members_may_back_up: bool,
+    },
 }
 
 impl Body {
@@ -598,6 +660,24 @@ impl Body {
                 w.fixed(&invited.0);
                 w.fixed(offer_id);
             }
+            Body::MemberReturn {
+                epoch,
+                catch_up_bundle,
+                fallback_inbox_key,
+            } => {
+                // The bundle is a fixed 1,784 bytes with no length prefix, which is what makes a
+                // return with 16 parents exactly 2,451 bytes (specification 10.2).
+                w.u8(24);
+                w.u64(*epoch);
+                w.fixed(catch_up_bundle);
+                w.fixed(fallback_inbox_key);
+            }
+            Body::BackupPolicy {
+                members_may_back_up,
+            } => {
+                w.u8(25);
+                w.u8(*members_may_back_up as u8);
+            }
         }
     }
 
@@ -737,6 +817,18 @@ impl Body {
                 invited: MemberKey(r.array()?),
                 offer_id: r.array()?,
             },
+            24 => Body::MemberReturn {
+                epoch: r.u64()?,
+                catch_up_bundle: r.take(BUNDLE_LEN)?.to_vec(),
+                fallback_inbox_key: r.array()?,
+            },
+            25 => Body::BackupPolicy {
+                members_may_back_up: match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Error::Malformed("bad backup policy flag")),
+                },
+            },
             23 => Body::MemberName {
                 name: String::from_utf8(r.var(MAX_NAME_BYTES)?.to_vec())
                     .map_err(|_| Error::Malformed("name is not text"))?,
@@ -839,6 +931,11 @@ impl Body {
                 if photo.is_some_and(|p| p.size == 0 || p.size > MAX_PHOTO_BYTES) {
                     return Err(Error::Malformed("bad group photo size"));
                 }
+            }
+            Body::MemberReturn {
+                catch_up_bundle, ..
+            } if !bundle_ok(catch_up_bundle) => {
+                return Err(Error::Malformed("bundle has the wrong length"));
             }
             Body::ReplaceBundle { bundle, .. } if !bundle_ok(bundle) => {
                 return Err(Error::Malformed("bundle has the wrong length"));

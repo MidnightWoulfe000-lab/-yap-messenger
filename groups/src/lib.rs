@@ -16,6 +16,7 @@ mod wire;
 pub mod age;
 pub mod event;
 pub mod founding;
+pub mod generations;
 pub mod keys;
 pub mod password;
 pub mod retained;
@@ -26,8 +27,9 @@ pub use activity::{ActivityLog, ElectorateCheck, ACTIVE_WINDOW_MS};
 pub use age::{AgedItem, Hop};
 pub use error::{Error, Result};
 pub use event::{
-    Body, Event, GroupId, GroupType, Hash, JoinRequest, Origin, Photo, Settings, BUNDLE_LEN,
-    MAX_DESCRIPTION_BYTES, MAX_MEMBERS, MAX_NAME_BYTES, MAX_PHOTO_BYTES,
+    catch_up_bundle_is_valid_for, Body, Event, GroupId, GroupType, Hash, JoinRequest, Origin,
+    Photo, Settings, BUNDLE_LEN, MAX_DESCRIPTION_BYTES, MAX_MEMBERS, MAX_NAME_BYTES,
+    MAX_PHOTO_BYTES,
 };
 pub use keys::{Identity, MemberKey};
 pub use password::{Check, PasswordGuard};
@@ -35,5 +37,5 @@ pub use scramble::{Decision, Rejection, Scope, ScrambleCommand, ScrambleGuard, T
 pub use state::{
     counted, majority, needed, revocation_threshold, super_admin_removal_threshold, EarlierTerm,
     Election, GroupState, JoinProposal, JoinRecord, Log, Member, MemberStatus, Objection,
-    Revocation, SettingsVote, Warning,
+    PolicyChange, PolicyState, ReturnEntry, Revocation, SettingsVote, Warning,
 };
