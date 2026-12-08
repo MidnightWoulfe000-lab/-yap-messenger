@@ -186,8 +186,7 @@ pub fn own_return_of(p: &Phone, group: &str) -> Event {
     let hc = member_hex_of(p);
     log_events(p, group)
         .into_iter()
-        .filter(|e| bytes::hex(&e.author.0) == hc && matches!(e.body, Body::MemberReturn { .. }))
-        .next_back()
+        .rfind(|e| bytes::hex(&e.author.0) == hc && matches!(e.body, Body::MemberReturn { .. }))
         .expect("the phone's own return is in its log")
 }
 

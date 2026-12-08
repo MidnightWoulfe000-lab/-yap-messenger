@@ -502,34 +502,55 @@ fn each_key_has_its_own_test_and_a_restore_drops_the_showings_it_could_not_keep(
                 }
             }
         }
+        // A catch-up A may still have waiting toward C's earlier phone would be compared with the
+        // new set-up by identity order (group encryption 3.11, "both opened at once"), which is
+        // not what this case is about: let it run out first.
+        for p in [&mut w.a, &mut w.b] {
+            p.state.debug_drop_catchup_request(&w.group, &hc);
+        }
         let later = c3.now + 2 * 3_600_000;
         let (mut c4, _) = restored_from(&w.body, later).await;
         c4.now = later;
         w.a.now = later;
         w.b.now = later;
-        rejoin_by_envelopes(&mut c4, &mut [&mut w.a], &w.group).await;
-        for _ in 0..8 {
-            if !old_keys(&c4, &w.group)
-                .iter()
-                .any(|(_, who)| who.contains(&ha))
-            {
-                break;
-            }
+        // The stated limit: A already uses R2's key K2, which the stale backup does not hold, so
+        // A's answer cannot be read and the automatic return does not start. In-person recovery
+        // (the log arriving some other way) is what remains.
+        for _ in 0..4 {
             round(&mut [&mut c4, &mut w.a]).await;
         }
-        let mut want = vec![
-            (w.k0, vec![hb.clone()]),
-            (k1, vec![hb.clone()]),
-            (k2, vec![hb.clone()]),
-        ];
+        assert_eq!(
+            c4.view()["backup"]["returning"][0]["answered"],
+            0,
+            "the answer to a key the backup lacks is not read"
+        );
+        // The full log then arrives by another route; the group is promoted, and K1 and K2, newer
+        // than the saved key and older than the new return, are installed from it.
+        for e in log_events(&w.a, &w.group) {
+            feed(&mut c4, &e).await.unwrap();
+        }
+        c4.call("group_tick", json!({})).await.unwrap();
+        assert!(
+            c4.view()["backup"]["returning"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let mut both = vec![ha.clone(), hb.clone()];
+        both.sort();
+        let mut want = vec![(w.k0, both.clone()), (k1, both.clone()), (k2, both.clone())];
         want.sort();
-        assert_eq!(old_keys(&c4, &w.group), want, "(c) K1 and K2 come from the log");
+        assert_eq!(
+            old_keys(&c4, &w.group),
+            want,
+            "(c) K1 and K2 come from the log"
+        );
         for k in [k1, k2] {
             assert_eq!(
                 c4.state
-                    .group_piece_label_owners(&label_of(&k, &hb_bytes, c4.now), c4.now),
-                vec![(w.group.clone(), hb.clone())],
-                "an answer to a key newer than the backup is recognised"
+                    .group_piece_label_owners(&label_of(&k, &key_of(&w.a), c4.now), c4.now),
+                vec![(w.group.clone(), ha.clone())],
+                "an answer to a key newer than the backup is now recognised"
             );
         }
         assert!(
@@ -586,7 +607,12 @@ fn a_wrong_saved_key_is_recorded_without_any_key_bytes() {
             feed(&mut c2, &e).await.unwrap();
         }
         c2.call("group_tick", json!({})).await.unwrap();
-        assert!(c2.view()["backup"]["returning"].as_array().unwrap().is_empty());
+        assert!(
+            c2.view()["backup"]["returning"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             c2.traces
                 .iter()
