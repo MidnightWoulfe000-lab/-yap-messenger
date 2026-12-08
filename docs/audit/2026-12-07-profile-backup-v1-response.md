@@ -684,3 +684,101 @@ Easy lifetime (C3) are used by the corrected exposure statement; the field place
   group's removal rules are how it ends.
 
 Tests and vectors for each item are in section 14 of the specification.
+
+## Sixth response (v1.6, 8 December 2026)
+
+This answers the [v1.5 check](2026-12-08-profile-backup-v1.5-check.md) (verdict "not ready": blocker A1, build items B1 to B6, five items
+accepted as stated, and recommended answers to V1.5-Q1 to Q5). Every changed passage in the specification is marked "Changed in v1.6
+(8 December 2026)". **No new cryptography, no new key kind, no new wire field and no new owner question is added, nothing more goes in
+the first payload, and no entitlement is widened.** Nothing is built.
+
+### A1. The full log was blocked while the phone was `returning`
+
+**Accepted.** v1.5's rule in section 10.3.4 ("while `returning`, only the answers on sessions the phone opened") refused the full-log
+pieces that step 8 needs before the phone can stop being `returning`. In the check's example, C restores with the right saved key, reads
+B's answer, sends its return, and B applies it and sends the full log as `YGR1` kind 3 pieces, all of which C would refuse, so C could
+never promote the group. A restart did not help, and sending to the new fallback did not either, because the same rule applied there.
+- **The fix, as the check requires.** While `returning`, on the **established sessions the phone opened to the saved rendezvous
+  members**, the phone accepts exactly two inner kinds: the member's answer (`YGC1` kind 2) and the **authenticated full-log replies**
+  (`YGR1` kind 3). They are kept distinct, as the stage 3 receive path already does (`Body3::Log` and `Body3::Ygc1`). Nothing else is
+  accepted while `returning`. Step 8 of section 10.3 now says so.
+- **Existing checks, before normal operations.** The reply must match the group and the sender; each event is validated by the log's
+  rules; the events build a **pending** log; normal operations stay off until the full log from genesis, the **saved-head binding** and the
+  **membership checks** pass. Only then does the group stop being `returning`.
+- **Hand-overs arriving early.** They keep the **existing holding and validation behaviour** of section 10.2 (held, the log asked for,
+  not lost, not applied before promotion). No new holding rule is added.
+- **"The sender's own state".** This limit now applies **to hand-overs only**. A log piece may carry **other authors' validated events**,
+  because a full log necessarily does. The transporting member need not be the author.
+- **No widening.** The first payload is unchanged (zero heads, 1,792 bytes) and the rule is the same at the old and the new fallback
+  address. After promotion the accepted set is what v1.5 said.
+- **Test.** The section 14 old/new-inbox test now includes a **multi-piece full log received while `returning`**, then promotion and key
+  exchange, and a separate bootstrap regression runs it over emitted envelopes only, with a restart at each step, a partly completed
+  session, and a control in which v1.5's "answers only" rule is restored and the test fails at the first log piece.
+
+### B1. Retirement is a calculation from the current resolved log
+
+**Accepted.** Section 10.3.4 now says "counted", "settled" and "outstanding" are **recomputed whenever the log changes**, not only when a
+showing arrives. If E has settled every member it knew and stopped listening on K, and then learns of an admission **concurrent** with
+R, that member is counted and **K and its labels are reinstated from the signed log**. A re-admission is judged by the **new admission
+and the current term**, and a showing belongs to the member and term that supplied it. Section 14 tests the later-discovery order and
+the admission-first order, each with a restart, a concurrent re-admission, and an admission after R (not counted). No new retention
+policy.
+
+### B2. One per-key predicate, and atomic recording
+
+**Accepted.** The v1.5 sentence that "every key waits for a fresh showing of the new return" is replaced: the **per-key test applies
+unchanged**, so a valid showing of R1 settles K0 after R2 and a showing of R2 settles both. A restored store starts with no showings
+and does not pretend a later showing names R2. The keys are the admission or genesis key and each eligible return in the current term,
+**including an equal-epoch losing return previously effective at a peer**, with the deterministic order not mistaken for ancestry.
+Recording a showing and removing the last outstanding entry are **one atomic step** with crash recovery. A replay passes through
+libsignal's handling, and a refused or superseded generation gains nothing from an answered list. All in section 14.
+
+### B3. Answered lists persist with the generation
+
+**Accepted.** Section 10.2 now requires the list to be **stored with the generation** and resent with it, including a generation made
+when no session exists (stage 3's `rotate_own_key` passes an empty list today, which is a build change). The wire cap of 16 is **not
+enlarged** and no rotation is added; with more than 16 folded reasons, members whose return is not named stay **unshown and their keys
+held**. This is stated and tested as the conservative outcome, with the note that a weekly replacement can already lose the evidence
+without proving the member was offline.
+
+### B4. Fallback routing beyond the answers
+
+**Accepted.** Section 10.3.1 now says the three answer paths are not all the traffic. Initial `YGC1` kind 1 set-ups and their resends,
+including the counter-initiation of the day-8 trace and a chosen session, stay fallback-addressed, and 3.11's fallback rule for
+resynchronisation, recovery and unacknowledged retries is kept. The build traces **every pre-application path**, including the generic
+`queue_session_message` (which passes `false` today), with a routing assertion for each. The normal path (the full log after the return is
+applied) supplies a usable address but does not prove the others. Build work only.
+
+### B5. Stale backup, and the positive test
+
+**Accepted.** In the stale-backup case R1's key, **newer than the saved key but older than the new effective return**, is installed from
+the authenticated log as well as the keys older than the backup (section 10.3.1 item 4, and section 14 case (c)). The positive routing
+test must carry protocol data **only as emitted envelopes**, so it fails on stage 3's `rejoin_with_log` shortcut and its direct hand-over of
+the return to the peers. The three negative controls must fail for their intended reasons and expose the missing saved-key route and the
+current-inbox selection separately.
+
+### B6. The bootstrap regression
+
+**Accepted.** Added to section 14 and described under A1 above. The stage 2 first sequencing, the zero-head decoding and the `YGH2`
+vectors the check accepted are unchanged.
+
+### C1 to C5
+
+Acknowledged. Nothing was changed in the passages the check accepted, except where the new text touches them. Item C3 (the pre-log
+limit) is now stated on **both sides** (older-key and newer-key failure) and as a failure of automatic recovery with in-person recovery
+kept, not "slower" recovery. Item C4 (old-key recognition) is kept: the corrected list is the same set at the old and the new address.
+
+### V1.5-Q1 to Q5: recorded as settled
+
+Section 16 records the check's recommended answers.
+- **Q1: yes.** The justified hand-over's answered list is the evidence; no new field or owner policy.
+- **Q2: no extra showing rule in v1.** A valid outer address is not proof of applying a return, and "authenticated under new keys" has
+  no precise definition yet.
+- **Q3: prefer and prompt.** The writer prefers rendezvous members known to have shown its latest return (section 3.3, no byte changed,
+  no exclusion). After a successful return the app **prompts** the person to make a fresh backup: a prompt only, not automatic writing.
+  **That prompt is a product item for stage 4** (section 17). Both bootstrap failures are stated and in-person recovery is kept.
+- **Q4: the path trace is build work**, as B4.
+- **Q5: keep the key indefinitely** while a counted member is active and unshown, as the owner decided on 8 December 2026. It ends by
+  the group's existing leave and removal rules.
+
+Section 17 now lists these as stage 3 build obligations and the prompt as a stage 4 item. Section 15 notes the 3.11 text that changes.
