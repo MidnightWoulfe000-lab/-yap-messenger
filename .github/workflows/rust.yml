@@ -17,5 +17,9 @@ jobs:
         if: matrix.manifest != 'core/Cargo.toml'
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler pkg-config libssl-dev
       - run: cargo fmt --manifest-path ${{ matrix.manifest }} --check
+      # The group return tests need a larger test-thread stack (see endpoint/.cargo/config.toml,
+      # which cargo does not read when run from the repository root).
       - run: cargo test --locked --manifest-path ${{ matrix.manifest }}
+        env:
+          RUST_MIN_STACK: 16777216
       - run: cargo clippy --locked --manifest-path ${{ matrix.manifest }} --all-targets -- -D warnings
