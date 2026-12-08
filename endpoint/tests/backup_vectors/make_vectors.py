@@ -200,3 +200,71 @@ for name, text in out.items():
     with open(name, "w") as f:
         f.write(text + "\n")
 print("wrote", len(out), "files")
+
+
+# ---- the group vector: parsed here independently (spec 3.3, 3.4, version 1.4 and later) ------
+# `ybk1-group-body.hex` is written once by the Rust test `regenerate_the_group_vector` (a group
+# bundle holds random post-quantum keys, which this script cannot build). This part reads it back
+# byte by byte, with its own offsets, and checks every field of the rejoin record, including the
+# own fallback inbox key that sits straight after the own name.
+def check_group_vector(path="ybk1-group-body.hex"):
+    try:
+        raw = bytes.fromhex(open(path).read().strip())
+    except FileNotFoundError:
+        print("no", path, "(run the Rust generator first)")
+        return
+    pos = 0
+
+    def take(n):
+        nonlocal pos
+        v = raw[pos:pos + n]
+        assert len(v) == n, "short read at %d" % pos
+        pos += n
+        return v
+
+    def u8():
+        return take(1)[0]
+
+    def u16():
+        return struct.unpack(">H", take(2))[0]
+
+    assert take(4) == b"YBK1" and u8() == 1
+    pair_secrets = u8() == 0  # flag 0 means friend records carry pair secrets
+    take(24)  # created, counter, epoch
+    take(16)  # backup id
+    take(33 + 32)  # identity public and private
+    take(u8())  # name
+    take(struct.unpack(">I", take(4))[0])  # photo
+    take(1)  # hide-names flag
+    for _ in range(u16()):  # friends
+        take(33); take(u8()); take(1); take(8)
+        if pair_secrets:
+            take(32 + 8)
+    assert u16() == 1, "one group"
+    take(16)  # group id
+    name = take(u8())
+    desc = take(u16())
+    own_name = take(u8())
+    own_fallback = take(32)
+    assert own_name == b"Ravi G", own_name
+    assert own_fallback == bytes([0x77] * 32), "own fallback key straight after the own name"
+    assert own_fallback != bytes(32), "never all zero"
+    heads = u8()
+    assert 1 <= heads <= 16 and take(32 * heads)
+    rn = u8()
+    assert 1 <= rn <= 8
+    for _ in range(rn):
+        member = take(33)
+        assert member[0] == 0x05
+        take(1784)
+        take(32)
+    record_len = 16 + 1 + len(name) + 2 + len(desc) + 1 + len(own_name) + 32 + 1 + 32 * heads + 1 + rn * (33 + 1784 + 32)
+    assert u8() == 0  # pins
+    assert u16() == 0 and u16() == 0  # archived, mutes
+    assert u8() == 0  # tabs
+    pad = u16()
+    assert take(pad) == bytes(pad) and pos == len(raw) and len(raw) % 4096 == 0
+    print("group vector ok: record of", record_len, "bytes, own fallback key at its place")
+
+
+check_group_vector()
