@@ -521,8 +521,30 @@ impl State {
         ));
         self.run_job(&jk, now)?;
         // Published: the pairing session now belongs to the group (the sponsor-side completion).
-        if self.groups.evidence.get(&jk).is_some_and(|e| e.published) {
+        let published = self.groups.evidence.get(&jk).is_some_and(|e| e.published);
+        // The in-person route for a member who is already in (profile backup specification
+        // 10.5, Q5): no admission is proposed, because the identity is already an active
+        // member. The pairing session still becomes the group's session, so the welcome sends
+        // the person the log and this phone's key, and they author a `MemberReturn`.
+        let already_in = !published
+            && !self.groups.creating.contains_key(&group)
+            && self.me().is_ok_and(|me| {
+                self.groups
+                    .state_of(&req.group)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.is_active(&me) && s.is_active(&req.candidate))
+            });
+        if published || already_in {
             self.move_pairing_session(&at.remote_id, &group, &req.candidate.0)?;
+        }
+        if already_in {
+            // The signed request they just handed over in person is their new address: what
+            // the welcome goes to, until their `MemberReturn` says the same in the log.
+            self.groups.pieces.theirs.insert(
+                format!("{group}:{}", bytes::hex(&req.candidate.0)),
+                crate::pieces::InboxKeys::new(req.fallback_inbox_key),
+            );
         }
         Ok(())
     }

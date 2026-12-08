@@ -91,14 +91,56 @@ impl RestoredFriend {
     }
 }
 
-/// A group in the `returning` phase: data only. Group behaviour is stage 3.
+/// A group in the `returning` phase: what the backup said, and how far the rejoin has got
+/// (specification 10.3). Nothing is sent for it until the first tick after the restore commits.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ReturnRecord {
-    name: String,
-    description: String,
-    own_name: String,
-    heads: Vec<Bytes>,
-    rendezvous: Vec<(Bytes, Bytes, Bytes)>,
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) own_name: String,
+    pub(super) heads: Vec<Bytes>,
+    /// Rendezvous members: (33-byte identity key, catch-up bundle, fallback inbox key).
+    pub(super) rendezvous: Vec<(Bytes, Bytes, Bytes)>,
+    /// When step 2 started (working time); 0 while nothing has been sent.
+    #[serde(default)]
+    pub(super) started: u64,
+    /// Rendezvous members (member key, hex) that have answered the catch-up.
+    #[serde(default)]
+    pub(super) answered: Vec<String>,
+    /// This phone's own signed `MemberReturn`, made when step 2 starts. It is sent to a member
+    /// only after that member has answered (step 4) and joins this phone's log once the full log
+    /// has arrived.
+    #[serde(default)]
+    pub(super) own_return: Option<Bytes>,
+    /// Members the return has been sent to, as member keys in hex.
+    #[serde(default)]
+    pub(super) return_sent: Vec<String>,
+    /// Rendezvous members (hex) whose catch-up has been opened, or that could not be (a bundle
+    /// that does not verify). A burst of groups is opened over several ticks.
+    #[serde(default)]
+    pub(super) opened: Vec<String>,
+    /// What the screen says: "waiting" (waiting for members), "may_have_changed" (7 days with no
+    /// answer: "This group may have changed. Ask a member."), "in_person" (every saved rendezvous
+    /// address has stopped working: an in-person recovery, no promise of an automatic return).
+    #[serde(default)]
+    pub(super) status: String,
+}
+
+impl ReturnRecord {
+    /// The member key (32 bytes) and the saved inbox key of a rendezvous member.
+    pub(super) fn rendezvous_members(&self) -> Vec<([u8; 32], Vec<u8>, [u8; 32])> {
+        self.rendezvous
+            .iter()
+            .filter_map(|(identity, bundle, inbox)| {
+                let member: [u8; 32] = identity.0.get(1..33)?.try_into().ok()?;
+                Some((
+                    member,
+                    bundle.0.clone(),
+                    inbox.0.as_slice().try_into().ok()?,
+                ))
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -170,6 +212,31 @@ pub(super) struct BackupState {
 }
 
 impl BackupState {
+    /// Whether this group is one the phone is still rejoining after a restore.
+    pub(super) fn is_returning(&self, group: &str) -> bool {
+        self.returning.contains_key(group)
+    }
+
+    pub(super) fn returning_record(&self, group: &str) -> Option<&ReturnRecord> {
+        self.returning.get(group)
+    }
+
+    pub(super) fn returning_mut(&mut self, group: &str) -> Option<&mut ReturnRecord> {
+        self.returning.get_mut(group)
+    }
+
+    pub(super) fn returning_ids(&self) -> Vec<String> {
+        self.returning.keys().cloned().collect()
+    }
+
+    pub(super) fn drop_returning(&mut self, group: &str) {
+        self.returning.remove(group);
+    }
+
+    pub(super) fn device_epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub(super) fn budget_kept(&self) -> Budget {
         self.budget.clone()
     }
@@ -305,10 +372,19 @@ impl BackupState {
                     "hint_set": r.hint.is_some()})
             })
             .collect();
+        // Honest wording for the screen (specification 10.3, steps 7 and 8): "Waiting for
+        // members" until someone answers, "This group may have changed. Ask a member." after 7
+        // days with no answer, and an in-person recovery when every saved rendezvous member's
+        // address has stopped working. Only what this phone knows.
         let returning: Vec<Value> = self
             .returning
             .iter()
-            .map(|(id, g)| json!({"group": id, "name": g.name, "phase": "returning"}))
+            .map(|(id, g)| {
+                json!({"group": id, "name": g.name, "description": g.description,
+                    "phase": "returning", "status": g.status, "own_name": g.own_name,
+                    "started": g.started, "answered": g.answered.len(),
+                    "rendezvous": g.rendezvous.len()})
+            })
             .collect();
         json!({
             "epoch": self.epoch,
@@ -554,13 +630,27 @@ impl State {
         let me = self.me()?;
         let mut groups = Vec::new();
         let mut skipped = Vec::new();
+        let mut opted_out = Vec::new();
         for gid in self.groups.groups.keys() {
             let id16: [u8; 16] = bytes::decode(gid, 16)?
                 .try_into()
                 .map_err(|_| anyhow::anyhow!("group id"))?;
             let log = self.groups.log(gid)?;
             let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            if !state.is_active(&me) {
+            if !state.is_active(&me) || self.backup.is_returning(gid) {
+                continue;
+            }
+            // `BackupPolicy` (specification 10.5): a group whose admins (or members, in a
+            // collective) said "members can't back up this group" is left out, and so is removed
+            // from the next backup written. An honest phone follows the rule; it cannot erase an
+            // earlier backup.
+            if !state.members_may_back_up() {
+                opted_out.push(
+                    state
+                        .info
+                        .as_ref()
+                        .map_or_else(String::new, |i| i.name.clone()),
+                );
                 continue;
             }
             let Some(info) = state.info.clone() else {
@@ -688,6 +778,7 @@ impl State {
         let mut out = json!({
             "backup_id": bytes::hex(&backup_id), "counter": counter, "epoch": self.backup.epoch,
             "friends": n_friends, "groups": n_groups, "skipped_groups": skipped,
+            "opted_out_groups": opted_out,
             "size": padded.len(), "body_sha256": bytes::hex(&Self::backup_digest(&padded)),
         });
         if let Some(root) = root {
@@ -833,6 +924,12 @@ impl State {
                             )
                         })
                         .collect(),
+                    started: 0,
+                    answered: Vec::new(),
+                    own_return: None,
+                    return_sent: Vec::new(),
+                    opened: Vec::new(),
+                    status: "waiting".into(),
                 },
             );
         }

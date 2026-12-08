@@ -227,7 +227,7 @@ impl State {
             return;
         };
         let identity = Identity::from_key_pair(pair);
-        let groups: Vec<String> = self.groups.groups.keys().cloned().collect();
+        let groups: Vec<String> = self.settled_groups();
         for group in groups {
             // A name chosen for this group wins; otherwise the profile name, unless real names
             // are hidden, in which case nothing is announced until a name is chosen.
@@ -343,6 +343,14 @@ impl State {
                 proposal: hash_arg("proposal")?,
             },
             "info" => self.info_body(args)?,
+            // "Members can't back up this group" (profile backup specification 10.5). The
+            // `groups` crate decides who may: the authority of `GroupInfo`.
+            "backup_policy" => Body::BackupPolicy {
+                members_may_back_up: args
+                    .get("members_may_back_up")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| anyhow::anyhow!("say whether members may back up the group"))?,
+            },
             // Admin and toolkit controls (group mechanics §3). The `groups` crate decides who may.
             "set_admin" => Body::SetAdmin {
                 target: yap_groups::MemberKey(hash_arg("target")?),

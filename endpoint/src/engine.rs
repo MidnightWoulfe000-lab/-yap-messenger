@@ -27,6 +27,8 @@ mod groups;
 mod labelled;
 mod pair_ops;
 mod removals;
+mod returns;
+pub use group_keys::{Handover, PeerKey};
 pub use groups::{GroupStore, JoinRow, LogRow};
 pub use pair_ops::Attempt;
 
@@ -1656,6 +1658,7 @@ pub async fn transact(
         | "group_set_admin"
         | "group_change_settings"
         | "group_propose_settings"
+        | "group_backup_policy"
         | "group_vote_settings"
         | "group_admit"
         | "group_propose_revoke"
@@ -1689,6 +1692,8 @@ pub async fn transact(
             let removals = step!(group_removals_handle);
             let announced = step!(group_announce);
             let welcomed = step!(group_welcome);
+            // Returns before hand-overs: a changed key goes out once, not twice.
+            let returns = step!(group_returns_tick);
             let distributed = step!(group_distribute);
             let connected = step!(group_connect);
             let friends = step!(friend_tick);
@@ -1725,7 +1730,7 @@ pub async fn transact(
                     announced["announced"]
                 ));
             }
-            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "retried": retried, "friends": friends, "backup": backup})
+            json!({"held": held, "removals": removals, "announced": announced, "welcomed": welcomed, "distributed": distributed, "connected": connected, "returns": returns, "retried": retried, "friends": friends, "backup": backup})
         }
         "friend_request" => {
             state
