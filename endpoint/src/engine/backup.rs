@@ -98,6 +98,11 @@ pub(super) struct ReturnRecord {
     pub(super) name: String,
     pub(super) description: String,
     pub(super) own_name: String,
+    /// The fallback inbox key the group's log gave this person at the saved heads (specification
+    /// 3.3 and 10.3.1). The old phone's members still address answers to it, so it is the group's
+    /// **old fallback inbox** while the group is `returning`. 32 bytes, never all zero.
+    #[serde(default)]
+    pub(super) own_fallback: Bytes,
     pub(super) heads: Vec<Bytes>,
     /// Rendezvous members: (33-byte identity key, catch-up bundle, fallback inbox key).
     pub(super) rendezvous: Vec<(Bytes, Bytes, Bytes)>,
@@ -656,6 +661,28 @@ impl State {
             let Some(info) = state.info.clone() else {
                 continue;
             };
+            // The key the record saves is the one the log gives this person **at the saved
+            // heads** (specification 3.3, v1.5). The phone's own record of the key it holds must
+            // equal it, or the group is left out: a record may never carry a key members do not use.
+            let mut heads = log.heads();
+            heads.truncate(body::HEADS_MAX);
+            let held: Option<[u8; 32]> = self
+                .groups
+                .inboxes
+                .get(gid)
+                .and_then(|k| <[u8; 32]>::try_from(k.0.as_slice()).ok());
+            let given = log
+                .state_at_heads(&heads)
+                .ok()
+                .and_then(|then| Self::join_data_in(&log, &then, &me, true))
+                .map(|(_, key)| key);
+            let own_fallback = match (held, given) {
+                (Some(h), Some(g)) if h == g && h != [0u8; 32] => h,
+                _ => {
+                    skipped.push(info.name.clone());
+                    continue;
+                }
+            };
             let mut rendezvous = Vec::new();
             let mut members: Vec<MemberKey> = state
                 .members
@@ -664,6 +691,10 @@ impl State {
                 .copied()
                 .collect();
             members.sort();
+            // Members known to have shown this phone's latest return come first (specification
+            // 3.3, v1.6): a preference in choosing, not an exclusion. The sort is stable.
+            let showed = self.members_that_showed_latest_return(gid, &state, &me);
+            members.sort_by_key(|m| !showed.contains(m));
             for m in members {
                 if rendezvous.len() >= body::RENDEZVOUS_MAX {
                     break;
@@ -688,8 +719,6 @@ impl State {
                 skipped.push(info.name.clone());
                 continue;
             }
-            let mut heads = log.heads();
-            heads.truncate(body::HEADS_MAX);
             groups.push(body::GroupRecord {
                 id: id16,
                 name: clean_text(&info.name, body::NAME_MAX),
@@ -703,6 +732,7 @@ impl State {
                     self.groups.my_names.get(gid).map_or("", String::as_str),
                     body::NAME_MAX,
                 ),
+                own_fallback,
                 heads,
                 rendezvous,
             });
@@ -912,6 +942,7 @@ impl State {
                     name: g.name.clone(),
                     description: g.description.clone(),
                     own_name: g.own_name.clone(),
+                    own_fallback: Bytes(g.own_fallback.to_vec()),
                     heads: g.heads.iter().map(|h| Bytes(h.to_vec())).collect(),
                     rendezvous: g
                         .rendezvous

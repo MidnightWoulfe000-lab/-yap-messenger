@@ -25,6 +25,7 @@ mod group_info;
 mod group_keys;
 mod groups;
 mod labelled;
+mod old_keys;
 mod pair_ops;
 mod removals;
 mod returns;

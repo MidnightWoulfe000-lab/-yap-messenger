@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use yap_core::outer;
-use yap_groups::{Body, GroupId, Log, MemberKey};
+use yap_groups::{Body, Log, MemberKey};
 
 const YGH1: &[u8; 4] = b"YGH1";
 const YGH2: &[u8; 4] = b"YGH2";
@@ -275,9 +275,21 @@ impl State {
     /// (the request their admitting proposal carried, or their founder entry).
     pub(super) fn member_join_data(log: &Log, member: &MemberKey) -> Option<(Vec<u8>, [u8; 32])> {
         let state = log.state().ok()?;
+        Self::join_data_in(log, &state, member, true)
+    }
+
+    /// As [`member_join_data`], in a given resolved `state` (the state at the saved heads, for the
+    /// backup writer). With `use_returns` false it gives what the **admission** itself gave, never
+    /// a return's: the oldest of a member's fallback keys in their current term.
+    pub(super) fn join_data_in(
+        log: &Log,
+        state: &yap_groups::GroupState,
+        member: &MemberKey,
+        use_returns: bool,
+    ) -> Option<(Vec<u8>, [u8; 32])> {
         // A member who has returned (specification 10.2) replaced their address material: the
         // bundle and fallback inbox key of their effective return, never an earlier term's.
-        if let Some((_, r)) = state.effective_return(member) {
+        if use_returns && let Some((_, r)) = state.effective_return(member) {
             return Some((r.catch_up_bundle.clone(), r.fallback_inbox_key));
         }
         let m = state.members.get(member)?;
@@ -361,6 +373,14 @@ impl State {
         let gid = Self::gid_of(group)?;
         let me = self.me()?;
         let slot = session_name(group, &bytes::hex(&member.0));
+        // Until the other side's first message after my answer has arrived (the slot is `owed`),
+        // nothing I queue to them may go to a current inbox: they may be a restored phone that
+        // cannot know one. Every path that can queue before they have applied my side of things
+        // (the answer, its replay and retry, a log piece, a hand-over) is covered here, in the one
+        // place all of them pass through (specification 10.3.1, v1.6, check B4).
+        let fallback_only = fallback_only
+            || (self.groups.pieces.owed.contains(&slot)
+                && !self.groups.keys.answer_to_current_only);
         let inbox = {
             let log = self.groups.log(group)?;
             // A group being rejoined after a restore has no log yet: its rendezvous members'
@@ -643,37 +663,57 @@ impl State {
             if let Some(m) = self.groups.pieces.mine.get(group) {
                 keys.extend(m.candidates());
             }
-            if keys.is_empty() {
+            // The key the backup saved is the group's old fallback inbox while it is `returning`:
+            // the members that have not heard of the return still address their answers to it.
+            let saved: Option<[u8; 32]> = self
+                .backup
+                .returning_record(group)
+                .filter(|_| !self.groups.keys.no_saved_key)
+                .and_then(|r| <[u8; 32]>::try_from(r.own_fallback.0.as_slice()).ok());
+            if keys.is_empty() && saved.is_none() {
                 continue;
             }
             // With no log yet, a joiner can only expect pieces from its sponsor, and a phone
-            // rejoining after a restore only from the rendezvous members its backup named.
+            // rejoining after a restore only from the rendezvous members its backup named. Once
+            // the full log has come: every active member, and for each old key of this phone the
+            // members still outstanding for it (specification 10.3.1 and 10.3.4).
             let returning: Option<Vec<MemberKey>> = self.backup.returning_record(group).map(|r| {
                 r.rendezvous_members()
                     .into_iter()
                     .map(|(m, ..)| MemberKey(m))
                     .collect()
             });
+            let mut old: Vec<super::old_keys::OldKey> = Vec::new();
             let members: Vec<MemberKey> = match returning {
                 Some(m) => m,
-                None => match self.groups.state_of(&GroupId(Self::gid_of(group)?))? {
-                    Some(state) => state.active_members(),
-                    None => self
-                        .groups
-                        .waiting
-                        .get(group)
-                        .and_then(|w| w.sponsor.as_ref())
-                        .and_then(|s| <[u8; 32]>::try_from(s.0.as_slice()).ok())
-                        .map(|k| vec![MemberKey(k)])
-                        .unwrap_or_default(),
-                },
+                None if self.groups.groups.contains_key(group) => {
+                    let log = self.groups.log(group)?;
+                    let state = log.state().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                    old = self.old_key_table(group, &log, &state, now);
+                    state.active_members()
+                }
+                None => self
+                    .groups
+                    .waiting
+                    .get(group)
+                    .and_then(|w| w.sponsor.as_ref())
+                    .and_then(|s| <[u8; 32]>::try_from(s.0.as_slice()).ok())
+                    .map(|k| vec![MemberKey(k)])
+                    .unwrap_or_default(),
             };
             for member in members {
                 if member == me {
                     continue;
                 }
+                let mut member_keys = keys.clone();
+                member_keys.extend(saved);
+                member_keys.extend(
+                    old.iter()
+                        .filter(|o| o.outstanding.contains(&member))
+                        .map(|o| o.key),
+                );
                 for h in hour.saturating_sub(pieces::HOURS_BEFORE)..=hour + pieces::HOURS_AFTER {
-                    for key in &keys {
+                    for key in &member_keys {
                         if &pieces::piece_label(key, &member.0, h) == label {
                             found.push((group.clone(), member, *key, h));
                         }
@@ -768,7 +808,14 @@ impl State {
                 self.groups.pieces.served.remove(&slot);
             } else if saved.digest.0 == digest {
                 if now >= saved.last_resent.saturating_add(HOUR_MS) {
-                    self.queue_piece(group, sender, &saved.reply.0, false, now)?;
+                    // An exact repeat of a first payload is answered to the fallback inbox too.
+                    self.queue_piece(
+                        group,
+                        sender,
+                        &saved.reply.0,
+                        !self.groups.keys.answer_to_current_only,
+                        now,
+                    )?;
                     if let Some(s) = self.groups.pieces.served.get_mut(&slot) {
                         s.last_resent = now;
                     }
@@ -785,6 +832,24 @@ impl State {
             .first()
             .ok_or_else(|| anyhow::anyhow!("empty piece"))?;
         let is_setup = first == 3;
+        // While the group is `returning` only a saved rendezvous member, on a session this phone
+        // opened to them, may be heard (specification 10.3.4, v1.6): no pre-key set-up, which would
+        // be a session the phone did not open, and nothing from anyone else. What is read from
+        // such a session is limited again after decryption. Refused before any charge or work.
+        if self.backup.is_returning(group) {
+            ensure!(
+                !is_setup,
+                "a set-up is not accepted while the group is returning"
+            );
+            ensure!(
+                self.is_returning_rendezvous(group, sender)
+                    && self
+                        .backup
+                        .returning_record(group)
+                        .is_some_and(|r| r.opened.contains(&member_hex)),
+                "only a session this phone opened to a saved rendezvous member is heard"
+            );
+        }
         // Steps 4 and 5: the charge is taken before libsignal runs and is never refunded.
         if is_setup {
             ensure!(
@@ -845,7 +910,7 @@ impl State {
             catchup,
         };
         let local = pairing::address(&self.local_id()?);
-        let plain = message_decrypt(
+        let decrypted = message_decrypt(
             &message,
             &address,
             &local,
@@ -856,7 +921,26 @@ impl State {
             &mut store,
             &mut OsRng.unwrap_err(),
         )
-        .await?;
+        .await;
+        let plain = match decrypted {
+            Ok(plain) => plain,
+            Err(e) => {
+                // Group encryption 3.11 step 1: a set-up that cannot be authenticated, from an
+                // active member whose piece did open under an inbox key I hold, is only a hint that
+                // the member may need catching up. Nothing from it is kept. I open a catch-up to
+                // their bundle, as for any member whose sessions are gone, under the set-up
+                // allowance already charged above.
+                if is_setup
+                    && !self.backup.is_returning(group)
+                    && !self.groups.keys.suppress_hint
+                    && *sender != me
+                    && self.active_member_of(group, sender)?
+                {
+                    return self.unreadable_setup_is_a_hint(group, sender, now).await;
+                }
+                return Err(e.into());
+            }
+        };
         self.gt(format!(
             "piece decrypted from {} in group {}: {} bytes, session type {}",
             super::pair_ops::h4(&sender.0),
@@ -875,11 +959,27 @@ impl State {
             Body3::Handover(plain)
         } else if plain.starts_with(b"YGF1") {
             // A friend request, accept or contact bootstrap between the two of us.
+            ensure!(
+                !self.backup.is_returning(group),
+                "not read while the group is returning"
+            );
             self.groups.pieces.confirmed.insert(slot.clone());
             return self.friend_piece(group, sender, &plain, now).await;
         } else {
             bail!("unknown piece body")
         };
+        if self.backup.is_returning(group) {
+            // The two kinds a returning group reads: the member's answer (`YGC1` kind 2) and the
+            // authenticated full-log replies (`YGR1` kind 3) the log needs. A first payload and
+            // anything else is refused. (The control switch restores v1.5's "answers only".)
+            let allowed = match &body {
+                Body3::Ygc1(y) => y.kind == 2,
+                Body3::Log(_) => !self.groups.keys.answers_only_while_returning,
+                // A hand-over is held, never applied, until the group is promoted.
+                Body3::Handover(_) => true,
+            };
+            ensure!(allowed, "not read while the group is returning");
+        }
         if !matches!(&body, Body3::Ygc1(y) if y.kind == 1) {
             self.groups.pieces.confirmed.insert(slot.clone());
         }
@@ -932,7 +1032,10 @@ impl State {
                 // The log that makes this sender a member may still be on its way (the joiner gets
                 // the hand-over and the log in either order). The session step is already
                 // committed, so the hand-over is held, not dropped, and applied after the log.
-                if !self.active_member_of(group, sender)? || *sender == self.me()? {
+                if self.backup.is_returning(group)
+                    || !self.active_member_of(group, sender)?
+                    || *sender == self.me()?
+                {
                     let held = &mut self.groups.pieces.held_handovers;
                     if held.len() < HELD_HANDOVERS_MAX
                         && !held
@@ -950,6 +1053,42 @@ impl State {
                 Box::pin(self.apply_handover(group, sender, raw, now)).await
             }
         }
+    }
+
+    /// A pre-key set-up that could not be authenticated, from an active member (group encryption
+    /// 3.11 step 1; profile backup specification 10.3.4, the day-8 trace). It creates nothing and
+    /// reads nothing. It is only a hint that the member may need catching up, so I open a catch-up
+    /// to their bundle with my real heads, to their fallback inbox, as for a member whose sessions
+    /// are gone. The set-up allowance was charged before libsignal ran; a catch-up already waiting
+    /// is not started a second time. If it cannot be opened nothing changes.
+    async fn unreadable_setup_is_a_hint(
+        &mut self,
+        group: &str,
+        sender: &MemberKey,
+        now: u64,
+    ) -> Result<Value> {
+        let hex = bytes::hex(&sender.0);
+        if self
+            .groups
+            .pieces
+            .requested
+            .contains_key(&session_name(group, &hex))
+        {
+            return Ok(json!({"hint": true, "opened": false}));
+        }
+        let before = self.clone();
+        let opened = self.group_catchup_open(group, &hex, now).await.is_ok();
+        if !opened {
+            let charges = self.groups.pieces.charges();
+            *self = before;
+            self.groups.pieces.set_charges(charges);
+        }
+        self.gt(format!(
+            "piece from {} could not be read: treated as a hint, catch-up {}",
+            super::pair_ops::h4(&sender.0),
+            if opened { "opened" } else { "not opened" }
+        ));
+        Ok(json!({"hint": true, "opened": opened}))
     }
 
     /// Takes a hand-over from a member: installs the key and the inbox, and sends mine back when it
@@ -1021,7 +1160,8 @@ impl State {
                 continue;
             };
             let sender = MemberKey(key);
-            if !self.active_member_of(&group, &sender)? {
+            // Held until the group has been promoted: nothing is applied while it is `returning`.
+            if self.backup.is_returning(&group) || !self.active_member_of(&group, &sender)? {
                 continue;
             }
             self.groups
@@ -1102,7 +1242,15 @@ impl State {
                 .await?;
                 let mut out = vec![message.message_type() as u8];
                 out.extend_from_slice(message.serialize());
-                self.queue_piece(group, sender, &out, false, now)?;
+                // The answer goes only to the fallback inbox of the member who sent the first
+                // payload, as the member's log gives it, with no copy to a current inbox.
+                self.queue_piece(
+                    group,
+                    sender,
+                    &out,
+                    !self.groups.keys.answer_to_current_only,
+                    now,
+                )?;
                 self.groups.pieces.sessions = sessions;
                 self.crypto.identity = identity;
                 self.groups.pieces.served.insert(

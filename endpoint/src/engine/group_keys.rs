@@ -82,6 +82,11 @@ pub struct OwnKey {
     /// This generation's current inbox key: the same for every recipient of its hand-overs.
     #[serde(default)]
     pub inbox: Bytes,
+    /// The governance events (returns of other members) this generation answers, kept with the
+    /// generation so that every later send of it, to a session made later, a retry or after a
+    /// restart, names them again (specification 10.2, v1.6). Never rebuilt empty.
+    #[serde(default)]
+    pub answered: Vec<Bytes>,
 }
 
 /// What this phone holds of another member's key for one generation.
@@ -191,6 +196,39 @@ pub struct KeyStore {
     /// (group, member key in hex, the signed event).
     #[serde(default)]
     pub(super) return_outbox: Vec<(String, String, Bytes)>,
+    /// The returns of this phone's own member that other members have shown they applied: entries
+    /// "group:member:term:return", all in hex, where the term is the member's membership term when
+    /// they showed it (specification 10.3.4). Only the showings are stored. The old fallback keys
+    /// and who is still outstanding for each are worked out from the signed log and these.
+    #[serde(default)]
+    pub(super) shown: std::collections::BTreeSet<String>,
+    /// Test hook, never saved: fail right after a showing is recorded, so a test can show that
+    /// the whole step is rolled back and then ends in the same state when it is repeated.
+    #[serde(skip)]
+    pub(super) crash_after_showing: bool,
+    /// Test hook, never saved: v1.5's rule, which let a returning group accept only answers.
+    #[serde(skip)]
+    pub(super) answers_only_while_returning: bool,
+    /// Test hook, never saved: address the answer to a first payload to the newest current inbox
+    /// only (stage 3's behaviour before the routing fix), with no fallback copy.
+    #[serde(skip)]
+    pub(super) answer_to_current_only: bool,
+    /// Test hook, never saved: a restore that does not install the saved key as the old fallback.
+    #[serde(skip)]
+    pub(super) no_saved_key: bool,
+    /// Test hook, never saved: v1.4's fixed seven-day deletion of the old key.
+    #[serde(skip)]
+    pub(super) seven_day_deletion: bool,
+    /// When this phone's own return joined its log (working time), read by the seven-day control.
+    #[serde(skip)]
+    pub(super) returned_at: u64,
+    /// Test hook, never saved: a set-up the phone cannot read is not treated as a hint.
+    #[serde(skip)]
+    pub(super) suppress_hint: bool,
+    /// Test hook, never saved: the phone's own key change after a return names nothing (stage 3's
+    /// behaviour before the answered list was stored with the generation).
+    #[serde(skip)]
+    pub(super) rotation_names_nothing: bool,
     /// Test hook, never saved: when set, a change of effective return does not drop the old
     /// return's records, so a test can show that the lookups are excluded by the key itself.
     #[serde(skip)]
@@ -504,11 +542,13 @@ impl State {
                 rand::Rng::fill(&mut rng, &mut label_key);
                 let mut inbox = [0u8; 32];
                 rand::Rng::fill(&mut rng, &mut inbox);
+                // The list of returns this generation answers is made with it and kept with it.
                 let k = OwnKey {
                     generation: next.unwrap_or(1),
                     dist,
                     label_key: Bytes(label_key.to_vec()),
                     inbox: Bytes(inbox.to_vec()),
+                    answered: answered.iter().map(|h| Bytes(h.to_vec())).collect(),
                 };
                 self.groups.keys.own.insert(group.to_owned(), k.clone());
                 k
@@ -540,7 +580,12 @@ impl State {
             inbox_key: inbox,
             skdm: skdm.serialized().to_vec(),
             creation: now,
-            answered: answered.to_vec(),
+            // Every send of a generation names what it was made to answer, never an empty list.
+            answered: own
+                .answered
+                .iter()
+                .filter_map(|h| <[u8; 32]>::try_from(h.0.as_slice()).ok())
+                .collect(),
             epoch,
             ret,
         };
@@ -639,6 +684,10 @@ impl State {
             .keys
             .marks
             .insert(mark_key, (h.epoch, h.generation));
+        // The hand-over is installed: only now may it show that the sender applied a return of
+        // mine (specification 10.3.4). It is the same step as the install, so a failure after it
+        // takes both back.
+        self.record_showing(&group, &sender, &h.answered)?;
         self.gt(format!(
             "key installed from {} in group {}: generation {}",
             super::pair_ops::h4(&sender.0),

@@ -38,6 +38,8 @@ const ROTATE_EVERY_MS: u64 = 3_600_000;
 const NO_ANSWER_MS: u64 = 7 * 86_400_000;
 /// Rendezvous members per group (specification 3.3), and catch-up sessions opened in one tick.
 const RENDEZVOUS_MAX: usize = 8;
+/// The most returns one hand-over can name: the wire list's cap (group encryption 5a).
+const ANSWERED_MAX: usize = 16;
 const OPENS_PER_TICK: usize = 32;
 
 fn gid_of(group: &str) -> Result<GroupId> {
@@ -468,7 +470,27 @@ impl State {
             if eligible.is_empty() {
                 continue;
             }
-            self.rotate_own_key(&group, now).await?;
+            // The hand-over sent because other members' returns were applied is a justified one
+            // (kind 1) that names those returns (specification 10.2, v1.5 and v1.6). The wire
+            // list holds at most 16: with more outstanding, the members whose return is not named
+            // are simply not shown by this hand-over, and the old keys for them stay held.
+            let mut named: Vec<[u8; 32]> = Vec::new();
+            if !self.groups.keys.rotation_names_nothing {
+                for s in &eligible {
+                    if let Some(hash) = self
+                        .groups
+                        .keys
+                        .applied
+                        .get(s)
+                        .and_then(|h| hex_to_32(h).ok())
+                        && !named.contains(&hash)
+                        && named.len() < ANSWERED_MAX
+                    {
+                        named.push(hash);
+                    }
+                }
+            }
+            self.rotate_own_key(&group, &named, now).await?;
             for s in eligible {
                 self.groups.keys.rotation_due.remove(&s);
                 self.groups.keys.rotated_at.insert(s, now);
@@ -485,7 +507,7 @@ impl State {
     /// member this phone has a session with (the removal schedule of group encryption 3.9). A
     /// phone with no key yet makes its first one instead. Members with no session yet get the
     /// current generation when the session exists.
-    async fn rotate_own_key(&mut self, group: &str, now: u64) -> Result<()> {
+    async fn rotate_own_key(&mut self, group: &str, answered: &[[u8; 32]], now: u64) -> Result<()> {
         let me = self.me()?;
         let state = self
             .groups
@@ -503,14 +525,14 @@ impl State {
         let mut rotated = !has_key;
         for member in &others {
             if self.has_group_session(group, &bytes::hex(&member.0)) {
-                self.send_handover_with(group, member, !rotated, &[], now)
+                self.send_handover_with(group, member, !rotated, answered, now)
                     .await?;
                 rotated = true;
             }
         }
         if !rotated && let Some(first) = others.first() {
             // Nobody can be reached yet: the key still changes, and they catch up later.
-            self.group_key_new(group, &bytes::hex(&first.0), true, &[], now)
+            self.group_key_new(group, &bytes::hex(&first.0), true, answered, now)
                 .await?;
         }
         Ok(())
@@ -771,7 +793,22 @@ impl State {
         let Some(own) = rec.own_return.clone() else {
             return Ok(false);
         };
+        // The saved fallback key is compared with what the log gives this member **at the saved
+        // heads**, never with the whole log, which now holds this phone's own new return and
+        // gives the new key (specification 10.3.1 item 4). A difference is noted in the debug log
+        // and shows the person nothing. No key bytes, and nothing computed from a key, are written.
+        let saved_matches = Self::join_data_in(&log, &then, &me, true)
+            .is_some_and(|(_, key)| key.as_slice() == rec.own_fallback.0.as_slice());
+        if !saved_matches {
+            self.gt(format!(
+                "rejoin of group {}: saved key does not match the log at the saved heads",
+                super::pair_ops::h4(&bytes::decode(group, 16).unwrap_or_default())
+            ));
+        }
         self.backup.drop_returning(group);
+        self.groups.keys.returned_at = now;
+        // From here the old keys come from the full log: the admission's and every eligible
+        // return's of this term, except the live one, for the members not yet shown (10.3.4).
         self.group_event(&own.0, now)?;
         if !rec.own_name.is_empty() {
             self.groups
