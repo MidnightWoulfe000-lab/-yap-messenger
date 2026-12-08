@@ -574,15 +574,8 @@ mod groups {
         // The reader's counts check now counts 32 more bytes per group: a body whose group count
         // needs more bytes than remain is refused before any group is read. The largest record is
         // 15,986 bytes (it was 15,954).
-        let largest = 16
-            + 65
-            + 502
-            + 65
-            + 32
-            + 1
-            + 16 * 32
-            + 1
-            + 8 * (33 + yap_endpoint::ygk1::LEN + 32);
+        let largest =
+            16 + 65 + 502 + 65 + 32 + 1 + 16 * 32 + 1 + 8 * (33 + yap_endpoint::ygk1::LEN + 32);
         assert_eq!(largest, 15_986);
         // A 64-group body of full records still pads to the stated largest body (467 blocks).
         assert_eq!(467 * 4096, 1_912_832);

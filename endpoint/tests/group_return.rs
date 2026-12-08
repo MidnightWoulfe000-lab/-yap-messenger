@@ -5,6 +5,8 @@
 //! answering member's reply and which cannot do so yet (see the stage 3 report: the answer has
 //! no address to go to). Everything else goes by the phones' own pieces and envelopes.
 mod common;
+use common::flow::settle;
+use common::flow::*;
 use common::groups_kit::*;
 use common::*;
 use serde_json::{Value, json};
@@ -12,232 +14,9 @@ use yap_endpoint::bytes;
 use yap_endpoint::engine::Handover;
 use yap_groups::{Body, Event};
 
-fn run<F: std::future::Future>(f: F) -> F::Output {
-    futures::executor::block_on(f)
-}
-
-/// `inviter` shows the group code, `joiner` scans it and asks to join; the sponsor's job runs.
-async fn join(inviter: &mut Phone, joiner: &mut Phone, group: &str, link: u32) {
-    join_in_order(inviter, joiner, group, link, false).await
-}
-
-/// As `join`, with either phone scanning the other's code first.
-async fn join_in_order(
-    inviter: &mut Phone,
-    joiner: &mut Phone,
-    group: &str,
-    link: u32,
-    joiner_scans_first: bool,
-) {
-    inviter.call("offer", json!({})).await.unwrap();
-    joiner.call("offer", json!({})).await.unwrap();
-    inviter
-        .call("group_invite", json!({"group": group}))
-        .await
-        .unwrap();
-    let (qa, qb) = (
-        inviter.view()["offer"]["qr"].clone(),
-        joiner.view()["offer"]["qr"].clone(),
-    );
-    if !joiner_scans_first {
-        inviter
-            .call("scan", json!({"qr": qb, "name": "Joiner"}))
-            .await
-            .unwrap();
-    }
-    joiner
-        .call(
-            "scan",
-            json!({"qr": qa, "name": "Inviter", "join_group": true}),
-        )
-        .await
-        .unwrap();
-    if joiner_scans_first {
-        inviter
-            .call("scan", json!({"qr": qb, "name": "Joiner"}))
-            .await
-            .unwrap();
-    }
-    pump_link(inviter, joiner, link).await;
-    let attempt = joiner.view()["groups"]["joins"][0]["attempt"].clone();
-    let out = joiner
-        .call("group_join_send", json!({"attempt": attempt}))
-        .await
-        .unwrap();
-    for f in out["frames"].as_array().unwrap() {
-        inviter
-            .call(
-                "link_frame",
-                json!({"link":link,"kind":f["kind"],"bytes":f["bytes"]}),
-            )
-            .await
-            .unwrap();
-    }
-    for p in [&mut *inviter, &mut *joiner] {
-        p.call("link_lost", json!({"link": link})).await.unwrap();
-    }
-}
-
-/// Delivers every envelope `from` holds to `to`. Anything `to` refuses is simply not taken.
-async fn carry(from: &mut Phone, to: &mut Phone) -> usize {
-    let mut taken = 0;
-    for p in from.envelopes().await {
-        if to
-            .call("receive", json!({"bytes": p["bytes"]}))
-            .await
-            .is_ok()
-        {
-            taken += 1;
-        }
-    }
-    taken
-}
-
-/// Every phone does its housekeeping and every pair swaps what they have, a few times.
-async fn settle(phones: &mut [&mut Phone]) {
-    for _ in 0..6 {
-        for p in phones.iter_mut() {
-            p.call("group_tick", json!({})).await.unwrap();
-        }
-        let n = phones.len();
-        for i in 0..n {
-            for j in 0..n {
-                if i != j {
-                    let (a, b) = if i < j {
-                        let (l, r) = phones.split_at_mut(j);
-                        (&mut *l[i], &mut *r[0])
-                    } else {
-                        let (l, r) = phones.split_at_mut(i);
-                        (&mut *r[0], &mut *l[j])
-                    };
-                    carry(a, b).await;
-                }
-            }
-        }
-    }
-}
-
-fn texts(p: &Phone, group: &str) -> Vec<String> {
-    p.view()["groups"]["chats"][group]
-        .as_array()
-        .map(|c| {
-            c.iter()
-                .map(|m| m["text"].as_str().unwrap_or("").to_owned())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn proposal_for(p: &Phone, candidate: &str) -> String {
-    p.state
-        .group_log_rows()
-        .unwrap()
-        .iter()
-        .filter_map(|r| Some((r.depth, Event::decode(&r.event).ok()?)))
-        .filter(|(_, e)| {
-            matches!(&e.body, Body::Propose { request } if bytes::hex(&request.candidate.0) == candidate)
-        })
-        .max_by_key(|(depth, _)| *depth)
-        .map(|(_, e)| bytes::hex(&e.hash()))
-        .expect("a proposal for the candidate is in the log")
-}
-
-/// A, B and C in one normal group (A made it and is the SuperAdmin; B is the second founder; C
-/// was admitted by A with B's approval). All three hold each other's keys.
-async fn trio() -> (Phone, Phone, Phone, String) {
-    let now = now_ms();
-    let (mut a, mut b, mut c) = (
-        Phone::new(now).await,
-        Phone::new(now).await,
-        Phone::new(now).await,
-    );
-    let made = a
-        .call("group_create", json!({"minutes": 1, "name": "Walkers"}))
-        .await
-        .unwrap();
-    let group = made["group"].as_str().unwrap().to_owned();
-    join(&mut a, &mut b, &group, 1).await;
-    settle(&mut [&mut a, &mut b]).await;
-    join(&mut a, &mut c, &group, 2).await;
-    let hc = member_hex_of(&c);
-    settle(&mut [&mut a, &mut b, &mut c]).await;
-    let proposal = proposal_for(&b, &hc);
-    b.call(
-        "group_approve",
-        json!({"group": group, "proposal": proposal, "age_ms": 1_000}),
-    )
-    .await
-    .unwrap();
-    settle(&mut [&mut a, &mut b, &mut c]).await;
-    a.call(
-        "group_admit",
-        json!({"group": group, "proposal": proposal, "age_ms": 60_000}),
-    )
-    .await
-    .unwrap();
-    settle(&mut [&mut a, &mut b, &mut c]).await;
-    assert_eq!(a.view()["groups"]["list"][0]["members"], 3);
-    assert_eq!(c.view()["groups"]["list"][0]["members"], 3);
-    (a, b, c, group)
-}
-
-/// C's backup, restored on a fresh phone one hour later.
-async fn restore_c(c: &mut Phone) -> (Phone, String) {
-    let exported = c.call("backup_export", json!({"name": "C"})).await.unwrap();
-    assert_eq!(
-        exported["groups"], 1,
-        "the group is in the backup: {exported}"
-    );
-    let body = exported["body"].as_str().unwrap().to_owned();
-    let (mut c2, _) = restored_from(&body, c.now + 3_600_000).await;
-    c2.now = c.now + 3_600_000;
-    (c2, body)
-}
-
-/// A new sending-key hand-over for `to` (member key, hex), as the phone would make one.
-async fn handover_to(p: &mut Phone, group: &str, to: &str) -> String {
-    p.call(
-        "group_key_new",
-        json!({"group": group, "recipient": to, "rotate": true}),
-    )
-    .await
-    .unwrap()["handover"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-/// The generation of this phone's own current sending key, as a hand-over to `to` names it.
-async fn own_generation(p: &mut Phone, to: &str, group: &str) -> u64 {
-    p.call(
-        "group_key_new",
-        json!({"group": group, "recipient": to, "rotate": false}),
-    )
-    .await
-    .unwrap()["generation"]
-        .as_u64()
-        .unwrap()
-}
-
-fn effective_returns(p: &Phone) -> Vec<(String, u64)> {
-    p.view()["groups"]["list"][0]["returns"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|r| {
-                    (
-                        r["member"].as_str().unwrap().to_owned(),
-                        r["epoch"].as_u64().unwrap(),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The restored phone has the group's full log (as it would from a rendezvous member's replies)
 /// and ticks until it has rejoined. Returns C2's own `MemberReturn`.
-async fn rejoin_with_log(c2: &mut Phone, from: &Phone, group: &str) -> Event {
+async fn rejoin_with_log_shortcut(c2: &mut Phone, from: &Phone, group: &str) -> Event {
     c2.call("group_tick", json!({})).await.unwrap(); // step 2
     for e in log_events(from, group) {
         feed(c2, &e).await.unwrap();
@@ -337,16 +116,23 @@ fn a_return_changes_what_members_hold_and_everyone_exchanges_messages_again() {
         );
 
         // C2 gets the log and rejoins; its signed return goes to A and B.
-        let own_return = rejoin_with_log(&mut c2, &a, &group).await;
-        for p in [&mut a, &mut b] {
-            feed(p, &own_return).await.unwrap();
-        }
+        let _own_return = rejoin_by_envelopes(&mut c2, &mut [&mut a, &mut b], &group).await;
         assert_eq!(effective_returns(&a), vec![(hc.clone(), epoch)]);
         assert_eq!(effective_returns(&b), vec![(hc.clone(), epoch)]);
         // The old keys of C go at once, with no 24-hour grace, and the session that carried the
         // answer is still there.
-        assert!(a.state.group_key_generations(&group, &hc).is_empty());
-        assert!(b.state.group_key_generations(&group, &hc).is_empty());
+        // (C2's own new key may already be held, so the test looks at what each key is bound to:
+        // everything held for C belongs to the new return, nothing to the old phone's.)
+        for p in [&a, &b] {
+            let held = p.state.group_key_generations(&group, &hc);
+            let current = p.state.group_keys_current(&group, &hc);
+            assert_eq!(
+                held.len(),
+                current.len(),
+                "no key of the old return is held"
+            );
+            assert!(current.iter().all(|k| k.epoch == epoch));
+        }
         assert_eq!(a.state.group_piece_state(&group, &hc)["session"], true);
 
         // A delayed hand-over from the old phone (a `YGH1`) is refused.
@@ -359,7 +145,11 @@ fn a_return_changes_what_members_hold_and_everyone_exchanges_messages_again() {
             .unwrap();
         assert_eq!(refused["installed"], false);
         assert!(refused["refused"].is_string(), "{refused}");
-        assert!(a.state.group_key_generations(&group, &hc).is_empty());
+        assert_eq!(
+            a.state.group_key_generations(&group, &hc).len(),
+            a.state.group_keys_current(&group, &hc).len(),
+            "the refused hand-over stored nothing"
+        );
 
         // Everyone ticks and carries: A and B change their own keys and hand them to C2; C2
         // hands its new key, bound to its return, to both.
@@ -420,9 +210,7 @@ fn hand_overs_of_a_stale_epoch_or_naming_the_wrong_return_are_refused() {
         let (ha, hc) = (member_hex_of(&a), member_hex_of(&c));
         let (mut c2, _) = restore_c(&mut c).await;
         let epoch = c2.view()["backup"]["epoch"].as_u64().unwrap();
-        let own_return = rejoin_with_log(&mut c2, &a, &group).await;
-        feed(&mut a, &own_return).await.unwrap();
-        feed(&mut b, &own_return).await.unwrap();
+        let own_return = rejoin_by_envelopes(&mut c2, &mut [&mut a, &mut b], &group).await;
         let made = c2
             .call(
                 "group_key_new",
@@ -479,12 +267,14 @@ fn hand_overs_of_a_stale_epoch_or_naming_the_wrong_return_are_refused() {
             ("zero", &zero),
             ("unrelated", &unrelated),
         ] {
+            let before = a.state.group_key_generations(&group, &hc);
             let (back, out) = install(a, bad).await;
             a = back;
             assert_eq!(out["installed"], false, "{name}: {out}");
             assert!(out["refused"].is_string(), "{name}: {out}");
-            assert!(
-                a.state.group_key_generations(&group, &hc).is_empty(),
+            assert_eq!(
+                a.state.group_key_generations(&group, &hc),
+                before,
                 "{name}: nothing was stored"
             );
         }
@@ -589,7 +379,7 @@ fn a_member_who_left_or_was_removed_cannot_come_back_with_a_return() {
         let (mut a, mut b, mut c, group) = trio().await;
         let (hc, ha) = (member_hex_of(&c), member_hex_of(&a));
         let (mut c2, _) = restore_c(&mut c).await;
-        let own_return = rejoin_with_log(&mut c2, &a, &group).await;
+        let own_return = rejoin_with_log_shortcut(&mut c2, &a, &group).await;
         // C's old phone had already left before the return arrives anywhere.
         c.call("group_leave", json!({"group": group}))
             .await
@@ -681,8 +471,8 @@ fn concurrent_returns_at_one_epoch_end_in_the_same_state_in_either_order() {
         // The same backup restored twice at the same moment: equal epochs, different bundles.
         let (mut c1, _) = restored_from(&body, now).await;
         let (mut c2, _) = restored_from(&body, now).await;
-        let r1 = rejoin_with_log(&mut c1, &a, &group).await;
-        let r2 = rejoin_with_log(&mut c2, &a, &group).await;
+        let r1 = rejoin_with_log_shortcut(&mut c1, &a, &group).await;
+        let r2 = rejoin_with_log_shortcut(&mut c2, &a, &group).await;
         let (low, high) = if r1.hash() < r2.hash() {
             (r1.clone(), r2.clone())
         } else {
@@ -758,8 +548,8 @@ fn a_member_changes_its_own_key_at_most_once_an_hour_for_returns() {
         let now = c.now + 3_600_000;
         let (mut c1, _) = restored_from(&body, now).await;
         let (mut c2, _) = restored_from(&body, now).await;
-        let r1 = rejoin_with_log(&mut c1, &a, &group).await;
-        let r2 = rejoin_with_log(&mut c2, &a, &group).await;
+        let r1 = rejoin_with_log_shortcut(&mut c1, &a, &group).await;
+        let r2 = rejoin_with_log_shortcut(&mut c2, &a, &group).await;
         let (low, high) = if r1.hash() < r2.hash() {
             (r1, r2)
         } else {
@@ -791,8 +581,8 @@ fn with_the_clean_up_suppressed_the_keys_themselves_exclude_the_old_return() {
         let now = c.now + 3_600_000;
         let (mut c1, _) = restored_from(&body, now).await;
         let (mut c2, _) = restored_from(&body, now).await;
-        let r1 = rejoin_with_log(&mut c1, &a, &group).await;
-        let r2 = rejoin_with_log(&mut c2, &a, &group).await;
+        let r1 = rejoin_with_log_shortcut(&mut c1, &a, &group).await;
+        let r2 = rejoin_with_log_shortcut(&mut c2, &a, &group).await;
         let (low, high, phone_low, phone_high) = if r1.hash() < r2.hash() {
             (r1, r2, &mut c1, &mut c2)
         } else {
@@ -901,6 +691,26 @@ fn a_returning_member_of_an_opted_out_group_rejoins_in_person_in_either_pairing_
             // because the identity is already a member; it sends the log and its key, and the
             // person's phone announces its new address material.
             join_in_order(&mut a, &mut c2, &group, 3, joiner_scans_first).await;
+            // B is out of reach for now, so it is still outstanding for the old key.
+            for _ in 0..2 {
+                settle(&mut [&mut a, &mut c2]).await;
+            }
+            // The returner read its old fallback key out of the log the sponsor sent: it is the
+            // key the log gave it as a member, and nobody but B has still to show the return.
+            let in_log = log_events(&a, &group)
+                .iter()
+                .find_map(|e| match &e.body {
+                    Body::Propose { request } if bytes::hex(&request.candidate.0) == hc => {
+                        Some(request.fallback_inbox_key)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                c2.state.group_old_keys(&group),
+                vec![(in_log, vec![member_hex_of(&b)])],
+                "no backup field was needed: the log supplies the old key"
+            );
             for _ in 0..3 {
                 settle(&mut [&mut a, &mut b, &mut c2]).await;
             }
@@ -912,16 +722,10 @@ fn a_returning_member_of_an_opted_out_group_rejoins_in_person_in_either_pairing_
             assert_eq!(a.view()["groups"]["list"][0]["members"], 3, "no new member");
             // The sponsor has it, from the person's phone over their session.
             assert_eq!(effective_returns(&a), vec![(hc.clone(), epoch)]);
-            // B learns it by a route the specification does not give (see the report); here
-            // the signed event is handed over directly, as in the other tests.
-            let own_return = log_events(&c2, &group)
-                .into_iter()
-                .find(|e| {
-                    bytes::hex(&e.author.0) == hc && matches!(e.body, Body::MemberReturn { .. })
-                })
-                .expect("the person's phone authored a return");
-            feed(&mut b, &own_return).await.unwrap();
-            for _ in 0..2 {
+            // B learns it by the catch-up of section 10.3.3, through envelopes only: C2 opens a
+            // session to B from the log, B answers to the old fallback key, and the return
+            // travels over that session. Nothing is handed over by the test.
+            for _ in 0..4 {
                 settle(&mut [&mut a, &mut b, &mut c2]).await;
             }
             assert_eq!(effective_returns(&b), vec![(hc.clone(), epoch)]);
