@@ -1,0 +1,6 @@
+# The engine's operations are large `async` state machines, and the group tests drive many of them
+# in one test body, which in a debug build needs more than the 2 MiB a test thread gets by default.
+# Stage 3 of the profile backup (group returns) made `group_end_to_end` need more. Only test and
+# `cargo run` processes see this; it changes nothing in the library.
+[env]
+RUST_MIN_STACK = "16777216"

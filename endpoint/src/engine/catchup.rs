@@ -916,8 +916,8 @@ impl State {
                         .iter()
                         .filter_map(|b| b.0.as_slice().try_into().ok())
                         .collect();
-                    self.send_missing_log(group, sender, &heads, now).await?;
-                    self.send_handover(group, sender, now).await?;
+                    Box::pin(self.send_missing_log(group, sender, &heads, now)).await?;
+                    Box::pin(self.send_handover(group, sender, now)).await?;
                 }
                 self.gt(format!(
                     "log received from {}: {} of {} event(s) taken",
@@ -947,7 +947,7 @@ impl State {
                     ));
                     return Ok(json!({"held": true}));
                 }
-                self.apply_handover(group, sender, raw, now).await
+                Box::pin(self.apply_handover(group, sender, raw, now)).await
             }
         }
     }
@@ -963,7 +963,7 @@ impl State {
     ) -> Result<Value> {
         let member_hex = bytes::hex(&sender.0);
         let slot = session_name(group, &member_hex);
-        let installed = self.group_key_install(&member_hex, &raw, now).await?;
+        let installed = Box::pin(self.group_key_install(&member_hex, &raw, now)).await?;
         // A hand-over that names a return which is not the effective one is refused with no
         // effect, and one that names a return not seen yet is held: neither starts anything.
         if installed.get("refused").is_some() || installed["held"] == json!(true) {
@@ -1133,7 +1133,7 @@ impl State {
                     // A phone rejoining after a restore has no log and no key to hand over yet.
                     // The answer settles the session; now its `MemberReturn` goes over it as an
                     // ordinary log piece (specification 10.3, step 4).
-                    return self.return_answered(group, sender, now).await;
+                    return Box::pin(self.return_answered(group, sender, now)).await;
                 }
                 self.send_missing_log(group, sender, &y.heads, now).await?;
                 self.send_handover(group, sender, now).await?;

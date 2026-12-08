@@ -1676,7 +1676,7 @@ pub async fn transact(
             macro_rules! step {
                 ($method:ident) => {{
                     let mut trial = state.clone();
-                    match trial.$method(now).await {
+                    match Box::pin(trial.$method(now)).await {
                         Ok(v) => {
                             state = trial;
                             v
