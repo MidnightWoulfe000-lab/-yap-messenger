@@ -39,6 +39,19 @@ handshake hash, and each phone checks the other's, so recording both exchanges g
 No new cryptography is added, and no new open question. Nothing here has been built, tested on a phone, audited or
 shown to be secure.
 
+**Version 1.4 (8 December 2026).** This revision answers three gaps the stage 3 build (groups, section 10) stopped on,
+after the v1.3 check (7 December 2026, "ready to build") had passed the text. The owner approved fixing the specification
+on 8 December 2026 and preferred the fix for the first gap. It is set out in the "Fourth response (v1.4)" section of the
+[response](../audit/2026-12-07-profile-backup-v1-response.md). Text marked "Changed in v1.4 (8 December 2026)" is Claude's
+own proposal and **needs a fifth review**: (1) the rejoin record also carries the returning member's own **fallback inbox
+key**, so the answer to the first catch-up payload can reach a restored phone (sections 3.3, 3.4 and 10.3.1); (2) a restored
+phone's first payload carries **zero log heads**, and the member answers with the full log (section 10.3.2); (3) the
+`MemberReturn` reaches every member, in person or by backup, by existing mechanisms only (sections 10.3.3 and 10.5); and
+the exact byte layout of `YGH2` is settled (section 10.2). No new cryptography, no new key kind and no new owner question
+is added. One reading of group encryption section 3.11 (which inbox a catch-up **answer** is sent to) is flagged for the
+reviewer in section 10.3.1. The stage 2 `YBK1` group record gains one 32-byte field, so the stage 2 code and vectors change
+(section 17). Nothing here has been built, tested on a phone, audited or shown to be secure.
+
 **Audience:** the project owner, who decides section 16, and reviewers and coding agents,
 who check the design.
 
@@ -130,7 +143,7 @@ These restate the plan's rules, with the changes this specification needs.
 | Profile | Display name (at most 64 bytes of UTF-8) and profile photo (at most 262,144 bytes). | Attachments. |
 | Privacy | The "Hide my real name in groups" switch. | |
 | Friends | For each friend that is a real contact (not a hidden group-join record): their identity key, the name this person gave them, whether this person verified them, when paired, and (Q1) the pair secret with its week. | The libsignal session, hints, outgoing ciphertext, receipts, accepted-message records, history, attachments. |
-| Groups | For each group the person is an active member of **and that has not opted out**: a **rejoin record** (section 3.3): group ID, the current name and description, this person's own name in the group, up to 16 known log heads and up to 8 **rendezvous members**. | The governance log, this person's own sender keys, inbox keys and label keys (the rendezvous members' fallback inbox keys in section 3.3 **are** kept), group photos, "waiting to be let in" entries, temporary groups. |
+| Groups | For each group the person is an active member of **and that has not opted out**: a **rejoin record** (section 3.3): group ID, the current name and description, this person's own name in the group, this person's own **fallback inbox key** for the group (v1.4), up to 16 known log heads and up to 8 **rendezvous members**. | The governance log, this person's own sender keys, **current** inbox keys and label keys (the rendezvous members' fallback inbox keys, and this person's own fallback inbox key, in section 3.3 **are** kept), group photos, "waiting to be let in" entries, temporary groups. |
 | Small settings | Pins (at most 3), archived chats, mutes (with end time), chat tabs. They name chats by contact ID or group ID. | Drafts, unread marks (they hold message text or state), anything about messages. |
 | Epoch | The identity's **device epoch** at the time of the backup (section 8). | |
 
@@ -207,15 +220,29 @@ layouts, chosen by the one flag, and never a mix.
 | name length, name | 1, n | 1 to 64 bytes (the current name, shown until members answer) |
 | description length, description | 2, n | 0 to 500 bytes |
 | own name length, own name | 1, n | 0 to 64 bytes; the name this person uses in this group (section 2c of GROUP_MECHANICS) |
+| **own fallback inbox key** (v1.4) | 32 | the fallback inbox key the group's log gives for this person's address (section 10.3.1); not all zero bytes |
 | head count | 1 | 1 to 16 |
 | heads | 32 each | hashes of governance events the person held; they become the parents of the return event (section 10) |
 | rendezvous count | 1 | 1 to 8 |
 | rendezvous records | | each: member key (33), **catch-up bundle** (`YGK1` signed bundle, purpose 1, exactly 1,784 bytes), **fallback inbox key** (32) |
 
-All three come from the group log held at backup time. The writer takes up to 8 active
+The rendezvous records come from the group log held at backup time. The writer takes up to 8 active
 members, preferring those it heard from most recently. The reader accepts any 1 to 8, checks
 each bundle's signatures and that the bundle's identity key equals the member key, and
 refuses duplicates.
+
+**Changed in v1.4 (8 December 2026): the own fallback inbox key.** The new field sits **immediately after the own
+name and before the head count**, so every variable-length list stays at the end of the record. It is the
+**fallback inbox key** that the group's log gives for this person, that is, the key every other member uses to
+address catch-up pieces to them: the one signed into the log by their join request, or by their effective
+`MemberReturn` if they have returned before (group encryption section 3.11; the engine's `member_join_data` reads the
+key from the admission, and the stage 3 build makes it prefer an effective return, which is the rule here). It is **not** a key for any message, and what it is for is in
+section 10.3.1. The writer takes it from the phone's own record of the key it holds for the group and **refuses to write the
+record** if that key is not the one the log gives for the phone's own member key (so a record can never carry a key that
+members do not use); a group that fails this check is left out with the same "no rejoin record" notice as a group with no
+usable rendezvous member. A record is now **15,986 bytes at most** (it was 15,954: group ID 16, name 65, description 502, own
+name 65, own fallback inbox key 32, head count 1, 16 heads 512, rendezvous count 1, 8 rendezvous records of 1,849). The
+smallest record, for the counts check in section 3.4, grows by the same 32 bytes.
 
 **Changed in v1.1 (7 December 2026, answering review B1).** A rendezvous member key is 33 bytes in this body, while `MemberKey` in the
 group log is 32. One conversion rule is written at build time and tested both ways. The
@@ -237,13 +264,18 @@ the whole body on any of:
   or a friend or group count above its limit;
 - padding that is not all zero bytes, a padding length above 4,095, or a total length that
   is not a multiple of 4,096;
-- **any bytes after the padding**.
+- **any bytes after the padding**;
+- (v1.4) a group record whose own fallback inbox key is 32 zero bytes. This is the only check the reader can make
+  on that key: it is random, and the reader has no log to compare it with. Whether it is the key members really
+  use is checked by the writer (section 3.3) and again when the full log arrives (section 10.3.1).
 
 It also refuses a body larger than **2 MiB** (2,097,152 bytes), and a container larger than
 2,097,152 + 68 = 2,097,220 bytes, before parsing (changed in v1.1, B1: v1 gave 2 MiB for both,
 which contradicted the container's own 68-byte overhead). The largest body the per-field
 maxima can produce is 1,912,832 bytes after padding, so the cap is a boundary for future
-versions and tests, not a size ordinary use reaches. The writer
+versions and tests, not a size ordinary use reaches. (v1.4: the 32-byte field adds 2,048 bytes across 64
+groups, taking the unpadded body from 1,909,908 to 1,911,956 bytes. Both round up to 467 blocks of 4,096, so the
+largest body after padding is **still 1,912,832 bytes**, with 876 bytes of padding.) The writer
 refuses to write one ("Backup too large"), and never silently drops a group to fit. Parsing
 makes no network call and writes nothing. A parse that succeeds is returned as a validated
 structure, which section 7 then applies in one transaction.
@@ -471,6 +503,10 @@ New, and each needs the review in the review request:
    staged restore (section 7), and, if Q15 is option 1, the two-step key derivation (section 5.3.1).
 8. (v1.1) The `YGH2` hand-over (epoch field) and the effective-return rule (section 10.2), and
    the transfer states of section 12.3.
+9. (v1.4) The own fallback inbox key in the group rejoin record and the rule that the first catch-up answer is
+   addressed to it (sections 3.3 and 10.3.1); zero heads in a restored phone's first payload (section 10.3.2);
+   the `MemberReturn` reaching every member, and the in-person return (sections 10.3.3 and 10.5); the exact `YGH2`
+   layout (section 10.2). No new primitive and no new key kind.
 
 ## 6. Where the file goes (Android)
 
@@ -598,7 +634,8 @@ turn on a place they control and take the whole identity. See section 13.)
      pre-key and one-time pre-keys with new IDs;
    - a **new** destination token (any internet route is made fresh and is not part of this version), a new profile record, the friends as
      contacts in a new phase **`restored`** (no session, no hint, no outgoing ciphertext),
-     the groups in a new phase **`returning`**, the settings, and `device_epoch` from
+     the groups in a new phase **`returning`** (each holding its saved own fallback inbox key as the group's
+     **old fallback inbox**, section 10.3.1; changed in v1.4), the settings, and `device_epoch` from
      section 8;
    - pair secrets (if Q1 is yes) stepped forward from the body's week to the phone's current
      week, at most 520 steps; more is refused as a clock error, which is the existing rule in
@@ -1028,8 +1065,43 @@ format. Proposed, for review:
 
 - The sender-key hand-over gets version 2, `YGH2`: `YGH1`'s fields plus, **inside the already-authenticated
   body**, an **8-byte epoch** and (Changed in v1.2, 7 December 2026, answering check A9) a **32-byte return hash**: the
-  event hash of the sender's effective return, or 32 zero bytes meaning "no return" (then the epoch must be 0).
+  event hash of the sender's effective return, or 32 zero bytes meaning "no return" (then the epoch must be 0; Changed in
+  v1.4: the zero value is only ever read from a `YGH1`, see the exact bytes below).
   This adds 40 bytes to `YGH1`'s body. A `YGH1` is read as epoch 0 with a zero return hash.
+- **The exact bytes of `YGH2`** (Changed in v1.4, 8 December 2026; v1.2 and v1.3 gave the two fields' sizes but not
+  their place). All integers big-endian. The layout is `YGH1`'s (group encryption section 5a: tag, creation, kind, then
+  the body) with the two new fields **immediately after the generation number and before the hour**:
+
+  | Field | Bytes |
+  | --- | --- |
+  | tag `YGH2` | 4 |
+  | creation (the inner-payload rule of group encryption section 5a) | 8 |
+  | kind (1 justified, 2 weekly, 3 recovery, as `YGH1`) | 1 |
+  | group ID | 16 |
+  | recipient's member key | 32 |
+  | generation number | 4 |
+  | **epoch** (the epoch of the return named below) | 8 |
+  | **return hash** (the event hash of the sender's effective `MemberReturn`) | 32 |
+  | the hour the generation was created | 8 |
+  | count of governance events answered (at most 16; none unless kind 1) | 1 |
+  | each event hash answered | 32 each |
+  | distribution ID | 16 |
+  | label key | 32 |
+  | new inbox key (group encryption 3.11) | 32 |
+  | distribution message length | 2 |
+  | distribution message (1 to 256) | length |
+
+  The fixed part is 196 bytes (`YGH1`'s is 156), so a `YGH2` is 196 + 32 × (events answered) + (distribution message
+  length), at most 964 bytes (`YGH1`: 924). A `YGH2` is a `YGH1` with a fixed 40-byte insertion at a fixed offset
+  (65, counting from zero), so a reader that knows `YGH1` needs no new parsing rule beyond that. **Why after the generation:** the generation, the epoch and the return hash name one thing (which key, under
+  which return), they sit before every variable-length field, and nothing else turns on the position, because the whole
+  body is inside one libsignal message and is authenticated as a whole. This is the position the stage 3 build chose; no
+  reason was found to differ from it. **One way to write each meaning** (Changed in v1.4; v1.3 allowed a `YGH2`
+  with a zero hash, the build does not, and this settles it the build's way): a `YGH2` **always names a return**. Its
+  return hash is never 32 zero bytes, and a reader refuses a `YGH2` whose hash is zero. A member with no effective return
+  sends a `YGH1`. Read together with the validation below, a `YGH1` is epoch 0 with a zero hash, a `YGH1` from a member who
+  has an effective return is refused, and a `YGH2` whose epoch is not that of the return it names is refused. Nothing the
+  rules below decide changes; only the spelling of "no return" is now unique.
 - **A hand-over is bound to the return it names, not only to an epoch.** A receiver validates a `YGH2` in this
   order, after the existing checks: (1) the epoch equals the epoch of the return the hash names, or is 0 with a
   zero hash; (2) if the hash names a return the receiver does not have, the hand-over is **held** (below) and the
@@ -1117,7 +1189,9 @@ that are not causally after their return. See section 11.4.
    rendezvous member's retained catch-up keys. It also cannot fit: the existing first-payload decoder
    refuses extra bytes, and a 16-parent return (2,451 bytes) plus a 16-head payload (2,304 bytes) total
    4,755 bytes before encryption and framing, over the 4,096-byte piece. The accepted exposure of the
-   restricted payload is therefore **unchanged**.
+   restricted payload is therefore **unchanged**. **Changed in v1.4 (8 December 2026):** a restored phone has no log, so
+   its payload carries **zero heads** (section 10.3.2), and the answer to it is addressed to the key the record saved
+   (section 10.3.1).
 3. Members apply the set-up limits that already exist: the sender must be an **active member**
    (cheap check before the expensive post-quantum work). The limit of 4 new sessions a day is **per sender
    identity on each receiving phone**, shared across groups. It is not a global limit on destinations: a
@@ -1125,7 +1199,9 @@ that are not causally after their return. See section 11.4.
    several groups with them can reach its own allowance. Receivers also face the phone-wide limit of
    64 attempts an hour. The delay is therefore load- and topology-dependent, not "a day".
 4. A member that accepts the session answers with its own bundle and log heads over it, as catch-up
-   does today. **Then** the returning phone sends the `MemberReturn` as an ordinary log piece over the
+   does today. **Changed in v1.4:** the answer is addressed, as every catch-up piece is (group encryption 3.11), to
+   the returner's **fallback inbox** as the member's log gives it, which is the key the rejoin record saved (section
+   10.3.1). It is the inner session, made by the new phone, that only the new phone can read. **Then** the returning phone sends the `MemberReturn` as an ordinary log piece over the
    established session (one piece, 2,451 bytes at most, within the 4,096-byte piece). The inbox key
    therefore travels only inside the established session.
 5. A member that receives and applies the effective return (section 10.2): replaces the bundle and inbox
@@ -1141,7 +1217,171 @@ that are not causally after their return. See section 11.4.
    saved heads, and enable normal operations only once current membership is established. If every saved
    rendezvous member has restored or replaced their bundle and inbox, the saved catch-up address no longer
    works. The group then shows an honest in-person recovery path and does not promise automatic return
-   (B4).
+   (B4). **Changed in v1.4:** the log is bound to the saved heads exactly as before. The saved heads are used **only**
+   for this check and as the parents of the phone's own return; they are never sent (section 10.3.2).
+9. **Every other member** (Changed in v1.4, 8 December 2026). Steps 2 to 6 reach only the rendezvous members. When
+   step 8 completes, the phone holds the full log and its own return is in it, and the phone then reaches every other
+   active member with the catch-up that 3.11 already gives a member whose sessions are gone, as section 10.3.3
+   says.
+
+### 10.3.1 How the answer reaches a restored phone (Changed in v1.4, 8 December 2026, gap 1)
+
+**The gap.** Step 2 sends the permitted first payload (bundle and heads only, review A10). In step 4 the member's answer
+is a catch-up piece, so it goes to the returner's **fallback inbox** (group encryption 3.11), which the member reads from
+the log: the key signed in by the returner's join request, or by their effective return. A restored phone does not have
+that key. Its own return, which carries a new one, travels only after the answer (step 4), and the answer cannot reach it
+before. So a real restore stalled at step 4.
+
+**What the fallback inbox key is** (read in group encryption 3.11 and in the engine, not assumed). It is a random
+32-byte value the member made for this one group. It is the **inbox key** input of the piece label, `HMAC-SHA256(inbox
+key of R, "Yap piece label v1" || S's member key (32) || hour (8))[0..16]`, and of the kind `0x02` outer wrapper in which
+a piece is wrapped. With it, a phone finds the pieces addressed to it and removes the outer layer. It does not open any
+message: what is inside is a one-to-one libsignal message, which only the two session ends can read. It travels in the
+member's signed join request (or return), so it is in the governance log, and **every member knows every other member's
+fallback inbox key** (3.11). A member keeps it as long as they are a member, and a member who returns makes a new one. It is
+not a signing key and not a message key. Version 1.3 saved the **rendezvous members'** fallback keys (so the restored phone
+can address them) and not the person's **own**, because it listed the person's inbox keys among what is not saved. That
+was the omission.
+
+**The fix, which the owner preferred.** The rejoin record carries the person's own fallback inbox key (section 3.3: 32
+bytes, immediately after the own name; section 3.4: the record is at most 15,986 bytes). Nothing else is added: not a new
+key, and not the **current** inbox key, which changes at every key change of the person's own and so would be out of date
+within a week. The restored phone then works as follows.
+
+1. **Restore (section 7 step 5).** The phone installs the saved key as the group's **old fallback inbox**: an inbox key the
+   phone's piece-label table recognises while the group is `returning`. The table is built, as 3.11 describes, for each
+   member the phone expects pieces from, and while the group is `returning` those are **only the saved rendezvous members**
+   (at most 8), so the extra work is at most 8 × 27 labels. The phone does **not** start using it as its own address: the
+   `MemberReturn` it signs carries a **new** bundle and a **new** fallback inbox key (as `MemberReturn` already does, section
+   10.2).
+2. **Receiving the answer.** The member's answer in step 4 is wrapped under the old fallback inbox, so the phone finds it by
+   label and removes the outer layer. The answer itself is a message inside the session **the new phone opened in step
+   2**, so only the new phone can decrypt it. The old phone does not hold that session. (3.11 step 1 says a phone that
+   finds a piece it cannot authenticate treats it only as a hint that the sender may need catching up. A still-running old
+   phone that finds this piece would do that. That is the two-phones-for-a-while case, already accepted in sections 8 and 11.)
+3. **Retiring it (answering the owner's wish that the old inbox is retired after the return).** Members that have not yet
+   applied the return still address the old fallback. So the phone keeps the old key as a **replaced inbox** for **7 days
+   after its own return is in its log** (the moment the group stops being `returning`, step 8), the same 7 days 3.11 gives a
+   current inbox after it is replaced, and then deletes it. Members that have applied the return (step 5) have already switched
+   to the new key. Group encryption 3.11 states the 7-day rule for current inboxes, not for a fallback key. Applying it here
+   is a **reading for review**.
+4. **The full log checks it.** When the full log arrives (step 8), the phone looks up the fallback key the log gives for its own
+   member key and compares it with the saved one. A difference is shown in the debug log and in the tests, never as an error to the
+   person: the answer would simply not have reached the phone, which the 7-day "Waiting for members" status of step 7 already covers.
+
+**What the member sends the answer to** (a dependency this fix needs, flagged for the reviewer). 3.11 says catch-up pieces,
+"resynchronisation, recovery requests and answers", go to the fallback inbox. The stage 3 build queues the step 3 answer to
+the **newest current inbox the member knows** for the returner, and uses the fallback only when it knows none. A member that has
+ever received a hand-over from the old phone knows one, so in a real group it would address the answer to the **old phone's
+current inbox**, which is not in the backup (and cannot be: it changes at every key change). The fix above therefore works only if
+the answer to a catch-up first payload goes to the fallback inbox, which is what 3.11's text says and what the returner's own
+step 2 piece already does. **Proposed:** the answer to a catch-up first payload (3.11 step 3) is addressed to the **fallback
+inbox** of the member who sent the first payload, as the log gives it. This is a one-argument change in the member's behaviour in a
+protected file, for the owner's approval in the stage 3 session. **Not settled here:** whether the authors of 3.11 meant
+"also" as "instead" (the reading used here) or as "in addition" (one copy to each, which would also work, with a second piece of
+traffic, and needs no change to which inbox the first goes to). Either reading keeps the fix; the reviewer is asked to say which
+(section 16 note, and the review request).
+
+**What this exposes, said plainly.**
+
+- **Who holds the key.** (1) **Every member of the group, and anyone who has held a copy of the log**, including a removed
+  member or a modified app that kept it: the key is in the signed governance log, and 3.11 already says every member knows every
+  other member's inbox keys and that a removed member keeps the fallback keys they knew. The backup adds no holder in that
+  class. (2) **The old phone**, which already has it. (3) **A stolen backup together with its unlock factor** (Strict or a
+  place: the file and the code; Easy: the account and the old screen lock): that person is the member as far as anyone can tell,
+  section 13's first row, and already holds the identity key. A stolen backup **without** its unlock factor shows nothing: it
+  is sealed. (4) **The Easy plain body** while it exists on storage (sections 5.1 and 6.2), which already holds the identity key.
+  (5) The new phone.
+- **What a holder can learn.** With the key a holder works out, for each member S and each hour, the label of a piece addressed to
+  this person, so they can **recognise** such pieces on the air, remove the outer layer, and see that **an answer arrived, when,
+  how big it was, and which member sent it** (the sender's member key is in the label). This is what 3.11 already says every member
+  and every removed member can learn about every other member's fallback traffic. They cannot tell where the person is: every
+  nearby phone receives a last copy (3.11).
+- **What a holder cannot learn or do.** They cannot read the contents: the inside is a libsignal message under keys that exist
+  only on the two session ends, and the new phone made its end fresh. They cannot read earlier or later messages of the group. They
+  can wrap a junk piece for the key, but the receiving checks of 3.11 (the sender must be an active member, the allowances) apply
+  to it as to any piece, and a piece that does not pass libsignal creates nothing.
+- **How long it matters.** The key stops being used to address the person once members apply the return, which brings a new one. After
+  that the old key only lets a holder recognise past or lingering catch-up traffic, as for any member's replaced key.
+- It is added to section 13 as a stated limit. It is **not** a new class of secret: it is an existing member-known key that a restore
+  now keeps for its owner.
+
+**If this fix did not work** (the alternatives, so the reviewer can judge). (a) A **new key in the first payload** (the returner
+sends its new inbox key and bundle with step 2): rejected by review A10, because the first payload may carry only the bundle and
+heads, to keep what a later thief of catch-up keys can open as small as it is. (b) **Return before the answer** (the return goes
+first, so members learn the new fallback): rejected by A10 too, because the return carries a 32-byte inbox key and cannot fit with
+the first payload in one piece. (c) **Nothing simpler exists in the group design.** The group design assumes a member who fell behind
+still holds its fallback key (3.11: "a member who fell behind still holds its fallback inbox"). A restore is the one case where it does
+not, and the case 3.11 lists for failure ("a phone lost its catch-up keys (a reset)") ends in "ask to be re-invited". The one thing the
+group design offers a restored phone is the in-person route (10.5), which does not need the key from a backup, because it can read the
+key out of the log the sponsor sends (section 10.3.3).
+
+### 10.3.2 A restored phone sends zero heads (Changed in v1.4, 8 December 2026, gap 2)
+
+A restored phone has no log, so it has no heads to offer. **Rule:** its first payload (`YGC1` kind 1, group encryption
+5a) carries a **head count of 0** and no heads, and **nothing else changes**: tag 4, kind 1, bundle length 2, bundle 1,784, count 1,
+so the body is **exactly 1,792 bytes**. The saved heads in the record are **not** sent. They stay on the phone and are used only to
+check the full log (step 8) and as the parents of its own return (10.2). **Checked against the engine, not assumed:**
+
+- **The decoder accepts zero heads.** `YGC1`'s structure check refuses a count above `MAX_PARENTS` (16) and a body that is not exactly
+  `32 × count` bytes longer than the count byte; it does not require a minimum, so a count of 0 with nothing after it passes.
+  The encoder accepts an empty list the same way.
+- **The member answers with the full log from genesis.** The member keeps the first payload's heads (here none) and, when the
+  returner's return arrives (step 4), sends the events the returner lacks, judged from those heads: every event that is not one of them
+  or an ancestor of one. With no heads that is **every event, parents first**, in replies of at most 16 events (3.11, `YGR1` kind 3).
+  This is the same operation a sponsor already uses to welcome a newcomer (group encryption 3.3 step 5, "the full governance log from
+  the group's first event"), which the engine calls with an empty head list. Nothing new is needed on the member's side.
+- **The cost, stated.** Each answering member sends the whole log, and the returner may open up to 8 sessions, so a large group's
+  log (section 3.1: up to several megabytes) can arrive up to 8 times. The returner stops treating a group as `returning` when
+  the first complete log passes step 8's checks, and drops the rest as duplicates under the log's own rules. Whether to ask the
+  other rendezvous members to stop sending sooner is a build optimisation, not a rule here.
+- **A zero-head payload gives a member nothing it did not have.** The sender must already be an active member (the cheap check of
+  3.11 runs before any of this), and an active member may read the whole log.
+- **The heads in the answer are unchanged.** The member's own answer (`YGC1` kind 2) carries its heads as today. The returner does
+  not use them to ask for less: it has nothing, so it takes the log.
+
+### 10.3.3 How the return reaches every member, in person or by backup (Changed in v1.4, 8 December 2026, gap 3)
+
+**The gap.** Steps 2 to 6 reach the rendezvous members only (at most 8). In a group of 128, the other 119 or more learn nothing. For
+the in-person route (10.5) the sponsor receives the return over the pairing session, and the same question arises for every member
+who is not the sponsor.
+
+**How log events normally reach every member** (read in GROUP_MECHANICS and group encryption). There is no broadcast service. Four
+existing mechanisms carry an event:
+
+1. The author sends their own events to the group as a **group message under their sending key** (`YGM1` kind 3; group encryption
+   3.5; GROUP_MECHANICS 3: "broadcast through the room, including across the mesh as peers reconnect"). This reaches a member
+   only if the member holds the author's current sending key.
+2. **Resynchronisation and catch-up** (3.7, 3.11): when two members first hear from each other after a gap, each sends the other the
+   events it lacks, judged from log heads, over their one-to-one session. This carries **any** event, whoever authored it
+   (GROUP_MECHANICS 8: "Governance changes and statuses must be propagated as connectivity returns").
+3. **A sponsor's welcome** (3.3 step 5) and the newcomer's sessions to every member (3.3 step 6): the newcomer opens a session to every
+   member and hands over its key.
+4. **A hand-over naming a return the receiver has not seen** is held, and the log is asked for it (section 10.2).
+
+**Rule.** The return reaches every member by the **same route as steps 2 to 6, for every active member, not only the rendezvous
+members**, using mechanisms 2 to 4 and no new one:
+
+- When step 8 completes, the phone has the full log and its own return is in it. It then treats every other active member with whom it
+  has no session as a member whose sessions are gone, and opens the catch-up of 3.11 to each, from the catch-up bundle and fallback
+  inbox the **log** gives for that member (the log is now in hand). The first payload carries the phone's **real heads** now (it has a
+  log), no longer zero. The member's answer comes back to the old fallback inbox, which the phone still holds for 7 days
+  (section 10.3.1 item 3). The phone then sends its return as an ordinary log piece over the session, as step 4 does, and every
+  later step (5 and 6) follows. The receivers' set-up limits (4 new sessions a day per sender identity, 64 attempts an hour, step 3)
+  apply as before and make the spread **load-dependent, not immediate**.
+- A member does not have to hear from the returner directly. A member that has applied the return gives it, like any other event, to
+  any member that asks for the events it lacks (mechanism 2). So the rendezvous members, and for the in-person route the sponsor,
+  pass it on at their next catch-up with others, with no new rule.
+- Once a member holds the returner's new key (step 6), the returner's later events reach it by mechanism 1 as for any member.
+- A member that is **offline** hears when it next resynchronises. The returner retries for 7 days (the old inbox's life, and step 7's
+  "ask a member" point), after which only the other members' resynchronisation carries the return to it.
+
+**What is not settled, as an open question and not invented.** No existing mechanism **pushes** an event from a member who has no
+session with the others (the sponsor does not forward a return it received; nothing makes a member relay another member's event
+unasked). A member that never resynchronises with anyone who has applied the return, and whose catch-up to the returner goes to the
+old fallback key, is not told until it does. For a large, sparsely connected group that may take longer than the 7 days the old inbox
+lives. Whether to lengthen that period, or to add sponsor forwarding, is left for the reviewer and the owner. This document adds
+neither.
 
 **Key change on a return (Q3, accepted).** Every member changing their sending key on a return
 (with no removed party) is what stops the **old phone** reading group messages from then on. It
@@ -1187,6 +1427,26 @@ flag back (a `GroupInfo` record is whole: the winner decides everything).
   and lets the joiner author a `MemberReturn`. This is **Open question Q5**; the other route
   is to have the member removed and proposed again, which is heavier and shows the group a
   removal.
+  **Changed in v1.4 (8 December 2026, gap 3): the steps, and how the other members learn.** The sponsor is one
+  member. The route is:
+  1. The returner scans the sponsor's invitation in person (3.3 steps 1 and 2), and makes a **fresh bundle and fresh
+     fallback inbox key** for the join request it would have signed, as any joiner does. The sponsor sees the identity is
+     already an active member, proposes nothing, and sends the full log over the pairing session, **exactly as it does for a
+     newcomer** (3.3 step 5; no heads are known, which is the zero-head case of section 10.3.2).
+  2. The returner reads its **old fallback inbox key out of that log**: the key the log gives for its own member key (the
+     effective return's, else the admission's, section 3.3). This is the same key a backup would have carried (section 10.3.1), and
+     here the log supplies it, so **no backup field is needed**. The phone installs it as the group's old fallback inbox, kept
+     for 7 days after the return is in its log (10.3.1 item 3).
+  3. The returner authors the `MemberReturn`, citing the log's heads as parents, carrying the **fresh** bundle and fresh fallback
+     inbox key of step 1 and its own device epoch (the epoch of a restored identity is above 0; an identity at epoch 0 has nothing to
+     return from). It gives the return to the sponsor over the pairing session. The sponsor applies it as any member does
+     (10.3 step 5).
+  4. **The other members** learn it as section 10.3.3 says, by the same mechanisms and no other: the returner opens the catch-up of
+     3.11 to every other active member from the log, receives each answer at the old fallback inbox, and sends the return over each
+     session; and any member that has applied the return passes it to members that ask for the events they lack, the sponsor
+     included. Nothing is added for the in-person route except that the log, not a backup record, supplies the old fallback key
+     and the member list.
+  5. The opted-out group stays out of every backup. The route does not need the group to be in one.
 
 ## 11. The old phone
 
@@ -1555,7 +1815,8 @@ nothing happened; a stranger who has only a group ID.
 | **A friend added after the last backup** | Is not in it. After a restore the person pairs with that friend again. |
 | **An old phone that is hostile** | Holds the identity key and can author events as the member. No ancestry rule can tell it apart (section 11.4: ancestry is not device authentication), so v1.1 does not claim one. Honest software on the old phone locks itself. |
 | **A wrong clock, or a stale backup restored twice** | A friend refuses a notice whose epoch is below one it has seen, so an early clock can make an honest restore refused (section 8). The person pairs in person again. A clock more than two days ahead is held, not applied, until time catches up. |
-| **Who can recognise backup holders' traffic** | Someone who holds a backup can recognise that person's pair labels from the saved week onwards, indefinitely, and group catch-up traffic from the saved rendezvous inbox keys. Re-pairing replaces a compromised pair secret. |
+| **Who can recognise backup holders' traffic** | Someone who holds a backup can recognise that person's pair labels from the saved week onwards, indefinitely, and group catch-up traffic from the saved rendezvous inbox keys **and from the person's own saved fallback inbox key** (v1.4, next row). Re-pairing replaces a compromised pair secret. |
+| **The own fallback inbox key in the backup** (v1.4) | Held by: every member and anyone who has kept the log (it is in the signed log, group encryption 3.11, so the backup adds no holder in that class); the old phone; the Easy plain body while it exists; the new phone; and whoever holds a stolen backup **and** its unlock factor, who is the member already (first row). A stolen backup without its unlock factor shows nothing. A holder can **recognise** pieces addressed to this person (the label holds the sender's member key and the hour), see that **an answer arrived, when, how big, and from which member**, and cannot tell where the person is. A holder **cannot read contents** (inside is a libsignal session whose keys exist only on the two session ends, and the new phone made its end fresh), cannot read other messages, and cannot make a piece the new phone accepts. The key stops addressing the person once members apply the return, which brings a new key (section 10.3.1). |
 | **Restored verified marks** | They are assertions recovered with the identity backup, not a new in-person verification. |
 | **A large photo** | A small compressed image can decode to a large one. The reader limits decoded size before showing it. |
 | **Rolled-back receiver store** (audit finding 4) | Not solved here (section 9.5, item 6). |
@@ -1673,6 +1934,47 @@ None of this is anonymity, and none of it is an audit. See [SECURITY.md](../SECU
   inspected by decoding the store, and the same insertion orders are compared with `insert_with_state` against full
   replay.
 
+- (v1.4, gap 1, format) **the own fallback inbox key in the rejoin record**: vectors with the exact bytes of a record
+  (the field sits after the own name and before the head count); a record one byte short or long of the layout is refused;
+  an all-zero key is refused; a body whose group count would need more bytes than remain, counting 32 more per group, is
+  refused; the largest record is 15,986 bytes and the largest body is 1,912,832 bytes after padding (the figure in section 3.4,
+  unchanged); the writer refuses a record whose key is not the one the log gives for the phone's own member key, and the
+  group is then left out with the "no rejoin record" notice. The stage 2 vectors are regenerated and checked by a second
+  implementation.
+- (v1.4, gap 1, routing) **a real restore does not stall.** Three real phones A, B and C, as the stage 3 tests, with C restored
+  on a fresh engine, in one run when B has never received a hand-over from C's old phone and in a second run **after** B
+  has (so B knows a current inbox for C). The member's answer to the first
+  payload must reach C and be read, with **nothing handed between the engines by the test** (the stage 3 tests handed the return
+  over directly; this test does not). Controls: remove the own fallback key from the record and assert that the answer does **not**
+  reach C (the stall is real, so the test would catch a regression); set the answer's destination to the member's newest known
+  inbox for C and assert that it is **not** found, which pins the dependency of section 10.3.1; an answer sent to both inboxes (if
+  that reading is chosen) is found once and the second copy is a duplicate. The old phone, kept running, finds the piece by label,
+  cannot decrypt it, and does not corrupt C's session. The piece-label table of a `returning` group holds labels only for the
+  saved rendezvous members, and the saved key leaves the table 7 days after the group stops being `returning`. A restart at each
+  step leaves the same state.
+- (v1.4, gap 2) **zero heads**: the first payload of a restored phone has count 0, is exactly 1,792 bytes, and holds none of the
+  saved heads (assert no saved head appears in any outgoing piece of the phone before the log arrives); the decoder accepts it, and
+  refuses a count above 16, a count that does not match the bytes, and a body that is longer or shorter; the member answers with the
+  full log, **every event, parents first**, and the events match those a sponsor's welcome gives a newcomer; with a log that spans
+  several replies, every reply arrives and the order is kept; the saved heads are used **only** to check the log: a log missing a
+  saved head does not promote the group, and a log holding every head does.
+- (v1.4, gap 3) **the return reaches every member**: a group of at least five members, A to E; E restores with rendezvous member A
+  only (and a second run with A and B). After step 8, assert that C and D each hold E's return, apply it (new bundle and inbox
+  key, keys rotated, old return's keys dropped) and hand E their current key, through E's own catch-up to them and **not** by any
+  test shortcut; assert the same end state when D was **offline** until after E's retries ended, and learns the return from A at
+  its next catch-up (mechanism 2 of section 10.3.3); every insertion order of the events gives the same effective return, and
+  `insert_with_state` agrees with a full replay. **In-person route**: the same group with the group opted out of backups, sponsor A,
+  returner E in the second order of the pairing (E scans first and A scans first); assert no admission is proposed, E reads its
+  old fallback key out of the log (the key equals the one the log gave before), E's return reaches A over the pairing session
+  and C and D by the catch-up of section 10.3.3, and an answer from C to E's old fallback key is found. A member that E could not
+  reach within 7 days and that never resynchronises with an applied member is **not** told: the test asserts this stated limit and that the
+  group shows "Waiting for members", not a success.
+- (v1.4, `YGH2` layout) **fixed vectors**: the exact bytes of a `YGH2` for generation 1 with epoch and return hash set to known
+  values, showing the epoch at offset 65 and the return hash at offset 73; its total length 196 + 32 × events answered + message
+  length; a `YGH2` with the epoch and hash swapped, or after the hour field, is refused or fails validation; a `YGH2` whose hash is
+  32 zero bytes is refused; a `YGH1` is read as epoch 0 with a zero hash; a `YGH1` from a member who has an effective return is
+  refused; a truncated `YGH2` and trailing bytes after it are refused. A second implementation reads the vectors.
+
 **The old phone:**
 - it locks (`moved`) on a valid higher-epoch notice and refuses every operation afterwards,
   including after a restart;
@@ -1741,7 +2043,7 @@ where one comes back.
 
 Protected code, so each part needs the owner's approval in the session that builds it:
 `endpoint/` (backup export and restore, device epoch, notice handling, session retirement,
-group rejoin steps, transfer operations); `groups/` (`MemberReturn`, `BackupPolicy`, epoch
+group rejoin steps, the address a catch-up answer is sent to (v1.4, section 10.3.1), transfer operations); `groups/` (`MemberReturn`, `BackupPolicy`, epoch
 ordering of key generations, and Q4 if yes); `native/`; `SecureModel.kt`,
 `EndpointRepository.kt` and `NativeBridge.kt`; `AndroidManifest.xml`, `backup_rules.xml` and
 `data_extraction_rules.xml`. Screens (the setup question, settings, restore, transfer) are open
@@ -1757,7 +2059,8 @@ to UI work.
 - The endpoint contract's "never silently replace a restored/corrupt identity" and the
   backup-exclusion rule: they stay true; the contract needs a short addition.
 - Group encryption section 3.2 (the purpose table), section 3.4 (outer-layer content types), section
-  3.6 (generation ordering).
+  3.6 (generation ordering), and (v1.4) section 3.11 (which inbox a catch-up answer goes to, and a returning
+  member's old fallback inbox kept for 7 days) and section 5a (`YGH2`'s layout).
 - The debug release notes' recovery statements.
 
 ## 16. Open questions for the owner
@@ -1771,7 +2074,7 @@ marked and are the ones the text above assumes unless it says otherwise.
 | **Q2** | A friend's phone applies a valid notice by itself, or waits for a tap ("Was this Ravi?"). | Apply by itself, with the note and a "This wasn't them" action |
 | **Q3** | On a return, every member changes their sending key at once (a full set of hand-overs), or wait for the weekly change (the old phone may read for up to a week). | Change at once |
 | **Q4** | A new group rule: events a member authors that are not part of or after their latest `MemberReturn` are ignored, so a stale phone cannot act as them. | Yes, and decide the cost: events made just before the move may be lost |
-| **Q5** | The opt-out: confirm the authority (any admin, or any member of a collective, like `GroupInfo`), and how a member of an opted-out group returns (in-person invitation that sees an existing member, or removal and a new proposal). | Confirm the authority; use the in-person route |
+| **Q5** | The opt-out: confirm the authority (any admin, or any member of a collective, like `GroupInfo`), and how a member of an opted-out group returns (in-person invitation that sees an existing member, or removal and a new proposal). | Confirm the authority; use the in-person route (v1.4: its steps, and how the other members learn, are in sections 10.5 and 10.3.3) |
 | **Q6** | The old phone, on a valid notice: lock and offer erase, or erase itself. | Lock and offer erase |
 | **Q7** | "A place you choose": one file as the plan says (a crash mid-write can leave no backup), or a folder with two files written alternately. | Two files |
 | **Q8** | Easy: allowed only if the plain body never rests on storage between backups (a `BackupAgent` that builds and deletes it). If that cannot be proved on real phones, is Easy still wanted, and if so with a standing file? | Do not offer Easy with a standing file |
@@ -1791,6 +2094,11 @@ Q15 to Q19 answer the review's blockers A1, A2, A8, A11 and A12 and are the only
 see the [response](../audit/2026-12-07-profile-backup-v1-response.md). Q4 and Q8 above are **reopened** by
 Q17 and Q16. The recommended answers are Claude's, not the reviewer's, except where the response says "reviewer's
 preference".
+
+**v1.4 adds no owner question.** Three points are left for the reviewer and stated where they arise: whether a catch-up
+**answer** goes to the fallback inbox instead of, or as well as, the newest known inbox (section 10.3.1); whether the 7 days
+a returner keeps its old fallback inbox are enough for a large group (sections 10.3.1 and 10.3.3); and whether any existing
+mechanism should push a return on without a catch-up (section 10.3.3). None is decided here.
 
 ### Owner answers (3 December 2026)
 
@@ -1820,9 +2128,10 @@ and accepted the rest.
 Changed in v1.1: the build-stage items of review B1 to B7 are placed in the stage they belong to. Q15 to Q19
 must be answered, and the changed sections reviewed a second time, before the stages they affect start.
 
-1. **Q15 to Q19 are answered** (option 1 each, 7 December 2026). Get the review of the v1.3 changes (check A9, keyed records in
-   section 10.2, and the NFC addition with its binding-based confirmation, sections 12.2 to 12.4; A5, A7 and A11 were
-   resolved by the v1.2 check, though A11's mechanism changed in v1.3). Nothing below starts before that.
+1. **Q15 to Q19 are answered** (option 1 each, 7 December 2026). The v1.3 text was checked on 7 December 2026 ("ready to build").
+   **Get the review of the v1.4 changes** (sections 3.3, 3.4, 10.2 `YGH2`, 10.3.1 to 10.3.3, 10.5 and 13), which answer the three
+   gaps the stage 3 build stopped on. **Stage 3 waits for it. So does the one change below to stage 2's group record**; the rest of stage 2 and
+   stages 4 to 7 do not.
 2. **Engine, with tests, no Android:** `YBK1`, `YBS1`, the recovery code and the vectors; the
    export and restore operations; the device epoch; session retirement; notices (`YNP1`).
    - **B1 Exact parsing and canonical rules.** Checked integer arithmetic and overflow refusal (counters,
@@ -1843,13 +2152,23 @@ must be answered, and the changed sections reviewed a second time, before the st
      the encrypted snapshot and SQLCipher commit, notice jobs and file deletion. Reconcile the "no
      outbox" restore test with scheduling notices at commit. Extract only the retirement effects of
      section 9.4 and keep the restored friend.
+   - **(v1.4) The group record gains the own fallback inbox key.** The stage 2 body reader and writer
+     (`endpoint/src/backup/body.rs`), the export and restore in `endpoint/src/engine/backup.rs` and the stage 2 vectors change
+     for the 32-byte field of section 3.3 and its two checks (section 3.4). The format version stays `1`: nothing has been released,
+     so there are no old files to read, and the owner has said not to plan migrations for an unreleased app. Only the stage 2
+     tests that build a group record change; the rest are untouched.
    - **B5 Randomness and rollback.** Tests for different generated key material and session identifiers on
      repeated or older restores, saved set-up replay records, and rollback before and after notice acceptance.
      Define what "new IDs never reused" means when allocation counters are not backed up (registration IDs
      come from a small domain, so equality is possible and is not key reuse). State the rollback boundary
      of section 2 rule 3. Do not assert universally rising epochs from stale backups.
 3. **Groups, with tests:** `MemberReturn`, `BackupPolicy`, `YGH2` and epoch-first generation order, the
-   effective-return rule.
+   effective-return rule. (v1.4) The first build of this stage stopped at section 10.3 on three gaps; it is resumed
+   from the v1.4 text: the answer's address and the old fallback inbox (10.3.1), zero heads (10.3.2), the return reaching every
+   member and the in-person route (10.3.3, 10.5), and the `YGH2` layout of section 10.2, which the build already follows. The
+   stage 3 tests that handed the return from one engine to another directly are replaced by the real-restore test of section 14.
+   The change to which inbox a catch-up answer is sent to touches `endpoint/`, a protected file, and needs the owner's approval
+   in the session that makes it.
    - **B4 Recovery availability and scale.** Correct the delay claim (done in section 10.3). Test a
      128-member group, many shared groups, full replay stores, changed membership, missing parents, removed
      rendezvous members, every saved rendezvous having restored or replaced its bundle and inbox
