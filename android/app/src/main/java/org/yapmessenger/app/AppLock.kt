@@ -91,6 +91,9 @@ internal class AppLock(private val activity: FragmentActivity) {
 
     fun unlock() = authenticate("Unlock Yap") { locked = false }
 
+    /** Asks for the lock again before a sensitive step when the app lock is on; goes straight on when it is off (profile backup, spec 6.4). */
+    fun confirm(title: String, then: () -> Unit) { if (!enabled) then() else authenticate(title, then) }
+
     private fun authenticate(title: String, onSuccess: () -> Unit) {
         if (prompting) return
         unavailableReason()?.let { message = it; return }

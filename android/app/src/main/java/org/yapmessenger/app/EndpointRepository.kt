@@ -126,7 +126,12 @@ internal class EndpointRepository(
         }
         return result
     }
-    fun open(): JSONObject {
+    fun open(): JSONObject { openStore(); return initialise() }
+    /**
+     * Opens the database without making an identity, and says whether it holds none yet. The first-run restore
+     * question (profile backup, spec 7) is asked between this and [initialise] or [restore]; the repository stays locked until then.
+     */
+    fun openStore(): Boolean {
         locked = true
         check(directory.isDirectory || directory.mkdirs()) { "Storage directory unavailable" }
         val existing = database.exists()
@@ -139,10 +144,28 @@ internal class EndpointRepository(
         directory.listFiles()?.filter { it.name.startsWith("relay-v2.db") }?.forEach { it.delete() }
         handle = native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
         settings = native("settings_get").getJSONObject("data").getJSONObject("settings")
+        return try { native("view"); false } catch (refused: Refusal) {
+            if (refused.message.orEmpty().startsWith("endpoint state missing")) true else throw refused
+        }
+    }
+    /** Makes a new identity (or shows the one stored) and unlocks. */
+    fun initialise(): JSONObject {
         val result = native("init")
         locked = false
         return result
     }
+    /**
+     * Restores a backup into the empty store: `{"body"}` (Easy) or `{"container", "code"}` (Strict). The engine commits once
+     * and queues the notices in the same transaction. A refusal leaves the store empty and the question open.
+     */
+    fun restore(arguments: JSONObject): JSONObject {
+        check(locked && handle != 0L) { "The restore must be the first thing done with an empty store" }
+        val result = native("backup_restore", arguments)
+        locked = false
+        return result
+    }
+    /** Backup operations that need no stored state: a new recovery code, the code check, and a preview of a backup. */
+    fun stateless(operation: String, arguments: JSONObject): JSONObject = native(operation, arguments)
     /** Closes the database, which folds its log into the file. A later open starts again. */
     fun close() {
         locked = true

@@ -21,7 +21,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SecureContact(val id: String, val name: String, val ready: Boolean, val phase: String, val fingerprint: String, val route: String, val unread: Int = 0,
     /** The group a friend request came through; null for a friend added in person. */
-    val through: String? = null)
+    val through: String? = null,
+    /** Restored from a backup and waiting for the friend's phone to answer (profile backup). */
+    val reconnecting: Boolean = false,
+    /** Restored from a backup, but this friend has to be scanned again in person. */
+    val needsScan: Boolean = false)
 /**
  * A friend request sent or received through a group. [peer] is the member key; [name] is the name their phone sent
  * (empty until they answer one this phone sent). [state]: requested, waiting, accepted, done, ignored, failed, expired.
@@ -30,6 +34,8 @@ internal data class FriendRequestView(val id: String, val peer: String, val name
 internal fun parseFriendRequests(items: org.json.JSONArray?): List<FriendRequestView> = items?.let { list -> (0 until list.length()).map { i ->
     list.getJSONObject(i).let { FriendRequestView(it.getString("id"), it.getString("peer"), it.optString("name"), it.optString("group"), it.optBoolean("incoming"), it.optString("state")) } } }.orEmpty()
 /** A group this person asked to join and has not been let into yet (the chat list shows "Waiting to be let in"). */
+/** What a restore brings back for the screens to apply: the name, and the chat settings the backup held. */
+internal data class RestoredProfile(val name: String, val settings: JSONObject?)
 internal data class WaitingGroup(val group: String, val since: Long)
 /** A group join in progress on a pairing link; `state` is the engine's word for where it is. */
 internal data class GroupJoinView(val attempt: String, val inviter: Boolean, val state: String, val group: String?, val name: String? = null)
@@ -265,6 +271,8 @@ internal class SecureModel(private val application: Application) {
     init {
         // Plaintext copies made for opening or sharing a file never outlive the app being closed.
         clearSharedCache()
+        // A readable Easy copy left by a backup that was cut short goes first (profile backup, spec 6.2).
+        runCatching { BackupFiles(application.filesDir).sweep() }
         submit { openIdentity() }
         timer.scheduleWithFixedDelay({ runCatching { checkPairingNearby() } }, 1, 1, TimeUnit.SECONDS)
         timer.scheduleAtFixedRate({
@@ -292,7 +300,7 @@ internal class SecureModel(private val application: Application) {
     private fun publish(result: JSONObject) {
         val view = result.getJSONObject("view")
         val contacts = view.getJSONArray("contacts").let { items -> (0 until items.length()).map { i -> items.getJSONObject(i).let {
-            SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.optInt("unread"), it.text("through"))
+            SecureContact(it.getString("id"), it.getString("name"), it.getBoolean("ready"), it.getString("phase"), it.getString("fingerprint"), it.getString("route"), it.optInt("unread"), it.text("through"), it.optBoolean("reconnecting"), it.optBoolean("needs_scan"))
         } } }
         val states = view.optJSONObject("attachments") ?: JSONObject()
         val avatars = HashMap<String, String>()
@@ -357,6 +365,7 @@ internal class SecureModel(private val application: Application) {
             groupUnread = groupUnread,
             friendRequests = parseFriendRequests(view.optJSONObject("groups")?.optJSONArray("friend_requests")))
         for (g in groups) for (r in g.requests) firstSeen.getOrPut(r.proposal) { SystemClock.elapsedRealtime() }
+        publishBackup(view, groups)
         publicState = next
         // Pictures that are ready are decoded once, here, off the main thread.
         groups.forEach { g -> if (g.info.photoHave) g.info.photoHash?.let(::loadGroupPhoto) }
@@ -472,7 +481,16 @@ internal class SecureModel(private val application: Application) {
     /** Tells the encrypted database the profile name, so friends are sent it when it changes. */
     fun setProfileName(name: String) { submit { repository.call("profile_name_set", JSONObject().put("name", name.trim())) } }
     private fun openIdentity() {
-        val result = repository.open(); initialized = true; publish(result)
+        if (repository.openStore()) {
+            // No identity yet: if Android handed back a backup, the person is asked before one is made (profile backup, spec 7).
+            val offer = findRestoreOffer()
+            if (offer != null) { initialized = false; main.post { restoreOffer = offer; status = "Waiting for your answer about restoring"; locked = false }; return }
+        }
+        val result = repository.initialise(); initialized = true; publish(result)
+        finishOpen()
+    }
+    /** Everything that follows once an identity is open, whether it is new, stored or restored. */
+    private fun finishOpen() {
         runCatching { repository.call("profile_name_set", JSONObject().put("name", myProfileName())) }
         val photoData = repository.call("profile_photo_get").getJSONObject("data")
         val photo = if (photoData.isNull("photo")) "" else photoData.getString("photo")
@@ -507,6 +525,184 @@ internal class SecureModel(private val application: Application) {
         nostr.keepReady()
     }
     fun reopen() { submit { openIdentity() } }
+
+    // ---- Profile backup (stage 4 of docs/proposals/profile-backup-spec-v1.md). Engine calls run on the one worker, like all others.
+    /** Not null while the first-run question "Restore this Yap?" is open: nothing has been made on this phone yet. */
+    var restoreOffer by mutableStateOf<RestoreOffer?>(null); private set
+    var restoreWorking by mutableStateOf(false); private set
+    var restoreError by mutableStateOf(""); private set
+    /** The profile and chat settings of a restore that just finished; the screens take them once and set this back to null. */
+    var restoredProfile by mutableStateOf<RestoredProfile?>(null)
+    /** What the engine says about restored friends, groups being rejoined and a move to another phone. */
+    var backupView by mutableStateOf(BackupView()); private set
+    @Volatile private var lastBackupView = BackupView()
+    @Volatile private var moved = false
+    /** A group return just finished: the screens ask once for a fresh backup. A prompt only; nothing is written by it. */
+    var backupFreshPrompt by mutableStateOf(BackupPrefs(application).freshBackupPrompt); private set
+    private val backupPrefs by lazy { BackupPrefs(application) }
+    private val backupFiles by lazy { BackupFiles(application.filesDir) }
+    private val pendingRestore by lazy { PendingRestore(application) }
+    private fun unb64(text: String) = android.util.Base64.decode(text, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
+
+    private fun publishBackup(view: JSONObject, groups: List<SecureGroup>) {
+        val next = BackupView.parse(view.optJSONObject("backup"))
+        val finished = finishedReturns(lastBackupView.returning, next.returning, groups.filter { it.member }.map { it.id }.toSet())
+        lastBackupView = next
+        if (next.moved && !moved) { moved = true; radio.stop() }
+        if (finished.isNotEmpty()) backupPrefs.freshBackupPrompt = true
+        main.post { backupView = next; if (finished.isNotEmpty()) backupFreshPrompt = true }
+    }
+    fun dismissFreshBackupPrompt() { backupPrefs.freshBackupPrompt = false; main.post { backupFreshPrompt = false } }
+
+    private fun findRestoreOffer(): RestoreOffer? {
+        val body = pendingRestore.load()
+        val easy = body?.let { runCatching { previewOf(repository.stateless("backup_inspect", JSONObject().put("body", b64(it)))) }.getOrNull() }
+        // A pending restore the engine cannot read is not kept.
+        if (body != null && easy == null) pendingRestore.delete()
+        val strict = backupFiles.strictExists()
+        return if (easy != null || strict) RestoreOffer(easy, strict) else null
+    }
+    private fun previewOf(result: JSONObject): BackupPreview = result.getJSONObject("data").let {
+        BackupPreview(it.getInt("friends"), it.getInt("groups"), it.getLong("created"), it.getLong("counter")) }
+
+    /** The recovery code's typing check (spec 5.2). Calls [done] on the main thread with a plain sentence, or null when the code looks right. */
+    fun backupCheckCode(code: String, done: (String?) -> Unit) { submit(silent = true) {
+        val reason = try {
+            val data = repository.stateless("backup_code_check", JSONObject().put("code", code)).getJSONObject("data")
+            if (data.optBoolean("valid")) null else when (data.optString("reason")) {
+                "length" -> "A recovery code has 64 characters in 16 groups of four."
+                "symbol" -> "That code has a character Yap does not use."
+                else -> "A character in that code was typed wrongly. Check it against your copy."
+            }
+        } catch (_: Exception) { "That code could not be checked." }
+        main.post { done(reason) }
+    } }
+    /** A new recovery code, shown once. Nothing is stored. */
+    fun backupNewCode(done: (String?) -> Unit) { submit {
+        val code = runCatching { repository.stateless("backup_code_new", JSONObject()).getJSONObject("data").getString("code") }.getOrNull()
+        main.post { done(code) }
+    } }
+    /** Opens the Strict file with [code] without applying anything, for "Restore this Yap?". The answer is one sentence either way. */
+    fun inspectStrict(code: String, done: (BackupPreview?, String) -> Unit) { submit {
+        val file = backupFiles.strictBytes()
+        val outcome = try {
+            if (file == null) throw IllegalStateException(BackupWrongCode)
+            previewOf(repository.stateless("backup_inspect", JSONObject().put("container", b64(file)).put("code", code))) to ""
+        } catch (_: Exception) { null to BackupWrongCode }
+        main.post { done(outcome.first, outcome.second) }
+    } }
+    fun restoreEasy() = submit { val body = pendingRestore.load(); if (body == null) main.post { restoreError = "That backup is no longer here." } else doRestore(JSONObject().put("body", b64(body))) }
+    fun restoreStrict(code: String) = submit {
+        val file = backupFiles.strictBytes()
+        if (file == null) main.post { restoreError = BackupWrongCode } else doRestore(JSONObject().put("container", b64(file)).put("code", code))
+    }
+    /** "Start fresh": nothing is restored, the waiting backups are deleted, and a new identity is made. */
+    fun declineRestore() = submit {
+        pendingRestore.delete(); backupFiles.deleteBoth(); backupPrefs.mode = BackupMode.Off
+        val result = repository.initialise(); initialized = true; publish(result)
+        main.post { restoreOffer = null }
+        finishOpen()
+    }
+    private fun doRestore(args: JSONObject) {
+        main.post { restoreWorking = true; restoreError = "" }
+        try {
+            val result = repository.restore(args)
+            initialized = true
+            val data = result.getJSONObject("data")
+            val name = data.optString("name")
+            application.getSharedPreferences("yap_profile", android.content.Context.MODE_PRIVATE).edit().putString("name", name).apply()
+            // What was restored leaves the phone: the pending copy or the sealed file, best effort (spec 7, step 7). The setting is Off.
+            pendingRestore.delete(); backupFiles.deleteBoth()
+            backupPrefs.mode = BackupMode.Off; backupPrefs.restoredNote = true
+            publish(result)
+            main.post { restoredProfile = RestoredProfile(name, data.optJSONObject("settings")); restoreOffer = null; restoreWorking = false }
+            finishOpen()
+        } catch (error: Exception) {
+            MeshLog.i("restore: ${error.javaClass.simpleName}")
+            val words = when {
+                error.message.orEmpty().startsWith("That code") -> BackupWrongCode
+                error.message.orEmpty().startsWith("Check your clock") -> error.message.orEmpty()
+                else -> "That backup could not be restored. Nothing was changed on this phone."
+            }
+            main.post { restoreWorking = false; restoreError = words }
+        }
+    }
+
+    private fun backupArguments(sealed: Boolean): JSONObject {
+        val args = JSONObject().put("name", myProfileName()).put("sealed", sealed)
+            .put("settings", BackupSettingsCodec.export(ChatPrefs.on(application)))
+        profileJpeg?.takeIf { it.size <= 262_144 }?.let { args.put("photo", b64(it)) }
+        return args
+    }
+    /** Writes the sealed file under the stored root and reads it back before saying so (worker thread). Returns null when it worked, or the reason. */
+    private fun writeSealedFile(): String? = try {
+        val made = call("backup_export", backupArguments(sealed = true))
+        val container = unb64(made.getString("container"))
+        backupFiles.writeStrict(container)
+        val check = call("backup_verify", JSONObject().put("container", b64(backupFiles.strict.readBytes()))
+            .put("backup_id", made.getString("backup_id")).put("counter", made.getLong("counter")))
+        if (check.optBoolean("matches")) { backupPrefs.lastWritten = System.currentTimeMillis(); backupPrefs.lastProblem = ""; null }
+        else "The saved file did not read back as expected."
+    } catch (error: Exception) { error.message?.take(120) ?: "The file could not be saved." }
+    private fun backupMaintain() {
+        if (backupPrefs.mode == BackupMode.Strict && System.currentTimeMillis() - backupPrefs.lastWritten > BackupDayMs) {
+            backupPrefs.lastProblem = writeSealedFile().orEmpty()
+        }
+    }
+    /** Easy: the engine keeps no key, and the readable copy is made only while Android runs a backup. Strict's file goes. */
+    fun backupTurnOnEasy(done: (String?) -> Unit) { submit {
+        val problem = try {
+            if (!BackupAdmission.easyOffered(Build.VERSION.SDK_INT)) "Easy needs Android 12 or later." else {
+                call("backup_key_clear"); backupFiles.deleteStrict()
+                backupPrefs.mode = BackupMode.Easy; backupPrefs.lastWritten = 0; backupPrefs.lastHandedToAndroid = 0; backupPrefs.lastProblem = ""
+                android.app.backup.BackupManager(application).dataChanged()
+                null
+            }
+        } catch (error: Exception) { error.message?.take(120) ?: "Easy could not be turned on." }
+        main.post { done(problem) }
+    } }
+    /** Strict: the code was shown and checked; the engine keeps only the key made from it (the Keystore-protected root, spec 5.3.1). */
+    fun backupTurnOnStrict(code: String, done: (String?) -> Unit) { submit {
+        val problem = try {
+            call("backup_key_set", JSONObject().put("code", code))
+            backupFiles.deleteEasy()
+            val failure = writeSealedFile()
+            if (failure != null) { call("backup_key_clear"); backupFiles.deleteStrict(); failure }
+            else { backupPrefs.mode = BackupMode.Strict; android.app.backup.BackupManager(application).dataChanged(); null }
+        } catch (error: Exception) { runCatching { call("backup_key_clear") }; error.message?.take(120) ?: "Strict could not be turned on." }
+        main.post { done(problem) }
+    } }
+    /** Off: both files and the key are deleted from this phone. Copies Android or Google may hold are not Yap's to delete. */
+    fun backupTurnOff(done: (String?) -> Unit) { submit {
+        val problem = try { call("backup_key_clear"); backupFiles.deleteBoth(); backupPrefs.mode = BackupMode.Off; null }
+            catch (error: Exception) { error.message?.take(120) ?: "Backup could not be turned off." }
+        main.post { done(problem) }
+    } }
+    /** "Back up now": Strict rewrites and reads back the sealed file; Easy asks Android to run a backup (Android decides when). */
+    fun backupNow(done: (String?) -> Unit) { submit {
+        val problem = when (backupPrefs.mode) {
+            BackupMode.Strict -> writeSealedFile().also { backupPrefs.lastProblem = it.orEmpty(); android.app.backup.BackupManager(application).dataChanged() }
+            BackupMode.Easy -> { android.app.backup.BackupManager(application).dataChanged(); null }
+            BackupMode.Off -> null
+        }
+        main.post { done(problem) }
+    } }
+    /** For the backup agent (binder thread): the padded Easy body, or null when the identity is not open, is moved, or took too long. */
+    fun exportEasyBlocking(): ByteArray? {
+        var out: ByteArray? = null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val queued = submit(silent = true) {
+            try { out = unb64(call("backup_export", backupArguments(sealed = false)).getString("body")) } catch (_: Exception) {} finally { latch.countDown() }
+        }
+        return if (queued && latch.await(25, TimeUnit.SECONDS)) out else null
+    }
+    /** For the backup agent: bring the sealed file up to date just before Android runs a backup. */
+    fun refreshSealedBlocking(): String? {
+        var problem: String? = "Yap was not ready."
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val queued = submit(silent = true) { try { problem = writeSealedFile() } catch (_: Exception) {} finally { latch.countDown() } }
+        return if (queued && latch.await(25, TimeUnit.SECONDS)) problem else "Yap was not ready."
+    }
     fun setForeground(value: Boolean) {
         synchronized(lifecycleLock) {
             foreground = value
@@ -1101,14 +1297,15 @@ internal class SecureModel(private val application: Application) {
         return raw.copyOfRange(6, 22) + hash
     }
     private fun pump(force: Boolean = false) {
-        if (!awake || !initialized || repository.locked) return
+        if (!awake || !initialized || repository.locked || moved) return
+        backupMaintain()
         val nostrOn = internetOn
         if (nostrOn) { nostr.keepReady(); nostr.tick(); refreshFriends() }
         direct.maintain(foreground || SystemClock.elapsedRealtime() < wakeUntil)
         publishDirect()
         val local = radio.connections()
         pairTick()
-        if (publicState.groups.isNotEmpty() || publicState.waiting.isNotEmpty()) groupTick()
+        if (publicState.groups.isNotEmpty() || publicState.waiting.isNotEmpty() || lastBackupView.returning.isNotEmpty() || lastBackupView.restoredFriends.isNotEmpty()) groupTick()
         syncMeshLinks(local)
         if (local.isEmpty() && !nostrOn) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {
