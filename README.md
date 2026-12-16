@@ -127,7 +127,8 @@ This is a debug build for development testing. The first release's limits are in
 **Privacy and storage**
 - App lock (fingerprint, face or phone PIN).
 - Messages between friends are addressed with a label that changes every hour, so phones carrying them can't link them to you.
-- Keys and history are stored encrypted on the phone, with Android backup and transfer switched off.
+- Keys and history are stored encrypted on the phone and stay out of Android's backup and phone-to-phone transfer. Only the small profile backup file below is ever handed to Android.
+- **Profile backup and restore (Off, Easy or Strict).** Settings, Data & storage, Backup. Easy hands Android's own encrypted backup a file (Android 12 or later, locked by the screen lock); Strict seals the file with a recovery code shown once. On a new phone, Yap offers to restore before anything is made, and every chat then shows "Waiting to reconnect" until your friend's phone answers. A phone that has been moved on locks itself. Messages are never in a backup. Debug build only, not yet checked on a real phone.
 - A limit on how much space attachments may use.
 - Nearby messaging over Bluetooth and Wi-Fi, which needs Android 10 or newer. The old unencrypted Bluetooth chat has been removed.
 
@@ -137,13 +138,13 @@ This is a debug build for development testing. The first release's limits are in
 - Tap to pair for friends works on the owner's own phones (December 2026). Joining a group with one tap is new (4 December 2026) and hasn't been tried on real phones yet. Adding a friend from a group and the hourly message addresses are newer still (4 December 2026) and have only been tested in automated tests so far.
 - Most features are checked by automated tests and on an emulator; real-phone checks so far are the owner's own.
 - Android only. There is no iOS version.
-- There is no backup yet: if you lose your phone, your friends, groups and history are gone. A backup design is written and waiting for review (see below).
+- Backup is built but has no real-phone result yet. History is never backed up, and friends added after the last backup have to be added again in person.
 - Some phones show a Google Play Protect warning when you install the debug build, most likely because tap to pair uses NFC card emulation. It is not on the Play Store yet.
 - The [security audit notes](docs/audit/2026-11-25-security-audit.md) list open problems found in a manual review by the project's own team. That review is not independent.
 
 ### What is being built
 
-- **Backing up your profile, friends and groups**, so a new phone doesn't mean starting again. You choose Off, Easy (locked with your phone's screen lock), Strict (locked with a recovery code only you hold), or a place you choose (any cloud app or a USB stick), plus moving straight from an old phone to a new one. Messages are not included. The [plan](docs/proposals/profile-backup-v1.md) and [specification](docs/proposals/profile-backup-spec-v1.md) are waiting for an outside review before anything is built.
+- **More ways to back up your profile**: a place you choose (any cloud app or a USB stick), and moving straight from an old phone to a new one. Off, Easy and Strict are built. The [plan](docs/proposals/profile-backup-v1.md) and [specification](docs/proposals/profile-backup-spec-v1.md) cover the rest.
 - **More internet**: built-in wake-ups (no extra app) work between two phones. Built but not yet tried between two phones: wake-ups through ntfy or another UnifiedPush distributor, direct phone-to-phone through Tor while both are open (an emergency fallback, off by default, since 6 December 2026), and message details showing how each message travelled ([stage 2](docs/proposals/internet-v2-stage2.md)). Still to come: large photos over the internet, Google push in a Play Store build, and phones with signal passing on nearby messages. See [Internet v2](docs/proposals/internet-v2.md).
 - **More for messages**: editing, delete for everyone, mentions and disappearing messages. See [message extras](docs/proposals/message-extras-v1.md).
 - The larger "v3.1" update (new pairing, new storage) is designed in [docs/proposals/](docs/proposals/) and is being built one stage at a time, partly as separate, tested experiments in [experiments/](experiments/). Some group rules are still open and await a project decision; [group mechanics](docs/GROUP_MECHANICS.md) lists them.
