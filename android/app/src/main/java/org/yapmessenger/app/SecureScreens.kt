@@ -756,7 +756,10 @@ internal fun SecureStorageContent(
     attachmentLimit: Long = 0,
     attachmentUsed: Long = 0,
     attachmentRefused: Int = 0,
-    setAttachmentLimit: (Long) -> Unit = {}
+    setAttachmentLimit: (Long) -> Unit = {},
+    /** Opens the Backup page (profile backup). Null hides the row. */
+    openBackup: (() -> Unit)? = null,
+    backupSummary: String = ""
 ) {
     var confirm by remember { mutableStateOf(false) }
     fun count(n: Int, one: String, many: String) = if (n == 0) "None" else if (n == 1) "1 $one" else "$n $many"
@@ -792,9 +795,13 @@ internal fun SecureStorageContent(
                     )
                 }
                 Text(
-                    "Messages with paired friends are encrypted on this phone and left out of cloud backups and device transfers.",
+                    "Messages with paired friends are encrypted on this phone and are never part of a backup or a device transfer.",
                     color = YapSheetPalette.SheetMuted,
                     style = MaterialTheme.typography.bodyMedium
+                )
+                if (openBackup != null) YapSheetActionRow(
+                    "Backup", "$backupSummary. Your profile and friends, never messages.",
+                    Icons.Outlined.Backup, iconTint = YapSheetPalette.PillActiveText, onClick = openBackup
                 )
                 FormCard {
                     AttachmentStorageSection(attachmentLimit, attachmentUsed, attachmentRefused, setAttachmentLimit, enabled = !locked)

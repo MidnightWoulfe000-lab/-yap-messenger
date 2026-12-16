@@ -88,6 +88,8 @@ internal data class ChatSummary(
     val waiting: Boolean = false,
     /** A group this phone was removed from; it stays listed so it can be removed from this phone. */
     val removed: Boolean = false,
+    /** A friend or group restored from a backup that is waiting to reconnect: it cannot be opened yet and has no draft. */
+    val reconnecting: Boolean = false,
     /** When the last message was sent or received (milliseconds), zero when there is none. Used to order chats by recent activity. */
     val lastAt: Long = 0
 )
@@ -723,7 +725,7 @@ private fun ChatRow(
     archiveAction: (() -> Unit)?,
     dismissWaiting: (String) -> Unit
 ) {
-    val (draftLabel, text) = listSnippet(chat.snippet, if (chat.waiting || chat.removed) "" else draft)
+    val (draftLabel, text) = listSnippet(chat.snippet, if (chat.waiting || chat.removed || chat.reconnecting) "" else draft)
     Row(
         Modifier.fillMaxWidth()
             .background(if (chosen) YapSheetPalette.PillActiveBg else Color.Transparent)

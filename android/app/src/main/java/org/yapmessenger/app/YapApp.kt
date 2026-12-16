@@ -78,6 +78,9 @@ internal interface YapAppHost {
     var showText: Boolean
     val livePrefs: ChatPrefs
     val offerDesignPreview: Boolean
+    /** Profile backup: the Backup page's controls, and what the engine says about restored friends and groups being rejoined. */
+    val backup: BackupControls get() = NoBackupControls
+    val backupView: BackupView get() = BackupView()
 
     @Composable fun rememberPairingCodeState(joinGroup: Boolean, inviteGroup: String?): PairingCode
     @Composable fun rememberAttachments(target: String?, inGroup: Boolean): AttachmentActions?
@@ -143,6 +146,15 @@ private fun rememberSecureAppHost(
     var joinReqAlerts by remember { mutableStateOf(NotificationSettings.joinRequests(context)) }
     var showMsgText by remember { mutableStateOf(NotificationSettings.showText(context)) }
     StylePictureSync(profile, secure)
+    // A restore just finished: the name and chat settings it brought back are taken once, by the screens that own them.
+    val restored = secure.restoredProfile
+    LaunchedEffect(restored) {
+        if (restored != null) {
+            profile.finishOnboarding(restored.name, profile.colour, profile.avatar)
+            BackupSettingsCodec.apply(restored.settings, livePrefs)
+            secure.restoredProfile = null
+        }
+    }
     return remember(secure, profile, appLock, discoverMesh, scan, share) {
         object : YapAppHost {
             override val onboarded get() = profile.onboarded
@@ -207,6 +219,8 @@ private fun rememberSecureAppHost(
                 set(value) { showMsgText = value; NotificationSettings.setShowText(context, value) }
             override val livePrefs get() = livePrefs
             override val offerDesignPreview get() = BuildConfig.DEBUG
+            override val backup = SecureBackupControls(context, secure, appLock)
+            override val backupView get() = secure.backupView
 
             @Composable
             override fun rememberPairingCodeState(joinGroup: Boolean, inviteGroup: String?) =
@@ -269,10 +283,21 @@ private fun rememberSecureAppHost(
 internal fun YapApp(
     secure: SecureModel, discoverMesh: () -> Unit, scan: () -> Unit, share: (String) -> Unit, profile: ProfileStore, appLock: AppLock? = null) {
     val host = rememberSecureAppHost(secure, discoverMesh, scan, share, profile, appLock)
-    YapAppContent(
-        host = host,
-        profileStoreForLive = profile
-    )
+    val offer = secure.restoreOffer
+    val dark = host.darkModeOverride ?: isSystemInDarkTheme()
+    when {
+        // This phone's Yap now lives on another phone (profile backup, spec 11.3): nothing else is shown.
+        secure.backupView.moved -> YapTheme(darkTheme = dark) { MovedScreen() }
+        // A backup is waiting and nothing has been made on this phone yet: ask first (spec 7).
+        offer != null -> YapTheme(darkTheme = dark) {
+            RestoreScreen(offer, secure.restoreWorking, secure.restoreError, secure::inspectStrict, secure::backupCheckCode,
+                { secure.restoreEasy() }, { code -> secure.restoreStrict(code) }, { secure.declineRestore() })
+        }
+        else -> YapAppContent(
+            host = host,
+            profileStoreForLive = profile
+        )
+    }
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -324,15 +349,27 @@ internal fun YapAppContent(
         else ChatSummary("", "No conversation", "")
     val realChats = snapshot.contacts.map { contact ->
         val latest = snapshot.history.lastOrNull { it.contact == contact.id }?.message
-        ChatSummary("secure:${contact.id}", contact.name, latest?.let(::previewLine) ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id), lastAt = latest?.createdAt ?: 0)
+        ChatSummary("secure:${contact.id}", contact.name,
+            if (contact.reconnecting || contact.needsScan) BackupWords.friendLine(contact.needsScan) else latest?.let(::previewLine) ?: contact.phase, latest?.let { chatListTime(it.createdAt) }.orEmpty(), contact.unread, photo = avatarOf(contact.id), lastAt = latest?.createdAt ?: 0)
     } + snapshot.groups.map { g ->
         val last = snapshot.groupChats[g.id]?.lastOrNull()
         ChatSummary("group:${g.id}", groupName(g),
             if (g.member) last?.let(::previewLine) ?: "No messages yet" else "You were removed from this group. Open it to remove it from this phone.",
             last?.let { chatListTime(it.createdAt) }.orEmpty(), snapshot.groupUnread[g.id] ?: 0, group = true,
             photo = g.info.photoHash?.let { host.groupImages[it] }, removed = !g.member, lastAt = last?.createdAt ?: 0)
+    } + host.backupView.let { backup ->
+        // Friends and groups brought back from a backup that have not answered yet. No delivery or route is claimed.
+        val known = snapshot.contacts.map { it.id }.toSet()
+        backup.restoredFriends.filterKeys { it !in known }.map { (id, f) ->
+            ChatSummary("waiting:friend:$id", f.name.ifEmpty { "Friend" }, BackupWords.friendLine(f.needsScan), reconnecting = true)
+        } + backup.returning.map { g ->
+            ChatSummary("waiting:return:${g.group}", g.name.ifEmpty { "Group" }, BackupWords.groupLine(g.status), group = true, reconnecting = true)
+        }
     } + snapshot.waiting.map { w ->
         ChatSummary("waiting:${w.group}", "Waiting to be let in", "Your request was sent. The group appears here when you are let in.", chatListTime(w.since), group = true, waiting = true)
+    }
+    if (host.backup.freshPrompt && host.onboarded && !preview) {
+        FreshBackupPrompt(host.backup.mode, dismiss = host.backup::dismissFreshPrompt, openBackup = { settingsPage = "Data & storage"; screen = "backup" })
     }
     fun back() {
         // Leaving a chat for the list: its draft is already kept per chat (see the effect below), so the shared box is emptied.
@@ -346,6 +383,7 @@ internal fun YapAppContent(
             "network" -> "chats"
             "profile" -> "settings"
             "licences" -> "preference"
+            "backup" -> "preference"
             "connections" -> controlsBack
             "relays" -> "network"
             "wakeups", "advanced_connections" -> connectionsSubBack
@@ -653,6 +691,7 @@ internal fun YapAppContent(
                 "preference" -> when {
                     !preview && settingsPage == "Privacy & identity" -> SecureIdentityContent(snapshot.identity, host.locked, host.status, host::reopen, back = { back() })
                     !preview && settingsPage == "Data & storage" -> SecureStorageContent(
+                        openBackup = { screen = "backup" }, backupSummary = when (host.backup.mode) { BackupMode.Off -> "Off"; BackupMode.Easy -> "Easy"; BackupMode.Strict -> "Strict" },
                         historyCount = snapshot.history.size, queuedCount = snapshot.queued, relayQueuedCount = host.relayQueued,
                         locked = host.locked, status = host.status, retry = host::retry, clearHistory = host::clearHistory, back = { back() },
                         attachmentLimit = snapshot.attachmentLimit, attachmentUsed = snapshot.attachmentUsed,
@@ -684,6 +723,7 @@ internal fun YapAppContent(
                         showText = host.showText, onShowText = { host.showText = it },
                         darkMode = darkTheme, onDarkMode = host::updateDarkMode)
                 }
+                "backup" -> BackupPage(host.backup, back = { back() })
                 "connections" -> SecureConnectionsContent(
                     localLinks = host.localLinks, localPeers = host.localPeers,
                     meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,

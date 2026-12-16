@@ -98,6 +98,15 @@ internal class ChatPrefs(private val backing: PrefsBacking = MemoryBacking(), pr
         write("muted", muted.map { "${it.key}=${it.value}" }); changed()
     }
 
+    /** Every mute with the time it ends (the largest number is "always"). Used by the profile backup. */
+    fun mutedUntil(): Map<String, Long> { version; return muted.toMap() }
+
+    /** Puts back a mute read from a backup, keeping its end time. */
+    fun restoreMute(id: String, until: Long) {
+        muted[id] = until
+        write("muted", muted.map { "${it.key}=${it.value}" }); changed()
+    }
+
     fun setMarkedUnread(ids: Collection<String>, on: Boolean) {
         if (on) unread.addAll(ids) else unread.removeAll(ids.toSet())
         write("unread", unread); changed()

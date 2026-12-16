@@ -126,7 +126,14 @@ internal class EndpointRepository(
         }
         return result
     }
-    fun open(): JSONObject {
+    private fun openHandle(key: String): Long =
+        native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
+    fun open(): JSONObject { openStore(); return initialise() }
+    /**
+     * Opens the database without making an identity, and says whether it holds none yet. The first-run restore
+     * question (profile backup, spec 7) is asked between this and [initialise] or [restore]; the repository stays locked until then.
+     */
+    fun openStore(): Boolean {
         locked = true
         check(directory.isDirectory || directory.mkdirs()) { "Storage directory unavailable" }
         val existing = database.exists()
@@ -137,12 +144,41 @@ internal class EndpointRepository(
         endpointKey = key
         // The v2 spray-and-wait carrier file is not read any more.
         directory.listFiles()?.filter { it.name.startsWith("relay-v2.db") }?.forEach { it.delete() }
-        handle = native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
+        handle = try { openHandle(key) } catch (failure: StoreFailure) {
+            // A database whose creation was cut short (a restore by Android kills the app's processes, and the first-run question can be left
+            // open) has no table for attachment recovery. A complete database always has one, so this one never held an identity.
+            // It and its empty attachment folder are deleted and made again. Nothing else is ever deleted here.
+            if (failure.message.orEmpty().contains("no such table: file_delete_intents")) {
+                listOf("", "-wal", "-shm").forEach { File(database.path + it).delete() }
+                File(directory, "$name.attachments").deleteRecursively()
+                openHandle(key)
+            } else throw failure
+        }
         settings = native("settings_get").getJSONObject("data").getJSONObject("settings")
+        // A database made just now holds no identity. An older one is asked, without changing anything.
+        if (!existing) return true
+        return try { native("view"); false } catch (refused: Refusal) {
+            if (refused.message.orEmpty().startsWith("endpoint state missing")) true else throw refused
+        }
+    }
+    /** Makes a new identity (or shows the one stored) and unlocks. */
+    fun initialise(): JSONObject {
         val result = native("init")
         locked = false
         return result
     }
+    /**
+     * Restores a backup into the empty store: `{"body"}` (Easy) or `{"container", "code"}` (Strict). The engine commits once
+     * and queues the notices in the same transaction. A refusal leaves the store empty and the question open.
+     */
+    fun restore(arguments: JSONObject): JSONObject {
+        check(locked && handle != 0L) { "The restore must be the first thing done with an empty store" }
+        val result = native("backup_restore", arguments)
+        locked = false
+        return result
+    }
+    /** Backup operations that need no stored state: a new recovery code, the code check, and a preview of a backup. */
+    fun stateless(operation: String, arguments: JSONObject): JSONObject = native(operation, arguments)
     /** Closes the database, which folds its log into the file. A later open starts again. */
     fun close() {
         locked = true
