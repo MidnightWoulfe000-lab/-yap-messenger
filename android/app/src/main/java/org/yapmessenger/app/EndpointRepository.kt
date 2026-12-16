@@ -126,6 +126,8 @@ internal class EndpointRepository(
         }
         return result
     }
+    private fun openHandle(key: String): Long =
+        native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
     fun open(): JSONObject { openStore(); return initialise() }
     /**
      * Opens the database without making an identity, and says whether it holds none yet. The first-run restore
@@ -142,8 +144,19 @@ internal class EndpointRepository(
         endpointKey = key
         // The v2 spray-and-wait carrier file is not read any more.
         directory.listFiles()?.filter { it.name.startsWith("relay-v2.db") }?.forEach { it.delete() }
-        handle = native("endpoint_open", JSONObject().put("path", database.absolutePath).put("key", key)).getLong("handle")
+        handle = try { openHandle(key) } catch (failure: StoreFailure) {
+            // A database whose creation was cut short (a restore by Android kills the app's processes, and the first-run question can be left
+            // open) has no table for attachment recovery. A complete database always has one, so this one never held an identity.
+            // It and its empty attachment folder are deleted and made again. Nothing else is ever deleted here.
+            if (failure.message.orEmpty().contains("no such table: file_delete_intents")) {
+                listOf("", "-wal", "-shm").forEach { File(database.path + it).delete() }
+                File(directory, "$name.attachments").deleteRecursively()
+                openHandle(key)
+            } else throw failure
+        }
         settings = native("settings_get").getJSONObject("data").getJSONObject("settings")
+        // A database made just now holds no identity. An older one is asked, without changing anything.
+        if (!existing) return true
         return try { native("view"); false } catch (refused: Refusal) {
             if (refused.message.orEmpty().startsWith("endpoint state missing")) true else throw refused
         }

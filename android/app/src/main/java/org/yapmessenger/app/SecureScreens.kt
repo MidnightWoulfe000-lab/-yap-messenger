@@ -795,7 +795,7 @@ internal fun SecureStorageContent(
                     )
                 }
                 Text(
-                    "Messages with paired friends are encrypted on this phone and left out of cloud backups and device transfers.",
+                    "Messages with paired friends are encrypted on this phone and are never part of a backup or a device transfer.",
                     color = YapSheetPalette.SheetMuted,
                     style = MaterialTheme.typography.bodyMedium
                 )

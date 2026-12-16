@@ -22,7 +22,7 @@ import java.io.FileInputStream
  *   call and is deleted before it returns, and again by the start-up sweep if the process was killed. It is made for every call, because a
  *   measurement call cannot be told from a real run.
  * * **Restore**: the platform's default would write the readable Easy file into `filesDir`. This agent takes the bytes itself, and keeps
- *   them wrapped by a new Keystore key ([PendingRestore]) only if this phone has no Yap identity yet. The sealed Strict file is let
+ *   them wrapped by a new Keystore key ([PendingRestore]). The model offers them only if the store is still empty when Yap opens, and deletes them otherwise. The sealed Strict file is let
  *   through to `filesDir/backup`, where it is safe to leave.
  *
  * Nothing here seals, derives or stores a key. The engine does the sealing.
@@ -43,11 +43,11 @@ class YapBackupAgent : BackupAgent() {
         val prefs = BackupPrefs(this)
         val flags = if (Build.VERSION.SDK_INT >= 28) data.transportFlags else 0
         try {
-            val secure = SecureModel.get(applicationContext as Application)
+            // The model is only touched when a mode is on: with Off, a backup run must not open (or create) anything.
             when (prefs.mode) {
-                BackupMode.Strict -> secure.refreshSealedBlocking() // best effort: an older sealed file is kept if this fails
+                BackupMode.Strict -> SecureModel.get(applicationContext as Application).refreshSealedBlocking() // best effort: an older sealed file is kept if this fails
                 BackupMode.Easy -> if (BackupAdmission.easyRun(Build.VERSION.SDK_INT, flags)) {
-                    secure.exportEasyBlocking()?.let { files.writeEasy(it); prefs.lastHandedToAndroid = System.currentTimeMillis() }
+                    SecureModel.get(applicationContext as Application).exportEasyBlocking()?.let { files.writeEasy(it); prefs.lastHandedToAndroid = System.currentTimeMillis() }
                 }
                 BackupMode.Off -> {}
             }
@@ -64,12 +64,10 @@ class YapBackupAgent : BackupAgent() {
             super.onRestoreFile(data, size, destination, type, mode, mtime)
             return
         }
-        // The readable Easy file is never written. The bytes are read from the pipe and kept (wrapped) only for an empty phone.
+        // The readable Easy file is never written. The bytes are read from the pipe and kept wrapped; the model decides at open whether the store is empty.
         val bytes = if (size in 1..LIMIT) readExactly(data, size.toInt()) else { drain(data, size); null }
-        if (bytes != null && phoneIsEmpty() && bodyIsABackup(bytes)) runCatching { PendingRestore(this).save(bytes) }
+        if (bytes != null && bodyIsABackup(bytes)) runCatching { PendingRestore(this).save(bytes) }
     }
-
-    private fun phoneIsEmpty(): Boolean = !File(noBackupFilesDir, "messaging/endpoint-v2.db").exists()
 
     /** The engine reads it strictly without applying anything, so only a real backup body is ever kept. */
     private fun bodyIsABackup(bytes: ByteArray): Boolean = runCatching {

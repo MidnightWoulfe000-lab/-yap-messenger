@@ -481,7 +481,10 @@ internal class SecureModel(private val application: Application) {
     /** Tells the encrypted database the profile name, so friends are sent it when it changes. */
     fun setProfileName(name: String) { submit { repository.call("profile_name_set", JSONObject().put("name", name.trim())) } }
     private fun openIdentity() {
-        if (repository.openStore()) {
+        val empty = repository.openStore()
+        // A restore is only ever into an empty store (spec 7): a waiting copy is no use, and not kept, when an identity already exists.
+        if (!empty) pendingRestore.delete()
+        if (empty) {
             // No identity yet: if Android handed back a backup, the person is asked before one is made (profile backup, spec 7).
             val offer = findRestoreOffer()
             if (offer != null) { initialized = false; main.post { restoreOffer = offer; status = "Waiting for your answer about restoring"; locked = false }; return }
