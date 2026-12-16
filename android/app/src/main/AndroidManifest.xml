@@ -47,7 +47,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <application android:label="Yap" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="true"
+        android:backupAgent=".YapBackupAgent" android:fullBackupOnly="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false">
         <!-- The scanner opens upright, like a normal camera, instead of the library's landscape default. -->

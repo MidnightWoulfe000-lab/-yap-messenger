@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+. Exclude both routes explicitly; allowBackup alone is insufficient on some devices. -->
+<!-- Android 12 and later (profile backup, docs/proposals/profile-backup-spec-v1.md, sections 5.1 and 6.1).
+     Cloud backup includes only the two backup files. The readable Easy file exists only while a backup runs, and the
+     backup agent creates it only when the run advertises client-side encryption (see YapBackupAgent). The sealed Strict file is
+     included on every run. The condition on the whole cloud section (disableIfNoEncryptionCapabilities) is deliberately not
+     set: it would also stop the sealed file being backed up for a person without client-side encryption.
+     Device-to-device transfer is written out and excludes everything: phone to phone has its own protocol. -->
 <data-extraction-rules>
     <cloud-backup>
+        <include domain="file" path="backup/yap-profile-backup-v1.ybs" />
+        <include domain="file" path="backup/yap-profile-backup-v1.ybk" />
         <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
         <exclude domain="database" path="." />
         <exclude domain="sharedpref" path="." />
         <exclude domain="external" path="." />
