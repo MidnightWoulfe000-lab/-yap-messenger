@@ -31,3 +31,14 @@ its unimplemented endpoint requirements are not established by prototype tests.
 6. Threat modelling, fuzzing, independent security audit and reproducible release builds.
 
 Continuous background relaying on iOS is not guaranteed. Cross-platform connectivity must be verified on real hardware.
+
+## Future ideas
+
+- **Learning on the phone (owner, 17 December 2026).** The code stays fixed; each phone tunes a few
+  numbers from its own experience so Yap gets better at its owner's life over time: which link
+  (Bluetooth, Wi-Fi, internet) works best for each friend and time, which relays deliver fastest,
+  when to listen harder or save battery, and how often to scan in familiar places. Limits: it stays
+  on the phone and is never pooled; it never touches encryption, checks or trust, only picks between
+  options that are already safe; it moves within bounds and keeps trying alternatives, so nearby
+  strangers cannot steer it; and it stays explainable for the audit. Wait until real-world testing
+  shows where the fixed rules fall short. Needs a written spec first, as it touches routing.
