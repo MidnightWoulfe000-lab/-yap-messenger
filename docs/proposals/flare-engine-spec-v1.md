@@ -1,13 +1,13 @@
-# Flare engine specification, version 11 (stage 2 design)
+# Flare engine specification, version 12 (stage 2 design)
 
-**Status: proposal, not reviewed; do not implement.** Version 11, 20 December 2026. It revises
-version 10 after the outside check in
-[the review of version 10](../audit/2026-12-20-flare-engine-spec-v10-check.md) (no blockers; 2 should fix, 1 note;
-2 earlier items not resolved, verdict "not ready") and applies the owner's answers in
+**Status: proposal, not reviewed; do not implement.** Version 12, 20 December 2026. It revises
+version 11 after the outside check in
+[the review of version 11](../audit/2026-12-20-flare-engine-spec-v11-check.md) (no blockers; 1 should fix,
+verdict "not ready") and applies the owner's answers in
 [the Flare plan](flare-v1.md) ("Owner answers to the engine spec questions", "Further owner
 answers ... after the v3 review", the answers on switching Flare back on, on the reboot rule for hidden posters and
 on the test-only rename fault, all 20 December 2026), which are binding. The file keeps its old name so
-links still work. **Source baseline:** the code at `db24d6a` (item A merged).
+links still work. **Source baseline:** the code at `afa3ef8` (items A and B merged; B's change is `7413afc`).
 
 **Audience: the owner and the reviewer.** This is the written specification that
 [the Flare plan](flare-v1.md) asks for before any code. It is a document only. It follows
@@ -29,64 +29,56 @@ covered functions, lengths and integration only; **they did not assess any crypt
 cryptographic review has happened.** Stage 4 and the friends work item touch protected files and
 need the owner's approval on top (section 5).
 
-## Changes in v11
+## Changes in v12
 
-Each item was checked against the code it cites (read only: `endpoint/src/engine.rs`, `attachments.rs`, `vault.rs`) and
-against the owner answers at the end of [the Flare plan](flare-v1.md). All 3 new findings and both earlier items the
-v10 review marks not resolved are accepted; none is rejected. What the check confirmed:
+The one finding in [the v11 review](../audit/2026-12-20-flare-engine-spec-v11-check.md) is accepted; nothing is
+rejected. It was checked against the merged code, read only: `endpoint/src/attachments.rs` (`delete`, `finish_delete`,
+`retry_row`, `retry_deleting`, `retry_all`, `recover`) and `endpoint/tests/attachment_store.rs`. What the check
+confirmed:
 
-- `engine.rs` `messages.len() < 512` is a **history** check (`State::check` allows 512 history rows). It sits in
-  `send_attachment` (`:750`) and in the receive path (`:1072`). `text_count()` counts outgoing data rows and receipts
-  free those; they never free history. Copying the history check into `send_flare` would make every friend wait to the
-  2-hour limit with 512 delivered ordinary messages and an empty outbox. The review is right.
-- The receive path has the same history check for kind 5 and kind 6, so kind 9 and known-flare pieces needed the same
-  explicit exemption (v10 only said flares add no history row).
-- `engine.rs:920-923` refuses an envelope unless `header.expires_ms > now`, before the acceptance cache is read. At or
-  after the wire expiry there is no acknowledgement. The review is right.
-- `flare-v1.md` records the owner's permission for the test-only rename fault (`e8e323d`).
+- `Store::delete` marks both names, tries both and counts only not-found as removed. On an unlink failure it returns
+  `Err::Io` and **keeps** the `Deleting` row, both marks and the whole charge. Only success removes the row, the marks
+  and the charge, in one transaction. A repeated call on a `Deleting` row is safe (the merged tests make it).
+- `Store::recover` runs `retry_all` first and tolerates its failures. Its orphan walk treats the names in every
+  attachment row, and every surviving mark, as named. `Store::retry_deleting` retries 16 rows a call and has **no
+  caller** yet, so B2 stays separate.
+- A row leaves the store only once both files are gone, so **an absent attachment row means both files are removed**.
+- **A consequence the review did not spell out:** v11's hold folder is now wrong, not only out of date. A name the
+  vault moved into `flare-hold/` reads as not-found to the store's retry, which counts that as removed, drops the marks
+  and releases the charge while the file still exists.
 
-### The 3 new findings in the v10 review
+### The finding in the v11 review
 
-| # | Finding | How version 11 addresses it |
+| # | Finding | How version 12 addresses it |
 | --- | --- | --- |
-| 1 | Capacity handling has conflicting outcomes and counts persistent history (should fix) | **One outcome everywhere: temporary capacity defers, permanent failure skips.** The "marks the friend skipped" instruction in the 4.4 deletion-path table and the 5.3 vault and engine rows is now limited to permanent failures; a capacity failure leaves the friend *waiting*, keeps the shared source and never runs cleanup. **History is not capacity:** the 512-message check is removed from the capacity list. `send_flare` does not apply `messages.len() < 512`; kind 9 and a known-flare kind 6 piece do not apply it on receive; class 2 pieces and ordinary attachments keep today's checks. Flare capacity is the 512 outbox rows, 448 data rows and 224-row allowance only. Tests 6.3.7 and 6.3.17(d) add the full-history, empty-outbox case (including a restart) beside genuine outbox pressure. 4.1 items 3 and 4; 4.3 (limits, table, failure of one friend); 4.4 deletion paths; 5.3; 6.3.7; 6.3.17 |
-| 2 | The live-publication test requires suppression after its lifetime (should fix) | Test 6.3.16 (e3) is split into three clock cases. **Before `E`:** deleted record, suppression and acknowledgements. **`E <= now < wire expiry`** (poster five minutes ahead, own fixture): the same suppression, media unavailable. **At or after the wire expiry:** record and acceptance entries removed, and a late piece or fresh manifest is refused by the envelope check without acknowledgement or vault event. Crash points repeat with the rename fault active; the controls and the runtime-error case stay. Suppression retention and the envelope check are unchanged. Two similar phrases, "reopened after the expiry" in 4.4 and 6.3.4, now say the engine record goes at the wire expiry (see contradictions below) |
-| 3 | The rename-fault permission has already been given (note) | Recorded as an **owner decision** (20 December 2026): endpoint tests may carry a `#[cfg(test)]`-only rename fault in `endpoint/src/attachments.rs`, no production change. Section 7 question 2 is removed; the "not tested" fallback in 6.3.16 is removed and the control and the pending, own and live rename cases are required; the 5.3 `attachments.rs` row, the introduction and the marks list say so. The hook is independent of item B; the old suggestion to bundle it with B is withdrawn. The answer covers that test hook only |
+| 1 | Reconcile Flare cleanup with merged item B (should fix) | The baseline is `afa3ef8` and item B is marked done (5.3). **Option (a) is chosen: the flare row stays `deleting` while the store owns the outstanding deletion.** (b), where the vault carries on with its own removal after the error while the store keeps its row and marks, puts two owners on one file: a name removed or moved by the vault is read by the store as already removed, and its charge goes early. (a) has one owner for the files and the charge, so the `cleanup` state, the saved filenames (`file_a`, `file_b`) and `flare-hold/` are removed. 4.4 now reads: save the charge as `cleanup_bytes`, mark the flare row `deleting`, call `Store::delete` after the fallible owner check; `Ok` removes the flare row; `Err::Io` leaves it `deleting` with nothing removed, moved or released; `NoSuchAttachment` is re-checked; database errors keep everything; an absent row means the store finished. The pre-recovery pass saves the charge and sets the attachment row `Deleting`, so open no longer fails on an obstructed Flare file. **Counting:** the flare share counts a flare once, from `flare_items` (`cleanup_bytes` once `deleting`); the store's own charge is the larger counter that the share is part of, and the two are never added; the store releases its charge when it removes its row, the vault releases `cleanup_bytes` only after seeing that. Tests 6.3.4, 6.3.13, 6.3.16 (including (c)) and 6.3.17 (a) to (c) now follow the store contract; the absent-row resumption case uses a genuinely successful deletion. 4.4 (cleanup, resuming, counting, start-up order, deletion paths, sweeps), 5.3 (baseline, vault and `attachments.rs` rows, items B, B2, C), 6.3 |
 
-### The earlier items the v10 review marks not resolved, and what resolves each
+### Item C
 
-The items the v10 review marks resolved are unchanged. The 2 others:
-
-| Item | What resolves it |
-| --- | --- |
-| v2 9: Fan-out starvation and accounting | Every table and test now says the same thing: permanent failure skips that friend only; capacity failure leaves them waiting and keeps the shared source; history is outside capacity (new 1) |
-| v9 2: Temporary queue pressure becomes permanent failure | The 4.4 deletion-path table and the 5.3 vault and engine rows no longer mark a friend skipped without that distinction, and the 512 history check no longer counts as temporary pressure (new 1) |
+**Retired.** It proposed that the orphan walk skip an obstructed orphan. With B merged the walk already treats every name
+in any row and every surviving mark as named, and the pass keeps every Flare file named by its row until both files are
+gone, so Flare creates no orphan. What remains is an unmarked file in `files/` that no row names and that cannot be
+unlinked, which neither Flare nor B produces. That is an ordinary-store matter with no Flare dependency, so this
+specification no longer tracks it.
 
 ### Contradictions found in the final consistency pass, and fixed
 
-1. 4.3 sent capacity failures to *waiting*, but the 4.4 deletion-path table and the 5.3 vault row sent every failure to
-   *skipped*. Both now follow 4.3.
-2. 4.3 said flares do not touch the 512-message history limit, while the same section listed "the 512 message check"
-   as temporary capacity. The check is removed from the list and stated as not a Flare limit.
-3. The "Outgoing rows overall" row of the limits table cited "512 and 448" without saying these are outbox limits.
-   It now says so.
-4. Section 7 and the marks list counted two open questions and called the rename fault unapproved, against the
-   owner answer. Both now say one question remains.
-5. Tests 6.3.4 and 4.4 said the engine record is gone "after the expiry", but records live to the wire expiry, which
-   can be five minutes after `E`. Both say so.
-6. Section numbers, test numbers (6.3.1 to 6.3.17), cross-references and the limits (512 outbox, 448 data, 64
-   control, 224 Flare allowance, 32 control share, 2,048 acceptance records, 1,024 and 128 unclassified, 32 and 4
-   incomplete flares, 8 and 64 held flares, 5 pieces for 256,064 bytes and 2 for 102,432, 37 friends and 7 waves)
-   were rechecked and agree. No other contradiction was found.
+1. 4.4 said `Store::delete` ignores unlink errors and that the store's counter understates disk use "until item B
+   lands"; 5.3 said B was being built. Both now describe merged B.
+2. Several places named the `cleanup` state, saved filenames or `flare-hold/` (4.4 cleanup, start-up order and sweeps; the
+   5.3 vault row; tests 6.3.4, 6.3.16, 6.3.17). All now use the `deleting` state and the store's row.
+3. Tests said "none of these needs B or C", and test 13 said an ordinary test "records the weakness until B lands".
+   They now run against merged B.
+4. Section numbers, test numbers (6.3.1 to 6.3.17), cross-references and the limits are unchanged and agree.
 
-**Findings I think are wrong:** none. One precision on finding 1: the review says receipts never free history. That
-holds for ordinary history; v11 does not change ordinary history, and ordinary attachment and class 2 pieces still obey
-the history check on receive.
+**Findings I think are wrong:** none. One precision: the review's option (b) cannot be taken as written, because the
+hold-and-move step would release the store's charge early (above); (a) is the option that keeps the charge until both
+files are gone.
 
-**New owner question:** none. The clip-caption question (section 7) stays open; captions stay on both media types
-until it is answered. The engine receive and send change in finding 1 is in protected `engine.rs` and needs the
-friends work item's approval (5.3) like the rest. Item B2 and the optional item C still need approval for their
-protected files; nothing in Flare's contract rests on them. No cryptographic review has happened and none is claimed.
+**New owner question:** none. The clip-caption question (section 7) stays open. The vault changes are in protected
+`vault.rs` and need the friends work item's approval (5.3) like the rest; B2 still needs approval; nothing in Flare's
+contract rests on it. Every cryptographic item stays marked "Proposal, needs review". No cryptographic review has
+happened and none is claimed.
 
 ## 0. What is already in the code (read-only check)
 
@@ -122,8 +114,9 @@ upwards are unused.
    (`Yam1`, `Piece`, kinds 1 to 3, `PIECE_MAX_BYTES` 61,440, `SMALL_MAX_ENCRYPTED` 262,144),
    `endpoint/src/attachments.rs` (file lifecycle, quota, crash recovery) and
    `endpoint/src/engine.rs::send_attachment` (manifest as one-to-one kind 5, pieces as kind 6,
-   each friend's own session). Section 4.1. **Item A is merged** (`db24d6a`, 5.3): a piece is only written into an
-   attachment of the chat it came from, and early pieces are kept per chat.
+   each friend's own session). Section 4.1. **Items A and B are merged** (`db24d6a` and `7413afc`, 5.3). A: a piece is only written into an
+   attachment of the chat it came from, and early pieces are kept per chat. B: deletion tries both file names and keeps a
+   retryable `Deleting` row until both are gone.
 
 **Cryptographic dependencies actually present** (checked in `Cargo.toml` files):
 `libsignal-protocol` (pinned git rev `257105c5…`, in `endpoint/` and `groups/`; Curve25519
@@ -1290,56 +1283,62 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    - **`Ok(None)`**: `admit` failed before its commit (for example `NoSpace` or a slot limit). Only now is the
      intent row removed and the flare refused and acknowledged as "no room";
    - **`Ok(Some(owner))` with the intent's chat and manifest hash**: it is this flare's. The vault runs the cleanup
-     below, and only after that finishes (or has reached the retryable `cleanup` state) refuses the flare and
+     below, and only after that finishes (or the flare row is `deleting` with the store owning an outstanding deletion) refuses the flare and
      acknowledges it as "no room";
    - **`Ok(Some(owner))` with a different chat or hash**: it is not this flare's (it cannot be, because the
      precheck found none, but the check is made rather than assumed). The vault removes the intent row only,
      touches nothing else and returns `Collision` (stored chat is the sender's) or `Refused` (another chat), as above.
-   **Cleanup that keeps both filenames (v7, new 2).** `Store::delete` removes one file name only (the final name if
-   set, otherwise the staging name), ignores a failed unlink, and then removes the row, the delete mark and the quota
-   charge; `Store::recover` also ignores failed unlinks and clears every mark. And `publish` records the final name
-   before it renames, so a failed rename leaves the data under the staging name while a later delete targets the
-   final one. **This is a pre-existing weakness in ordinary attachment deletion**, not something Flare adds (item B,
-   5.3, proposes the store fix). Flare must not rely on that function's success, so the vault does its own
-   cleanup, with the existing `Store::conn` and `Store::dir` and no change to `attachments.rs`:
-   1. read the row's `file_name` and `final_name` and `charged_bytes` with a fallible query; on `Err`, stop and
-      keep the intent row (retry later);
-   2. in one transaction, set the `flare_items` row to `deleting` and store both names and the charged bytes in it
-      (`file_a`, `file_b`, `cleanup_bytes`);
+   **Cleanup through the merged store deletion (v7 new 2, rewritten in v12 new 1).** Item B is merged (`7413afc`).
+   `Store::delete(id)` marks both the staging and the final name, tries **both**, counts only not-found as removed and,
+   when both are gone, removes the attachment row, the marks and the one quota charge in a single transaction and
+   returns `Ok`. If either removal fails it returns `Err::Io` and **keeps** the row as `Deleting`, both marks and the
+   whole charge; a repeated call on that row is safe. `Store::recover` retries every `Deleting` row at open (a failure
+   never stops start-up, and its orphan walk never removes a file that a row or a mark still names), and
+   `Store::retry_deleting` retries 16 rows a call for a later periodic caller (item B2, not built). **A row therefore
+   leaves the store only after both files are gone, and an absent attachment row means both are already removed.**
+   The vault does no file work of its own for a flare. A name it removed or moved would read as not-found to the
+   store, which counts that as removed and would release the charge while a file still existed. The store owns the
+   files and the charge while its row exists; the vault records the amount, asks the store to finish and waits. A
+   database or ownership error stays distinct from an unlink failure, and the owner checks stay fallible:
+   1. read the row's `charged_bytes` with `attachment_owner` and a fallible query; on `Err`, stop and keep the intent
+      row (retry later);
+   2. in one transaction, set the `flare_items` row to `deleting` and store the charge in it (`cleanup_bytes`). From
+      here the amount owed is tracked even if the process dies;
    3. call `Store::delete(id)` **only if** `attachment_owner(id)` returns `Ok(Some)` with this flare's chat and
-      manifest hash; `Ok(None)` skips the call (see "Resuming after the row has gone" below); if the call fails, the
-      row stays `deleting` and the sweeps retry it;
-   4. then remove **both** files, `files/<hex name>` (and `flare-hold/<hex name>`, below), itself. **Only a
-      not-found error counts as removed**; success also counts; any other error leaves that name outstanding;
-   5. when both names are removed, delete the `flare_items` row and release `cleanup_bytes` in one transaction.
-      If either is outstanding, the row becomes `cleanup`, keeps both names and its bytes, and is retried by the
-      periodic sweep and at every open (a crash anywhere in steps 2 to 5 leaves a row that does).
-   **Resuming after the row has gone (v8, new 2).** `Store::delete` begins with `self.row(id)?`, so it returns
-   `NoSuchAttachment` once the attachment row has gone, and a crash right after it leaves a `deleting` row with saved
-   names and no attachment. The saved-name phase is therefore **resumable from both `deleting` and `cleanup`**, and a
-   repeat always begins with `attachment_owner(id)`:
-   - `Ok(None)`: the attachment row is gone. Skip `Store::delete`, and go to step 4 with the **saved** names. The saved
-     names are never replaced by anything read from an absent row;
-   - `Ok(Some)` with this flare's chat and manifest hash: call `Store::delete`, then step 4. A
-     `NoSuchAttachment` result from it is re-checked with `attachment_owner` and treated as `Ok(None)` only if that
-     now succeeds with no row;
-   - `Ok(Some)` with a different chat or hash: never call `Store::delete` for it. The saved names are removed only if
-     neither equals a name in that row (names are random, so they never do); otherwise the saved name is dropped from
-     the row and left alone;
+      manifest hash; `Ok(None)` skips the call (see "Resuming" below);
+   4. act on the result of the call:
+      - `Ok(())`: the store has removed both files, the marks, its row and its charge. The vault deletes the
+        `flare_items` row and releases `cleanup_bytes` in one transaction;
+      - `Err(Err::Io)` (an unlink failure): **option (a), chosen.** The flare row **stays `deleting`**. The store keeps
+        its `Deleting` row, both marks and the charge and owns the outstanding deletion. The vault removes, renames and
+        moves nothing, drops no row and releases nothing. It asks again at the next sweep (a repeated `Store::delete`
+        is safe) and at every open, where `Store::recover` has already retried the row;
+      - `Err(Err::NoSuchAttachment)`: re-check with `attachment_owner` and treat it as absent only if that now
+        succeeds with no row;
+      - `Err(Err::Db)` or any other error: it says nothing about the files. Keep everything, change nothing and retry
+        at the next sweep or open.
+   **Why (a) and not (b).** Option (b) would let the vault go on to its own removal or hold folder after `Err::Io`
+   while the store's row and marks remain. That puts two owners on one file: a name the vault moved or removed is
+   not-found to the store's next retry, which then drops its marks and releases its charge while a file may still
+   exist; and a vault removal racing the store's retry has no safe order. (a) has one owner, needs no hold folder, no
+   `cleanup` state and no saved filenames, and cannot stop open, because the store's orphan walk skips named files.
+   **Resuming (v8 new 2, v12 new 1).** A crash right after `Store::delete` returned `Ok` leaves a `deleting` flare row
+   and no attachment row. A repeat always begins with `attachment_owner(id)`:
+   - `Ok(None)`: the attachment row is gone, so the store finished and both files are removed. Skip `Store::delete`;
+     delete the flare row and release `cleanup_bytes` in one transaction. The vault does no file work;
+   - `Ok(Some)` with this flare's chat and manifest hash: call `Store::delete` and act on its result as in step 4;
+   - `Ok(Some)` with a different chat or hash: never call `Store::delete` for it. The flare row alone is removed and
+     its `cleanup_bytes` released, because nothing of Flare's remains;
    - `Err`: keep everything, change nothing, retry at the next sweep or open.
-   A `cleanup` row skips straight to step 4. The row and its names go only when both removals have succeeded or
-   returned not-found.
-   **The hold folder (v8, new 1).** A name that step 4 could not remove stays where it is until the next open. At open,
-   before `Store::recover`, the vault **renames** any such still-present name into `flare-hold/` in the attachment
-   directory (a rename can succeed where an unlink fails, for example for a non-empty directory), so that the
-   store's orphan walk, which only reads `files/`, never meets it. The row's names do not change; the vault looks in
-   both folders. See "Start-up order" below.
-   While a row is `cleanup` (or `deleting`) its `cleanup_bytes` stay counted in the flare byte share (4.3), so
-   outstanding files cannot be hidden from the limit; the flare is never served, listed or counted as a flare.
-   The flare byte share bounds the number of outstanding cleanup rows. The one thing the vault cannot do is keep
-   the **store's own** per-chat counter: `Store::delete` releases that charge as soon as it returns, so until item B
-   lands the ordinary counter can understate real disk use by the bytes of outstanding `cleanup` rows. That
-   understatement is bounded by the flare share and is the same weakness ordinary deletes have today.
+   **How the share counts it (v12 new 1).** The flare byte share (4.3) is computed from `flare_items` alone and counts
+   each flare row once: its stored size while it is live, its `cleanup_bytes` once it is `deleting`. The store's
+   per-chat charge for the same attachment belongs to the store's own counter of everything in use, of which the flare
+   share is the part that belongs to flares. The two are **never added**, so the bytes are counted once in each, as
+   they are today. Neither is released early: the store releases its charge in the transaction that removes its row,
+   after both files are gone, and the vault releases `cleanup_bytes` only after it has seen `Ok(())` or `Ok(None)`. A
+   crash between the two leaves the flare row counting for a little longer, so the share can be overstated for a
+   moment and is never understated. While a row is `deleting` the flare is never served, listed or counted as a
+   flare, and the byte share bounds how many outstanding deletions there can be.
    After `admit` returns `Ok` the vault sets `owned` on the row in the step's transaction.
    **Where this runs.** `apply_event` returns `()` and runs after the snapshot and view are prepared, so it
    cannot report an outcome, and its ordinary manifest arm stays unchanged. Kind 9 manifests are handled by a new
@@ -1387,10 +1386,10 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
      early rows go only in the snapshot's transaction;
    - **a later piece fails during publication (v10, new 1):** when `write_flare_piece` on a later piece returns `Err`
      from `finish` or `publish` (the attachment may now be `Publishing` with its final name recorded), the vault runs the
-     tracked cleanup **in the same step**, without waiting for the next open: both names and the charge are saved, the
+     tracked cleanup **in the same step**, without waiting for the next open: the charge is saved, the
      `flare_items` row becomes `deleting`, the ID is returned in `flare_gone`, and the engine record becomes `deleted`
      (contact, ID and both expiries kept, so later pieces and a fresh manifest are still refused and acknowledged). If
-     the cleanup cannot finish, the row stays `deleting` or `cleanup` and the pass at the next open (selectors (a) and
+     the cleanup cannot finish, the row stays `deleting` and the pass at the next open (selectors (a) and
      (d)) finishes it, **before** `Store::recover`. An `Err` from an earlier stage of a later piece (a range write)
      leaves the flare `live` and `Receiving`, as before.
    - **the drain leads to deletion** (`WholeFileFailed`, or the flare's expiry `E` has passed by the time the drain
@@ -1410,30 +1409,31 @@ completion and from own preparation, are these (read from `attachments.rs` and `
 | --- | --- | --- |
 | `Store::finish`, second failed whole-file check, calls `delete` (`attachments.rs`) | the last piece of a received flare, from the drain or a later piece | `write_flare_piece` runs the check first (above); `finish` is called only when it will pass |
 | `Store::finish`, first failed check, calls `reset` | same | same; never reached |
-| `prepare_attachment`, failed write or finish, calls `delete` (`vault.rs`) | own preparation, `prepare_flare` | `prepare_attachment` takes a `keep_on_failure` argument (true only for `prepare_flare`): on failure it returns the error and **leaves the row and both files**, and `prepare_flare` then reads both names with a fallible query and runs the tracked cleanup |
+| `prepare_attachment`, failed write or finish, calls `delete` (`vault.rs`) | own preparation, `prepare_flare` | `prepare_attachment` takes a `keep_on_failure` argument (true only for `prepare_flare`): on failure it returns the error and **leaves the row and both files**, and `prepare_flare` then reads the charge with a fallible query and runs the tracked cleanup |
 | `Vault::execute`, failed `send_attachment` or `group_send_attachment` | ordinary sends only | unchanged; `send_flare` is not in that list. **A failed `send_flare` for one friend never runs cleanup (v9, new 2):** it rolls back that friend's staged rows and, for a **permanent** failure only, marks the friend *skipped*; a **capacity** failure leaves the friend *waiting* (4.3); either way the shared own copy stays. The tracked cleanup runs for the own copy only for an abandoned creation (a row that never became `live`) or under the own-copy deletion policy, which cancels the job first |
 | `doomed`, `removed_attachments` and the other `Store::delete` calls in `vault.rs` (message delete, clear chat, retire, group send failure) | message-linked attachments; a flare has no message row, so these should never name one | every such call goes through one vault wrapper, `delete_attachment(id)`: if `flare_items` has a row for the ID (or the stored chat is `flare.own`) it runs the tracked cleanup, otherwise it calls `Store::delete` as now; a `flare_items` read error keeps the attachment and logs nothing else |
-| `Store::recover`, `Publishing` branch: if the final name is absent and the staging file exists, `fs::rename(&staging, &final_path)?` (`attachments.rs`; an existing final name only marks the row `Published`) | every open, for an attachment whose `publish` committed its final name and did not finish (`PublishRowCommitted`, or a rename that failed) | **runs before the orphan walk and returns an error that fails open.** The pre-recovery pass (below) therefore sets the attachment row of **every flare-owned attachment in `Publishing`** (selector (d): a pending admission, an own preparation, **and a `live` received flare completing on a later piece**) to `Deleting`, after both names are out of `files/`, and recovery then meets only a `Deleting` row, which it treats by an ignored unlink and `finish_delete`; it never renames (v9 new 1, v10 new 1) |
+| `Store::recover`, `Publishing` branch: if the final name is absent and the staging file exists, `fs::rename(&staging, &final_path)?` (`attachments.rs`; an existing final name only marks the row `Published`) | every open, for an attachment whose `publish` committed its final name and did not finish (`PublishRowCommitted`, or a rename that failed) | **runs before the orphan walk and returns an error that fails open.** The pre-recovery pass (below) therefore sets the attachment row of **every flare-owned attachment in `Publishing`** (selector (d): a pending admission, an own preparation, **and a `live` received flare completing on a later piece**) to `Deleting`, and recovery then meets only a `Deleting` row, which `retry_all` handles (item B: both names tried, the row, marks and charge kept if either removal fails, and open not stopped); it never renames (v9 new 1, v10 new 1, v12 new 1) |
 | `Store::recover` (other branches, delete marks, orphan walk) | every open | ordered before the flare sweep and fed by the pre-recovery pass (below) |
-| `Store::publish` rename failure | publication in either path | `publish` commits the **new final name** to the row before it renames, so the row holds both the staging name and the new final name when the rename fails; no helper deletes the row, so the cleanup copies both |
+| `Store::publish` rename failure | publication in either path | `publish` commits the **new final name** to the row before it renames, so the row holds both the staging name and the new final name when the rename fails; no helper deletes the row, and `Store::delete` (B) tries both names |
 
 **The rule.** For a flare, no helper that can remove the attachment row (`Store::delete`, `Store::finish` with a
 check that can fail, `prepare_attachment`'s failure path) is ever called except by the vault's tracked cleanup, which
-copies both names and the charge into `flare_items` first. The attachment row is therefore the record of the names
-until then, including the newly assigned publication name, so no separate "capture on every rename" is needed. Item
-B is not involved: if it lands, the vault's own removals are unchanged. If a future change adds a new caller of
-`Store::delete`, it must go through `delete_attachment`.
+records the charge in `flare_items` first. The attachment row is the record of the names until the store removes it,
+including the newly assigned publication name, so no separate "capture on every rename" and no saved filenames are
+needed. Item B is merged and the vault relies on it (4.4): the vault never removes or moves a Flare file itself. If a
+future change adds a new caller of `Store::delete`, it must go through `delete_attachment`.
 
 **Start-up order and who owns what (v8 new 1, v9 new 1, v10 new 1).** `Store::recover()` first handles every attachment row by
 state, and its `Publishing` branch calls `fs::rename(&staging, &final_path)?` when the final name is absent and the
-staging file exists; it then removes every file in `files/` that no `attachments` row names and returns an error if
-one cannot be unlinked. `Vault::open` turns either error into a failed open. A flare file kept for cleanup after its
-attachment row has gone is exactly such an orphan, and a flare whose publication was interrupted is exactly such a
-`Publishing` row, so recovery must meet neither. The order at open is fixed:
+staging file exists; it then removes every file in `files/` that no `attachments` row and no delete mark names and
+returns an error if one cannot be unlinked. `Vault::open` turns either error into a failed open. With item B merged, a
+file named by a `Deleting` row or a surviving mark is neither removed as an orphan nor a reason to fail open, but a
+flare whose publication was interrupted is still exactly such a `Publishing` row, so recovery must not meet one. The
+order at open is fixed:
 
-1. **Vault pre-recovery pass** (owns the `flare_items` names and the fate of every interrupted flare attachment).
+1. **Vault pre-recovery pass** (owns the `flare_items` charge records and the fate of every interrupted flare attachment).
    After the store is constructed and **before** `Store::recover()`, it selects four kinds of row:
-   - (a) every `flare_items` row in `deleting` or `cleanup`;
+   - (a) every `flare_items` row in `deleting`;
    - (b) every `flare_items` row in `pending` (a received admission that never reached `live`: the attachment may be
      `Receiving`, `Publishing` with the final name recorded but not renamed, or `Publishing` with a rename that failed);
    - (c) every attachment whose stored chat is `flare.own` and which has no `live` row (an own preparation
@@ -1445,59 +1445,57 @@ attachment row has gone is exactly such an orphan, and a flare whose publication
      `Published`) and every ordinary attachment are **not** selected.
 
    This is one rule: **`Store::recover` never meets a `Publishing` row that belongs to Flare.** (a) to (c) remain
-   because they also carry saved names, pending admissions and incomplete own preparations; (d) is the rule itself,
+   because they also carry saved charges, pending admissions and incomplete own preparations; (d) is the rule itself,
    chosen by the attachment's state, so a route to `Publishing` that a flare's own state does not reveal cannot slip
    past it.
 
    For each, in this order, every step durable and safe to repeat after a crash:
-   1. read the attachment row's `file_name`, `final_name` and `charged_bytes` with `attachment_owner` and a fallible
-      query. **Ownership:** for (a), (b) and (d), proceed only on `Ok(Some)` with this flare's chat and manifest hash (an own
-      row of (d) has chat `flare.own` as the proof); for (c) the chat `flare.own` is the proof. `Ok(None)`: the attachment row has gone, so use the names already saved in
-      the `flare_items` row (a `pending` row with no attachment row has no file: remove only the intent row). A
+   1. read the attachment row's `charged_bytes` with `attachment_owner` and a fallible query. **Ownership:** for (a), (b) and (d), proceed only on `Ok(Some)` with this flare's chat and manifest hash (an own
+      row of (d) has chat `flare.own` as the proof); for (c) the chat `flare.own` is the proof. `Ok(None)`: the attachment row has gone, so (item B) both files are already removed: use the charge
+      already saved in the `flare_items` row, delete that row and release the charge (a `pending` row with no attachment row has no file: remove only the intent row). A
       different owner: touch nothing. `Err`: change nothing and leave the row (a database that cannot be read
       stops `Store::recover` too, as today);
    2. in one transaction, set the `flare_items` row to `deleting` (a `live` row too: the flare is dropped and never
-      served again) and store both names and the charge in it. From here the names are tracked even if the process
-      dies;
-   3. try to remove each name (`files/` and `flare-hold/`; only success or not-found counts as removed); a name that
-      is still present is **renamed** into `flare-hold/<hex name>` (a rename can move a non-empty directory that an
-      unlink cannot remove). The folder is created if needed;
-   4. **only when both names are out of `files/`**, set the attachment row to `Deleting` with one `UPDATE` through
-      `Store::conn`. It never calls `Store::delete`, never drops the attachment row or a `flare_items` row, and never
+      served again) and store the charge in it. From here the amount owed is tracked even if the process dies;
+   3. set the attachment row to `Deleting` with one `UPDATE` through `Store::conn`. The pass **does not unlink, rename or
+      move any file**, never calls `Store::delete`, never drops the attachment row or a `flare_items` row, and never
       touches an early row (the early rows stay for the manifest retry).
 
-   Because recovery treats a `Deleting` row by an ignored unlink and `finish_delete` (it releases the charge and removes
-   the row, and never renames), **it cannot recreate files for, or fail on, a flare the pass has rolled back**. For a
+   Because recovery handles a `Deleting` row through `retry_all` (it marks both names, tries both, and keeps the row,
+   the marks and the charge if either removal fails; a failure never stops start-up), and its orphan walk treats the
+   names of every row and mark as named, **it cannot recreate files for, or fail on, a flare the pass has rolled
+   back**, even when one of its files is obstructed. For a
    `live` row rolled back by (d) the engine record is not dropped: the sweep's live list (below) omits the ID, so the
    record becomes `deleted`, with contact, ID and both expiries kept. A late piece for it is acknowledged and dropped
    by that record; nothing resurrects it. Its early rows were already deleted when it went `live`, so none remain. A
-   crash between steps 2 and 4 is finished by the next open, which repeats them. Rows of other owners and ordinary
+   crash between steps 2 and 3 is finished by the next open, which repeats them. Rows of other owners and ordinary
    attachments are never selected.
 2. **`Store::recover()`** (owns the ordinary attachment rows, delete marks, orphan files and the charge recount). It
-   is unchanged. Names in `flare-hold/` are outside the folder it walks. A flare whose attachment row the pass set to
-   `Deleting` is finished by it (row and charge released).
-3. **Vault flare sweep** (below), which finishes the `deleting` and `cleanup` rows by the resumable rules above (the
-   attachment row is now gone, so it takes the `Ok(None)` path with the saved names), then the other reconciliation,
+   is unchanged. A flare whose attachment row the pass set to `Deleting` is retried by it (item B): both files are
+   removed and then the row, marks and charge are released together, or, if a removal fails, all three are kept and
+   open still succeeds.
+3. **Vault flare sweep** (below), which finishes the `deleting` rows by the resumable rules above (where the store has
+   finished, the attachment row is gone and it takes the `Ok(None)` path; where it has not, it calls `Store::delete`
+   again), then the other reconciliation,
    then the expiry sweep, before the first view.
 
-Only a name that could neither be removed nor moved out of `files/` can still stop open. For such a name the pass
-does not set the row to `Deleting` (so the saved names and charge stay and nothing is lost), and `Store::recover()`
-may then fail on the existing "attachment recovery" error, in its `Publishing` rename or in its orphan walk. That is a
-loud, stated limit rather than a silent loss. Item C (5.3) would remove only the orphan-walk case, not the
-`Publishing` rename; that case is closed by the pass itself. Tests (6.3.16) use two fixtures that must not be confused. **A non-empty directory in place of a name** shows the
-unlink failure and the move into `flare-hold/`; it does **not** reach the `Publishing` rename, because an existing
-final name makes `Store::recover` mark the row `Published` without renaming. **The rename-failure fixture** has the
-final name absent, the staging file present and the store's rename made to fail by the test-only fault of 5.3, so
-recovery really attempts `fs::rename(&staging, &final_path)`. A control run of the unchanged store without the pass
-fails open there. The neither-removable-nor-movable case makes the pass's move fail as well and asserts the branch
-that actually fails and the state retained.
+An obstructed Flare file no longer stops open. The pass leaves every name in its attachment row, the store marks both
+names and keeps the row, marks and charge while either removal fails, and the orphan walk skips named files. The only
+open failure that remains is an unmarked file in `files/` that no row names and that cannot be unlinked; Flare creates
+none, because a flare's names leave its row only after both files are gone. Item C (5.3) is retired for that reason.
+Tests (6.3.16) use two fixtures that must not be confused. **A non-empty directory in place of a name** shows the
+unlink failure, the retained store row, marks and charge, and repeated opens; it does **not** reach the `Publishing`
+rename, because an existing final name makes `Store::recover` mark the row `Published` without renaming. **The
+rename-failure fixture** has the final name absent, the staging file present and the store's rename made to fail by the
+test-only fault of 5.3, so recovery really attempts `fs::rename(&staging, &final_path)`. A control run of the unchanged
+store without the pass fails open there.
 
 **Crash reconciliation.** Because the intent row comes first, no flare file can exist without a mark. At
 vault open, in step 3 above (after `Store::recover()` and before the first view is built), the vault sweeps in **both
-directions**: it deletes (with the cleanup above, which keeps both filenames) every attachment named by a `flare_items` row that
+directions**: it deletes (with the cleanup above, through `Store::delete`) every attachment named by a `flare_items` row that
 is expired, `deleting`, `pending`, or not listed as live by the engine, **only where the ownership rule above holds**
 (`attachment_owner` returns the same chat and manifest hash; a mismatch removes the row alone; an `Err` keeps the row
-and retries at the next sweep); it finishes every `deleting` and `cleanup` row (the names are in the row, so nothing depends on an attachment row
+and retries at the next sweep); it finishes every `deleting` row (the charge is in the row, so nothing depends on an attachment row
 that has gone, and the resumable rules above apply); it deletes every attachment whose chat is
 `flare.own` and which has no `live` row. It then passes the list of live flare IDs to the engine
 (`flare_reconcile(live)`), and the engine **changes** every record it holds as `live` for an ID not in that list to
@@ -1512,10 +1510,9 @@ published and before the row is `live`, then reopens after `E` and checks files,
 **Everything to delete at `E`** (receiver and poster alike), in one sweep:
 
 1. the attachment record, its **staging** file and its **published** file, through the cleanup in the failure
-   rules above: the vault keeps both actual names in its `flare_items` row until each removal succeeds (only
-   not-found counts as removed), calls `Store::delete` for the row and the quota charge, and leaves a retryable
-   `cleanup` row with its bytes counted if any removal fails (`Store::delete` alone is not trusted: it removes one
-   name and ignores errors);
+   rules above: the vault records the charge in its `flare_items` row and calls `Store::delete`, which (item B)
+   removes both files, the row and the quota charge, or keeps its `Deleting` row, marks and charge if a removal
+   fails; the flare row then stays `deleting` with its bytes counted until the store has finished;
 2. the `flare_items` row and any early rows of that flare (`early.<chat>.<id>.%`, 5.3 item A);
 3. unsent and unacknowledged outgoing rows: manifest and piece envelopes in the engine outbox (found by
    `Pending.flare`) and in `outbox_internet`, so retries stop; the fan-out job and its friend list;
@@ -1537,8 +1534,8 @@ cannot be accepted again from a relay copy.
 **How the engine reaches the files.** `engine.rs` cannot delete vault files, so the engine's `prune_flares(now)`
 and the deleting actions of 4.5 return a list of flare IDs to delete (like `doomed` for
 `retire`). `Vault::step` then, in this order: marks each `flare_items` row `deleting` inside the transaction
-that stores the snapshot; commits; runs the cleanup (both filenames, `Store::delete`, file removal) for each; removes the row, or leaves it as
-`cleanup` if a removal is outstanding; and only then builds
+that stores the snapshot; commits; runs the cleanup (`Store::delete`) for each; removes the flare row once the store has finished, or leaves it
+`deleting` if a removal is outstanding; and only then builds
 and returns the view with `flare_gone` (item 5). An interrupted step is finished at start-up by the
 reconciliation above. A view, `attachment_get` or `flare_media` never returns a flare whose row is `deleting`,
 hidden or expired. A Flare switch-off sets the `off_hidden` flag (stored in the `flare_items` row, and in the engine record for a received flare, so it
@@ -1557,7 +1554,7 @@ copies (1.9), so nothing is restored after them. Flares still being received at 
 `deleted`. Hiding by Enhanced security or "Hide me now" is deletion, not `off_hidden`.
 
 **When the sweep runs.** `prune()` gains `prune_flares(now)` and runs periodically (Flare's own sweep, in its own
-`flare_pump`; this is not the store retry of item B, which has a separate caller, B2). The same sweep **also
+`flare_pump`; it asks `Store::delete` again only for Flare's own `deleting` rows; the store's `retry_deleting` has a separate caller, B2, not built). The same sweep **also
 runs when the vault opens, after `Store::recover()` and before the first view is built**, so an app that was
 stopped past `E` deletes everything on its next launch and never displays an expired flare. **A transfer
 being received or published at `E`** is cancelled and deleted by the same sweep, under the same lock the
@@ -1882,8 +1879,8 @@ No open owner question blocks this item. It needs the owner's approval for the p
 | --- | --- | --- |
 | `core/src/attachment.rs` | `check_flare_manifest` only; `Yam1::encode`, `decode` and every existing test unchanged | 4.1 |
 | `endpoint/src/engine.rs` | kind 9 receive and `send_flare`; the `Collision` outcome (own acceptance record kept, no `flares` record, no change to the index) and the first-manifest-wins precedence of 4.4; `is_data` gains 9; `route` and `flare` on `Pending`; `route` on `Accepted` and `NewOutbox`; route-aware `queue`, `cached_response`, `take_new_outbox`, `pending`; an expiry argument to `encrypt`; the `flares` record list (received flares only; live, hidden, `off_hidden`, deleted, refused; keyed by contact and attachment ID; kept to the wire expiry, also through `flare_reconcile`), the `class` and `attachment` fields of `Accepted`, the attachment-class index, and the shared 2,048 budget with the 1,024 and 128 unclassified limits; fan-out jobs with one scheduler; `flare_next`, `prune_flares`; no `messages.len() < 512` test for kind 9 and class 1 pieces on receive, and none in `send_flare` (4.1; ordinary and class 2 paths unchanged); the `control_count() < 32` test on the first receipt and in `cached_response` for every class 1 and class 2 acceptance, whatever the route (the route stays as made at creation); `flare_outcome`, and the `cancel_friends_sends`, `hide_friends` and `delete_friends` actions; the `flare_policy` flag (default false); the deletion list returned from `step` | 4.1 to 4.5 |
-| `endpoint/src/vault.rs` | `prepare_flare` (one call to `prepare_attachment`, chat `flare.own`); `admit_flare` (the lookup and precheck, share check, intent row, `admit`, the post-commit cleanup, the non-consuming read of the chat's early rows (`read_early`, deleted only in the snapshot's transaction), the fallible `write_flare_piece` with its own whole-file check, and the four outcomes `Admitted`, `Refused`, `Collision` and `Failed` of 4.4, called from `step` before the snapshot and view); `attachment_owner(id) -> Result<Option<Owner>>` (one query on `attachments` through the store's existing connection); the pre-recovery pass and `flare-hold/` before `Store::recover`, covering `deleting`, `cleanup`, `pending` and incomplete own rows **and every flare-owned attachment in `Publishing`, a `live` received flare included (v10)**, and setting the attachment row to `Deleting` through `Store::conn` (4.4 "Start-up order"); the runtime cleanup when a later piece's `finish` or `publish` returns `Err`; the own-copy rules of 4.3 (a friend's permanent failure skips that friend only, a capacity failure leaves the friend waiting, and neither touches the shared copy; the cancel-first deletion policy); the `delete_attachment` wrapper that sends flare IDs to the tracked cleanup; `prepare_attachment`'s `keep_on_failure` argument for `prepare_flare`; the resumable file cleanup that keeps both filenames (`file_a`, `file_b`, `cleanup_bytes` and the `cleanup` state in `flare_items`, retried by the periodic sweep and at open, bytes counted in the flare share); `outbox_internet` table; partition in `sync_outbox` and `outbox_keys` pass over both tables; `fill_pending` by route; `flare_items` table (`pending`, `live`, `deleting`, `cleanup`, `hidden`, `off_hidden`, chat, manifest hash, `owned`, both filenames, cleanup bytes), the `attachment_owner` ownership check (`Store::state` is not used for it), the intent row committed before `admit` and the matching-ownership sweep at open; `flare_reconcile`; the flare share of attachment slots and bytes (4.3) checked before the intent row; `flare_shown` on switch-on, for received and own rows (own `off_hidden` set at switch-off and cleared at switch-on after the sweep); early-row purge; `flare_pump`; deletion order in `step` and the `flare_gone` list; expiry and hidden checks in `attachment_get` | 4.1 to 4.4. The piece-ownership check is **not** in this table: it is item A. Flare needs no change to `attachments.rs`; the one store change that would harden open further is the optional item C below |
-| `endpoint/src/attachments.rs` | **no production change for Flare** (the deletion list, the filenames and the retry are the vault's `flare_items` table; ownership and file removal use the public `Store::conn` and `Store::dir`; the flare share is counted by the vault). The pre-existing deletion weakness is item B, separate. **One test-only addition (v10, new 3; owner decision, 20 December 2026, v11 new 3):** a `#[cfg(test)]` switch that makes the store's rename (in `publish` and in `recover`'s `Publishing` branch) return an error while set, so test 6.3.16 can reach the recovery rename. **The owner has allowed it**: it is compiled out of every build that ships and changes no production code. It stands apart from item B, and no other change to `attachments.rs` is covered by that answer | smaller than version 2's `flare_expiry` column |
+| `endpoint/src/vault.rs` | `prepare_flare` (one call to `prepare_attachment`, chat `flare.own`); `admit_flare` (the lookup and precheck, share check, intent row, `admit`, the post-commit cleanup, the non-consuming read of the chat's early rows (`read_early`, deleted only in the snapshot's transaction), the fallible `write_flare_piece` with its own whole-file check, and the four outcomes `Admitted`, `Refused`, `Collision` and `Failed` of 4.4, called from `step` before the snapshot and view); `attachment_owner(id) -> Result<Option<Owner>>` (one query on `attachments` through the store's existing connection); the pre-recovery pass before `Store::recover`, covering `deleting`, `pending` and incomplete own rows **and every flare-owned attachment in `Publishing`, a `live` received flare included (v10)**, and setting the attachment row to `Deleting` through `Store::conn` (4.4 "Start-up order"); the runtime cleanup when a later piece's `finish` or `publish` returns `Err`; the own-copy rules of 4.3 (a friend's permanent failure skips that friend only, a capacity failure leaves the friend waiting, and neither touches the shared copy; the cancel-first deletion policy); the `delete_attachment` wrapper that sends flare IDs to the tracked cleanup; `prepare_attachment`'s `keep_on_failure` argument for `prepare_flare`; the tracked cleanup through the merged `Store::delete` (`cleanup_bytes` and the `deleting` state in `flare_items`, retried by the periodic sweep and at open, bytes counted once in the flare share, the flare row kept while the store's row exists); `outbox_internet` table; partition in `sync_outbox` and `outbox_keys` pass over both tables; `fill_pending` by route; `flare_items` table (`pending`, `live`, `deleting`, `hidden`, `off_hidden`, chat, manifest hash, `owned`, cleanup bytes), the `attachment_owner` ownership check (`Store::state` is not used for it), the intent row committed before `admit` and the matching-ownership sweep at open; `flare_reconcile`; the flare share of attachment slots and bytes (4.3) checked before the intent row; `flare_shown` on switch-on, for received and own rows (own `off_hidden` set at switch-off and cleared at switch-on after the sweep); early-row purge; `flare_pump`; deletion order in `step` and the `flare_gone` list; expiry and hidden checks in `attachment_get` | 4.1 to 4.4. The piece-ownership check is **not** in this table: it is item A. Flare needs no change to `attachments.rs` beyond the test-only hook below; items A and B are merged, B2 is separate and item C is retired |
+| `endpoint/src/attachments.rs` | **no production change for Flare** (the deletion list and the charge record are the vault's `flare_items` table; ownership uses the public `Store::conn` and deletion uses the public `Store::delete`; the flare share is counted by the vault). The pre-existing deletion weakness was item B, which is merged. **One test-only addition (v10, new 3; owner decision, 20 December 2026, v11 new 3):** a `#[cfg(test)]` switch that makes the store's rename (in `publish` and in `recover`'s `Publishing` branch) return an error while set, so test 6.3.16 can reach the recovery rename. **The owner has allowed it**: it is compiled out of every build that ships and changes no production code. It stands apart from item B, which is merged, and no other change to `attachments.rs` is covered by that answer | smaller than version 2's `flare_expiry` column |
 | `SecureModel.kt` (`pump()`) | skip stamping and the mesh for `"route":"internet"` packets; the `flare_policy` call and `flare_pump` call (**placed before the `local.isEmpty() && !nostrOn` return in `pump()`**, as B2's tick must be, so expiry deletion also runs with no links and internet off while the app is awake); handle `flare_gone` and `flare_shown` before showing any view (viewer, decoded images, temporary files, generation check on retrievals) | 4.2, 4.4 and 4.5 |
 | `native/android/src` | pass `flare_policy`, `prepare_flare` and `flare_pump` through the existing operation path | 4.5 |
 
@@ -1909,27 +1906,24 @@ What the merged code does (`endpoint/src/vault.rs`, checked read-only):
 never replace it with a member's contact ID. This is an existing event contract, not group governance. The Flare path
 keeps the same meaning (`write_flare_piece` and `read_early` take the same `chat`).
 
-**Item B: ordinary attachment deletion keeps both filenames (separate approval; a fix to a pre-existing
-problem; not a dependency of Flare). Narrowed in v8 and being built in this form.**
+**Item B: ordinary attachment deletion keeps both filenames. DONE: built and merged (`7413afc`, merge `afa3ef8`; v12, new 1).**
+It was a separate approval and a fix to a pre-existing problem, not a Flare feature. The earlier weakness (one name
+removed, unlink errors ignored, the charge released regardless, a failed publication rename leaving the staging file
+untracked) is gone. What the merged code does (`endpoint/src/attachments.rs`, checked read-only):
 
-Today `Store::delete` removes one name (the final name if set, else the staging name), ignores the
-`remove_file` result and then removes the row, the delete mark and the quota charge; `Store::recover` ignores
-failed removals and clears every mark; and `publish` records the final name before renaming, so after a failed
-rename a later delete targets a file that does not exist and leaves the staging file with no row, no mark and no
-charge. This affects ordinary attachments (a deleted photo can leave an untracked file and understated quota)
-and exists without Flare. Flare does not wait for it, because the vault keeps its own filenames and retry
-(4.4). The store change, to be reviewed on its own, is limited to:
+| Where | What it does now |
+| --- | --- |
+| `Store::delete` | commits the row as `Deleting` with a delete mark for each name (staging and final), tries **both**, counts only not-found as removed. Both gone: removes the row, the marks and the one charge in a single transaction and returns `Ok`. Otherwise returns `Err::Io` and keeps the row, the marks and the charge. A repeated call is safe |
+| `Store::recover` | first retries every `Deleting` row and every mark no row accounts for, and never stops start-up on a failure; its orphan walk treats every name in any row, and every surviving mark, as named; the charge is recounted from the rows that remain |
+| `Store::retry_deleting(&mut self) -> R<usize>` | public; at most 16 `Deleting` rows a call, in attachment-ID order after an in-memory cursor, wrapping; the cursor moves past every row attempted, so an obstructed row cannot hold the batch; returns how many remain. **Nothing in production calls it** |
+| `endpoint/tests/attachment_store.rs` | a failed unlink keeps marks and charge, by direct retry and by reopen; a failed publication rename then delete; bounded, fair `retry_deleting` |
 
-| File | Exact change | Reason |
-| --- | --- | --- |
-| `endpoint/src/attachments.rs` | `delete` and `recover` try **both** the staging and the final name; only not-found counts as removed; on any other failure the row stays `Deleting`, the delete mark and the charge stay (**retained, retryable**), and the next open retries; the charge is released only after both removals succeed; a new **public** method `Store::retry_deleting(&mut self) -> R<usize>` retries `Deleting` rows boundedly and **fairly (v9, new 3)**: at most 16 rows a call, taken in a fixed order (by attachment ID) starting after a cursor held in the `Store`, wrapping round to the start; the cursor moves past **every row attempted, whether it succeeded or failed**, so a permanently obstructed row cannot hold the batch, and every `Deleting` row is retried within `ceil(n / 16)` calls; it returns how many remain. The open-time recovery still retries every row and is separate | no untracked file and no early release of quota after a failed unlink or a failed publish rename; a method a later caller can use |
-| tests in `endpoint/` | real unlink failure and failed publication rename then delete: reopen retries; **`retry_deleting` is called directly by the test**, and the tests state that no production caller exists yet, so they prove the method and not periodic behaviour. **Fairness (v9, new 3):** with more than 16 `Deleting` rows (for example 40), the first 16 kept obstructed and a later row unblocked, repeated calls reach and finish that later row and release its quota only once both names are gone; the cursor wraps; a call with fewer than 16 rows attempts all of them | |
+B changes neither `vault.rs`, `SecureModel.kt` nor the native bridge, and it promises retry **at open** and **when
+`retry_deleting` is called**, not periodic retry. Flare relies on this contract (4.4) and needs no further change to
+`attachments.rs` for it.
 
-B does not change `vault.rs`, `SecureModel.kt` or the native bridge, and it promises retry **at open** and **when
-`retry_deleting` is called**, not periodic retry.
-
-**Item B2: the periodic caller of `Store::retry_deleting` (separate, small, owner approval needed; depends on B;
-not a dependency of Flare).**
+**Item B2: the periodic caller of `Store::retry_deleting` (separate, small, owner approval needed; B is merged;
+not a dependency of Flare).** `Store::retry_deleting` exists, but nothing calls it; B2 supplies the caller.
 
 There is **no existing vault maintenance to extend** (v10, new 4). The only `prune` is the engine's `State::prune`
 (`engine.rs:310`), which holds no attachment store, and `Vault::open` is the only place that runs `Store::recover`.
@@ -1943,13 +1937,14 @@ B2 therefore adds a new, additive operation.
 | tests | with Flare absent: an initially failing unlink, the obstruction removed, **no reopen, no queued packet, no local link and internet off, run through the host and vault path rather than a direct call**, and the quota released only after both names are removed; **with more than 16 `Deleting` rows, the first batch permanently obstructed and a later row unblocked, successive ticks (no reopen) retry that later row within `ceil(n / 16)` ticks**; the once-a-minute limit holds across calls | proves the actual caller and its progress |
 
 B2 touches protected files and is not built until the owner approves it. Until it lands, ordinary deletion is retried
-only at open and Flare's own cleanup is unaffected.
+only at open, and Flare's own sweep retries its own `deleting` rows.
 
-**Item C (optional, separate review): store recovery tolerates an obstructed orphan.** In `Store::recover`'s orphan
-walk, a failed unlink of one orphan file is skipped and counted rather than returned, so one stuck file cannot stop
-the app opening. Flare's contract does not need this (the pre-recovery pass and `flare-hold/` of 4.4 cover the
-obstructions a rename can move); it would close only the orphan-walk case in 4.4 "Start-up order" (a name that can be neither removed nor moved), not the `Publishing` rename, which the pass closes for every flare row, `live` ones included. It is listed so that
-nobody adds it to B or to Flare unreviewed.
+**Item C: retired (v12, new 1).** It proposed that `Store::recover`'s orphan walk skip an obstructed orphan so that one
+stuck file could not stop the app opening. With B merged the walk treats every name in any attachment row, and every
+surviving mark, as named, so an obstructed file of a `Deleting` row no longer stops open. The pre-recovery pass keeps
+every Flare file named by its row until both files are gone, so Flare creates no orphan. What would remain is an unmarked
+file in `files/` that no row names and that cannot be unlinked, which neither Flare nor B produces. That is an
+ordinary-store matter with no Flare dependency, and this specification no longer tracks it.
 
 ## 6. Test lists
 
@@ -2170,7 +2165,7 @@ Depends on attachments being as described in 4.1.
    still receiving, with a reused ID in a kind 9 from the same contact (`Collision`) and from another contact (`Refused`) is refused with
    no intent row, and neither it, its file, its rows nor its quota change, including after a crash at the intent
    boundary, after `admit` returns `Duplicate`, and after a snapshot failure; recovery deletes a flare file only for
-   a row with the same chat and manifest hash. **Failure after commit (v6 new 2, v7 new 1 and 2):** fault injection makes `File::create` and then `sync_all` fail inside `Store::admit` after its commit; the vault looks with `attachment_owner`, cleans up the row it finds (same chat and manifest hash), and only then removes the intent row; where `Store::delete` is made to fail as well the intent row stays as `deleting`; after reopening before and after the expiry no unmarked attachment row, file or quota charge survives; the precheck never deletes a foreign attachment. **Lookup failures (v7 new 1):** `attachment_owner` is made to return `Err` (a) at the precheck, (b) after an `admit` that committed its row and then failed, and (c) in the open sweep. In (a) no intent row is written, nothing is acknowledged and the outcome is `Failed`; in (b) the intent row stays, nothing is acknowledged and the sweep finishes the cleanup once the lookup works; in (c) the row is kept and retried. Reopen before and after the expiry: no foreign attachment, file or quota changes, no owned attachment loses its marker, and an existing row with a **different** chat or manifest hash is never deleted (the intent row alone is removed). **File removal (v7 new 2):** (i) a real unlink failure (the staging or final file is replaced by a non-empty directory of the same name so `remove_file` fails with an error other than not-found) during a flare deletion: the `flare_items` row becomes `cleanup`, keeps both names and its bytes in the flare share, and the retry through the periodic sweep and through a reopen finishes it once the obstruction is removed; (ii) a failed publication rename (fault after the final name is recorded) followed by deletion in the same process: the staging file is removed by the vault's own removal and not left behind; (iii) a not-found name counts as removed. In every case, after the retries, neither a staging nor a final file is left that no row names, and no flare row is dropped while a file is outstanding. **Reconciliation (new 6):** a live record with no row becomes
+   a row with the same chat and manifest hash. **Failure after commit (v6 new 2, v7 new 1 and 2):** fault injection makes `File::create` and then `sync_all` fail inside `Store::admit` after its commit; the vault looks with `attachment_owner`, cleans up the row it finds (same chat and manifest hash), and only then removes the intent row; where `Store::delete` returns `Err::Io` as well the intent row stays as `deleting` and the store row stays `Deleting` with its marks and charge; once the obstruction is removed and the store reopened, no attachment row, file, mark or quota charge survives, before and after the expiry; the precheck never deletes a foreign attachment. **Lookup failures (v7 new 1):** `attachment_owner` is made to return `Err` (a) at the precheck, (b) after an `admit` that committed its row and then failed, and (c) in the open sweep. In (a) no intent row is written, nothing is acknowledged and the outcome is `Failed`; in (b) the intent row stays, nothing is acknowledged and the sweep finishes the cleanup once the lookup works; in (c) the row is kept and retried. Reopen before and after the expiry: no foreign attachment, file or quota changes, no owned attachment loses its marker, and an existing row with a **different** chat or manifest hash is never deleted (the intent row alone is removed). **File removal (v7 new 2):** (i) a real unlink failure (the staging or final file is replaced by a non-empty directory of the same name so `remove_file` fails with an error other than not-found) during a flare deletion: `Store::delete` returns `Err::Io`, the store row stays `Deleting` with both marks and its charge, the `flare_items` row stays `deleting` with its bytes in the flare share, the vault removes and moves nothing, and the next sweep (which calls `Store::delete` again) or a reopen (`Store::recover`) finishes the store's deletion once the obstruction is removed, after which the flare row goes; (ii) a failed publication rename (fault after the final name is recorded) followed by deletion in the same process: `Store::delete` removes the staging file named in the row and nothing is left behind; (iii) a not-found name counts as removed (the store's rule); (iv) **bytes counted once (v12, new 1):** throughout (i) the flare share counts the attachment once (`cleanup_bytes`) and the store's counter keeps its charge, neither is released until both files are gone, and the two are never added. In every case, after the retries, neither a staging nor a final file is left that no row names, and no flare row is dropped while the store's row exists. **Reconciliation (new 6):** a live record with no row becomes
    `deleted` or `refused`, keeps its wire expiry, and a previously unseen piece, a fresh manifest envelope and a
    regenerated receipt are still classified and routed (internet-only) before and after another restart.
    Crash injection after the intent row, `admit`, each
@@ -2245,11 +2240,11 @@ Depends on attachments being as described in 4.1.
    measured figures, not asserted.
 12. **Piece ownership (item A, done and merged in `db24d6a`; these tests exist in `vault.rs` and are kept as the completed prerequisite list; runs without Flare):** an ordinary attachment from contact X receiving pieces: (a) pieces from X after the manifest are written, and the same bytes from contact Y with the same ID are refused and change nothing; (b) pieces from X **before** the manifest are held as early rows under X and drained when X's manifest arrives, while pieces from Y before X's manifest are held under Y, are not drained into X's attachment, and are dropped if Y's own manifest never comes; (c) a manifest from Y with the same ID is refused by the existing duplicate check and does not drain X's rows; (d) each case again with a restart between every step; (e) early rows in the old form (no chat) are deleted at open and never drained; (f) the 40-row limit and the one-hour keep still hold; (g) **group regression:** a group attachment, whose event `contact` field carries the group chat ID, receives its pieces before and after its manifest through the same helper and completes, and a piece from another group chat or contact with the same ID is refused; the key and the stored chat use the field's value unchanged; (h) a failed read of the stored chat (an `Err`) writes nothing and drops the piece without deleting anything.
 
-13. **Cleanup of both files (v7 new 2):** covered with 6.3.4. A separate item B test run repeats the real unlink failure and the failed publication rename then delete on an **ordinary** attachment through reopen and a direct call to `Store::retry_deleting`, and asserts no untracked file and no early quota release; the periodic caller is tested only under item B2. **Fair progress (v9, new 3):** 40 `Deleting` rows, the first 16 (by attachment ID) permanently obstructed and the 17th to 40th removable only after the first call; repeated direct calls reach and complete them in `ceil(40 / 16)` calls, with the cursor wrapping and every quota charge released only once both names are gone; the B2 tick test repeats this with no reopen. Until item B lands, an ordinary-attachment test records the current weakness instead and is not asserted as a guarantee.
+13. **Cleanup against the merged store (v7 new 2, v12 new 1):** covered with 6.3.4 and 6.3.16. The merged item B tests (`endpoint/tests/attachment_store.rs`: a failed unlink and a failed publication rename then delete, each retried by a direct `Store::retry_deleting` call and by reopen, and the bounded, fair retry of 40 `Deleting` rows with the first 16 obstructed) cover the store on **ordinary** attachments and are not repeated. Flare's runs assert that the vault agrees with that contract: an `Err::Io` leaves the store row, marks and charge and the flare row `deleting`; `Ok` has released the store's charge before the flare row goes; no untracked file and no early release of either count. Periodic retry through `retry_deleting` is tested only under item B2, because no production caller exists; Flare's own sweep is tested here.
 14. **Early-piece drain at admission (v7 new 3):** with Flare on and no other change: (a) all 5 pieces of a maximum clip arrive before the manifest, then the manifest: the flare is admitted, drained, published and viewable after the view, and the early rows are gone; (b) mixed order (2 pieces early, the manifest, 3 pieces late); (c) the drain completes the file during `admit_flare` and the process restarts before the snapshot stores, so the open sweep removes the half-admitted file with the intent row still in force and no unmarked file, **the early rows are still present**, and the retried manifest drains them again and the flare completes and publishes **with no new piece event**; (d) a storage error injected on the third of five drained pieces (after two succeeded) returns `Failed`, acknowledges nothing, leaves all five early rows, and the retried manifest is admitted cleanly with no leftover file or quota and completes from the same rows; (d2) `publish` succeeds and the snapshot commit then fails: the same result; (d3) a write error from `write_flare_piece` is distinguished from `Dropped` and from `WholeFileFailed` in the returned result; (e) the drain completes a file that fails the whole-file check, or the flare's `E` has passed: the outcome is `Refused`, the file is cleaned up, the record is `refused`, that chat's early rows for the ID are purged; (f) a refused manifest (policy off, cap, share, no room) purges only that chat's early rows; (g) in every case a **second chat's early rows with the same ID are untouched**, are not drained into the first chat's flare and age out normally; (h) an exact replay of an acknowledged piece does not recreate the piece event, so the order tests above are the only route to completion.
 15. **ID collision with an ordinary attachment (v7 new 4):** an ordinary kind 5 manifest from contact X with ID I, one piece, then a kind 9 from X with the same ID I, then the remaining pieces: the kind 9 is acknowledged (its own record class 1, route 1, internet-only receipt) and no `flares` record and no flare intent exist; the ordinary attachment completes and publishes normally, its file, rows and quota unchanged by the collision, before and after a restart between each step; no ownership transfer. The same sequence with the kind 9 arriving **before** the ordinary manifest is refused as a duplicate by the flare record (first manifest wins), also after a restart. Repeat with the kind 9 from another contact Y: it is `Refused` with a record under Y's key, X's remaining pieces still complete, and Y's pieces for the ID are dropped. Also: the index entry is expired but the attachment is still held: the vault's lookup gives `Collision`, with the same result. Known deleted-flare suppression tests (6.3.5) still pass.
-16. **Start-up order and resumable cleanup (v8 new 1 and 2, v9 new 1, v10 new 1 and 3):** (a) an outstanding unlink failure (the staging or final name replaced by a non-empty directory) after the attachment row has gone and the row is `cleanup`: reopen **while the obstruction remains**, repeatedly; each open completes, ordinary messaging works, the name is moved to `flare-hold/`, the flare is unavailable, its bytes stay in the flare share, and once the obstruction is removed the next open or sweep removes the name, the row and the charge; (b) a name that can be neither removed nor moved (the pass's removal and move both made to fail): the saved names and charge stay and the attachment row is not set to `Deleting`; open fails with the "attachment recovery" error **at the branch that actually fails** (assert which: the `Publishing` rename, or the orphan walk), nothing is deleted or released, and a later open succeeds once the obstruction is gone (asserted as the stated limitation, not hidden); (c) crash injection after each of cleanup steps 2, 3 (immediately after `Store::delete` returns, before the state becomes `cleanup`), 4 and 5, each reopened with and without an outstanding unlink failure: the `deleting` row with no attachment row skips `Store::delete`, removes the saved names and ends with no row and no charge; (d) a lookup `Err` during the repeat keeps the row, names and charge; a different current owner for the ID is never deleted and the saved names are not replaced; **(e) interrupted publication (v9, new 1):** for a received flare and, separately, for `prepare_flare`, process death (i) immediately after `PublishRowCommitted` (final name recorded, nothing renamed) and (ii) after a publication rename error, before any cleanup began; each reopened **with the fault still active** (see (e2) for the fixtures): open succeeds, the pass has saved both names and the charge, both files are removed or moved to `flare-hold/`, the attachment row is `Deleting` and then gone, the charge is released after both names are gone, ordinary messaging works, and with an obstruction that a rename can move the same holds across repeated opens; **early rows for the ID are still present** and the retried manifest drains them again; an ordinary attachment in the same database is untouched and an ordinary attachment mid-publication still recovers as before. **(e2) Fixtures (v10, new 3):** (i) *directory fixture*: the final name is occupied by a non-empty directory. This tests unlink failure, the move into `flare-hold/` and repeated opens, and nothing about the recovery rename (recovery sees the final name and marks the row `Published`); (ii) *rename-failure fixture*: the final name is **absent**, the staging file is **present**, and the test-only fault of 5.3 makes the store's rename fail, so recovery really calls `fs::rename`. **Control:** the unchanged store with no pass fails `Vault::open` with the "attachment recovery" error at that rename. With the pass: before `Store::recover` the attachment row is `Deleting` (or gone), open succeeds, ordinary messaging works, no file is recreated, and cleanup completes where removal or a move is possible. Run (ii) for a pending received flare, for an incomplete own preparation, and for **(e3) the live later-piece case (v10, new 1):** the manifest arrives first and the flare goes `live` and `Receiving` with some pieces; later pieces arrive; the last one is made to die at `PublishRowCommitted`, and separately to fail its rename; reopen with the fault still active in each of **three explicit clock cases (v11, new 2)**, `E` the local expiry and `W` the wire expiry (4.4; the envelope check `header.expires_ms > now` runs before the acceptance cache): **(1) `now < E`** (poster clock aligned): open succeeds, selector (d) has saved both names and the charge, the row is `deleting` and then gone, the engine record is `deleted` with both expiries kept, a late piece and a fresh manifest for the ID are acknowledged and dropped, no file is recreated, and a healthy `live` flare and an ordinary attachment beside it are untouched; **(2) `E <= now < W`**, which exists only with a poster clock up to five minutes ahead (`E = now_at_receipt + 24 h`, `W` later): the same suppression holds and the media stays unavailable, the record and acknowledgements as in (1); **(3) `now >= W`**: the record and its acceptance entries are removed at `W`, a late piece and a fresh manifest are refused by the envelope check **without acknowledgement and without a vault event**, and nothing is recreated. Case (2) uses its own fixture (poster five minutes ahead) and is not asserted for an aligned clock. Suppression retention is not extended and the envelope check is not weakened to fit these cases. The same failure **without a restart** (a later piece whose `publish` returns `Err`) runs the tracked cleanup in the same step and reports the ID in `flare_gone`. No part of (e2) or (e3) needs B or C. The owner has allowed the test-only fault (5.3), so the control and every rename-failure case of (ii) and (e3) are **required**, not optional; (f) crash between the pass's steps 2 and 4 (names saved, attachment row not yet `Deleting`): the next open finishes it; (g) a name that can be neither removed nor moved: the saved names and charge stay, the attachment row is not set to `Deleting`, open fails with the "attachment recovery" error (asserted as the stated limit), and a later open succeeds once the obstruction is gone; (h) an `attachment_owner` `Err` and a different owner leave the attachment row and its files alone. None of these needs B or C.
-17. **Helper deletions (v8 new 4):** (a) late-piece whole-file failure: the last piece of a flare fails the whole-file check, with an unlink failure injected: no attachment row is deleted by `Store::finish`, the vault's tracked cleanup holds both names, the row ends `cleanup` and the bytes stay counted, in the same process and after a restart; (b) own preparation failure with an unlink obstruction, and (c) with a failed publication rename (staging name and new final name both in the row): `prepare_flare` leaves the row, reads both names, and the cleanup removes both files, with no file left that no row names; (d) **a failed `send_flare` for one friend runs no cleanup (v9, new 2, v10, new 2, v11, new 1):** a permanent failure leaves the own row, file and charge, marks only that friend *skipped*, and a capacity failure (including the outbox full while history is also full) marks nobody and leaves them *waiting*; a full history alone causes neither; and later friends are sent from the same file; the tracked cleanup runs after `prepare_flare` only for an **abandoned creation** (a crash or failure before the row is `live`, rolled back at once or at open) and for the own-copy deletion policy (expiry, individual delete, "Hide me now", Enhanced security), where the job is cancelled first so a waiting friend never reads a removed file; (e) every `Store::delete` call in `vault.rs` is checked to go through `delete_attachment`, and a flare ID passed to it runs the tracked cleanup while an ordinary ID behaves as before; (f) none of these needs item B, and each passes with the store unchanged.
+16. **Start-up order and resumable cleanup (v8 new 1 and 2, v9 new 1, v10 new 1 and 3):** (a) an outstanding unlink failure (the staging or final name replaced by a non-empty directory) during a flare deletion, so `Store::delete` returned `Err::Io` and the store row is `Deleting`: reopen **while the obstruction remains**, repeatedly; each open completes, ordinary messaging works, the flare is unavailable, the flare row stays `deleting` with its bytes in the flare share, the store row, both marks and the store charge are unchanged and no file is moved, and once the obstruction is removed the next open or sweep ends the store's deletion (both files, row, marks and charge) and then the flare row and its `cleanup_bytes`; (b) an `Err::Db` from the call, or a failed `attachment_owner`, is not taken for an unlink failure or for absence: the flare row, the store row and the charge are kept and nothing is moved or released; an injected `Err::NoSuchAttachment` is re-checked with `attachment_owner` and ends the flare row only if that now returns no row; (c) crash injection after each of cleanup steps 2, 3 and 4. For **step 3 with a genuinely successful deletion** (no obstruction; crash immediately after `Store::delete` returns `Ok`, before the flare row is removed), reopen: the `deleting` row has no attachment row, `Store::delete` is skipped, no file work is done, the flare row goes and `cleanup_bytes` is released, and the store holds no row, mark or charge. For **step 3 with an unlink failure** (crash after `Store::delete` returns `Err::Io`), reopen with the obstruction still there and then without it: the first open keeps the flare row `deleting` and the store row, marks and charge, the second ends the store's deletion and then the flare row. After step 2 and after step 4 each repeat the same; at no point is the flare share below the bytes the store still charges for the same attachment; (d) a lookup `Err` during the repeat keeps the flare row and the charge; a different current owner for the ID is never deleted: the flare row alone is removed and its `cleanup_bytes` released; **(e) interrupted publication (v9, new 1):** for a received flare and, separately, for `prepare_flare`, process death (i) immediately after `PublishRowCommitted` (final name recorded, nothing renamed) and (ii) after a publication rename error, before any cleanup began; each reopened **with the fault still active** (see (e2) for the fixtures): open succeeds, the pass has saved the charge and set the attachment row `Deleting`, `Store::recover` removes both files and then the row, marks and charge, ordinary messaging works, and with an obstruction (the directory fixture) the row, marks and charge stay across repeated opens until it is removed; **early rows for the ID are still present** and the retried manifest drains them again; an ordinary attachment in the same database is untouched and an ordinary attachment mid-publication still recovers as before. **(e2) Fixtures (v10, new 3):** (i) *directory fixture*: the final name is occupied by a non-empty directory. This tests unlink failure, the retained store row and repeated opens, and nothing about the recovery rename (recovery sees the final name and marks the row `Published`); (ii) *rename-failure fixture*: the final name is **absent**, the staging file is **present**, and the test-only fault of 5.3 makes the store's rename fail, so recovery really calls `fs::rename`. **Control:** the unchanged store with no pass fails `Vault::open` with the "attachment recovery" error at that rename. With the pass: before `Store::recover` the attachment row is `Deleting` (or gone), open succeeds, ordinary messaging works, no file is recreated, and cleanup completes where removal is possible. Run (ii) for a pending received flare, for an incomplete own preparation, and for **(e3) the live later-piece case (v10, new 1):** the manifest arrives first and the flare goes `live` and `Receiving` with some pieces; later pieces arrive; the last one is made to die at `PublishRowCommitted`, and separately to fail its rename; reopen with the fault still active in each of **three explicit clock cases (v11, new 2)**, `E` the local expiry and `W` the wire expiry (4.4; the envelope check `header.expires_ms > now` runs before the acceptance cache): **(1) `now < E`** (poster clock aligned): open succeeds, selector (d) has saved the charge, the row is `deleting` and then gone, the engine record is `deleted` with both expiries kept, a late piece and a fresh manifest for the ID are acknowledged and dropped, no file is recreated, and a healthy `live` flare and an ordinary attachment beside it are untouched; **(2) `E <= now < W`**, which exists only with a poster clock up to five minutes ahead (`E = now_at_receipt + 24 h`, `W` later): the same suppression holds and the media stays unavailable, the record and acknowledgements as in (1); **(3) `now >= W`**: the record and its acceptance entries are removed at `W`, a late piece and a fresh manifest are refused by the envelope check **without acknowledgement and without a vault event**, and nothing is recreated. Case (2) uses its own fixture (poster five minutes ahead) and is not asserted for an aligned clock. Suppression retention is not extended and the envelope check is not weakened to fit these cases. The same failure **without a restart** (a later piece whose `publish` returns `Err`) runs the tracked cleanup in the same step and reports the ID in `flare_gone`. No part of (e2) or (e3) needs C (retired); they run against merged B. The owner has allowed the test-only fault (5.3), so the control and every rename-failure case of (ii) and (e3) are **required**, not optional; (f) crash between the pass's steps 2 and 3 (charge saved, attachment row not yet `Deleting`): the next open finishes it; (g) a file that nothing can remove (the directory fixture, with every removal failing): open **succeeds**, because the store keeps the row `Deleting` with its marks and its orphan walk skips the named file; the row, marks and charge stay and nothing is released, and a later open removes them once the obstruction is gone. An unnamed, unmarked obstructed file is not produced by Flare and is not tested; (h) an `attachment_owner` `Err` and a different owner leave the attachment row and its files alone. None of these needs C (retired); they run against merged B.
+17. **Helper deletions (v8 new 4):** (a) late-piece whole-file failure: the last piece of a flare fails the whole-file check, with an unlink failure injected: `Store::finish` deletes no attachment row, the vault's tracked cleanup calls `Store::delete`, which returns `Err::Io`; the store row stays `Deleting` with both marks and its charge, the flare row stays `deleting` and its bytes stay counted, in the same process and after a restart, and once the obstruction is removed the next sweep or open ends both and releases each count once; (b) own preparation failure with an unlink obstruction, the same states, and (c) with a failed publication rename (staging name and new final name both in the row): `prepare_flare` leaves the row, the cleanup calls `Store::delete`, which tries both names (removing both on success, or keeping the `Deleting` row and marks under an obstruction), with no file left that no row names; (d) **a failed `send_flare` for one friend runs no cleanup (v9, new 2, v10, new 2, v11, new 1):** a permanent failure leaves the own row, file and charge, marks only that friend *skipped*, and a capacity failure (including the outbox full while history is also full) marks nobody and leaves them *waiting*; a full history alone causes neither; and later friends are sent from the same file; the tracked cleanup runs after `prepare_flare` only for an **abandoned creation** (a crash or failure before the row is `live`, rolled back at once or at open) and for the own-copy deletion policy (expiry, individual delete, "Hide me now", Enhanced security), where the job is cancelled first so a waiting friend never reads a removed file; (e) every `Store::delete` call in `vault.rs` is checked to go through `delete_attachment`, and a flare ID passed to it runs the tracked cleanup while an ordinary ID behaves as before; (f) these run against the merged store (item B) and need no further store change.
 
 ### 6.4 Plan stage 3: capture and encoders (UI files)
 
