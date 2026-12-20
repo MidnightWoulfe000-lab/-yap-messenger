@@ -1,0 +1,242 @@
+package org.yapmessenger.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
+
+/*
+ * Flare, stage 3: the rules and the in-memory state behind the Flare tab. Nothing here sends or receives anything. It is fed by
+ * the debug-only test feed (FlareFakeFeed) until the mesh stage exists. Nothing is written to the message store: a flare's media
+ * lives in a cache folder that is emptied when the app starts and when Flare is switched off.
+ *
+ * The numbers come from docs/proposals/flare-v1.md (owner answers, 20 December 2026).
+ */
+
+internal enum class FlareKind { Photo, Clip }
+
+/** Where a flare came from: strangers nearby (throwaway name) or a friend (real name, over the internet route). */
+internal enum class FlareSource { Nearby, Friend }
+
+/** The modes a flare is posted in. Both at once is allowed. */
+internal data class FlareModes(val nearby: Boolean, val friends: Boolean) {
+    val any get() = nearby || friends
+}
+
+/** One flare that has arrived on this phone. [file] is Yap's own copy, in the Flare cache folder. */
+internal class FlarePost(
+    val id: String,
+    val kind: FlareKind,
+    val source: FlareSource,
+    /** A throwaway name for [FlareSource.Nearby], the friend's real name for [FlareSource.Friend]. */
+    val posterName: String,
+    /** The throwaway key's id for nearby flares, the friend's contact id for friends' flares. */
+    val posterId: String,
+    val arrivedAt: Long,
+    val file: File?,
+    /** Set when this phone hid the flare or its poster. A later mesh stage reads it and does not pass the flare on. */
+    var doNotPassOn: Boolean = false
+)
+
+/** Why a post was not made. */
+internal enum class PostResult { Posted, FlareOff, NothingChosen, TooOld, TooFast, ClipNotSupported, CaptionTooLong }
+
+/** Why Flare could not be switched on. */
+internal enum class SwitchResult { On, NeedsNearbyMessaging, EnhancedSecurity }
+
+/** The one named check for Enhanced security (see [FlareGate]). */
+internal fun interface EnhancedSecurityCheck { fun isOn(): Boolean }
+
+internal object FlareRules {
+    /** A flare must be shot at most this long before it is posted (owner decision). */
+    const val MAX_CAPTURE_AGE_MS = 2 * 60_000L
+    /** Nearby flares are deleted from Yap's copy this long after they arrived. */
+    const val NEARBY_LIFE_MS = 20 * 60_000L
+    /** Friends' flares last like a story. */
+    const val FRIEND_LIFE_MS = 24 * 60 * 60_000L
+    /** A hidden throwaway name stays hidden as long as the name lasts (it changes after 6 hours). */
+    const val NAME_LIFE_MS = 6 * 60 * 60_000L
+    const val POSTS_PER_WINDOW = 2
+    const val WINDOW_MS = 60_000L
+    const val CLIP_MAX_SECONDS = 15
+
+    /** True when a photo or clip taken at [capturedAt] may still be posted at [now] (both from the same clock). */
+    fun captureFresh(capturedAt: Long, now: Long) = now >= capturedAt && now - capturedAt <= MAX_CAPTURE_AGE_MS
+
+    fun life(source: FlareSource) = if (source == FlareSource.Nearby) NEARBY_LIFE_MS else FRIEND_LIFE_MS
+}
+
+/** A photo or clip just taken by Yap's own camera, with the moment it was taken. There is no way to make one from a gallery picture. */
+internal class FlareDraft private constructor(
+    val kind: FlareKind,
+    val file: File,
+    /** Taken from the phone's monotonic clock, so changing the date cannot make an old picture look new. */
+    val capturedAtElapsed: Long
+) {
+    companion object {
+        /** Only the in-app camera calls this, straight after capture. */
+        fun fromCamera(kind: FlareKind, file: File, capturedAtElapsed: Long) = FlareDraft(kind, file, capturedAtElapsed)
+    }
+}
+
+/** At most [FlareRules.POSTS_PER_WINDOW] posts in any [FlareRules.WINDOW_MS] (2 a minute). */
+internal class PostLimiter {
+    private val times = ArrayDeque<Long>()
+    /** Records a post at [now] and returns true, or returns false (recording nothing) when the limit is reached. */
+    fun tryPost(now: Long): Boolean {
+        while (times.isNotEmpty() && now - times.first() >= FlareRules.WINDOW_MS) times.removeFirst()
+        if (times.size >= FlareRules.POSTS_PER_WINDOW) return false
+        times.addLast(now)
+        return true
+    }
+    fun clear() = times.clear()
+}
+
+/** Whether a phone can encode clips: only with a hardware H.264 or HEVC encoder (otherwise photos only). */
+internal enum class ClipVideo(val mime: String) { Hevc("video/hevc"), Avc("video/avc") }
+
+internal data class EncoderCandidate(val mime: String, val hardware: Boolean)
+
+/** HEVC where a hardware encoder exists, else H.264; null (photos only) when there is neither. Software encoders never count. */
+internal fun chooseClipEncoder(encoders: List<EncoderCandidate>): ClipVideo? = when {
+    encoders.any { it.hardware && it.mime.equals(ClipVideo.Hevc.mime, true) } -> ClipVideo.Hevc
+    encoders.any { it.hardware && it.mime.equals(ClipVideo.Avc.mime, true) } -> ClipVideo.Avc
+    else -> null
+}
+
+/**
+ * Everything the Flare tab shows and decides. The clock is injected (milliseconds) so the rules can be tested.
+ * [now] is one clock for arrival, expiry and switch-off; capture age uses [FlareDraft.capturedAtElapsed] against [elapsed].
+ */
+internal class FlareSession(
+    private val now: () -> Long = System::currentTimeMillis,
+    private val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime,
+    private val enhancedSecurity: EnhancedSecurityCheck = FlareGate.enhancedSecurity,
+    private val delete: (File) -> Unit = { runCatching { it.delete() } },
+    /** The person's saved choice (owner decision: Flare is on by default and the choice survives restarts). */
+    wantedInitially: Boolean = true,
+    /** Called whenever the person's choice changes, so it can be saved. */
+    private val saveChoice: (Boolean) -> Unit = {}
+) {
+    private val all = ArrayList<FlarePost>()
+    private val hiddenPosters = HashMap<String, Long>()
+    private val limiter = PostLimiter()
+    private var revision by mutableIntStateOf(0)
+    private var onSince: Long? = null
+    private var seenCount = 0
+    private var wanted = wantedInitially
+
+    /** Called for a friend's flare that arrived while Flare is on. The Android layer shows the notification. */
+    var onFriendFlare: ((FlarePost) -> Unit)? = null
+
+    /** Whether posting is possible at all (a hardware encoder is not needed for photos). */
+    var clipVideo: ClipVideo? = null
+
+    val on: Boolean get() { revision; return onSince != null }
+
+    /** Whether Enhanced security is on right now (Flare is off and cannot be turned on while it is). */
+    fun enhancedSecurityOn() = enhancedSecurity.isOn()
+
+    /** The person's choice (saved). Flare runs only while this is true, nearby messaging is on and Enhanced security is off. */
+    @Synchronized fun wantsOn(): Boolean { revision; return wanted }
+
+    /** The person turned the Flare switch on. Turning it on is refused while Enhanced security is on or nearby messaging is off. */
+    @Synchronized fun switchOn(nearbyMessagingOn: Boolean): SwitchResult {
+        if (enhancedSecurity.isOn()) return SwitchResult.EnhancedSecurity
+        if (!nearbyMessagingOn) return SwitchResult.NeedsNearbyMessaging
+        choose(true)
+        start()
+        return SwitchResult.On
+    }
+
+    /** The person turned the Flare switch off (or Enhanced security did): the choice is saved as off and every copy is cleared. */
+    @Synchronized fun switchOff() { choose(false); stop() }
+
+    private fun choose(want: Boolean) { if (wanted != want) { wanted = want; saveChoice(want) }; bump() }
+    private fun start() { if (onSince == null) { onSince = now(); seenCount = 0; bump() } }
+    private fun stop() {
+        onSince = null
+        all.forEach { it.file?.let(delete) }
+        all.clear(); hiddenPosters.clear(); limiter.clear(); seenCount = 0
+        bump()
+    }
+
+    /**
+     * Housekeeping, called about once a second and whenever the state changes. Enhanced security switches Flare off and saves that choice.
+     * Flare starts by itself when the saved choice is on (the default) and nearby messaging is on; when nearby messaging goes off it stops
+     * but the choice stays, so it resumes with nearby messaging. Flares that have lived their time are deleted, and old hidden names forgotten.
+     */
+    @Synchronized fun tick(nearbyMessagingOn: Boolean) {
+        if (enhancedSecurity.isOn()) { if (wanted || onSince != null) { choose(false); stop() }; return }
+        if (onSince == null) { if (wanted && nearbyMessagingOn) start(); return }
+        if (!nearbyMessagingOn) { stop(); return }
+        val t = now()
+        val gone = all.filter { t - it.arrivedAt >= FlareRules.life(it.source) }
+        if (gone.isNotEmpty()) { gone.forEach { it.file?.let(delete) }; all.removeAll(gone.toSet()); bump() }
+        if (hiddenPosters.values.removeAll { t - it >= FlareRules.NAME_LIFE_MS }) bump()
+    }
+
+    /** A flare arrived. Ignored when Flare is off or this id is already held. Flares from a hidden poster are kept hidden and never passed on. */
+    @Synchronized fun receive(post: FlarePost): Boolean {
+        if (onSince == null || all.any { it.id == post.id }) { post.file?.let(delete); return false }
+        if (post.source == FlareSource.Nearby && post.posterId in hiddenPosters) post.doNotPassOn = true
+        all += post
+        bump()
+        if (post.source == FlareSource.Friend) onFriendFlare?.invoke(post)
+        return true
+    }
+
+    /** What the feed shows, newest first: expired flares and hidden posters left out. */
+    @Synchronized fun visible(): List<FlarePost> {
+        revision
+        val t = now()
+        return all.filter { t - it.arrivedAt < FlareRules.life(it.source) && !(it.source == FlareSource.Nearby && it.posterId in hiddenPosters) }
+            .sortedByDescending { it.arrivedAt }
+    }
+
+    /** Flares not looked at yet: the tab dot. */
+    @Synchronized fun unseen(): Int { revision; return (visible().size - seenCount).coerceAtLeast(0) }
+    @Synchronized fun markSeen() { seenCount = visible().size; bump() }
+
+    /** The flare itself, hidden and marked not to be passed on. */
+    @Synchronized fun hideFlare(id: String) { all.firstOrNull { it.id == id }?.doNotPassOn = true; bump() }
+
+    /** Hides a throwaway name on this phone until the name changes. Everything from that name is marked not to be passed on. */
+    @Synchronized fun hidePoster(posterId: String) {
+        hiddenPosters[posterId] = now()
+        all.filter { it.source == FlareSource.Nearby && it.posterId == posterId }.forEach { it.doNotPassOn = true }
+        seenCount = seenCount.coerceAtMost(visible().size)
+        bump()
+    }
+
+    @Synchronized fun isHidden(posterId: String) = posterId in hiddenPosters
+    @Synchronized fun heldPosts(): List<FlarePost> = all.toList()
+
+    /**
+     * Posting from a draft taken by the camera. Refuses an old picture (checked now, at post time), a flare when Flare is off, no mode
+     * chosen, a clip on a phone without a hardware encoder, and more than 2 a minute. Nothing is sent in this stage.
+     */
+    @Synchronized fun post(draft: FlareDraft, modes: FlareModes, caption: String = ""): PostResult {
+        if (onSince == null) return PostResult.FlareOff
+        if (enhancedSecurity.isOn()) return PostResult.FlareOff
+        if (!modes.any) return PostResult.NothingChosen
+        if (FlareCaptions.check(caption) == CaptionCheck.TooLong) return PostResult.CaptionTooLong
+        if (!FlareRules.captureFresh(draft.capturedAtElapsed, elapsed())) return PostResult.TooOld
+        if (draft.kind == FlareKind.Clip && clipVideo == null) return PostResult.ClipNotSupported
+        if (!limiter.tryPost(now())) return PostResult.TooFast
+        return PostResult.Posted
+    }
+
+    private fun bump() { revision++ }
+}
+
+/**
+ * Flare's one view of Enhanced security. Yap has no single "Enhanced security" state yet: it is a settings page of separate options
+ * (app lock, hidden names, notification text, Tor), and "Hide me now" does not exist. The protected files that would hold such a
+ * state cannot change in this stage, so this stub answers "off" until the mesh stage adds it. Every place that must switch Flare off
+ * for Enhanced security goes through [FlareSession]'s [EnhancedSecurityCheck], which is built here.
+ */
+internal object FlareGate {
+    @Volatile var enhancedSecurityOn: Boolean = false
+    val enhancedSecurity = EnhancedSecurityCheck { enhancedSecurityOn }
+}
