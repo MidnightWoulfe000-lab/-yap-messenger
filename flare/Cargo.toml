@@ -1,0 +1,17 @@
+[package]
+name = "yap-flare"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+description = "Flare engine: pure logic for nearby photo and clip sharing (stage 2 of the Flare plan)"
+
+[dependencies]
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal.git", rev = "257105c55a7389ca6b1e85185e2769465e6729f1" }
+rand = "=0.9.4"
+sha2 = "=0.10.9"
+
+# Debug-mode curve code is slow; optimise the dependencies (not this crate) in the test profile,
+# as the endpoint does.
+[profile.dev.package."*"]
+opt-level = 2
