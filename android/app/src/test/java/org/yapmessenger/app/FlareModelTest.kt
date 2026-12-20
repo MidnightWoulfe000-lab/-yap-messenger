@@ -286,3 +286,53 @@ class FlareModelTest {
         assertTrue(FlareImage.hasMetadata(exif)); assertFalse(FlareImage.hasMetadata(clean))
     }
 }
+
+class FlareFriendsTest {
+    @Test fun friendsFlaresFollowTheChoiceAndEnhancedSecurityOnly() {
+        assertTrue(FlareFriendsPolicy.allowed(wanted = true, enhanced = false))
+        assertFalse(FlareFriendsPolicy.allowed(wanted = true, enhanced = true))
+        assertFalse(FlareFriendsPolicy.allowed(wanted = false, enhanced = false))
+    }
+
+    @Test fun theFirstAnswerShowsAgainWhatAnEarlierSwitchOffHidAndNothingElse() {
+        assertEquals(FlarePolicyCall(true, showAgain = true), FlareFriendsPolicy.next(null, wanted = true, enhanced = false))
+        assertEquals(FlarePolicyCall(false), FlareFriendsPolicy.next(null, wanted = false, enhanced = false))
+        assertNull(FlareFriendsPolicy.next(true, wanted = true, enhanced = false))
+    }
+
+    @Test fun switchingOffCancelsSendsAndHidesWhileEnhancedSecurityDeletes() {
+        assertEquals(FlarePolicyCall(false, cancelSends = true, hideHeld = true), FlareFriendsPolicy.next(true, wanted = false, enhanced = false))
+        assertEquals(FlarePolicyCall(false, cancelSends = true, deleteHeld = true), FlareFriendsPolicy.next(true, wanted = true, enhanced = true))
+        assertEquals(FlarePolicyCall(true, showAgain = true), FlareFriendsPolicy.next(false, wanted = true, enhanced = false))
+    }
+
+    @Test fun onlyFlaresWithinTheFriendsLimitsAreSentToFriends() {
+        assertEquals("image/webp", FlareFriendsLimits.mimeFor(FlareKind.Photo, 102_400))
+        assertNull(FlareFriendsLimits.mimeFor(FlareKind.Photo, 102_401))
+        assertEquals("video/mp4", FlareFriendsLimits.mimeFor(FlareKind.Clip, 256_000))
+        assertNull(FlareFriendsLimits.mimeFor(FlareKind.Clip, 256_001))
+        assertNull(FlareFriendsLimits.mimeFor(FlareKind.Photo, 0))
+    }
+
+    @Test fun theHeldListLeavesOutHiddenAndUnfinishedFlares() {
+        val view = org.json.JSONObject("""{"flares":{"items":[
+            {"id":"a","own":false,"kind":1,"mime":"image/webp","contact":"c1","posted":5,"hidden":false,"ready":true},
+            {"id":"b","own":false,"kind":1,"mime":"image/webp","contact":"c1","posted":6,"hidden":true,"ready":true},
+            {"id":"c","own":false,"kind":3,"mime":"video/mp4","contact":"c2","posted":7,"hidden":false,"ready":false},
+            {"id":"d","own":true,"kind":3,"mime":"video/mp4","contact":"flare.own","posted":8,"hidden":false,"ready":true}]}}""")
+        val held = FlareFriendsView.held(view)
+        assertEquals(listOf("a", "d"), held.map { it.id })
+        assertEquals(FlareKind.Clip, held.last().kind)
+        assertTrue(held.last().own)
+    }
+
+    @Test fun droppingAFriendsFlareDeletesItsFileAndLeavesNearbyOnesAlone() {
+        val deleted = mutableListOf<File>()
+        val s = FlareSession({ 1_000_000L }, { 5_000L }, { false }, { deleted += it }, true).apply { switchOn(true) }
+        s.receive(FlarePost("f", FlareKind.Photo, FlareSource.Friend, "A", "c1", 1_000_000L, File("f.webp")))
+        s.receive(FlarePost("n", FlareKind.Photo, FlareSource.Nearby, "T", "t", 1_000_000L, File("n.webp")))
+        s.drop(setOf("f", "n"))
+        assertEquals(listOf("n"), s.heldPosts().map { it.id })
+        assertEquals(listOf(File("f.webp")), deleted)
+    }
+}

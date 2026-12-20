@@ -92,7 +92,7 @@ fn endpoint_call(input: &str, now: u64) -> Result<String> {
             check_path(path)?;
             let key = parse_key(&request["args"]["key"])?;
             ensure!(open.len() < 16, "too many open endpoint databases");
-            let vault = Vault::open(std::path::Path::new(path), &key)?;
+            let vault = Vault::open_at(std::path::Path::new(path), &key, now)?;
             *counter += 1;
             open.insert(*counter, vault);
             Ok(json!({"ok":true,"handle":*counter}).to_string())

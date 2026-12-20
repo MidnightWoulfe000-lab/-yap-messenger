@@ -116,7 +116,7 @@ internal fun goneIn(ms: Long): String = when {
 
 /**
  * The Flare tab: the switch, the feed, and the way to post. [replyable] says whether a friend's flare can open a chat with them.
- * Everything here works on [session]; in this stage nothing is sent and the only source of flares is the debug-only test feed.
+ * Everything here works on [session]. Flares for friends go over the internet route; sending to people nearby is built in a later stage, and the debug-only test feed still supplies made-up flares.
  */
 @Composable
 internal fun FlareScreen(
@@ -124,7 +124,9 @@ internal fun FlareScreen(
     meshEnabled: Boolean,
     replyable: (FlarePost) -> Boolean,
     back: () -> Unit,
-    openChat: (FlarePost) -> Unit
+    openChat: (FlarePost) -> Unit,
+    /** Sends a posted flare to friends over the internet route; [done] gets null when it was queued, or the reason. */
+    postToFriends: (FlareKind, ByteArray, (String?) -> Unit) -> Unit = { _, _, done -> done("Flares to friends are not available here.") }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -241,7 +243,14 @@ internal fun FlareScreen(
                         val burned = if (d.kind == FlareKind.Photo && FlareCaptions.check(caption) == CaptionCheck.Ok)
                             withContext(Dispatchers.Default) { FlareCaptions.burnIn(d.file.readBytes(), caption, position) } else null
                         when (session.post(d, modes, caption)) {
-                            PostResult.Posted -> { d.file.delete(); draft = null; message = if (burned != null) "Posted with your caption. Nothing is sent yet in this test build." else "Posted. Nothing is sent yet in this test build." }
+                            PostResult.Posted -> {
+                                val bytes = burned ?: withContext(Dispatchers.IO) { runCatching { d.file.readBytes() }.getOrNull() }
+                                d.file.delete(); draft = null
+                                val nearbyNote = if (modes.nearby) " Sending to people nearby is not built yet." else ""
+                                if (modes.friends && bytes != null) {
+                                    postToFriends(d.kind, bytes) { error -> message = (error ?: "Sent to your friends.") + nearbyNote }
+                                } else message = (if (burned != null) "Posted with your caption." else "Posted.") + nearbyNote
+                            }
                             PostResult.TooOld -> { d.file.delete(); draft = null; message = "That was taken more than 2 minutes ago, so it can't be posted. Take a new one." }
                             PostResult.TooFast -> message = "You can post 2 flares a minute. Try again in a moment."
                             PostResult.FlareOff -> { d.file.delete(); draft = null; message = "Flare is off." }

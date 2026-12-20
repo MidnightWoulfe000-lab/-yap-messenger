@@ -313,6 +313,57 @@ impl Yam1 {
     }
 }
 
+/// Largest plaintext of a friends flare photo (flare engine specification 4.1).
+pub const FLARE_PHOTO_MAX: u64 = 102_400;
+/// Largest plaintext of a friends flare clip (4.1): 4 segments, 256,064 encrypted bytes.
+pub const FLARE_CLIP_MAX: u64 = 256_000;
+pub const FLARE_MIME_WEBP: &str = "image/webp";
+pub const FLARE_MIME_JPEG: &str = "image/jpeg";
+pub const FLARE_MIME_MP4: &str = "video/mp4";
+
+/// Why a manifest is not a friends flare.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotFlare {
+    /// A flare is a photo (kind 1) or a clip held as a file (kind 3), in the small class.
+    Kind,
+    Thumbnail,
+    VoiceLength,
+    Name,
+    Mime,
+    Size,
+    Equations,
+}
+
+/// The field contract of a friends flare's manifest (flare engine specification 4.1). Additive: it
+/// changes neither `Yam1::encode` nor `Yam1::decode`.
+pub fn check_flare_manifest(m: &Yam1) -> Result<(), NotFlare> {
+    if m.class != CLASS_SMALL {
+        return Err(NotFlare::Kind);
+    }
+    if !m.thumb.is_empty() {
+        return Err(NotFlare::Thumbnail);
+    }
+    if m.voice_ms != 0 {
+        return Err(NotFlare::VoiceLength);
+    }
+    if !m.name.is_empty() {
+        return Err(NotFlare::Name);
+    }
+    let limit = match (m.kind, m.mime.as_str()) {
+        (KIND_PHOTO, FLARE_MIME_WEBP | FLARE_MIME_JPEG) => FLARE_PHOTO_MAX,
+        (KIND_FILE, FLARE_MIME_MP4) => FLARE_CLIP_MAX,
+        (KIND_PHOTO | KIND_FILE, _) => return Err(NotFlare::Mime),
+        _ => return Err(NotFlare::Kind),
+    };
+    if m.plaintext_size == 0 || m.plaintext_size > limit {
+        return Err(NotFlare::Size);
+    }
+    if !m.equations_hold() {
+        return Err(NotFlare::Equations);
+    }
+    Ok(())
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {

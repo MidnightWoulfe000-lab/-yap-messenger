@@ -112,6 +112,7 @@ internal object FlareRuntime {
         })
         return FlareSession(wantedInitially = FlarePrefs.wanted(app), saveChoice = { FlarePrefs.setWanted(app, it) }).also { s ->
             s.clipVideo = FlareEncoders.choose()
+            SecureModel.get(app).flareSession = s
             s.onFriendFlare = { post -> if (FlareAlerts.due(post.source, started > 0, NotificationSettings.messages(app))) FlareAlerts.show(app, post) }
             session = s
         }
@@ -120,11 +121,14 @@ internal object FlareRuntime {
     /** Starts or stops the background loop to match whether Flare is on. Safe to call often. */
     fun sync(context: Context, s: FlareSession = session(context)) {
         val app = context.applicationContext
+        // Friends flares follow the person's choice and Enhanced security, not nearby messaging.
+        SecureModel.get(app as Application).flareFriendsPolicy(s.wantsOn(), s.enhancedSecurityOn())
         if (s.on && job?.isActive != true) {
             job = scope.launch {
                 var next = 0L
                 while (isActive && s.on) {
                     s.tick(nearbyOn)
+                    SecureModel.get(app as Application).flareFriendsPolicy(s.wantsOn(), s.enhancedSecurityOn())
                     if (FlarePrefs.testFeed(app) && System.currentTimeMillis() >= next) {
                         FlareFakeFeed.deliver(app, s, if (next == 0L) 3 else 1)
                         next = System.currentTimeMillis() + FlareFakeFeed.EVERY_MS

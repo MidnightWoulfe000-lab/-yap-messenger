@@ -52,6 +52,8 @@ internal interface YapAppHost {
     val searching: Boolean
     val status: String
     val meshEnabled: Boolean
+    /** Sends a flare to every friend over the internet route; [done] gets null when it was queued, or the reason. */
+    fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = done("Flares to friends are not available here.")
     /** Nearby messaging is running only for a pairing in progress. */
     val pairingOnly: Boolean get() = false
     val localPeers: Int
@@ -188,6 +190,7 @@ private fun rememberSecureAppHost(
             override val searching get() = secure.searching
             override val status get() = secure.status
             override val meshEnabled get() = secure.meshEnabled
+            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = secure.postFriendsFlare(kind, data, done)
             override val pairingOnly get() = secure.pairingOnly
             override val localPeers get() = secure.localPeers
             override val localLinks get() = secure.localLinks
@@ -682,7 +685,8 @@ internal fun YapAppContent(
                         // A friend's flare can open that friend's chat only when they are a real contact on this phone.
                         replyable = { post -> post.source == FlareSource.Friend && snapshot.contacts.any { it.id == post.posterId } },
                         back = { back() },
-                        openChat = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" }
+                        openChat = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" },
+                        postToFriends = { kind, data, done -> host.postFriendsFlare(kind, data, done) }
                     )
                 }
                 "network" -> NetworkScreen(

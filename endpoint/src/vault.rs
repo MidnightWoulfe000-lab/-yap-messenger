@@ -32,6 +32,11 @@ use yap_sqlcipher::{
     set_erasure_pending,
 };
 
+mod flare;
+#[cfg(test)]
+mod flare_tests;
+use flare::Kept;
+
 const STATE_KEY: &str = "endpoint.state.v1";
 const SETTINGS_KEY: &str = "host.settings.v1";
 const PHOTO_KEY: &str = "profile.photo.v1";
@@ -64,6 +69,8 @@ pub struct Vault {
     /// between two runs.
     last_maintained: Option<Instant>,
     maintain_every: Duration,
+    #[cfg(test)]
+    hooks: flare::Hooks,
 }
 
 #[derive(Deserialize)]
@@ -153,10 +160,19 @@ impl Vault {
     /// Opens or creates the database. A wrong key or a damaged file is an error. If a key
     /// deletion was left half-finished by a stop or crash, the log is cleaned first.
     pub fn open(path: &Path, key: &Key) -> Result<Self> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        Self::open_at(path, key, now)
+    }
+
+    /// As `open`, with the clock the start-up sweep of friends flares judges expiry by.
+    pub fn open_at(path: &Path, key: &Key, now: u64) -> Result<Self> {
         let conn = open(path, key, ENDPOINT_SQL)?;
         // The nearby carrier writes the same file from another connection.
         conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
         finish_erasure(&conn)?;
+        flare::create_tables(&conn)?;
         let mut store = Store::attach(conn, &path.with_extension("attachments"), ATTACHMENT_SPACE)
             .map_err(|e| anyhow!("attachment folder: {e:?}"))?;
         let saved: Option<i64> = store
@@ -168,22 +184,30 @@ impl Vault {
         if let Some(limit) = saved {
             store.limit = limit as u64;
         }
-        store
+        let mut vault = Self {
+            store,
+            last_maintained: None,
+            maintain_every: Duration::from_secs(60),
+            #[cfg(test)]
+            hooks: Default::default(),
+        };
+        // The order at open is fixed (4.4): Flare's pre-recovery pass, then the store's recovery,
+        // then Flare's sweep, all before the first view is built.
+        vault.flare_prerecovery()?;
+        vault
+            .store
             .recover()
             .map_err(|e| anyhow!("attachment recovery: {e:?}"))?;
         // Early pieces used to be kept as `early.<id>.<offset>`, with no chat. Nobody can say whose
         // they were, so they are dropped and never applied. (New rows are `early.<chat>.<id>.<offset>`,
         // which always has at least three dots.)
-        store.conn.execute(
+        vault.store.conn.execute(
             "DELETE FROM meta WHERE key LIKE 'early.%'
              AND length(key) - length(replace(key, '.', '')) = 2",
             [],
         )?;
-        Ok(Self {
-            store,
-            last_maintained: None,
-            maintain_every: Duration::from_secs(60),
-        })
+        vault.flare_open_sweep(now);
+        Ok(vault)
     }
 
     fn state(&self) -> Result<Option<State>> {
@@ -506,8 +530,17 @@ impl Vault {
             "attachment_maintain" => {
                 return Ok(json!({"ok":true,"data":self.attachment_maintain()}));
             }
+            "flare_media" => {
+                let id = id_of(request.args.get("id").and_then(Value::as_str).unwrap_or(""))?;
+                return Ok(json!({"ok":true,"data":self.flare_media(&id, now)?}));
+            }
             "attachment_get" => {
                 let id = id_of(request.args.get("id").and_then(Value::as_str).unwrap_or(""))?;
+                // A flare is served only while it is held, not hidden and not expired. Where that
+                // cannot be read, it is refused.
+                if self.is_flare(&id)? {
+                    self.flare_servable(&id, now)?;
+                }
                 let (plain, m) = self.open_attachment(&id)?;
                 return Ok(json!({"ok":true,"data":{"bytes":bytes::encode(&plain),
                     "mime":m.mime,"kind":m.kind,"name":m.name,"voice_ms":m.voice_ms}}));
@@ -544,13 +577,16 @@ impl Vault {
         } else {
             args
         };
-        let result = self.step(&request.op, &args, now);
+        let result = match self.flare_dispatch(&request.op, &args, now) {
+            Some(result) => result,
+            None => self.step(&request.op, &args, now),
+        };
         if result.is_err()
             && sending
             && let Some(id) = args.get("local_id").and_then(Value::as_str)
             && let Ok(id) = id_of(id)
         {
-            let _ = self.store.delete(&id, None);
+            self.delete_attachment(&id);
         }
         let (data, mut view) = result?;
         if let Some(v) = self.send_names(&view, now)? {
@@ -572,12 +608,24 @@ impl Vault {
             view = v;
         }
         self.add_attachments(&mut view);
+        self.add_flares(&mut view, now);
         Self::hide_profile_files(&mut view);
         Ok(json!({"ok":true,"view":view,"data":data}))
     }
 
     /// One engine operation: run it, apply what it says about attachments, commit the new state.
     fn step(&mut self, op: &str, args: &Value, now: u64) -> Result<(Value, Value)> {
+        self.step_with(op, args, now, &mut |_, _| Ok(()))
+    }
+
+    /// As `step`, with `extra` run inside the snapshot's own transaction (it sees the engine's answer).
+    fn step_with(
+        &mut self,
+        op: &str,
+        args: &Value,
+        now: u64,
+        extra: &mut dyn FnMut(&yap_sqlcipher::rusqlite::Transaction<'_>, &Value) -> Result<()>,
+    ) -> Result<(Value, Value)> {
         let mut state = self.state()?;
         // "init" on an existing identity is a plain view: the identity is never replaced.
         let op = if op == "init" && state.is_some() {
@@ -593,6 +641,9 @@ impl Vault {
             .as_object_mut()
             .and_then(|m| m.remove("_meta"))
             .filter(|_| op == "backup_restore");
+        // Friends flares: the vault's part (admission, drain, later pieces) runs before the snapshot
+        // is stored and the view is built. A failure returns the error, acknowledging nothing.
+        let plan = self.flare_before_commit(&mut state, &data, now)?;
         let view = state.view()?;
         let queued = state.take_new_outbox();
         let kept = state.outbox_keys();
@@ -601,7 +652,10 @@ impl Vault {
         }
         let snapshot = serde_json::to_vec(&state)?;
         // Stored first: if the commit below fails, the sender's resend finds the bytes already there.
-        if let Some(event) = data.get("attachment").filter(|e| e.is_object()) {
+        if let Some(event) = data
+            .get("attachment")
+            .filter(|e| e.is_object() && e.get("flare").is_none())
+        {
             self.apply_event(event, now);
         }
         let deletes_keys = matches!(op, "retire" | "clear_history");
@@ -618,44 +672,60 @@ impl Vault {
                 .conn
                 .execute("DELETE FROM meta WHERE key LIKE 'nospace.%'", [])?;
         }
-        let tx = self.store.conn.transaction()?;
-        sync_outbox(&tx, &queued, &kept, now)?;
-        sync_group_log(&tx, &state, now)?;
-        sync_join_requests(&tx, &state, now)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
-            params![STATE_KEY, snapshot],
-        )?;
-        if let Some(meta) = restored_meta {
-            let name: String = meta["name"]
-                .as_str()
-                .unwrap_or("")
-                .chars()
-                .filter(|c| !c.is_control())
-                .collect();
-            let name: String = name.trim().chars().take(32).collect();
-            if !name.is_empty() {
-                tx.execute(
-                    "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
-                    params![PROFILE_NAME_KEY, name.as_bytes()],
-                )?;
+        let committed = (|| -> Result<()> {
+            let tx = self.store.conn.transaction()?;
+            sync_outbox(&tx, &queued, &kept, now)?;
+            sync_group_log(&tx, &state, now)?;
+            sync_join_requests(&tx, &state, now)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                params![STATE_KEY, snapshot],
+            )?;
+            if let Some(meta) = &restored_meta {
+                let name: String = meta["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect();
+                let name: String = name.trim().chars().take(32).collect();
+                if !name.is_empty() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                        params![PROFILE_NAME_KEY, name.as_bytes()],
+                    )?;
+                }
+                if let Some(photo) = meta["photo"].as_str()
+                    && let Ok(photo) = bytes::decode(photo, SMALL_PLAINTEXT_MAX)
+                    && !photo.is_empty()
+                {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
+                        params![PHOTO_KEY, photo],
+                    )?;
+                }
             }
-            if let Some(photo) = meta["photo"].as_str()
-                && let Ok(photo) = bytes::decode(photo, SMALL_PLAINTEXT_MAX)
-                && !photo.is_empty()
-            {
-                tx.execute(
-                    "INSERT OR REPLACE INTO meta(key, bval) VALUES (?1, ?2)",
-                    params![PHOTO_KEY, photo],
-                )?;
+            if deletes_keys {
+                set_erasure_pending(&tx, now as i64)?;
             }
+            Vault::flare_in_tx(&tx, &plan)?;
+            extra(&tx, &data)?;
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(error) = committed {
+            // Whatever this step admitted (its `pending` rows and the files its own `admit` made) is
+            // rolled back before the error is returned; a power cut is finished by the next open.
+            if !error.is::<flare::Crash>() {
+                for id in &plan.live {
+                    let _ = self.flare_cleanup(id);
+                }
+            }
+            return Err(error);
         }
-        if deletes_keys {
-            set_erasure_pending(&tx, now as i64)?;
-        }
-        tx.commit()?;
+        self.flare_after_commit(&plan, &mut data)?;
         for id in doomed {
-            let _ = self.store.delete(&id, None);
+            self.delete_attachment(&id);
         }
         // "Delete for me" and "Clear this chat" remove the files of the messages they removed.
         for id in data
@@ -665,7 +735,7 @@ impl Vault {
             .flatten()
             .filter_map(|v| v.as_str().and_then(|s| id_of(s).ok()))
         {
-            let _ = self.store.delete(&id, None);
+            self.delete_attachment(&id);
         }
         if deletes_keys {
             // Best effort here; the marker survives a failure and every start retries it.
@@ -693,6 +763,18 @@ impl Vault {
     /// Encrypts a file, keeps it in the store as the sender's own copy and returns the arguments
     /// of the engine's `send_attachment`.
     fn prepare_attachment(&mut self, args: &Value, now: u64) -> Result<Value> {
+        self.prepare_attachment_with(args, now, false)
+    }
+
+    /// As `prepare_attachment`. With `keep_on_failure` (only `prepare_flare` asks for it) a failed
+    /// write or publication leaves the row and both files where they are and returns [`Kept`], so the
+    /// flare's tracked cleanup removes them and no file is ever left that no row names.
+    fn prepare_attachment_with(
+        &mut self,
+        args: &Value,
+        now: u64,
+        keep_on_failure: bool,
+    ) -> Result<Value> {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
         // A group attachment is kept under the group's id, as a chat of its own.
         let contact = if text("contact").is_empty() {
@@ -761,7 +843,10 @@ impl Vault {
             .write_range(&id, 0, &encrypted, None)
             .and_then(|_| self.store.finish(&id, |_| true, None));
         if stored != Ok(PUBLISHED) {
-            let _ = self.store.delete(&id, None);
+            if keep_on_failure {
+                return Err(anyhow::Error::new(Kept(id)));
+            }
+            self.delete_attachment(&id);
             return Err(anyhow!("attachment could not be stored: {stored:?}"));
         }
         let mut offset = 0u32;
@@ -1148,7 +1233,7 @@ impl Vault {
                     .flatten()
                     .filter_map(|v| v.as_str().and_then(|s| id_of(s).ok()))
                 {
-                    let _ = self.store.delete(&id, None);
+                    self.delete_attachment(&id);
                 }
                 latest = Some(v);
             }
@@ -1235,7 +1320,7 @@ impl Vault {
                 Ok((_, v)) => latest = Some(v),
                 Err(_) => {
                     if let Some(local) = prepared["local_id"].as_str().and_then(|l| id_of(l).ok()) {
-                        let _ = self.store.delete(&local, None);
+                        self.delete_attachment(&local);
                     }
                     continue;
                 }
@@ -1526,19 +1611,22 @@ impl Vault {
                 continue;
             }
             let key = bytes::decode(packet["key"].as_str().unwrap_or(""), 48)?;
-            let row: Option<Vec<u8>> = self
-                .store
-                .conn
-                .query_row(
-                    "SELECT envelope FROM outbox WHERE relay_key = ?1",
-                    [&key],
-                    |r| r.get(0),
-                )
-                .ok();
+            // The row is read from the table the packet's route names (4.2).
+            let internet = packet["route"] == "internet";
+            let sql = if internet {
+                "SELECT envelope FROM outbox_internet WHERE relay_key = ?1"
+            } else {
+                "SELECT envelope FROM outbox WHERE relay_key = ?1"
+            };
+            let row: Option<Vec<u8>> = self.store.conn.query_row(sql, [&key], |r| r.get(0)).ok();
             if let Some(raw) = row {
                 let envelope = Envelope::decode(&raw)
                     .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
-                filled.push(json!({"kind":"envelope","contact":packet["contact"],"destination":bytes::encode(&envelope.header().destination),"key":packet["key"],"bytes":bytes::encode(&raw)}));
+                let mut out = json!({"kind":"envelope","contact":packet["contact"],"destination":bytes::encode(&envelope.header().destination),"key":packet["key"],"bytes":bytes::encode(&raw)});
+                if internet {
+                    out["route"] = json!("internet");
+                }
+                filled.push(out);
             }
         }
         *list = filled;
@@ -1558,6 +1646,11 @@ impl Vault {
 /// Writes new envelopes to `outbox` and `outbox_state` (all copies available, none spent) and
 /// removes rows the engine no longer lists, with their state and reservations, in one
 /// transaction with the snapshot. Copy counts are changed only by the offer code.
+///
+/// An envelope the engine routes to the internet only (a friends flare and its receipts) goes to
+/// `outbox_internet` instead, a table the nearby code never reads, so such a row can never be listed
+/// in an `OFFER`, given a stamp or sent on the mesh (4.2). The rows the engine no longer lists are
+/// removed from both tables against the same set of keys.
 fn sync_outbox(
     tx: &yap_sqlcipher::rusqlite::Transaction<'_>,
     queued: &[engine::NewOutbox],
@@ -1568,6 +1661,21 @@ fn sync_outbox(
         let envelope = Envelope::decode(&item.bytes)
             .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
         let header = envelope.header();
+        if item.route == 1 {
+            tx.execute(
+                "INSERT OR IGNORE INTO outbox_internet(relay_key, chat_id, message_id, created_ms, expires_ms, envelope)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    item.key,
+                    item.contact.as_bytes(),
+                    item.message_id.as_bytes(),
+                    item.created as i64,
+                    header.expires_ms as i64,
+                    item.bytes
+                ],
+            )?;
+            continue;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO outbox(relay_key, chat_id, message_id, class, starting_copies, created_ms, expires_ms, envelope)              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
@@ -1597,6 +1705,13 @@ fn sync_outbox(
         )?;
         tx.execute("DELETE FROM outbox_state WHERE relay_key = ?1", [key])?;
         tx.execute("DELETE FROM outbox WHERE relay_key = ?1", [key])?;
+    }
+    let internet: Vec<Vec<u8>> = {
+        let mut q = tx.prepare("SELECT relay_key FROM outbox_internet")?;
+        q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+    };
+    for key in internet.iter().filter(|k| !kept.contains(*k)) {
+        tx.execute("DELETE FROM outbox_internet WHERE relay_key = ?1", [key])?;
     }
     Ok(())
 }

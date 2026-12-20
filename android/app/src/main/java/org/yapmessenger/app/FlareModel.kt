@@ -193,6 +193,16 @@ internal class FlareSession(
         return true
     }
 
+    /** The endpoint no longer holds or shows these friends' flares (expired, deleted or hidden): their copies go from the feed and the cache. */
+    @Synchronized fun drop(ids: Set<String>) {
+        val gone = all.filter { it.source == FlareSource.Friend && it.id in ids }
+        if (gone.isEmpty()) return
+        gone.forEach { it.file?.let(delete) }
+        all.removeAll(gone.toSet())
+        seenCount = seenCount.coerceAtMost(visible().size)
+        bump()
+    }
+
     /** What the feed shows, newest first: expired flares and hidden posters left out. */
     @Synchronized fun visible(): List<FlarePost> {
         revision
