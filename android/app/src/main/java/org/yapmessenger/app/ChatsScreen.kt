@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -112,6 +113,10 @@ internal fun ChatsScreen(
     meshActive: Boolean = false,
     openProfile: () -> Unit = {},
     openNetwork: () -> Unit = {},
+    /** The Flare tab: shown only when [flareShown], with a dot while there are flares not yet looked at. */
+    flareShown: Boolean = false,
+    flareDot: Boolean = false,
+    openFlare: () -> Unit = {},
     dismissWaiting: (String) -> Unit = {},
     prefs: ChatPrefs = remember { ChatPrefs() },
     clearHistory: ((List<String>) -> Unit)? = null,
@@ -192,6 +197,27 @@ internal fun ChatsScreen(
             ) {
                 Box(Modifier.weight(1f)) {
                     Wordmark(46.dp)
+                }
+                if (!showArchived && flareShown) {
+                    Box(Modifier.size(48.dp)) {
+                        Surface(
+                            onClick = openFlare,
+                            shape = CircleShape,
+                            color = YapSheetPalette.StageCard,
+                            modifier = Modifier.size(48.dp).border(1.dp, if (flareDot) Lime.copy(alpha = 0.45f) else YapSheetPalette.StageBorder, CircleShape)
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Bolt,
+                                    contentDescription = if (flareDot) "Flare, new flares" else "Flare",
+                                    tint = if (flareDot) Lime else YapSheetPalette.StageMuted,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        if (flareDot) Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp).size(10.dp).clip(CircleShape).background(Coral).testTag("flare-dot"))
+                    }
+                    Spacer(Modifier.width(6.dp))
                 }
                 if (!showArchived) {
                     val statusLine = if (preview) "3 sample devices" else meshLine
