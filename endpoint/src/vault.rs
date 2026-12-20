@@ -26,7 +26,8 @@ use yap_core::attachment::{
 };
 use yap_core::envelope::Envelope;
 use yap_sqlcipher::{
-    ENDPOINT_SQL, Key, checkpoint_truncate, finish_erasure, open, rusqlite::params,
+    ENDPOINT_SQL, Key, checkpoint_truncate, finish_erasure, open,
+    rusqlite::{OptionalExtension, params},
     set_erasure_pending,
 };
 
@@ -165,6 +166,14 @@ impl Vault {
         store
             .recover()
             .map_err(|e| anyhow!("attachment recovery: {e:?}"))?;
+        // Early pieces used to be kept as `early.<id>.<offset>`, with no chat. Nobody can say whose
+        // they were, so they are dropped and never applied. (New rows are `early.<chat>.<id>.<offset>`,
+        // which always has at least three dots.)
+        store.conn.execute(
+            "DELETE FROM meta WHERE key LIKE 'early.%'
+             AND length(key) - length(replace(key, '.', '')) = 2",
+            [],
+        )?;
         Ok(Self { store })
     }
 
@@ -1277,7 +1286,7 @@ impl Vault {
                     now as i64,
                 );
                 match admitted {
-                    Ok(()) => self.drain_early(&id, text("id")),
+                    Ok(()) => self.drain_early(text("contact"), &id, text("id")),
                     Err(AttachErr::NoSpace) => self.note_no_space(text("id"), now),
                     Err(_) => {}
                 }
@@ -1288,8 +1297,13 @@ impl Vault {
                 };
                 let offset = event.get("offset").and_then(Value::as_u64).unwrap_or(0);
                 let total = event.get("total").and_then(Value::as_u64).unwrap_or(0);
+                // A piece belongs to the chat it came from. Without one it cannot be placed.
+                let chat = text("contact");
+                if chat.is_empty() {
+                    return;
+                }
                 if self.store.state(&id).is_some() {
-                    self.write_piece(&id, offset, total, &piece);
+                    self.write_piece(chat, &id, offset, total, &piece);
                 } else {
                     let count: i64 = self
                         .store
@@ -1305,7 +1319,11 @@ impl Vault {
                         held.extend_from_slice(&piece);
                         let _ = self.store.conn.execute(
                             "INSERT OR IGNORE INTO meta(key, ival, bval) VALUES (?1, ?2, ?3)",
-                            params![format!("early.{}.{offset}", text("id")), now as i64, held],
+                            params![
+                                format!("early.{chat}.{}.{offset}", text("id")),
+                                now as i64,
+                                held
+                            ],
                         );
                     }
                 }
@@ -1341,13 +1359,16 @@ impl Vault {
         json!({"limit":self.store.limit,"used":self.store.charged_total(),"refused":refused})
     }
 
-    fn drain_early(&mut self, id: &[u8; 16], hex: &str) {
+    /// Writes the pieces held for this manifest, but only those that arrived from the manifest's own
+    /// chat. Rows held for the same ID under another chat stay where they are until they expire.
+    fn drain_early(&mut self, chat: &str, id: &[u8; 16], hex: &str) {
+        let prefix = format!("early.{chat}.{hex}.");
         let rows: Vec<(String, Vec<u8>)> = self
             .store
             .conn
-            .prepare("SELECT key, bval FROM meta WHERE key LIKE ?1")
+            .prepare("SELECT key, bval FROM meta WHERE substr(key, 1, length(?1)) = ?1")
             .and_then(|mut s| {
-                s.query_map([format!("early.{hex}.%")], |r| Ok((r.get(0)?, r.get(1)?)))
+                s.query_map([&prefix], |r| Ok((r.get(0)?, r.get(1)?)))
                     .and_then(|m| m.collect())
             })
             .unwrap_or_default();
@@ -1363,12 +1384,28 @@ impl Vault {
                 .unwrap_or(0);
             if held.len() > 4 {
                 let total = u32::from_be_bytes(held[..4].try_into().unwrap()) as u64;
-                self.write_piece(id, offset, total, &held[4..]);
+                self.write_piece(chat, id, offset, total, &held[4..]);
             }
         }
     }
 
-    fn write_piece(&mut self, id: &[u8; 16], offset: u64, total: u64, piece: &[u8]) {
+    /// Writes a piece into a stored attachment, but only if the attachment belongs to `chat`, the
+    /// chat the piece was authenticated from. A piece for another chat's attachment is dropped.
+    fn write_piece(&mut self, chat: &str, id: &[u8; 16], offset: u64, total: u64, piece: &[u8]) {
+        // A failed read is not "no owner": either way nothing is written.
+        let owner: Result<Option<Vec<u8>>, _> = self
+            .store
+            .conn
+            .query_row(
+                "SELECT chat_id FROM attachments WHERE attachment_id = ?1",
+                [&id[..]],
+                |r| r.get(0),
+            )
+            .optional();
+        match owner {
+            Ok(Some(stored)) if stored == chat.as_bytes() => {}
+            _ => return,
+        }
         let Some(m) = self.store.manifest(id).and_then(|m| Yam1::decode(&m).ok()) else {
             return;
         };
@@ -1677,5 +1714,216 @@ mod avatar_marker_tests {
         assert!(v.meta_has("name.done.inperson"));
         assert!(!v.meta_has("name.done.viagroup"));
         assert!(!v.meta_has("name.done.oldviagroup"));
+    }
+}
+
+#[cfg(test)]
+mod piece_ownership_tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    const KEY: [u8; 32] = [7u8; 32];
+    const X: &str = "contact-x";
+    const Y: &str = "contact-y";
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("yap-piece-owner-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A small attachment as the receiver sees it: its id, manifest event and one piece event.
+    struct Sample {
+        id: [u8; 16],
+        encrypted: Vec<u8>,
+        manifest: Vec<u8>,
+    }
+
+    fn sample() -> Sample {
+        let (id, key, nonce) = ([9u8; 16], [3u8; 32], [4u8; 19]);
+        let plain: Vec<u8> = (0..3_000).map(|i| (i * 7) as u8).collect();
+        let encrypted = attachment::encrypt(&key, &nonce, &plain);
+        let m = Manifest::new(plain.len(), &encrypted);
+        let yam = Yam1 {
+            id,
+            key,
+            nonce,
+            kind: KIND_FILE,
+            class: CLASS_SMALL,
+            plaintext_size: plain.len() as u64,
+            encrypted_size: encrypted.len() as u64,
+            segments: m.segment_count as u32,
+            sha256: m.encrypted_sha256,
+            voice_ms: 0,
+            thumb: vec![],
+            name: "f".into(),
+            mime: "application/octet-stream".into(),
+        };
+        Sample {
+            id,
+            encrypted,
+            manifest: yam.encode().unwrap(),
+        }
+    }
+
+    fn manifest_event(s: &Sample, chat: &str) -> Value {
+        json!({"type":"manifest","contact":chat,"id":bytes::hex(&s.id),
+               "manifest":bytes::encode(&s.manifest)})
+    }
+
+    fn piece_event(s: &Sample, chat: &str) -> Value {
+        json!({"type":"piece","contact":chat,"id":bytes::hex(&s.id),"offset":0,
+               "total":s.encrypted.len(),"bytes":bytes::encode(&s.encrypted)})
+    }
+
+    fn early_keys(v: &Vault) -> Vec<String> {
+        let mut stmt = v
+            .store
+            .conn
+            .prepare("SELECT key FROM meta WHERE key LIKE 'early.%' ORDER BY key")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|k| k.unwrap())
+            .collect()
+    }
+
+    fn reopen(v: Vault, path: &Path) -> Vault {
+        drop(v);
+        Vault::open(path, &KEY).unwrap()
+    }
+
+    #[test]
+    fn a_piece_after_the_manifest_is_written_only_for_its_own_chat_even_across_restarts() {
+        let path = dir("after").join("v.db");
+        let s = sample();
+        let mut v = Vault::open(&path, &KEY).unwrap();
+        v.apply_event(&manifest_event(&s, X), 10);
+        v = reopen(v, &path);
+        // The other contact knows the id and sends the genuine bytes: nothing is written.
+        v.apply_event(&piece_event(&s, Y), 11);
+        v = reopen(v, &path);
+        assert_eq!(v.store.ranges(&s.id).unwrap(), vec![]);
+        assert_ne!(v.store.state(&s.id), Some(PUBLISHED));
+        // Nor is it held for later: the id is already known.
+        assert!(early_keys(&v).is_empty());
+        v.apply_event(&piece_event(&s, X), 12);
+        v = reopen(v, &path);
+        assert_eq!(v.store.state(&s.id), Some(PUBLISHED));
+    }
+
+    #[test]
+    fn a_piece_before_the_manifest_is_held_and_drained_only_for_its_own_chat_even_across_restarts()
+    {
+        let path = dir("before").join("v.db");
+        let s = sample();
+        let hex = bytes::hex(&s.id);
+        let mut v = Vault::open(&path, &KEY).unwrap();
+        v.apply_event(&piece_event(&s, Y), 10);
+        v = reopen(v, &path);
+        v.apply_event(&piece_event(&s, X), 11);
+        v = reopen(v, &path);
+        assert_eq!(
+            early_keys(&v),
+            vec![format!("early.{X}.{hex}.0"), format!("early.{Y}.{hex}.0")]
+        );
+        // X's manifest takes X's piece and leaves Y's alone.
+        v.apply_event(&manifest_event(&s, X), 12);
+        v = reopen(v, &path);
+        assert_eq!(v.store.state(&s.id), Some(PUBLISHED));
+        assert_eq!(early_keys(&v), vec![format!("early.{Y}.{hex}.0")]);
+        // Y's manifest is refused as a duplicate and drains nothing.
+        v.apply_event(&manifest_event(&s, Y), 13);
+        assert_eq!(early_keys(&v), vec![format!("early.{Y}.{hex}.0")]);
+    }
+
+    #[test]
+    fn another_chats_early_piece_is_never_drained_into_a_manifest() {
+        let path = dir("other").join("v.db");
+        let s = sample();
+        let mut v = Vault::open(&path, &KEY).unwrap();
+        v.apply_event(&piece_event(&s, Y), 10);
+        v = reopen(v, &path);
+        v.apply_event(&manifest_event(&s, X), 11);
+        v = reopen(v, &path);
+        assert_eq!(v.store.ranges(&s.id).unwrap(), vec![]);
+        assert_ne!(v.store.state(&s.id), Some(PUBLISHED));
+        // It is dropped when it is old enough, and X's own piece still completes the file.
+        v.prune_early(10 + EARLY_KEEP_MS as u64 + 1);
+        assert!(early_keys(&v).is_empty());
+        v.apply_event(&piece_event(&s, X), 12);
+        assert_eq!(v.store.state(&s.id), Some(PUBLISHED));
+    }
+
+    #[test]
+    fn early_rows_without_a_chat_are_deleted_at_open_and_never_drained() {
+        let path = dir("old").join("v.db");
+        let s = sample();
+        let hex = bytes::hex(&s.id);
+        let mut v = Vault::open(&path, &KEY).unwrap();
+        let mut held = (s.encrypted.len() as u32).to_be_bytes().to_vec();
+        held.extend_from_slice(&s.encrypted);
+        for key in [format!("early.{hex}.0"), format!("early.{X}.{hex}.0")] {
+            v.store
+                .conn
+                .execute(
+                    "INSERT INTO meta(key, ival, bval) VALUES (?1, 10, ?2)",
+                    params![key, held],
+                )
+                .unwrap();
+        }
+        v = reopen(v, &path);
+        // Only the old, chat-less form is gone.
+        assert_eq!(early_keys(&v), vec![format!("early.{X}.{hex}.0")]);
+        v.store
+            .conn
+            .execute("DELETE FROM meta WHERE key LIKE 'early.%'", [])
+            .unwrap();
+        v.store
+            .conn
+            .execute(
+                "INSERT INTO meta(key, ival, bval) VALUES (?1, 10, ?2)",
+                params![format!("early.{hex}.0"), held],
+            )
+            .unwrap();
+        v.apply_event(&manifest_event(&s, X), 11);
+        assert_ne!(v.store.state(&s.id), Some(PUBLISHED));
+    }
+
+    #[test]
+    fn the_early_limit_and_the_keep_time_still_hold() {
+        let path = dir("limit").join("v.db");
+        let mut v = Vault::open(&path, &KEY).unwrap();
+        let mut s = sample();
+        for n in 0..(EARLY_MAX as u8 + 5) {
+            s.id = [n; 16];
+            v.apply_event(&piece_event(&s, if n % 2 == 0 { X } else { Y }), 10);
+        }
+        assert_eq!(early_keys(&v).len() as i64, EARLY_MAX);
+        v.prune_early(10 + EARLY_KEEP_MS as u64 + 1);
+        assert!(early_keys(&v).is_empty());
+    }
+
+    #[test]
+    fn a_group_attachment_belongs_to_the_group_chat_not_to_a_member() {
+        let path = dir("group").join("v.db");
+        let s = sample();
+        let g = "group-g";
+        let mut v = Vault::open(&path, &KEY).unwrap();
+        // Piece before the manifest, then the manifest, both under the group's chat id.
+        v.apply_event(&piece_event(&s, g), 10);
+        v = reopen(v, &path);
+        v.apply_event(&manifest_event(&s, g), 11);
+        assert_eq!(v.store.state(&s.id), Some(PUBLISHED));
+        // Piece after the manifest: a member's own contact id is a different chat and is refused.
+        let mut t = sample();
+        t.id = [8u8; 16];
+        v.apply_event(&manifest_event(&t, g), 12);
+        v.apply_event(&piece_event(&t, X), 13);
+        assert_eq!(v.store.ranges(&t.id).unwrap(), vec![]);
+        v.apply_event(&piece_event(&t, g), 14);
+        assert_eq!(v.store.state(&t.id), Some(PUBLISHED));
     }
 }
