@@ -1,11 +1,12 @@
-# Flare engine specification, version 3 (stage 2 design)
+# Flare engine specification, version 4 (stage 2 design)
 
-**Status: proposal, not reviewed; do not implement.** Version 3, 20 December 2026. It revises
-version 2 after the outside check in
-[the review of version 2](../audit/2026-12-20-flare-engine-spec-v2-check.md) (13 of the 18 earlier
-findings not resolved, 15 new findings, verdict "not ready") and applies the owner's answers in
-[the Flare plan](flare-v1.md) ("Owner answers to the engine spec questions", 20 December 2026),
-which are binding. The file keeps its old name so links still work.
+**Status: proposal, not reviewed; do not implement.** Version 4, 20 December 2026. It revises
+version 3 after the outside check in
+[the review of version 3](../audit/2026-12-20-flare-engine-spec-v3-check.md) (13 new findings, 8 of the
+18 original items still open, verdict "not ready") and applies the owner's answers in
+[the Flare plan](flare-v1.md) ("Owner answers to the engine spec questions" and "Further owner
+answers ... after the v3 review", 20 December 2026), which are binding. The file keeps its old name so
+links still work.
 
 **Audience: the owner and the reviewer.** This is the written specification that
 [the Flare plan](flare-v1.md) asks for before any code. It is a document only. It follows
@@ -18,7 +19,7 @@ Marks used:
 - **Proposal, needs review**: mine, not decided. Every cryptographic choice carries this mark.
 - **Starting value**: a number taken from the simulation, the owner's worst-case rule or a guess, to
   be tuned on real phones. Nothing here is measured on a phone.
-- **Open owner question**: section 7 lists the few that remain. **No build rule rests on one.** Where a
+- **Open owner question**: section 7 lists the one that remains. **No build rule rests on it.** Where a
   rule is needed before an answer, the text says which existing owner rule it follows.
 
 No cryptographic or governance policy in this document is settled. Per `AGENTS.md` and
@@ -27,78 +28,62 @@ covered functions, lengths and integration only; **they did not assess any crypt
 cryptographic review has happened.** Stage 4 and the friends work item touch protected files and
 need the owner's approval on top (section 5).
 
-## Changes in v3
+## Changes in v4
 
-Every item was checked against the code it cites (read only) before the change was made. All are
-accepted except where a note says otherwise; the three places where the review's wording differs
-from the code are marked "note".
+Every item was checked against the code it cites (read only: `MeshHub.kt`, `engine.rs`, `vault.rs`,
+`attachments.rs`) before the change. All 13 new findings and every still-open earlier item are accepted;
+none is rejected. What the check confirmed: `Peer.send` submits straight to the 128-slot pool queue, so
+version 3's unbounded per-peer queue did remove that bound (new 6); `State::check` caps `texts` at 4,096
+and `receive_from` needs a free slot there for every piece as well as every manifest (new 5);
+`cached_response` tests only the general 64 control rows (new 5); `Store::admit` commits an attachment row
+before its file exists, and in `Vault::step` that comes before the snapshot that would hold any flare
+record (new 10). Two notes on wording: the reviewer's 683 clips (683 x 6 = 4,098) is right; and for new 8
+the cause is right but the five-chunk promise is withdrawn rather than enforced, because enforcing it
+would need a new acknowledgement exchange on the wire for a small gain.
 
-### Owner answers (20 December 2026)
+### Owner answers after the v3 review (binding)
 
-| Answer | How version 3 applies it |
+| Answer | How version 4 applies it |
 | --- | --- |
-| Q1 friends upload once per friend, one friends flare a minute | Accepted as written. Sections 4.3, 6.3. The posting limits are 2 a minute for nearby, 1 a minute for friends, 2 captures a minute in all |
-| Q2 nearby switch ends nearby only; Enhanced and Hide me now end both | One policy table with the switches as separate inputs. Section 1.9 |
-| Q3 Hide me now switches Flare off and clears everything, both modes | Same table; it also clears the hidden-poster list and dedupe. Section 1.9 |
-| Q4 Flare on by default, Enhanced turns it off, choice persists across restarts, no 4-hour auto-off, notice on first tab open | The 4-hour timer is removed everywhere. `flare_on` is a stored setting, default on. Section 1.9 |
-| Q5 hide poster lasts 6 hours from hiding | Kept; memory-only, so an app restart ends it (stated; open question 2). Sections 1.8, 1.9 |
-| Q6 `FLARE_STOP` accepted | Kept. Section 1.2 |
-| Q7 WebP lossy, JPEG fallback if the encoder is poor | WebP at the app's minimum SDK; JPEG is container 3, with a defined structural check. Sections 1.3, 3 |
-| Q8 clock check 5 minutes ahead, 20 behind | Kept. Section 1.6 |
-| Q9 captions burned into the media at re-encode, about 80 characters; replies only on friends' flares | No frame change. Caption rules, a clip-cost note and the reply rule. Sections 3, 4.5 |
-| Q10 media memory first, cache folder only if a player needs it | Kept; the one size problem it causes is open question 1. Section 1.8 |
-| Q11 worst case: budget 40 a minute, per-link cap 40 a minute, stores and gates to match, 30% message reserve | Every limit recomputed with the arithmetic shown. Sections 1.2, 1.5, 1.7, 1.8, 1.10 |
-| Q12 libsignal signature, pending cryptographic review | Kept, still "Proposal, needs review". Section 1.3 |
+| Enhanced security off returns Flare to the stored `flare_on`; Enhanced overrides it without changing it | **Recorded explicitly** in this table, the policy table (1.9), the start-up sequence (5.2), the policy flag (4.5) and the tests (6.1.15, 6.2.8, 6.2.10, 6.3.6). "Hide me now" stores `flare_on` off, so Enhanced off after it leaves Flare off. Settles new 1 |
+| Hidden posters kept across restarts for the full 6 hours; up to 256 stored (throwaway public keys and times only, deleted at 6 hours); oldest drops off when full | 1.1, 1.8, 1.9, 5.2, tests 6.1.13 and 6.1.21. The eviction is owner-approved. Settles new 2; old question 2 removed |
+| Switching Flare off cancels friends sends still pending and hides held flares until they expire | 1.9, 4.4, 4.5. "Until they expire" is read as the owner wrote it: they stay hidden, including after Flare is switched on again |
+| Held-media store capped at a quarter of the app's heap, oldest first | 1.8. Old question 1 removed |
 
-### The 18 earlier findings (v2 review table)
+The owner's first set of answers (Q1 to Q12) stays applied as in version 3.
 
-"Status" is the reviewer's verdict on version 2.
+### The 13 new findings in the v3 review
 
-| # | Finding | Status in v2 | How version 3 addresses it |
-| --- | --- | --- | --- |
-| 1 | Forwarding to later links | Resolved | Unchanged: fixed snapshot of open links. Section 1.7 |
-| 2 | Enhanced security covers both modes | Not resolved | Unknown pieces are no longer discarded, so ordinary attachments are untouched; one policy table. Sections 1.9, 4.5 (and new 8) |
-| 3 | No route isolation | Not resolved | Route carried through `Pending`, `NewOutbox`, cached receipts, the vault table and replay; the early-piece receipt exception is a stated rule that the test matches. Section 4.2 (and new 6) |
-| 4 | Attachment integration | Not resolved | No new manifest kinds: a flare uses the existing photo and file manifests behind a 4-byte prefix, so the three vault decode sites need no change. Section 4.1 (and new 5) |
-| 5 | Friends expiry storage and restart | Not resolved | Envelope expiry equals flare expiry, a deletion table in the vault, tombstones, restart reconciliation. Section 4.4 (and new 7) |
-| 6 | Per-friend upload | Not resolved | Owner accepted it (Q1). Fair fan-out replaces the starving queue. Section 4.3 |
-| 7 | Writer executor and message priority | Not resolved | A per-peer write token that message workers only try, never wait for. Section 1.11 (and new 1) |
-| 8 | Admission before queued work | Resolved | Kept, with the new sizes and a verdict that cannot close an innocent link. Section 1.10 (and new 10) |
-| 9 | Two maxima | Resolved | Unchanged |
-| 10 | WANT accounting | Not resolved | Offers of at most 2 entries, active and queued entries, head deadline starts when the entry's turn comes, reservation owner recorded. Section 1.5 (and new 2, 3) |
-| 11 | Refusal state machine | Not resolved | Strike and no-strike rows split, unknown status in any state, unsolicited head and chunk rows added. Section 1.6 |
-| 12 | Dedupe and recovery | Not resolved | Phone-wide admission of new IDs, 25-minute retention, no eviction of unexpired entries, honest recovery limit. Section 1.8 (and new 4) |
-| 13 | Hiding a poster at OFFER | Not resolved | Check at HEAD; the cost is bounded in-flight chunks, not zero. Hidden list lifetime follows Q5. Sections 1.6, 1.8 (and new 12) |
-| 14 | Media checks after forwarding | Resolved | Kept; inspection now has an owner, session tags and a wedge limit. Section 3 (and new 11) |
-| 15 | Host contract incomplete | Not resolved | Credits, per-entry cancel, a bounded control lane, typed clocks. Section 5.2 (and new 12) |
-| 16 | Capability and default statements | Not resolved | Settled by Q4 (on by default) and Q2. Sections 1.4, 1.9 |
-| 17 | Simulation cannot support test promises | Resolved | Unchanged |
-| 18 | Privacy wording too absolute | Resolved | Unchanged; captions added to the visible content. Section 2 |
-
-### The 15 new findings in the v2 review
-
-| # | Finding | How version 3 addresses it |
+| # | Finding | How version 4 addresses it |
 | --- | --- | --- |
-| 1 | Writer still blocks unrelated messages (blocker) | Each peer has one write token. Message workers only `tryAcquire` it and never wait; the flare writer drains queued messages before every flare frame. Proof against the shared pool and output lock in 1.11. Note: a stalled **message** write can still hold one of the two shared workers for up to 20 s, as today; that existing limit is unchanged and not made worse |
-| 2 | A wanted flare is rejected as its own duplicate (blocker) | The reservation is made at WANT with an owner (link, offer, entry). The matching HEAD consumes it; another owner's reservation only suppresses another WANT. Repeats inside one offer are handled. Sections 1.5, 1.6 |
-| 3 | Serial transfers miss HEAD deadlines; one link can take every slot (should fix) | Offers carry at most 2 entries, a link holds at most 2 reservations, and an entry's 15-second head deadline starts when it becomes the active entry. Section 1.5 |
-| 4 | Dedupe proof ignores link turnover (blocker) | New IDs are admitted by a phone-wide quota that survives link closure (120 a minute), records live 25 minutes, capacity 4,096, and a full table refuses new IDs instead of evicting. Section 1.8 |
-| 5 | Prefix decoder not connected to the vault (blocker) | Not needed: the body is a 4-byte prefix plus an unchanged `Yam1`. `apply_event`, `write_piece` and `open_attachment` run unchanged on the stored manifest; one shared prepared file; the vault gets one deletion table. Sections 4.1, 5.3 |
-| 6 | Route lost at `NewOutbox` and receipt replay (blocker) | `route` on `Pending`, `NewOutbox` and `Accepted`; route-aware sync, retained keys, hydration and regeneration. Early-piece receipts: a stated exception, with the test written to match. Section 4.2 |
-| 7 | Deletion does not stop late pieces recreating data (blocker) | Envelope expiry is the flare expiry, so late arrivals after it fail the existing check. Tombstones cover deletion before expiry; early rows are purged; the unknown-before-manifest case is bounded at 1 hour. Section 4.4 |
-| 8 | Off-policy breaks ordinary attachments; re-enable rules disagree (blocker) | Nothing is discarded for an unknown piece. Only kind-9 manifests are refused, with a tombstone for their pieces. One policy table. Sections 1.9, 4.5 |
-| 9 | Fan-out queue starves later friends; 100-friend test impossible (should fix) | Round-robin waves with a 10-minute hold per friend, separate row accounting, no message rows for flares, 64 contacts as the real boundary and 100 only as a scheduler test. Sections 4.3, 6.3 |
-| 10 | Shared gate closes an innocent link (blocker) | Three-way verdict: per-link excess closes that link; shared exhaustion discards the frame, closes nothing, and cancels the transfer. Section 1.10 |
-| 11 | Inspection has no cancellation or stale-result contract (should fix) | One inspector thread, 3-second wait, at most 2 wedged threads then Flare receipt pauses, session and operation tags, results for old sessions ignored. Sections 3, 5.2 |
-| 12 | Host API cannot express back-pressure and cancellation (should fix) | Credits per link, frame IDs, `Written` and `Dropped`, per-entry cancel, a bounded control lane, typed clock fields and checked conversions; the zero-chunk promise is replaced by a bound. Sections 1.6, 1.11, 5.2 |
-| 13 | Unanswered questions used as build rules (blocker) | Owner answered Q1 to Q12. Section 7 now holds only three genuinely new questions, none of which a rule depends on |
-| 14 | WebP encoder newer than minimum SDK (should fix) | API-level branch (`WEBP_LOSSY` from API 30, `WEBP` below), never quality 100, opaque bitmap, a gate on the output and a JPEG fallback, tested on API 26, 29 and 30 or later. Section 3 |
-| 15 | Name conversion and its test disagree (note) | Exact byte-to-index rule with vectors; the test requires determinism, not uniqueness. Sections 1.1, 6.1 |
+| 1 | Enhanced security restoration vs Q4 (blocker) | Owner answer above; one rule in every place |
+| 2 | Six-hour hiding has early exits (blocker) | Owner answer: stored list, 256 entries, oldest dropped. 1.8 |
+| 3 | Live tombstones can be evicted (blocker) | The tombstone is now a **flare record** in the engine list that lives to the **wire** expiry and is never evicted. Space is reserved by a quota on flare acceptance records (2,048 of the 4,096); past it a manifest is refused unacknowledged, with nothing stored. The five-minute gap between wire and local expiry is covered. 4.4 |
+| 4 | Deletion loses the classification for internet-only receipts (blocker) | The same record classifies later pieces before any receipt is made and in `cached_response`. 4.2, 4.4 |
+| 5 | Friends accounting omits acceptance and replay (blocker) | The 2,048 quota counts acceptance records; first and regenerated flare receipts both need `control_count() < 32`; one scheduler serves all four jobs with a stated bound and a cut-off. 4.3, 4.4 |
+| 6 | Message queue lost its memory bound (should fix) | Bounded by frames and bytes (32 and 1 MiB a peer, 128 and 8 MiB in all, today's figure); refused work is removed, not kept; the in-flight check moves to queueing; release-then-recheck for both token holders. 1.11 |
+| 7 | Mixed WANT turns deferral into refusal (should fix) | New `FLARE_WANT` status 2 (partly answered): clear bits are retried within the busy limits. 1.2, 1.5, 1.6, 1.8 |
+| 8 | Four credits do not bound chunks before STOP (should fix) | Five-chunk promise withdrawn. The stated cost is up to one whole wanted entry, inside the quotas already charged. 1.6, 6.1.13 |
+| 9 | Control-lane bound ignores link turnover (should fix) | Coalesced per-handle records, a closed handle's pending work retired, a fixed bound of 144 entries, ordering by sequence number. 5.2 |
+| 10 | Crash reconciliation cannot find untracked files (blocker) | Intent row written and committed **before** any received flare file is admitted; own posts use the dedicated chat `flare.own`; start-up sweep in both directions. 4.4, 5.3 |
+| 11 | JPEG gate does not enforce its rule (should fix) | Narrowed to baseline, single-scan JPEG, checked by a bounded whole-file walk. 3 |
+| 12 | Pausing offers does not bound queued inspections (should fix) | At two wedges the host stops dispatching, settles queued work as "paused" (no strike), and counts media held by wedged calls. 3, 5.2 |
+| 13 | Friends deletion leaves host plaintext (should fix) | Every step result lists gone flares; the host invalidates viewers, images, temporary files and stale callbacks in the same call, before the view is shown. 4.4, 5.3 |
 
-No finding is rejected. Notes on wording: new 1 describes a blocking pattern that already exists for
-message-only stalls (kept, see above); the reviewer's `State::check()` contact cap of 64 (new 9),
-the API 30 date for `WEBP_LOSSY` (new 14) and the `Yam1::decode` and `prepare_attachment` limits
-(new 5) were all confirmed in the code.
+### The earlier items still open after v3
+
+The 10 items the v3 review marked resolved (1, 4, 6 to 10, 14, 17, 18) are unchanged. The other eight:
+
+| # | Finding | Status in v3 | How version 4 addresses it |
+| --- | --- | --- | --- |
+| 2 | Enhanced security covers both modes | Not resolved | Owner answer on restoration; one policy table. 1.9 |
+| 3 | Friends route isolation | Not resolved | Classification kept after deletion (new 4). 4.2, 4.4 |
+| 5 | Friends expiry, storage, restart | Not resolved | Flare records not evictable, reconciliation, host deletion (new 3, 10, 13) |
+| 11 | Refusal state machine | Not resolved | Status 2 and its rows (new 7). 1.6 |
+| 12 | Dedupe and recovery | Not resolved | Same; the recovery claim now matches mixed offers. 1.8 |
+| 13 | Hiding a poster at OFFER | Not resolved | Stored list (new 2); honest cost bound (new 8). 1.6, 1.8 |
+| 15 | Host contract and lifecycle | Not resolved | Control lane and inspector bound (new 9, 12) |
+| 16 | Capability and default statements | Not resolved | Restoration rule (new 1) |
 
 ## 0. What is already in the code (read-only check)
 
@@ -172,9 +157,10 @@ All of section 1 is **Proposal, needs review**, built on the owner's rules in th
   3. the pair is discarded when nearby mode stops being active for any reason, on "Hide me now",
      on Enhanced security and at app start.
   The old private key is zeroised in memory and was never written to storage.
-- **Never stored.** The key pair lives in memory only, so an app restart starts a new name. Nothing
-  about it is put in the encrypted database, backups or logs. The same holds for the hidden-poster
-  list (1.8; open question 2).
+- **Never stored, with one owner-approved exception.** The key pair lives in memory only, so an app
+  restart starts a new name. Nothing about it is put in the encrypted database, backups or logs. The
+  exception is the **hidden-poster list** (1.8): other people's throwaway public keys and times only,
+  kept across restarts for the 6 hours and then deleted.
 
 ### 1.2 Frame types and the one table of limits
 
@@ -184,7 +170,7 @@ used, retired or reserved above:
 | Type | Name | Direction | Purpose |
 | --- | --- | --- | --- |
 | 32 | `FLARE_OFFER` | sender to receiver | lists flares the sender can pass on |
-| 33 | `FLARE_WANT` | receiver to sender | says which of them the receiver lacks |
+| 33 | `FLARE_WANT` | receiver to sender | says which of them the receiver wants now |
 | 34 | `FLARE_HEAD` | sender to receiver | signed header for one wanted flare |
 | 35 | `FLARE_CHUNK` | sender to receiver | one piece of the media |
 | 36 | `FLARE_STOP` | receiver to sender | refuses one wanted entry; the sender stops (owner decision Q6) |
@@ -228,9 +214,11 @@ complete, verified, inspected, not hidden, not expired, in the forwarding snapsh
 (1.7) and not already offered, wanted or declined on this link. It never lists a flare this
 link's phone sent to it. It sends no offer with zero entries, and **never more than 2 entries**.
 
-**`FLARE_WANT` (33).** Offer ID (8), status (1: `0` answered, `1` busy), map (4): an
+**`FLARE_WANT` (33).** Offer ID (8), status (1: `0` answered, `1` busy, `2` partly answered), map (4): an
 unsigned integer in which bit `i` (the value `1 << i`) means entry `i`. This copies the
-bit rule of `WANT` in v3.1. Rules are in 1.5 and 1.6.
+bit rule of `WANT` in v3.1. Status 0 settles every clear bit as declined; status 1 selects nothing; status 2
+selects the set bits and leaves the clear bits **unsettled** (some may only be deferred). Rules are in 1.5
+and 1.6.
 
 **`FLARE_HEAD` (34).** Offer ID (8), entry index (1), header (86), signature (64). Header
 layout in 1.3. Sent only for a wanted entry, one entry at a time per link.
@@ -327,7 +315,7 @@ the engine walks the entries in order. For each entry it decides one of four out
 - **declined** (bit 0, settled): the ID is in the dedupe table in state *received* or *hidden* (1.8);
   its media size is 0 or over 256,000; the link's failed list holds it (at most 64, forgotten with the link);
   or the entry is a repeat of an ID earlier in this same offer.
-- **deferred** (bit 0, and the answer is `busy` if nothing at all was selected): the ID is *reserved*
+- **deferred** (bit 0; the answer is status 1 if nothing was selected, status 2 if something was): the ID is *reserved*
   by another owner (another link or offer), or a limit below is full.
 - **selected** (bit 1): every condition holds:
   - Flare is allowed and nearby mode is active (1.9), and the inspector is not paused (section 3);
@@ -345,9 +333,9 @@ the engine walks the entries in order. For each entry it decides one of four out
 A **selected entry creates its reservation in the same step, with its owner: the link, the offer ID
 and the entry index.** An ID can therefore have at most one reservation, which makes repeats inside one
 offer, and simultaneous offers on two links, safe: the second sees an existing reservation and is
-deferred. The reply is `FLARE_WANT` with status `0` and the selected bits if at least one entry was
-selected or every entry was declined; status `1` (busy), map 0, if at least one entry was deferred and none
-was selected. Bits at or above the entry count must be 0; a frame that sets one is a strike (1.6). A
+deferred. The reply is `FLARE_WANT` with status `0` and the selected bits if every entry was selected or
+declined (none deferred); status `2` and the selected bits if at least one entry was selected and at least one
+deferred; status `1` (busy), map 0, if at least one entry was deferred and none was selected. Bits at or above the entry count must be 0; a frame that sets one is a strike (1.6). A
 reply is sent for every offer, even an all-zero one, so the sender can settle it. The engine is one
 deterministic state machine fed from one thread (5.2), so every step above is atomic.
 
@@ -373,10 +361,12 @@ but the quota charges stay, so a slow or hostile sender cannot cycle slots for f
 the head's media size must equal the offered size, or the head is refused with a strike.
 
 **Sender side.** The sender records, per link, each entry as `offered`, `wanted` (bit set) or
-`declined` (answered with bit 0). A *busy* answer settles nothing: the entries stay unoffered and may
-be offered again after a back-off of 5 seconds, doubling to at most 60, and at most 3 busy answers per
-entry per link, after which the entry is not offered again on that link. `declined` and `wanted`
-entries are never offered again on that link; this is what "once per link" means.
+`declined` (answered with bit 0 in a status 0 answer). A *busy* answer (status 1), and the clear bits of a
+status 2 answer, settle nothing: those entries stay unoffered and may be offered again after a back-off of
+5 seconds, doubling to at most 60, and at most 3 such answers per entry per link, after which the entry is
+not offered again on that link. So an entry that was only deferred behind another selected entry is retried,
+and the cost of retrying one that was in fact declined is at most three small entries in an offer. `declined`
+and `wanted` entries are never offered again on that link; this is what "once per link" means.
 
 **Reassembly.** For each wanted entry the sender sends `FLARE_HEAD`, then chunks `0` to `n-1` in order,
 one entry at a time. Before every chunk it checks that no `FLARE_STOP` has arrived for the entry. The
@@ -429,9 +419,10 @@ processed, or never wanted), `none` (no entry).
 | --- | --- | --- | --- | --- |
 | none | `FLARE_WANT` for an offer we did not send, or one already answered | ignore | no | none |
 | offer out | `FLARE_WANT` status 1 (busy), any map | settle nothing, back off (1.5), ignore the map | no | none |
-| offer out | `FLARE_WANT` status 0, map bit at or above count | drop the answer, the offer stays unsettled | yes | none |
+| offer out | `FLARE_WANT` status 0 or 2, map bit at or above count | drop the answer, the offer stays unsettled | yes | none |
 | offer out | `FLARE_WANT` status 0, valid | mark bits `wanted`, others `declined`; start heads | no | none |
-| any | `FLARE_WANT` with a status other than 0 or 1 (in any state) | ignore, treat the offer as busy | yes | unchanged |
+| offer out | `FLARE_WANT` status 2, valid | mark set bits `wanted`; clear bits stay unsettled and are retried with the busy back-off (1.5); start heads | no | none |
+| any | `FLARE_WANT` with a status other than 0, 1 or 2 (in any state) | ignore, treat the offer as busy | yes | unchanged |
 | none or `D` | `FLARE_HEAD` or `FLARE_CHUNK` we did not ask for | drop | yes | unchanged |
 | `Q` | `FLARE_HEAD` or `FLARE_CHUNK` (not its turn) | refuse the head, drop the chunk | yes | `Q` |
 | `W` | head, bad format, kind, container, key, signature, ID, limits, size, or `captured at` rule | refuse, `FLARE_STOP`, release | yes | `S` |
@@ -467,10 +458,15 @@ processed, or never wanted), `none` (no entry).
 and size, so a receiver cannot know the poster of an unseen flare when it answers the offer. That check
 can only happen once the signed head arrives. A `FLARE_WANT` already authorises the sender to send the
 whole entry, and it does not wait for a head to be accepted. The cost is therefore **bounded, not
-zero**: one slot for a moment, one head, one `FLARE_STOP`, a quota charge, and **at most the chunks
-already queued or being written when the `FLARE_STOP` arrives**. The sender's per-peer flare queue holds
-at most 4 frames and it checks for a `FLARE_STOP` before each chunk (1.5, 1.11), so at most 5 chunks
-(about 82 KB) can cross for one hidden entry. The receiver discards them in state `S` with no strike.
+zero, and not five chunks**: one slot for a moment, one head, one `FLARE_STOP`, a quota charge, and
+**up to the whole wanted entry**, at most 16 chunks and 256,404 wire bytes. Four send credits bound the
+frames outstanding at one instant, but each written frame returns a credit, and the receiver's own queue
+may hold a whole entry before the engine reaches its head, so the `FLARE_STOP` can arrive after every chunk
+has been written. It shortens the transfer when it is early; nothing promises that it is. The receiver
+discards the frames in state `S` with no strike. The cost stays inside limits already charged at the
+`FLARE_WANT`: 40 selected entries a minute a link and 120 a phone, so a hidden poster's flares can cost
+at most what 1.7 and the gates in 1.10 already allow. A tighter bound would need an acknowledgement
+exchange (a new wire element), which is not proposed.
 Moving the filter into the offer would need a poster field in the offer entries, a wire change that
 has not been reviewed and is not proposed.
 
@@ -554,16 +550,18 @@ model the head and chunk transfer or real messaging.
   holds even then.
 - **Recovery from another link is best-effort.** If link A's transfer fails, the ID is released and may
   be wanted from a later offer on any link. A different link that offered the same ID while A held it
-  was *deferred* (answered busy, retried up to three times at 5, 10 and 20 seconds), so it can supply the
+  was *deferred* (answered busy, or left clear in a status 2 answer; retried up to three times at 5, 10 and 20 seconds), so it can supply the
   flare only if A fails within about 35 seconds; otherwise a later offer is needed. This is stated as the
   honest limit, not a promise.
 - **The store is in memory.** A complete flare's media is held in RAM, in a map keyed by flare ID,
   for viewing and forwarding. **Size: the worst case of the owner's numbers is 40 flares a minute for 20
   minutes, 800 flares, 204,800,000 bytes (195 MiB) at 256,000 bytes each.** The cap is the lower of
   195 MiB and a quarter of the app's heap limit (`ActivityManager.getMemoryClass()`, so a 256 MiB class
-  holds 64 MiB), counted in bytes. If full, the oldest flare not currently being sent is deleted first,
-  which shortens its viewing time; never a flare mid-transfer. That 195 MiB cannot be held in memory on
-  most phones is the reason for open question 1.
+  holds 64 MiB), counted in bytes (owner answer: a quarter of the heap, oldest deleted first). The count
+  includes any cache-folder copy and any copy held by a wedged inspector call (section 3). If full, the
+  oldest flare not currently being sent is deleted first, which shortens its viewing time; never a flare
+  mid-transfer. So on most phones **a flare can disappear before its 20 minutes** in a very busy crowd; the
+  screen says nothing invented about it, and the plan's "many nearby, not everyone" already covers it.
 - **Large clips and the player.** Android's players need a file or a data source. The host
   hands the player a read-only view over a copy of the media (5.2 on ownership). If a phone's
   player cannot use that, the app may write the clip to a **cache folder**
@@ -573,6 +571,7 @@ model the head and chunk transfer or real messaging.
     and not in the backup set (cache is excluded from Android backup);
   - **never** in the carrier store, the message store, the encrypted database, the
     attachment store or any path the user can browse;
+  - the files count against the same quarter-of-heap cap as memory copies;
   - the engine's `Delete` action removes the file; files are also deleted at 20 minutes after
     receipt, when nearby mode stops being active, on "Hide me now", on Enhanced security, and
     **the whole folder is emptied at app start** (so a crash or kill leaves nothing for more than one restart).
@@ -584,10 +583,22 @@ model the head and chunk transfer or real messaging.
   poster's held flares and refuses further ones at the head (1.6). **It lasts 6 hours from the moment of
   hiding** (owner decision Q5); a throwaway key lives at most 6 hours from creation and the receiver
   cannot know when it was created, so six hours from hiding covers the rest of that key's life.
-  The hidden-poster list is **kept when Flare or nearby mode is switched off and on again**, so
-  switching off and on does not bring a hidden poster back while their key is still live. It is cleared
-  by "Hide me now" and Enhanced security (they clear everything, Q3), and it is memory-only, so an app
-  restart ends it (open question 2). It holds at most 64 keys; a 65th replaces the oldest.
+  **The hidden-poster list survives app restarts for those full 6 hours** (owner, after the v3 review). It holds
+  **at most 256 entries**, each only the 33-byte throwaway public key and the wall-clock time the hide ends
+  (about 10 KB in all). When it is full the entry **hidden longest ago is dropped** to make room; the owner
+  approved this eviction, so it is not a defect. Rules:
+  - The engine sends `HiddenSave(list)` after every change (a whole, replace-in-full write, at most 256
+    entries); the host stores it in the app's private storage, **excluded from backup**, and sends
+    `HiddenLoad(list)` at start (5.2). Nothing else about a stranger is ever stored.
+  - Entries are deleted at their 6 hours: the engine drops expired entries on load, on every `Tick` and before
+    each check, and saves the shorter list. The stored copy therefore holds no key past its 6 hours except
+    while the app is not running; the next start drops it first.
+  - Wall clock is the only clock that survives a restart, so it is used here. At load an entry's end is
+    clamped to at most `now + 6 hours`, so a clock set back cannot extend a hide; a clock set forward can end
+    one early. This is stated, not fixed.
+  - The list is **kept when Flare or nearby mode is switched off and on again**, so switching off and on does
+    not bring a hidden poster back. It is cleared, **including the stored copy**, by "Hide me now" and
+    Enhanced security (they clear everything, Q3).
 - **There is no automatic switch-off.** (The 4-hour timer of earlier versions was removed by the owner, Q4.)
 
 ### 1.9 Switches, "Hide me now", Enhanced security and app start
@@ -596,8 +607,9 @@ model the head and chunk transfer or real messaging.
 
 - `flare_on`: the user's Flare on/off choice. **Stored, default on, kept across restarts until the user
   changes it** (Q4). The first-use notice shows the first time the Flare tab is opened.
-- `enhanced`: Enhanced security. While it is on, Flare is off in both modes (Q4, Q2). Turning it on does not
-  change `flare_on`; turning it off lets `flare_on` apply again.
+- `enhanced`: Enhanced security. While it is on, Flare is off in both modes (Q4, Q2). It **overrides** the
+  stored `flare_on` without changing it, and when it is switched off Flare **returns to the stored choice**
+  (on if it was on before). This is the owner's answer after the v3 review, not an interpretation.
 - `nearby_on`: the existing "nearby messaging" switch. It ends nearby mode only (Q2).
 - `internet_on`: the existing "messages over the internet" setting. Friends mode needs it.
 
@@ -607,12 +619,12 @@ Flare on/off; friends mode adds no switch.
 
 | Event | Nearby mode | Friends mode (section 4) |
 | --- | --- | --- |
-| App start | `flare_on` and `enhanced` read from storage. Key, store, queue and lists gone (never persisted); cache folder emptied. Active if allowed and `nearby_on` | held friends flares kept to expiry; expiry sweep runs before anything is shown (4.4); active if allowed and `internet_on` |
-| Flare switched off by the user | stops being active: key, store, forwarding queue and cache cleared; the hidden-poster list and dedupe kept | stops being active: no posting, pending sends cancelled, no incoming accepted (kind 9 refused as in 4.5), the feed is hidden; flares already held stay to their own expiry and are shown again on switch-on |
-| Flare switched on | active if `nearby_on` and not `enhanced`; new key | active if `internet_on` and not `enhanced` |
-| "Hide me now" | as the previous bullet, and `flare_on` is set to off and stored; **everything cleared**, including the hidden-poster list and dedupe | everything cleared: held and own friends flares deleted, pending sends cancelled, incoming dropped; stays off until the user switches Flare on |
-| Enhanced security on | as "Hide me now" except `flare_on` is left as the user set it; cannot post | as "Hide me now" except `flare_on` is left as it was; posting disabled, incoming kind 9 refused |
-| Enhanced security off | `flare_on` applies again: active if on and `nearby_on`; new key; nothing deleted is restored | active if `flare_on` and `internet_on`; nothing restored |
+| App start | `flare_on`, `enhanced` and the hidden-poster list read from storage (entries past 6 hours dropped). Key, store, queue and dedupe gone (never persisted); cache folder emptied. Active if allowed and `nearby_on` | crash reconciliation and the expiry sweep run before anything is shown (4.4); held flares kept to expiry, and those hidden by a Flare switch-off stay hidden; active if allowed and `internet_on` |
+| Flare switched off by the user | stops being active: key, store, forwarding queue and cache cleared; the hidden-poster list and dedupe kept | stops being active: no posting, **pending sends cancelled**, no incoming accepted (kind 9 refused as in 4.5); held flares are **hidden at once, host copies dropped (4.4), and stay hidden until they expire**, including after Flare is switched on again |
+| Flare switched on | active if `nearby_on` and not `enhanced`; new key | active if `internet_on` and not `enhanced`; flares hidden by an earlier switch-off stay hidden |
+| "Hide me now" | as the previous row, and `flare_on` is set to off and stored; **everything cleared**, including the hidden-poster list (stored copy too) and dedupe | everything cleared: held and own friends flares deleted, pending sends cancelled, incoming dropped; stays off until the user switches Flare on |
+| Enhanced security on | as "Hide me now" except `flare_on` is left as the user set it (overridden, not changed); cannot post | as "Hide me now" except `flare_on` is left as it was; posting disabled, incoming kind 9 refused |
+| Enhanced security off | **Flare returns to the stored `flare_on`**: active if it is on and `nearby_on`; new key; nothing deleted is restored. After "Hide me now" the stored value is off, so Flare stays off | active if the stored `flare_on` is on and `internet_on`; nothing deleted is restored; flares hidden by a switch-off stay hidden |
 | Nearby messaging switched off | stops being active as for a Flare switch-off; the hidden list and dedupe kept | **unaffected** |
 | Nearby messaging switched on | active if allowed | unaffected |
 | Internet messages setting off | unaffected | no posting; nothing newly queued; held flares stay to their expiry |
@@ -687,17 +699,22 @@ worker until the 20-second watchdog closes the link; that is today's behaviour a
    `synchronized(output)`. Whoever holds it is the peer's only writer; nothing else touches `output`
    (the `HELLO` is written by the reader thread before the peer is listed, and nothing else can write to
    it until then).
-2. **Messages.** `Peer.send()` puts the message into a per-peer queue (`ConcurrentLinkedQueue`) and
-   submits a drain task to the existing `writes` pool, as now. The drain task loops: `tryAcquire`; if
-   it fails, **return at once** (the holder will drain the queue); if it succeeds, write every queued
-   message, release, then check the queue again and repeat if it is not empty. The rejected-execution
-   behaviour and the outbox retry are as today. A message worker therefore **never blocks on a
-   flare write**: it either writes, or leaves its message to the token holder.
-3. **No lost message.** A submitter queues the message, then tries the token. If the try fails, the
-   holder is still inside its drain loop or about to leave it; the holder releases the token and then
-   checks the queue, and that check happens after the submitter's failed try, which happened after the
-   queue insert, so the holder sees the message and drains it. If the holder is a flare writer, it runs
-   the same drain before releasing (rule 5).
+2. **Messages, bounded.** `Peer.send()` first does the in-flight key check and mark (as today, but at
+   queueing instead of at writing), then puts the message in a per-peer queue and submits a drain task to the
+   existing `writes` pool. The queues are **bounded by frames and bytes: 32 frames and 1 MiB per peer, and
+   128 frames and 8 MiB across all peers**, which is today's 128 pool tasks at the 65,555-byte maximum. A
+   message that does not fit, or whose drain task is rejected (`RejectedExecutionException`), is **taken out of
+   the queue again, its in-flight mark undone, and dropped**: the outbox keeps the ciphertext and retries, as
+   today. Nothing refused is kept for a later drain, and a repeat of a key already marked within 10 seconds is
+   dropped before it is queued, so retries cannot pile up copies. The drain task loops: `tryAcquire`; if it
+   fails, **return at once** (the holder will drain the queue); if it succeeds, write every queued message,
+   then release and recheck (rule 3). A message worker therefore **never blocks on a flare write**.
+3. **No lost message (release, then recheck).** A submitter queues the message, then tries the token. Every
+   holder, message drain or flare writer, ends the same way: **release the token, then look at the queue; if
+   it is not empty, `tryAcquire` again and continue, otherwise stop.** If the submitter's try failed, it came
+   after its insert and before the holder's release, so the holder's look, which comes after the release,
+   sees the message. A flare writer runs the same drain before every flare frame (rule 5) and the same
+   release-then-recheck when it finishes.
 4. **Flare writes.** A flare frame is written by a **per-peer flare writer**: one task per peer at most,
    on a separate cached pool (so at most 12, the link limit, and a fourth blocked peer cannot starve a
    fifth). The peer has a bounded flare queue of 4 frames, tagged with offer and entry. The writer
@@ -785,7 +802,8 @@ sends the same bytes the poster did.
 4. The key changes at least every 6 hours and on "Hide me now".
 5. The existing link ID rotation (10 to 20 minutes) is untouched.
 6. Nothing sent to strangers is permanent (the rule in `local-mesh-v2.md`): a flare is held 20
-   minutes by Yap and never written to the stores that persist.
+   minutes by Yap and never written to the stores that persist. The one thing kept about strangers is the
+   hidden-poster list (1.8): throwaway public keys and times, at most 256, each deleted at 6 hours (owner-approved).
 7. "Your friends" mode uses a different route (section 4), so friends-only media is not sent
    over nearby links, on the route policy in 4.2.
 
@@ -823,7 +841,7 @@ API 29 a quality of 100 gives **lossless** output, which this wire contract refu
 | Photo rule | Value |
 | --- | --- |
 | Container 1 | simple lossy WebP: a RIFF `WEBP` file whose first and only chunk is `VP8 ` (no `VP8X`, no animation, no lossless `VP8L`) |
-| Container 3 | baseline or progressive JPEG with only the segments listed in the JPEG gate; no EXIF, XMP or comment |
+| Container 3 | **baseline sequential, single-scan JPEG** with only the segments listed in the JPEG gate; no EXIF, XMP, ICC or comment, and nothing after the end marker |
 | Longest side | 1,280 pixels at most (resized before encoding) |
 | Size ceiling | 102,400 bytes (the simulation assumed about 75 KB) |
 | Metadata | none: WebP's simple form has no place for EXIF, XMP or ICC, and the encoder is given a decoded bitmap |
@@ -869,9 +887,17 @@ steps and is held back, not offered, not shown, until both pass:
 1. **Engine structural gate (in `flare/`, pure, bounded).** Reads only the first bytes:
    - WebP: the 12-byte RIFF header (`RIFF`, size field equal to the file length minus 8, `WEBP`), then
      the chunk name `VP8 ` and a chunk length that, with padding, fills the file exactly.
-   - JPEG: starts `FF D8 FF`, ends `FF D9`, and a walk of the marker segments up to the start-of-scan
-     marker (at most 64 segments, no pixel decoding) meets only `APP0`, `DQT`, `SOF0`/`SOF2`, `DHT` and `DRI`;
-     any `APP1` to `APP15` other than `APP0`, any `COM`, or a walk that runs past the file is refused.
+   - JPEG (a **whole-file walk**, bounded by the 102,400-byte ceiling, no pixel decoding): starts `FF D8 FF`.
+     Marker segments are read one at a time (at most 64) and may be only `APP0` (once, first), `DQT`, `SOF0`
+     (once; `SOF2` and every other frame type are refused, so progressive files are not accepted), `DHT` and
+     `DRI`, up to **exactly one** `SOS`. After the `SOS` segment the entropy-coded data is scanned byte by
+     byte: `FF 00` (stuffing) and `FF D0` to `FF D7` (restart) are allowed and any other `FF xx` is the end
+     of the scan. That marker must be `FF D9`, and **it must be the last two bytes of the file**. Any other
+     marker there (a second `SOS`, `APPn`, `COM`, `DHT`, `DNL` and the rest), any byte after `FF D9`, a scan
+     with no `FF D9`, or a segment length that runs past the file is refused. So metadata is excluded from the
+     whole file, not only from a prefix. An encoder that writes anything else (for example an ICC `APP2`)
+     fails the gate, counts as a poor encoder and the photo is refused at posting (step 4 above); how common
+     that is on real phones is part of the pending three-phone check.
    - Clip: an `ftyp` box first, with a box size that fits.
    No other container parsing, so this is a structural check, not a parser. Any failure: refuse, strike,
    `FLARE_STOP` not needed (the data is already complete), delete, and keep the ID as *hidden*.
@@ -906,18 +932,26 @@ so the contract is:
   timer, not the flare thread, enforces it. On the deadline the host answers the engine with a failure,
   calls `release()` on the retriever or extractor (best effort, it may unblock the call), frees its media
   copy, and marks that thread **wedged**.
-- A wedged thread is never reused. The host starts a replacement, but **at most 2 wedged threads
-  exist at once**. At 2, the host tells the engine `InspectorPaused(true)`: the engine selects no new offer entries
-  (answers busy) until a wedged thread returns and the host sends `InspectorPaused(false)`. So there is
-  never more than one live inspection and never more than 3 inspector threads, and a hostile file that
-  wedges the decoder slows Flare down and does not accumulate workers.
+- A wedged thread is never reused. The host starts a replacement only while fewer than 2 wedged threads
+  exist. **At 2 wedged threads the host stops dispatching: it starts no replacement and takes nothing more from
+  its queue.** It tells the engine `InspectorPaused(true)` and answers **every request still queued, at once,
+  with `Paused`** (received media, own posts and, on the other worker, thumbnails). On `Paused` for a received
+  flare the engine releases the reservation, deletes the media copy, adds no strike and does not mark the
+  flare hidden, so it can be wanted again later; an own post is refused with "try again shortly"; a thumbnail
+  shows its placeholder and the flare is not rejected. While paused the engine selects no new offer entries
+  (answers busy) and accepts no own post. When a wedged thread returns, the host sends `InspectorPaused(false)`
+  and resumes. So there are never more than 2 wedged threads and one live one (at most 3), and **the media held by
+  wedged calls is at most 2 x 256,000 bytes, counted in the store cap (1.8) until each call returns**, because a
+  timeout cannot free a copy a running call still owns. A hostile file that wedges the decoder slows Flare
+  down and does not accumulate workers, queued work or memory.
 - Every request carries the **session** (a number the engine increments on every switch-on,
   "Hide me now", Enhanced security and nearby-mode stop) and a unique **operation number**. A result
   whose session or operation the engine no longer holds (late success after the timeout, or after a hide,
   a switch-off and on, or a deletion) is ignored, and the host frees any copy it made. Nothing is
   resurrected, delivered or forwarded from an ignored result.
 - Thumbnail and playback requests follow the same rule: tagged with the session, the flare and an
-  operation number, run on a separate worker with a queue of 8 and the same two-wedge limit, and a result
+  operation number, run on a separate worker with a queue of 8 and the same two-wedge limit (the same stop
+  at 2, the same `Paused` answers, its own count of held copies), and a result
   is shown only if the tile still holds that session and flare. `Delete` invalidates both, and the host
   must drop copies and cache files in answer (`Release`, 5.2).
 
@@ -997,7 +1031,7 @@ no existing decoder**, so the three vault decode sites keep working on the store
 3. **Receive dispatch (`engine.rs`).** The kind match gains `9` beside `5`: it runs the checks of 4.4 and 4.5,
    emits the existing `manifest` event with an extra field `"flare":{"posted":<seconds>,"expires":<ms>}`,
    writes **no `StoredMessage`** (so a flood of flares cannot use up the 512 history rows or the
-   `messages.len()` check), and records the flare in a small `flares` list in `State` (4.4). Receipts, the
+   `messages.len()` check), and records the flare in the `flares` record list in `State` (4.4). Receipts, the
    `texts` dedupe record and the cached-receipt path are the same as kind 5. `is_data` gains 9.
 4. **Send (`engine.rs`, `vault.rs`).** `send_flare` mirrors `send_attachment` for one friend (same
    checks, manifest as kind 9, pieces as kind 6) with a route and an expiry (4.2, 4.4), and creates
@@ -1026,7 +1060,10 @@ manifest envelope, every kind 6 piece of a flare, every retry of either, and the
    `Accepted` (the stored receipt record) also gains `route`, set when the receipt is made, and
    `cached_response()` queues the stored bytes **with that route**, so a receipt regenerated after a
    duplicate delivery or a restart is routed as the first one was. The receipt is made with route 1
-   when the message is a kind 9, or a kind 6 piece whose attachment ID is in the engine's `flares` list.
+   when the message is a kind 9, or a kind 6 piece whose attachment ID has a **flare record** (4.4), whether
+   that flare is live, hidden, deleted or refused. A record outlives the flare's media, so a piece that first
+   arrives after the flare was hidden or deleted is still classified, and its receipt, and any later
+   regeneration of it by `cached_response`, stays internet-only.
    `NewOutbox` gains `route`; `take_new_outbox()` copies it from `Pending`; `pending()` adds
    `"route":"internet"` to each such packet.
 2. **Vault (`endpoint/src/vault.rs`).** `sync_outbox` partitions the new rows: route 0 goes to `outbox` and
@@ -1058,7 +1095,9 @@ who is also a nearby link. Over the whole send, retry, restart and receipt-regen
 mesh link must see no `OFFER` entry whose key is a manifest or piece envelope of the flare, no `ENVELOPE`
 carrying one, and the mesh `outbox` table must contain no flare row. The **receipts for early pieces**
 (delivered before the manifest) are the only flare-related envelopes the test allows on the mesh, and it
-asserts that they are only those; every other receipt must stay off it. A control run with an ordinary
+asserts that they are only those; every other receipt must stay off it, **including the receipt for a piece
+that first arrives after its flare was hidden, refused or evicted for room (the record survives to the wire
+expiry), and receipts regenerated after a restart**. A control run with an ordinary
 attachment must still appear on the mesh as before (no regression).
 
 ### 4.3 Sending to many friends: fan-out, back-pressure and cost
@@ -1088,7 +1127,8 @@ Because flares create no message rows (4.1), they do not touch the 512-message h
 | --- | --- |
 | Outgoing data rows held by friends flares | 224 (half of 448; Starting value), so ordinary messages always keep 224 |
 | Outgoing rows overall | the existing 512 and 448 limits still apply first |
-| Incoming receipts for flares | a flare envelope is accepted only while `control_count() < 32` (half of 64), so ordinary receipts keep room; a refused envelope is retried by its sender |
+| Incoming receipts for flares | a flare envelope is accepted, and a receipt for a flare record **regenerated** by `cached_response`, only while `control_count() < 32` (half of 64), so ordinary receipts keep room; a refused envelope is retried by its sender |
+| Flare acceptance records (`texts`) | route-1 records at most **2,048** of the 4,096 (Starting value, half), held to the wire expiry whether or not the media is hidden or evicted; ordinary messages always keep 2,048. Past it a flare manifest or known-flare piece is refused without acknowledgement (4.4) |
 | History rows | none: flares create no `StoredMessage` |
 | Unfinished fan-out jobs | 4 |
 | Incoming flares held | 8 per friend, 64 in all (4.4) |
@@ -1108,9 +1148,15 @@ send attempt), *done* (receipt for the manifest and all pieces), *unconfirmed*, 
   until their expiry, so an offline friend can still fetch the flare later; only Yap's own retrying stops.
   The 10 minutes count only while the internet setting is on and an attempt has been made, so a poster
   who is offline does not run the clock down.
-- Result: 37 offline friends (222 rows) hold the room for at most 10 minutes; later friends who are online
-  then proceed. With the 64-contact maximum, the last friend waits at most about one extra 10-minute wave.
-  This is the stated property that one failing friend does not stop the others.
+- **One scheduler serves all unfinished jobs.** It visits the jobs in the order they were posted and
+  takes one waiting friend from each per turn (round-robin across jobs, then across friends), while the
+  224-row allowance has room. The allowance is shared by the four jobs; ordinary messages are not in it.
+- **Bound for the worst case.** Four jobs of 64 friends, every friend offline, with maximum clips: each
+  friend needs 6 rows, so 224 rows hold 37 friends, and 4 x 64 = 256 friends need
+  ceil(256 / 37) = 7 waves of 10 minutes; the last friend starts about 60 minutes after the first wave
+  begins, counting only time with the internet setting on. A friend still not started **2 hours** after
+  its job was posted becomes *unconfirmed* ("not sent") and is never sent: the delivery is best effort, and the
+  envelope's own 24-hour expiry would end it anyway. One failing friend does not stop the others.
 - The progress shown is "n of m friends" with *unconfirmed* and *skipped* counted separately.
 - **Cancellation:** the user may cancel; rows whose first attempt has not happened are removed, rows already
   offered stay until their hold ends (the relay copy cannot be recalled).
@@ -1140,16 +1186,35 @@ anything is decrypted or stored.
   flare live longer than 24 hours here;
 - refuse if the policy is off (4.5), the friend already holds 8 flares and the new one is older than all of
   them, or the store has no room; otherwise, if the friend holds 8, the oldest of theirs is deleted first
-  (and tombstoned, below);
-- a refused manifest is still **acknowledged** (so the sender does not retry for 24 hours), is **tombstoned**
-  (below) and its early pieces are purged.
+  (and its record becomes `deleted`, below);
+- a manifest refused for any of those reasons is still **acknowledged** (so the sender does not retry for 24
+  hours), gets a **flare record** in state `refused` (below) and its early pieces are purged;
+- **a manifest that finds the flare acceptance quota full (2,048 records, below) is neither stored nor
+  acknowledged and gets no record**: the sender retries until space returns or the envelope expires.
 
 The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
 
-**Where the truth lives.** The engine's `flares` list (id, contact, mine, posted, `E`, job state) decides
-caps and routing. The vault's **`flare_items`** table (`attachment_id`, `expires_ms`, `deleting` flag) is the
-list of what to delete, written in the same step as the snapshot. At start the vault deletes any
-`flare_items` row whose expiry has passed or whose ID the engine no longer lists.
+**Where the truth lives.** Three records, written in this order for a received flare.
+
+1. The vault's **`flare_items`** table: `attachment_id`, `expires_ms` (local `E`), `state` (`pending`,
+   `live` or `deleting`) and a `hidden` flag. It is the list of what to delete. For a received flare the
+   vault **inserts the row as `pending` and commits it before the attachment is admitted** (the manifest
+   gives the ID before `Store::admit` runs); `live` is set in the same transaction as the snapshot. For
+   the poster's own copy the marker is the dedicated chat `flare.own` that `prepare_flare` uses (4.1), so
+   an own flare file can always be told from any other attachment even before it has a row.
+2. The engine's **flare record list** `flares` (below): the decisions about caps, routing and suppression.
+3. The attachment store's own rows and files (`Store::admit`, `publish`, `delete`).
+
+**Crash reconciliation.** Because the intent row comes first, no flare file can exist without a mark. At
+vault open, after `Store::recover()` and before the first view is built, the vault sweeps in **both
+directions**: it deletes (with `Store::delete`) every attachment named by a `flare_items` row that is expired,
+`deleting`, `pending`, or not listed as live by the engine; it deletes every attachment whose chat is
+`flare.own` and which has no `live` row; and it drops any engine record that claims a live flare with no row
+(the flare is treated as refused). If a step fails before its snapshot is stored (a storage error), the vault
+removes the `pending` rows and files it created in that step before returning the error; a crash during that is
+finished by the next sweep. Test (6.3.4) injects a crash after each of: the intent row, `admit`, each
+`write_range`, `publish`, the snapshot commit and the `live` update, and for `prepare_flare` after the file is
+published and before the row is `live`, then reopens after the expiry and checks files, rows and quota.
 
 **Everything to delete at `E`** (receiver and poster alike), in one sweep:
 
@@ -1158,18 +1223,28 @@ list of what to delete, written in the same step as the snapshot. At start the v
 2. the `flare_items` row and any `early.<hex>.%` rows of that flare;
 3. unsent and unacknowledged outgoing rows: manifest and piece envelopes in the engine outbox (found by
    `Pending.flare`) and in `outbox_internet`, so retries stop; the fan-out job and its friend list;
-4. the `flares` list entry;
-5. the host's playback copy (the host drops it on its next refresh; the vault refuses to serve it).
+4. the flare's live state in the `flares` list: the record itself **stays as `deleted` until its wire expiry** (below);
+5. **host plaintext, at once** (new 13): the step result carries `flare_gone`, the list of attachment IDs deleted,
+   hidden or expired. `SecureModel` handles it **before the view is handed to the screen**, in the same
+   call: it raises a per-attachment generation number, closes any open viewer of the flare, drops decoded
+   images and held byte arrays, deletes temporary and cache files it made for it, and **discards the result
+   of any `attachment_get`, image or file retrieval that started under an older generation, deleting what it
+   produced**. "Hide me now", Enhanced security and a Flare switch-off report done to the screen only after
+   this has run. A viewer open at `E` is closed by a host timer at `E` through the same call. The vault also
+   refuses to serve a deleted, hidden or expired flare. (Refusing a later request cannot take back a copy
+   already returned; that is why the host may hold none past the call.)
 
 The `texts` records (which stop a repeat message being accepted twice) are **kept until their own
-expiry**, which is `E`'s moment for the envelope, so a flare cannot be accepted again from a relay copy.
+envelope expiry** (the wire expiry, which is later than `E` when the poster's clock was ahead), so a flare
+cannot be accepted again from a relay copy.
 
 **How the engine reaches the files.** `engine.rs` cannot delete vault files, so the engine's `prune_flares(now)`
 and the deleting actions of 4.5 return a list of flare IDs to delete (like `doomed` for
 `retire`). `Vault::step` then, in this order: marks each `flare_items` row `deleting` inside the transaction
 that stores the snapshot; commits; calls `Store::delete` for each; removes the row; and only then builds
-and returns the view. An interrupted step is finished at start-up by the reconciliation above. A view,
-`attachment_get` or `flare_media` never returns a flare whose row is `deleting` or expired.
+and returns the view with `flare_gone` (item 5). An interrupted step is finished at start-up by the
+reconciliation above. A view, `attachment_get` or `flare_media` never returns a flare whose row is `deleting`,
+hidden or expired. A Flare switch-off sets the `hidden` flag instead of deleting; the row and files go at `E`.
 
 **When the sweep runs.** `prune()` gains `prune_flares(now)` and runs periodically. The same sweep **also
 runs when the vault opens, after `Store::recover()` and before the first view is built**, so an app that was
@@ -1177,20 +1252,39 @@ stopped past `E` deletes everything on its next launch and never displays an exp
 being received or published at `E`** is cancelled and deleted by the same sweep, under the same lock the
 receive path uses.
 
-**Tombstones, so late pieces cannot recreate data.** A tombstone is a `meta` row `tomb.<hex id>` whose value is the
-flare's `expires_ms`. It is written whenever a flare is deleted **before** its expiry (hidden by the user,
-policy off, Hide me now, Enhanced security, cap eviction, a refused manifest). While it exists:
+**Flare records: suppression that cannot be evicted while it is live** (replaces version 3's tombstones;
+new 3 and 4). The engine's `flares` list keeps **one record for every flare manifest it has acknowledged**:
+attachment ID (16), contact, `state` (`live`, `deleted` or `refused`), a `hidden` flag, local `E`, and the
+**wire expiry** (the envelope's `expires_ms`, up to 5 minutes later than `E` when the poster's clock ran ahead).
+A record is removed **only at its wire expiry**, never for room, and a hidden or deleted flare keeps its record.
+The engine consults it:
 
-- a manifest for that ID is refused;
-- a piece for that ID is **dropped before it can reach the early store**, and any early rows for it are
-  deleted when the tombstone is made.
+- **a manifest** whose attachment ID has any record is refused and acknowledged, so a fresh manifest envelope
+  for a deleted flare cannot reopen it;
+- **a piece** whose attachment ID has a record is classified as a flare piece before any receipt is made
+  (route 1, counted in the quota below); if the state is `deleted` or `refused` it is acknowledged and dropped
+  **before the vault is told anything**, so it never reaches the early store;
+- **`cached_response`**, which takes the route from the stored acceptance record, so a regenerated receipt is
+  internet-only, also after deletion and a restart.
 
-Tombstones are removed at their `expires_ms` (after which the envelope check refuses everything of that
-flare anyway). The table holds at most 1,024 rows; at the limit the one with the earliest expiry goes first.
+The record lives in the engine snapshot, so the vault's `tomb.*` rows of version 3 are not used.
+
+**Space is reserved, so nothing has to be evicted.** Every acknowledged flare envelope leaves a `texts`
+acceptance record until its wire expiry, whatever happens to the media. The engine counts the route-1
+records and accepts a flare envelope only while the count is **below 2,048**, half of the 4,096 cap
+(Starting value), so ordinary messages always keep 2,048. A kind 9 manifest or a piece of a known flare that
+would pass the quota is **refused without acknowledgement and without any record**; the sender retries until
+space returns or the envelope expires; held flares stay viewable. Each `flares` record has a manifest
+acceptance record with the same wire expiry, so **the list can never exceed 2,048 records**, about 80 KB in
+the snapshot at roughly 40 bytes each (to be measured). Arithmetic: a maximum clip is 1 manifest and 5 pieces,
+6 records, so 341 clips fit in a day; 64 friends posting 5 maximum clips each use 1,920. A friend who posts
+faster than the quota allows is refused until old records expire. (This also answers the review's 683-clip
+case: 4,098 records can no longer be reached, and ordinary acceptance cannot be starved.)
+
 **What is not covered, stated plainly:** a piece that arrives before its manifest, for a flare this phone has
-never heard of, has no tombstone and is held by the existing early store. It is bounded: at most 40 rows
-phone-wide (2,457,600 bytes), deleted after one hour (`prune_early`), cannot be viewed, and is purged at once
-if the manifest later arrives refused.
+never heard of, has no record, is classed as ordinary and is held by the existing early store. It is bounded:
+at most 40 rows phone-wide (2,457,600 bytes), deleted after one hour (`prune_early`), cannot be viewed, and is
+purged at once if the manifest later arrives refused. Its receipt may use the mesh (4.2, the one exception).
 
 **Scope of deletion.** This deletes Yap's local copies and stops Yap sending. It cannot recall relay
 copies (encrypted events remain until the relay drops them) or a user's save or screenshot (owner
@@ -1213,17 +1307,20 @@ decision 1).
 - **The policy flag.** The host calls `flare_policy(allowed)` at start from the stored settings and on
   every change (1.9). The engine starts with `allowed = false` until it is told otherwise, so a message
   that arrives before the host has spoken is refused, not accepted. `allowed` is `flare_on and not
-  enhanced`.
+  enhanced`, where `flare_on` is the stored choice (Enhanced security never rewrites it, so when Enhanced
+  security is switched off, `allowed` follows the stored choice again: owner answer).
 - **When `allowed` is false** (Flare switched off, Enhanced security on, or after "Hide me now"):
   posting is disabled; **pending sends** are cancelled (the fan-out job stops, unsent manifest and piece
   rows are removed, staged files deleted, as 4.4 items 1 to 4). A **kind 9** manifest is parsed, **acknowledged
-  but not stored**, tombstoned, with no `flares` entry and no event. **Nothing else is dropped:** a kind 6 piece
+  but not stored**, given a `refused` flare record, with no event. **Nothing else is dropped:** a kind 6 piece
   for an unknown attachment is handled by the ordinary early-piece path, because it may belong to an ordinary
   attachment whose manifest has not arrived yet; ordinary attachments are not affected in any way. The pieces
-  of a refused flare are caught by its tombstone, or age out of the early store in an hour.
+  of a refused flare are caught by its record, or age out of the early store in an hour.
   The acknowledgement reveals only that a message arrived, as any message does.
 - **Held friends flares** are deleted when Enhanced security is switched on or on "Hide me now", never
-  restored; a plain Flare switch-off keeps them to their expiry but hides them (1.9).
+  restored. A plain Flare switch-off cancels sends still pending and **hides** held flares at once (host
+  copies dropped, 4.4); they stay hidden until they expire, even after Flare is switched on again (1.9).
+  Enhanced security off returns Flare to the stored `flare_on`, nothing more.
 - **Groups:** not in scope. "All friends" means paired contacts, never a group (owner, question 13).
 
 ### 4.6 What the relay learns
@@ -1287,14 +1384,16 @@ backwards cannot shorten or lengthen any retention, because retention uses `mono
 *Inputs to the engine:* `Settings(flare_on, enhanced, nearby_on)`, `HideMeNow`, `LinkUp(link, transport)`,
 `LinkDown(link)`, `Frame(link, type, bytes)`, `Overload(link)`, `Written(link, frame, millis, ok)`,
 `Dropped(link, frame)`, `Tick`, `Post(kind, media, width, height, duration_ms, captured_at_s: u32)`,
-`Inspected(session, op, flare, facts | failed)`, `InspectorPaused(bool)`, `Hide(flare | poster)`,
+`Inspected(session, op, flare, facts | failed | paused)`, `InspectorPaused(bool)`, `Hide(flare | poster)`,
+`HiddenLoad(list)` (the stored hidden-poster list, sent once at start before `Settings`),
 `Reject(session, flare)` (viewer could not decode), `Release(flare)` (the host has dropped its cache copy).
 
 *Actions from the engine:* `Send(link, frame_id, tag, frame)` where `tag` is the offer and entry or none,
 `CancelEntry(link, offer, entry)`, `Cancel(link)` (every queued frame of the link), `Close(link, reason)`,
 `Inspect(session, op, flare, media)`, `Deliver(flare)` (a new item for the feed), `Delete(flare)` (the host
 must drop its cache copy, cache file and any player view, and answer `Release`),
-`Notice(hidden | enhanced)`, `Session(n)` (the new session number, 4.4 and section 3).
+`Notice(hidden | enhanced)`, `Session(n)` (the new session number, 4.4 and section 3),
+`HiddenSave(list)` (the whole hidden-poster list, at most 256 entries, after every change; 1.8).
 
 **Back-pressure: credits.** The engine holds **4 credits per link** (the size of the peer's flare queue,
 1.11). `Send` costs one credit; `Written` and `Dropped` each return one. The engine emits a `Send` only
@@ -1305,11 +1404,28 @@ seconds is closed with `Close` (a host bug cannot strand a reservation). `Cancel
 queued frames of that entry and each is reported `Dropped`, so a hidden entry's already queued data is
 cancelled and does not defeat `FLARE_STOP`; frames already *written* cannot be recalled (the bound in 1.6).
 
-**Control lane.** Control inputs (`LinkUp`, `LinkDown`, `Overload`, `Written`, `Dropped`, `Settings`,
-`HideMeNow`, `Tick`) go through a separate small structure that is always drained before the frame queue,
-and cannot overflow: `Overload` is a flag per link (set twice, seen once), reports are at most 4 per link
-and link events at most 2 per link, so the bound is 12 × 7 = 84 entries plus settings. An overflowing
-frame queue therefore cannot hide the report that it overflowed.
+**Control lane (bounded however fast links come and go).** Control inputs (`LinkUp`, `LinkDown`, `Overload`,
+`Written`, `Dropped`, `Settings`, `HideMeNow`, `Tick`) go through a small structure that the engine always
+drains before the frame queue. It holds **state, not a history of events**, so it cannot grow with churn:
+
+- **One record per link handle the engine has not finished with.** A handle that goes up and down before the
+  engine has consumed its `LinkUp` is deleted outright, with its queued frames and reports; the engine never
+  needs to hear of it. Handles are never reused, and events are consumed in the order they happened, so the
+  engine's known handles are a past state of at most 12 live links, and at most 12 more can be live and not
+  yet consumed: **at most 24 records** (live, or closed and waiting for `LinkDown`).
+- **Each record holds** the `Overload` flag (set twice, seen once) and the pending `Written`/`Dropped`
+  reports keyed by frame ID (at most 4, one per credit, applied once and then removed). A record that the
+  engine has finished (`LinkDown` consumed) is removed with its reports and its queued frames, and a late
+  report for a handle the engine no longer knows is ignored, so credits return exactly once.
+- `Settings` keeps only the latest value, `HideMeNow` and `Tick` are flags. The lane is therefore **at most
+  24 x (1 + 1 + 4) = 144 entries plus three**, whatever the churn, and the ordinary mesh readers never wait on
+  it beyond a short lock.
+- **Ordering.** Every queued frame and every lane record carries a sequence number from one counter. When a
+  `Settings` or `HideMeNow` record makes nearby mode inactive, the engine discards every queued data frame
+  with a lower sequence (all of it is being cleared anyway); frames for a handle after its `LinkDown` are
+  ignored.
+
+An overflowing frame queue therefore cannot hide the report that it overflowed.
 
 *Link handles* are issued by the host, are never reused, and are 1 to 12 at a time.
 
@@ -1328,7 +1444,13 @@ touching the screen.
 in the **process-wide runtime that already exists: `SecureModel.get()`**, which `MeshService` already
 keeps alive in the background. The two stored switches (`flare_on`, default on, and `enhanced`) live in
 the app's settings, are read at start, and are sent to the engine as `Settings` before the first link or
-message is handled. So:
+message is handled. **Start-up sequence** (the one order, owner answer on Enhanced security): (1) the vault
+opens, runs `Store::recover()`, then the flare reconciliation and expiry sweep (4.4); (2) the host reads the
+stored `flare_on`, `enhanced`, `nearby_on`, `internet_on` and the hidden-poster list; (3) it sends
+`HiddenLoad`, then `Settings`, and calls `flare_policy(allowed)` with `allowed = flare_on and not enhanced`
+(so Enhanced security on at start overrides a stored `flare_on` of true **without rewriting it**, and a later
+Enhanced-off returns Flare to the stored value); (4) only then is the first view built and the first link or
+message handled. So:
 
 - an in-process service restart (stop and start of `MeshService`) **keeps the key and its deadline**;
 - a process restart reads the stored switches, so Flare is **on again if it was on** (and by default),
@@ -1339,12 +1461,12 @@ message is handled. So:
 | --- | --- | --- |
 | `MeshHub.kt` (`MeshFrames`) | add constants 32 to 36 | the numbers must exist where the readers can see them |
 | `MeshHub.kt` (`readLoop`) | the receive order of 1.10: read the type before charging, three-way flare gate for 32 to 36, per-type length checks before allocation, streaming discard, bounded callback queue; all other types unchanged | today an unknown type closes the link and the message gate is charged before the type is read |
-| `MeshHub.kt` (`Peer`, `watch`) | the write token in place of `synchronized(output)`, the per-peer message queue and drain, the per-peer flare queue and writer on a separate pool, pacing, `Written` and `Dropped` reports, `writeKind` and the 8-second flare watchdog (1.11) | message priority cannot come from a separate executor alone |
+| `MeshHub.kt` (`Peer`, `watch`) | the write token in place of `synchronized(output)`, the bounded per-peer message queue and drain (32 frames and 1 MiB a peer, 128 and 8 MiB in all), the per-peer flare queue and writer on a separate pool, pacing, `Written` and `Dropped` reports, `writeKind` and the 8-second flare watchdog (1.11) | message priority cannot come from a separate executor alone |
 | `LocalMesh.kt` | pass the flare callback and link up/down events through to `MeshHub` | `LocalMesh` builds `MeshHub` and owns the `record` callback |
 | `FlareGate.kt` (new file) | the per-link and phone-wide gate with its three verdicts | `FloodGuard.kt` stays untouched |
 | `FloodGuard.kt` | **no change** | |
 | `MeshService.kt` | **no change** | the runtime that owns the session already lives in `SecureModel` |
-| `SecureModel.kt`, `NativeBridge.kt` | host glue: own the flare thread, session and credits, call the engine, send `Settings` and `HideMeNow`, issue link handles, run host inspection (one inspector thread, 3 s timer, two-wedge limit), own media copies | these own the switches and the Rust calls |
+| `SecureModel.kt`, `NativeBridge.kt` | host glue: own the flare thread, session and credits, call the engine, send `Settings` and `HideMeNow`, issue link handles and the bounded control lane, run host inspection (one inspector thread, 3 s timer, stop at two wedges), own media copies, store and load the hidden-poster list (private storage, no backup) | these own the switches and the Rust calls |
 | `native/android/src` (JNI) | a small set of calls into `flare/`: `flare_input`, `flare_poll`, `flare_media`, `flare_release`, plus the typed inputs and actions above | the engine has to be reachable from Kotlin |
 | `native/android/Cargo.toml` | add `yap-flare = { path = "../../flare" }`; `Cargo.lock` follows | the native crate must depend on it |
 | `endpoint/src/mesh.rs` | **none**: the engine stays in `flare/` | adding Flare there would widen the protected surface for no gain |
@@ -1358,10 +1480,10 @@ No open owner question blocks this item. It needs the owner's approval for the p
 | File | Exact change | Reason |
 | --- | --- | --- |
 | `core/src/attachment.rs` | `check_flare_manifest` only; `Yam1::encode`, `decode` and every existing test unchanged | 4.1 |
-| `endpoint/src/engine.rs` | kind 9 receive and `send_flare`; `is_data` gains 9; `route` and `flare` on `Pending`; `route` on `Accepted` and `NewOutbox`; route-aware `queue`, `cached_response`, `take_new_outbox`, `pending`; an expiry argument to `encrypt`; `flares` list and fan-out jobs; `flare_next`, `prune_flares`; the `flare_policy` flag (default false); the deletion list returned from `step` | 4.1 to 4.5 |
-| `endpoint/src/vault.rs` | `prepare_flare` (one call to `prepare_attachment`); `outbox_internet` table; partition in `sync_outbox` and `outbox_keys` pass over both tables; `fill_pending` by route; `flare_items` table with reconciliation at open; tombstone check before the early store and on manifests; early-row purge; `flare_pump`; deletion order in `step`; expiry check in `attachment_get`; at most 1,024 tombstones | 4.1 to 4.4 |
+| `endpoint/src/engine.rs` | kind 9 receive and `send_flare`; `is_data` gains 9; `route` and `flare` on `Pending`; `route` on `Accepted` and `NewOutbox`; route-aware `queue`, `cached_response`, `take_new_outbox`, `pending`; an expiry argument to `encrypt`; the `flares` record list (live, hidden, deleted, refused; kept to the wire expiry; at most 2,048) and the 2,048 acceptance quota; fan-out jobs with one scheduler; `flare_next`, `prune_flares`; the `control_count() < 32` test in `cached_response` for route-1 records; the `flare_policy` flag (default false); the deletion list returned from `step` | 4.1 to 4.5 |
+| `endpoint/src/vault.rs` | `prepare_flare` (one call to `prepare_attachment`, chat `flare.own`); `outbox_internet` table; partition in `sync_outbox` and `outbox_keys` pass over both tables; `fill_pending` by route; `flare_items` table (`pending`, `live`, `deleting`, `hidden`), intent row committed before `admit`, and the two-direction sweep at open; early-row purge; `flare_pump`; deletion order in `step` and the `flare_gone` list; expiry and hidden checks in `attachment_get` | 4.1 to 4.4 |
 | `endpoint/src/attachments.rs` | **no change** (the deletion list is the vault's `flare_items` table) | smaller than version 2's `flare_expiry` column |
-| `SecureModel.kt` (`pump()`) | skip stamping and the mesh for `"route":"internet"` packets; the `flare_policy` call and `flare_pump` call | 4.2 and 4.5 |
+| `SecureModel.kt` (`pump()`) | skip stamping and the mesh for `"route":"internet"` packets; the `flare_policy` call and `flare_pump` call; handle `flare_gone` before showing any view (viewer, decoded images, temporary files, generation check on retrievals) | 4.2, 4.4 and 4.5 |
 | `native/android/src` | pass `flare_policy`, `prepare_flare` and `flare_pump` through the existing operation path | 4.5 |
 
 ## 6. Test lists
@@ -1392,7 +1514,10 @@ Test vectors are fixed byte strings in the crate's tests, so another implementat
    beyond the grace, a busy answer with a non-zero map, a busy back-off and the three-busy limit, and strikes:
    3 in 60 seconds close the link, 2 do not.
 7. Offers and reservations: a sender never puts more than 2 entries in an offer; a link never holds more than
-   2 reservations and one link never takes more than 2 of the 4 slots; two links offering at once never exceed
+   2 reservations and one link never takes more than 2 of the 4 slots; **mixed answer:** entry X selected
+   and entry Y reserved on another link gives status 2 with X set, Y is not declined, is offered again with the
+   busy back-off, and is received on the original link after the other link's transfer fails (within the three
+   retries); an offer with no deferred entry still answers status 0 and its clear bits are declined; two links offering at once never exceed
    4 slots or 1,024,000 reserved bytes; **the ordinary path from `FLARE_WANT` to its own `FLARE_HEAD` succeeds
    (the head consumes its own reservation)**; a head for an ID reserved by a different owner is refused; the
    same ID twice in one offer selects once; the same ID offered at the same instant on two links is selected on
@@ -1423,22 +1548,30 @@ Test vectors are fixed byte strings in the crate's tests, so another implementat
     does not jump the queue); own posts count; the per-link cap answers busy at the 41st; the phone-wide
     quota answers busy at the 121st selection across links.
 13. Hidden: a hidden flare is never offered or passed on; a hidden poster's flares are refused at the
-    head with a `FLARE_STOP`, and **at most 5 chunks (one being written plus a full queue of 4) are
-    ever received for such an entry**, discarded with no strike; hiding lasts 6 hours from the hide, not
-    longer; switching Flare off and on does not clear the hidden list, "Hide me now" does; hiding a flare
-    does not stop its dedupe entry.
+    head with a `FLARE_STOP`; **with the head processed late, the `FLARE_STOP` delayed and credits returned
+    after every write, every chunk of the entry may arrive (at most 16, 256,404 wire bytes): all are
+    discarded in state `S` with no strike, none is stored, and the bytes stay inside the quotas and gates**
+    (no test asserts five chunks); hiding lasts 6 hours from the hide, not longer; switching Flare off and on
+    does not clear the hidden list, "Hide me now" and Enhanced security do (including the stored copy); hiding
+    a flare does not stop its dedupe entry.
 14. Media checks: a structural failure (a lossless or animated WebP header, a RIFF size that
-    does not match, an `ftyp` that does not fit, a JPEG with an `APP1` segment or an unterminated segment walk)
+    does not match, an `ftyp` that does not fit, a JPEG with an `APP1` segment or an unterminated segment walk;
+    **and, for JPEG, whole-file cases: an `APP1` or `COM` after the scan, a second `SOS`, a progressive
+    `SOF2` file, a scan with no `FF D9`, a truncated scan, bytes after `FF D9`, `FF 00` stuffing and restart
+    markers inside a valid scan accepted**)
     never reaches the forwarding queue; a flare that has not yet passed `Inspected` is not offered and not
     delivered; an `Inspected` failure, a mismatched dimension, a duration over 15,500 ms, an extra track, a
     reported location, and a 3-second timeout each refuse, delete and mark *hidden*; `Reject` after viewing
     deletes, emits `Delete` and removes the flare from the queue. **Stale results:** an `Inspected` for an old
     session, an answered operation, or a deleted flare is ignored and creates nothing.
-15. Policy (the table in 1.9): every row, including start with stored `flare_on` true and false, Enhanced on
-    and off with `flare_on` unchanged, "Hide me now" setting `flare_on` off, the nearby switch affecting
-    nearby mode only, and both orders of switching Flare and Enhanced; a new key each time nearby mode
+15. Policy (the table in 1.9): every row, including start with stored `flare_on` true and false, **Enhanced on
+    and off returning Flare to the stored `flare_on` (on if it was on, off if it was off), unchanged in storage
+    throughout; Enhanced on at start with a stored `flare_on` of true leaves Flare off and the stored value
+    true**, "Hide me now" setting `flare_on` off (so Enhanced off afterwards leaves Flare off), the nearby switch
+    affecting nearby mode only, and both orders of switching Flare and Enhanced; a new key each time nearby mode
     becomes active; replaced at 6 hours exactly (monotonic); discarded when nearby mode stops, on "Hide
-    me now" and on Enhanced security; **no timer ends Flare**; nothing is written to any file.
+    me now" and on Enhanced security; **no timer ends Flare**; the only thing the engine asks the host to
+    store is the hidden-poster list (`HiddenSave`).
 16. Name: the conversion of 1.1 on fixed keys, including digests whose bytes 0, 1 and 2 are 0, 99, 100,
     127, 128, 255 (so values above 127 and the `mod 100` step are covered); the same key always gives the
     same name; the lists have 256 entries; a version prefix change changes the vectors. **No test requires two
@@ -1463,7 +1596,16 @@ Test vectors are fixed byte strings in the crate's tests, so another implementat
 20. Host contract in the engine: credits (never more than 4 `Send` outstanding per link; `Written` and
     `Dropped` each return one; no report for 30 s closes the link); `CancelEntry` emits no further frames for
     that entry; a full frame queue plus an `Overload` flag still delivers the overload; `Delete` always
-    produces an expected `Release`; link handles are never reused.
+    produces an expected `Release`; link handles are never reused. **Control lane:** 1,000 handles opened and
+    closed while the engine is held up leave at most 24 records and 144 entries; a handle closed before its
+    `LinkUp` was consumed never reaches the engine; a late `Written` for a finished handle is ignored and each
+    credit returns once; a `Settings` change that makes nearby mode inactive discards earlier-numbered queued
+    frames.
+21. **Hidden-poster list:** `HiddenLoad` of a list with expired and live entries keeps only the live; a hide
+    survives a simulated restart (`HiddenSave` then `HiddenLoad`) for its full 6 hours and ends at 6 hours;
+    the 256th and a 257th hide: the 257th drops the entry hidden longest ago and keeps all others; a wall
+    clock set back cannot extend an entry past `now + 6 hours` at load; "Hide me now" and Enhanced security
+    save an empty list; only keys and times are in the saved list.
 
 Nothing here claims radio, battery, audit or anonymity results (`AGENTS.md`).
 
@@ -1491,19 +1633,27 @@ Nothing here claims radio, battery, audit or anonymity results (`AGENTS.md`).
      queue-then-try and release-then-recheck order, many iterations);
    - a flare write stalled 8 seconds closes only that link, between 8 and 13 seconds after it started;
      a message write stalled 20 seconds closes only that link, between 20 and 25 seconds;
-   - the `writes` pool's queue never holds a flare frame.
+   - the `writes` pool's queue never holds a flare frame;
+   - **bounded queues:** with a flare write blocking one peer, repeated sends of the same key and of new keys
+     never retain more than 32 frames and 1 MiB for that peer or 128 frames and 8 MiB in all; a rejected drain
+     submission removes its message and its in-flight mark, and the outbox retry later succeeds; a message
+     queued while the flare writer finishes is written (release-then-recheck, many iterations, for both a
+     message drain and a flare writer as the holder), with healthy C's latency unchanged.
 6. A flare is never sent twice to one link, never to the link it came from, and never to a link not in
    its snapshot.
 7. No `FLARE_OFFER` is sent before the link's `HELLO` is accepted, none when nearby mode is inactive, and a
    phone with no flare to offer sends none. Two phones with Flare on and empty feeds send nothing; the first
    flare posted is offered to both ways; a phone with Flare off beside a phone with it on stays
    connected, the offer gets no answer, and the on-phone retries a probe at 60 seconds.
-8. Switches: Enhanced security on: nearby mode inactive, store empty, no Flare frame sent or accepted.
+8. Switches: Enhanced security on: nearby mode inactive, store empty, no Flare frame sent or accepted;
+   **Enhanced security off: Flare is on again if the stored `flare_on` is on (and off if it was off or "Hide me
+   now" was used)**, with a new key and nothing restored.
    "Hide me now": key discarded, store empty, hidden list cleared, `flare_on` stored as off. Turning nearby
    messaging off stops nearby mode only. (Friends effects are tested in 6.3.)
 9. `HELLO` is byte-for-byte unchanged, and a test confirms no new advert or discovery frame is sent when Flare is on.
 10. **Default and persistence:** a fresh install has Flare on; a stored off survives a process restart; the
-    stored Enhanced state survives it; an in-process service restart keeps the key and its deadline; a
+    stored Enhanced state survives it, and with Enhanced on and `flare_on` stored true a restart leaves Flare
+    off and the stored value true; a hidden poster survives a restart for its 6 hours (1.8); an in-process service restart keeps the key and its deadline; a
     process restart leaves an empty cache folder and no key until nearby mode is active; nothing switches
     Flare off by time.
 11. A flare and a message through the same link at the same time both arrive intact, with
@@ -1513,7 +1663,11 @@ Nothing here claims radio, battery, audit or anonymity results (`AGENTS.md`).
     frames are reported `Dropped`; frames already written are counted); late `Written` after a link closes is
     ignored; `Delete` always produces a `Release`; a `flare/` JNI round trip works; **inspection:** a
     deliberately blocked inspector yields a failure at 3 seconds and a wedged thread, a second block gives
-    `InspectorPaused(true)`, no more than 3 inspector threads ever exist, and a delayed success after the
+    `InspectorPaused(true)` **and answers all four queued hostile inspections (received media and own posts)
+    with `Paused` at once: reservations released, copies deleted, no strike, nothing marked hidden, no third
+    dispatch; the same on the thumbnail worker with placeholders; media held by the two wedged calls is counted
+    in the store cap until they return; pause, resume, cancellation and delayed returns do not exceed the
+    thread or reservation bounds**, no more than 3 inspector threads ever exist, and a delayed success after the
     timeout, after a hide, after switch-off and on, and after a deletion is ignored with no resurrection;
     thumbnail and playback callbacks for an old session never reach the screen; clock boundaries
     (`wall_ms` at the `u32` second limit, a backwards wall clock).
@@ -1536,53 +1690,71 @@ Depends on attachments being as described in 4.1.
 3. **Vault path end to end:** prepare (one prepared file for many friends), receive admission through
    `apply_event`, pieces out of order, publication through `write_piece`, restart, and playback through
    `attachment_get` and the JNI, each on a flare.
-4. **Expiry** (4.4): the envelope expiry equals `posted + 24 h` for every friend including one queued late;
+4. **Expiry and crash reconciliation** (4.4): crash injection after the intent row, `admit`, each
+   `write_range`, `publish`, the snapshot commit and the `live` update, for a received flare, and after
+   publication for `prepare_flare`; each is reopened after the expiry and files, rows (`flare_items`, engine
+   record) and quota are all gone, with no file left that no row names, and a failed snapshot store rolls back
+   the `pending` row and file; the envelope expiry equals `posted + 24 h` for every friend including one queued late;
    expiry during receiving (cancelled and deleted), during publication, across a restart after the expiry
    time (swept before the first view), with sends still queued (rows in both tables, fan-out job, staged
    files and quota all gone); an interrupted deletion (a step stopped after the snapshot) is finished at
    open; a poster clock far ahead is refused and one far behind cannot extend life beyond 24 hours; a
    piece arriving after expiry is refused by the envelope check and creates no row.
-5. **Tombstones:** after a flare is deleted before expiry (hide-all, Enhanced, Hide me now, cap eviction), a
-   late kind 6 piece never creates an `early.*` row, a late manifest is refused, and existing early rows are
-   purged; a piece before any manifest is held by the early store and gone within the hour; 1,024 rows at
-   most.
+5. **Flare records:** after a flare is deleted or hidden before expiry (hide-all, Enhanced, Hide me now, cap
+   eviction, Flare switch-off) or refused, a previously unseen kind 6 piece never creates an `early.*` row, is
+   acknowledged with an **internet-only** receipt, and a fresh manifest envelope for the same ID is refused,
+   also after a restart and after a duplicate-receipt regeneration; **the 2,049th route-1 acceptance record is
+   refused without acknowledgement while ordinary messages are still accepted, no record is ever evicted before
+   its wire expiry (tested with a poster 5 minutes ahead, so wire expiry is 5 minutes after local `E`), and
+   after eviction pressure (many refusals and 8-per-friend cap evictions) the same new piece and new manifest
+   are still refused**; a piece before any manifest is held by the early store and gone within the hour, and
+   purged if its manifest is refused.
 6. **Policy:** with `flare_policy(false)`, a kind 9 is acknowledged and not stored, there is no `flares`
    entry or event, and an **ordinary attachment whose piece arrives before its manifest is completed
-   normally** (the same test with Flare on); flare pieces are caught by the tombstone; before the host has
+   normally** (the same test with Flare on); flare pieces are caught by the flare record; before the host has
    called `flare_policy` the engine refuses kind 9. Enhanced on: posting disabled, pending sends cancelled,
-   held flares deleted, nothing restored when it is switched off.
+   held flares deleted, nothing restored when it is switched off, **and Flare back on if the stored `flare_on`
+   was on (off if it was off)**. Flare switched off by the user: pending sends cancelled, held flares hidden
+   at once, still hidden after Flare is switched on, deleted at their expiry.
 7. **Fan-out:** 64 friends, the first 37 offline and the rest online: the later friends receive within the
    10-minute hold of the first wave; friends flares never hold more than 224 data rows; the history stays
    under 512 with no flare rows; incoming flares stop being accepted at `control_count() = 32` while ordinary
    receipts still fit; one friend failing does not stop the others; a friend skipped for a permanent failure
-   is counted; cancel removes unsent rows only; a fifth unfinished job is refused. **100 friends is a
+   is counted; cancel removes unsent rows only; a fifth unfinished job is refused; **four jobs of 64 friends
+   with every friend offline: the scheduler serves the jobs round-robin, the last friend starts within the
+   7-wave bound, a friend not started in 2 hours is marked "not sent", and ordinary messages keep their 224
+   data rows, 32 control rows and 2,048 acceptance records; a full day of friends flares (683 maximum clips)
+   never exceeds 2,048 route-1 records; regenerated flare receipts stop at `control_count() = 32`**. **100 friends is a
    scheduler-only unit test** of the round-robin function on a synthetic list; no endpoint is built with
    more than 64 contacts.
 8. A reply opens the chat on a friend's flare and there is no reply on a nearby flare; the notification
    follows the lock-screen setting.
-9. Upload counts follow `1 + ceil(encrypted size / 61,440)` per friend. Upload bytes are reported as
+9. **Host plaintext:** expiry, hide, cap eviction, Hide me now, Enhanced security on and a Flare switch-off
+   each close an open viewer, drop decoded images and temporary files, and ignore a retrieval that was in
+   flight (its late success is deleted, not shown), before the screen reports done; a viewer open at `E` is
+   closed at `E`.
+10. Upload counts follow `1 + ceil(encrypted size / 61,440)` per friend. Upload bytes are reported as
    measured figures, not asserted.
 
 ### 6.4 Plan stage 3: capture and encoders (UI files)
 
 1. **WebP on each API level:** an instrumented run on API 26, 29 and a level 30 or higher emulator encodes a
    photo through the path in section 3 and the output passes the structural gate (one `VP8 ` chunk) on all
-   three; a forced `VP8L` or oversize output triggers the JPEG fallback and its gate; quality 100 is never used.
+   three; a forced `VP8L` or oversize output triggers the JPEG fallback and its whole-file gate (a progressive or ICC-bearing output is refused); quality 100 is never used.
 2. A caption of 80 characters, of 81 (refused), with a line break and with an emoji; the caption is in
    the pixels and absent from every header and manifest field; the size ceilings apply after it is drawn.
 3. Old or gallery images are refused; metadata is gone.
 
 ## 7. Open questions for the owner, each with a recommended answer
 
-All twelve questions of version 2 were answered (the plan, "Owner answers to the engine spec questions")
-and are built in. The three below are new. **No rule in this document depends on an answer to them**; the
-text says which existing owner rule stands until they are answered.
+The three questions of version 3 are settled or reduced: the owner's further answers (20 December, after
+the v3 review) settle the held-media size (a quarter of the heap, oldest first, 1.8) and hidden posters across
+restarts (kept 6 hours, 256, 1.8). One remains. **No rule in this document depends on its answer**; the text
+says which existing owner rule stands until it is answered.
 
 | # | Question | Recommended answer |
 | --- | --- | --- |
-| 1 | **Held media size.** At the owner's worst case (40 flares a minute for 20 minutes at 256,000 bytes) the store is 195 MiB (1.8), which most phones cannot hold in memory. Until you answer, the store follows "memory first" (Q10) and is capped at a quarter of the app's heap, deleting the oldest first. May held media instead go to the private cache folder (deleted at 20 minutes and at app start, under the rules in 1.8) so the whole 195 MiB can be kept? | **Yes, allow the cache folder as the normal home for held media**, under the existing rules. It keeps the heap small and the deletion rules are already written. The cost is a file write for each flare |
-| 2 | **Does hiding a poster survive an app restart?** The list is memory-only, as everything else about strangers (1.1), so a restart ends the six hours early. | **No: keep it in memory only.** Storing strangers' keys, even throwaway ones, is what the plan avoids, and a restart also changes every nearby key within hours |
-| 3 | **Clip captions need a decode and encode pass** (section 3), which is more heat and time than a caption on a photo. If the three-phone check shows it too slow or too hot, may captions on clips be dropped while photos keep them? | **Yes, as a fallback only** if the measured cost is bad; otherwise keep captions on both, as you decided |
+| 1 | **Clip captions need a decode and encode pass** (section 3), which is more heat and time than a caption on a photo. If the three-phone check shows it too slow or too hot, may captions on clips be dropped while photos keep them? Until then captions stay on both, as decided (Q9) | **Yes, as a fallback only** if the measured cost is bad; otherwise keep captions on both, as you decided |
 
 ## 8. What this spec does not do
 
@@ -1590,4 +1762,4 @@ It does not choose or add any codec, change any code, claim any measurement on a
 claim an audit, a cryptographic review or anonymity. It does not alter the nearby messaging
 system. It does not decide any cryptographic policy as final: the signature, the header, the flare
 ID and the throwaway key are proposals for review, and every one needs that review before stage 2 code.
-The outside reviews of versions 1 and 2 did not assess cryptography either.
+The outside reviews of versions 1 to 3 did not assess cryptography either.
