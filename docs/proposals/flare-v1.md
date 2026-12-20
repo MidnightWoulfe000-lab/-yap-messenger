@@ -34,7 +34,9 @@ All of these stand as the owner gave them.
 - **Enhanced security switches Flare off completely:** no posting, receiving or passing
   on. It sits alongside "Hide me now". There is no default-off setting and no
   blur-until-tapped (the owner decided against both).
-- **Existing open-source codecs only**, no new codec work.
+- **The phone's built-in encoders and decoders** (owner, 20 December 2026), replacing "existing
+  open-source codecs only": no codec library is added and there is no codec work. Built-in
+  tools are used wherever possible, unless a new one is vastly better.
 - **Name: Flare.** (Considered and not chosen: Beacon, Glowstick, Pulse.)
 
 ## Two modes (owner, 5 December 2026)
@@ -132,19 +134,23 @@ files should not need to change.
 
 ## Media
 
-Existing codecs only (owner decision).
+**Owner decision (20 December 2026): use the phone's built-in encoders and decoders**
+(Android's MediaCodec and image encoders). Stage 1 found that almost no phones have a hardware
+AV1 encoder ([codec notes](flare-codec-notes.md)), so AV1 would have meant photos only for
+nearly everyone, or slow, hot software encoding.
 
-| Kind | Format | Rough size |
+| Kind | Format | Rough size (desktop figures, not phones) |
 | --- | --- | --- |
-| Clip, 15 seconds | AV1 video, Opus audio; about 480p, 15 frames a second; about 100 kbit/s | about 190 KB |
-| Clip, 30 seconds | the same | about 380 KB |
-| Photo | AVIF (the same AV1 family) | roughly 50 to 100 KB |
+| Clip, 15 seconds | HEVC video where the phone has a hardware HEVC encoder, otherwise H.264; AAC audio; about 480p, 15 frames a second, about 100 kbit/s video; MP4 container | about 215 to 250 KB with sound |
+| Photo | the best built-in still format every supported phone can decode (JPEG or WebP; the engine spec picks one) | to be measured |
 
-- **Encoding:** SVT-AV1 or libaom in software, or the phone's own AV1 hardware encoder
-  where it has one. **Playing:** dav1d.
+- **Encoding and playing:** MediaCodec / MediaMuxer and Android's own players. HEVC can be
+  played back on all supported Android versions; a phone that cannot play a clip shows "can't
+  play this clip here" rather than failing.
+- **Question 10 now reads:** every phone with a hardware H.264 or HEVC encoder posts clips;
+  others post photos only and still receive everything.
 - **Metadata** (location, camera, time) is stripped by re-encoding.
-- The sizes are rough and need the experiment. Licences must be checked before any codec
-  is added (`docs/licences`).
+- The sizes are rough; the real-phone codec checklist is in the codec notes, section 5.
 
 ## Spreading across an event
 
@@ -215,7 +221,7 @@ the protected files. Stage 5 needs everything.
    - Tests: unit tests for each rule; tampered, repeated, oversized or out-of-order
      chunks are refused; a flare is deleted at 20 minutes; the budget drops the oldest;
      a simulated crowd matches stage 1.
-3. **Capture, tab and viewer** (UI files; the codec library is the only new dependency).
+3. **Capture, tab and viewer** (UI files; built-in encoders, no new codec dependency).
    - The in-app camera, the 2-minute rule, re-encoding, the Flare tab, viewer, hide
      poster, first-use notice, and the switch. No real network needed: it can be built
      against a fake feed.
