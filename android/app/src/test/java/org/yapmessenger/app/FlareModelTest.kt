@@ -98,15 +98,36 @@ class FlareModelTest {
         assertTrue(again.on)
     }
 
-    @Test fun enhancedSecurityTurnsFlareOffAndTheOffSurvivesARestart() {
+    @Test fun enhancedSecurityOverridesTheChoiceWithoutChangingIt() {
         val s = session(); s.tick(true); assertTrue(s.on)
         s.receive(friend("f"))
         secure = true; s.tick(true)
-        assertFalse(s.on); assertFalse(saved)
+        assertFalse(s.on); assertTrue("the saved choice is untouched", saved)
         assertTrue(File("f.webp") in deleted)
-        secure = false
+        secure = false; s.tick(true)
+        assertTrue("back to the saved choice", s.on)
         val restarted = session(); restarted.tick(true)
-        assertFalse("Flare stays off until the person turns it on again", restarted.on)
+        assertTrue(restarted.on)
+    }
+
+    @Test fun enhancedSecurityOnAndOffKeepsAUserOffChoiceOff() {
+        val s = session(); s.tick(true); s.switchOff(); assertFalse(saved)
+        secure = true; s.tick(true); assertFalse(s.on)
+        secure = false; s.tick(true)
+        assertFalse(s.on); assertFalse(saved)
+        val restarted = session(); restarted.tick(true)
+        assertFalse(restarted.on)
+    }
+
+    @Test fun flaresHiddenBySwitchingOffShowAgainIfNotExpired() {
+        val s = session(); s.switchOn(true)
+        s.receive(nearby("n")); s.receive(friend("f"))
+        s.switchOff()
+        assertTrue(s.visible().isEmpty()); assertFalse(s.receive(nearby("late")))
+        clock += 21 * 60_000L; s.tick(true) // the nearby one expires while hidden
+        assertTrue(File("n.webp") in deleted)
+        s.switchOn(true)
+        assertEquals(listOf("f"), s.visible().map { it.id })
     }
 
     @Test fun nearbyMessagingGoingOffPausesFlareButKeepsTheChoice() {
@@ -178,9 +199,11 @@ class FlareModelTest {
         assertTrue(a.doNotPassOn)
     }
 
-    @Test fun switchingOffForgetsHiddenNames() {
+    @Test fun switchingOffKeepsHiddenNamesUntilTheyEnd() {
         val s = session(); s.switchOn(true)
         s.hidePoster("p1"); s.switchOff(); s.switchOn(true)
+        assertTrue(s.isHidden("p1"))
+        clock += FlareRules.NAME_LIFE_MS; s.tick(true)
         assertFalse(s.isHidden("p1"))
     }
 

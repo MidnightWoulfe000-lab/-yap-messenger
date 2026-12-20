@@ -149,11 +149,16 @@ internal class FlareSession(
         return SwitchResult.On
     }
 
-    /** The person turned the Flare switch off (or Enhanced security did): the choice is saved as off and every copy is cleared. */
-    @Synchronized fun switchOff() { choose(false); stop() }
+    /**
+     * The person turned the Flare switch off: the choice is saved as off and Flare stops. Flares already received are hidden, not
+     * deleted, and show again if Flare is switched back on before they expire (owner decision, 20 December 2026). Hidden names stay hidden.
+     */
+    @Synchronized fun switchOff() { choose(false); onSince = null; limiter.clear(); seenCount = 0; bump() }
 
     private fun choose(want: Boolean) { if (wanted != want) { wanted = want; saveChoice(want) }; bump() }
     private fun start() { if (onSince == null) { onSince = now(); seenCount = 0; bump() } }
+
+    /** Ends Flare and clears every copy and hidden name. The saved choice is not touched. */
     private fun stop() {
         onSince = null
         all.forEach { it.file?.let(delete) }
@@ -162,18 +167,20 @@ internal class FlareSession(
     }
 
     /**
-     * Housekeeping, called about once a second and whenever the state changes. Enhanced security switches Flare off and saves that choice.
-     * Flare starts by itself when the saved choice is on (the default) and nearby messaging is on; when nearby messaging goes off it stops
-     * but the choice stays, so it resumes with nearby messaging. Flares that have lived their time are deleted, and old hidden names forgotten.
+     * Housekeeping, called about once a second and whenever the state changes. Enhanced security overrides the saved choice without
+     * changing it: Flare stops and clears while it is on, and returns to the saved choice (on by default) when it goes off again.
+     * Only the person's own switch changes the saved choice. Flare starts by itself when the saved choice is on and nearby messaging is on;
+     * when nearby messaging goes off it stops but the choice stays, so it resumes with nearby messaging. Flares that have lived their
+     * time are deleted (also while hidden by the switch being off), and old hidden names forgotten.
      */
     @Synchronized fun tick(nearbyMessagingOn: Boolean) {
-        if (enhancedSecurity.isOn()) { if (wanted || onSince != null) { choose(false); stop() }; return }
-        if (onSince == null) { if (wanted && nearbyMessagingOn) start(); return }
-        if (!nearbyMessagingOn) { stop(); return }
+        if (enhancedSecurity.isOn()) { if (onSince != null || all.isNotEmpty() || hiddenPosters.isNotEmpty()) stop(); return }
         val t = now()
         val gone = all.filter { t - it.arrivedAt >= FlareRules.life(it.source) }
         if (gone.isNotEmpty()) { gone.forEach { it.file?.let(delete) }; all.removeAll(gone.toSet()); bump() }
         if (hiddenPosters.values.removeAll { t - it >= FlareRules.NAME_LIFE_MS }) bump()
+        if (onSince == null) { if (wanted && nearbyMessagingOn) start(); return }
+        if (!nearbyMessagingOn) stop()
     }
 
     /** A flare arrived. Ignored when Flare is off or this id is already held. Flares from a hidden poster are kept hidden and never passed on. */
@@ -189,6 +196,7 @@ internal class FlareSession(
     /** What the feed shows, newest first: expired flares and hidden posters left out. */
     @Synchronized fun visible(): List<FlarePost> {
         revision
+        if (onSince == null) return emptyList()
         val t = now()
         return all.filter { t - it.arrivedAt < FlareRules.life(it.source) && !(it.source == FlareSource.Nearby && it.posterId in hiddenPosters) }
             .sortedByDescending { it.arrivedAt }
