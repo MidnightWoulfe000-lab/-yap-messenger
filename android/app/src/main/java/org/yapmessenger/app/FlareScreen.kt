@@ -101,8 +101,13 @@ internal fun flareBitmap(file: File?, clip: Boolean, maxEdge: Int): Bitmap? {
 }
 
 @Composable
-private fun rememberFlareBitmap(file: File?, clip: Boolean, maxEdge: Int) =
-    produceState<Bitmap?>(null, file, clip, maxEdge) { value = withContext(Dispatchers.IO) { flareBitmap(file, clip, maxEdge) } }.value
+private fun rememberFlareBitmap(file: File?, clip: Boolean, maxEdge: Int): Bitmap? {
+    val state = produceState<Bitmap?>(initialValue = null, file, clip, maxEdge) {
+        val decoded = withContext(Dispatchers.IO) { flareBitmap(file, clip, maxEdge) }
+        this.value = decoded
+    }
+    return state.value
+}
 
 internal fun goneIn(ms: Long): String = when {
     ms >= 3_600_000L -> "Gone in ${ms / 3_600_000L} h"
