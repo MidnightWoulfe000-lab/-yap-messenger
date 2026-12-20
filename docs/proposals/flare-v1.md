@@ -287,3 +287,5 @@ These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and ar
 - **Switching Flare off yourself** cancels friends flares still sending; flares already received
   are hidden until they expire.
 - **Held-media store:** capped at a quarter of the app's memory, oldest deleted first.
+- **Switching Flare back on (owner, 20 December 2026):** flares hidden by switching Flare off
+  are **shown again** when Flare is switched back on, if they have not yet expired.
