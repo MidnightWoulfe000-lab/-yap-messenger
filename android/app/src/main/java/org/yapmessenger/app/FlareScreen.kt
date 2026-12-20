@@ -55,7 +55,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -102,11 +101,11 @@ internal fun flareBitmap(file: File?, clip: Boolean, maxEdge: Int): Bitmap? {
 
 @Composable
 private fun rememberFlareBitmap(file: File?, clip: Boolean, maxEdge: Int): Bitmap? {
-    val state = produceState<Bitmap?>(initialValue = null, file, clip, maxEdge) {
-        val decoded = withContext(Dispatchers.IO) { flareBitmap(file, clip, maxEdge) }
-        this.value = decoded
+    var bitmap by remember(file, clip, maxEdge) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(file, clip, maxEdge) {
+        bitmap = withContext(Dispatchers.IO) { flareBitmap(file, clip, maxEdge) }
     }
-    return state.value
+    return bitmap
 }
 
 internal fun goneIn(ms: Long): String = when {
