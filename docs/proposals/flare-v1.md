@@ -289,3 +289,6 @@ These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and ar
 - **Held-media store:** capped at a quarter of the app's memory, oldest deleted first.
 - **Switching Flare back on (owner, 20 December 2026):** flares hidden by switching Flare off
   are **shown again** when Flare is switched back on, if they have not yet expired.
+- **Hidden posters after a reboot (owner, 20 December 2026):** accepted. After a phone reboot the
+  saved end time is used, limited to 6 hours from loading; a changed clock can end a hide a little
+  early or late.
