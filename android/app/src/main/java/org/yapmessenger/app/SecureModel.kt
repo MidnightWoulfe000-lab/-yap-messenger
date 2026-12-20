@@ -392,7 +392,65 @@ internal class SecureModel(private val application: Application) {
         val data = result.optJSONObject("data") ?: JSONObject()
         logTrace(data)
         if (operation in OUTGOING_OPERATIONS) messageQueued()
+        flareChanged(data, result.optJSONObject("view"))
         return data
+    }
+    // ---- Friends flares over the internet route (flare engine specification 5.3). The endpoint holds and sends them; this part only
+    // tells it the switches, hands it what to post, and turns what it holds into posts for the Flare tab.
+    private var flarePolicyLast: Boolean? = null
+    @Volatile private var flareHeldView: List<HeldFlare> = emptyList()
+    /** Flares the endpoint said are gone or hidden: a retrieval that was already running must not put one back. */
+    private val flareGone = HashSet<String>()
+    private val flareShownIds = HashSet<String>()
+    /** The Flare session that shows received flares, set by the app when the Flare tab exists. */
+    @Volatile var flareSession: FlareSession? = null
+    /** Called on the worker after every native call: the endpoint's lists of gone, hidden and new flares are acted on before anything else. */
+    private fun flareChanged(data: JSONObject, view: JSONObject?) {
+        val gone = FlareFriendsView.ids(data, "flare_gone")
+        synchronized(flareGone) { flareGone.addAll(gone); flareGone.removeAll(FlareFriendsView.ids(data, "flare_shown").toSet()) }
+        if (gone.isNotEmpty()) flareSession?.drop(gone.toSet())
+        flareHeldView = FlareFriendsView.held(view)
+        val session = flareSession ?: return
+        if (flareHeldView.none { !it.own }) return
+        val have = session.heldPosts().map { it.id }.toSet()
+        val fresh = flareHeldView.filter { !it.own && it.id !in have && synchronized(flareGone) { it.id !in flareGone } && flareShownIds.add(it.id) }
+        if (fresh.isEmpty()) return
+        submit(silent = true) { fresh.forEach { deliverFriendFlare(it, session) } }
+    }
+    private fun deliverFriendFlare(held: HeldFlare, session: FlareSession) {
+        val media = try { repository.call("flare_media", JSONObject().put("id", held.id)).getJSONObject("data") }
+            catch (_: Exception) { flareShownIds.remove(held.id); return }
+        if (synchronized(flareGone) { held.id in flareGone }) return
+        val raw = android.util.Base64.decode(media.getString("bytes"), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
+        val file = FlareFiles.newFile(application, if (held.kind == FlareKind.Clip) "mp4" else "webp")
+        file.writeBytes(raw)
+        val name = publicState.contacts.firstOrNull { it.id == held.contact }?.name.orEmpty()
+        val post = FlarePost(held.id, held.kind, FlareSource.Friend, name, held.contact, System.currentTimeMillis(), file)
+        // Gone again while it was being written: the file goes with it.
+        if (synchronized(flareGone) { held.id in flareGone } || !session.receive(post)) { file.delete(); flareShownIds.remove(held.id) }
+    }
+    /** The Flare switches may have changed: tells the endpoint what is allowed and what to do about flares it holds. */
+    fun flareFriendsPolicy(wanted: Boolean, enhanced: Boolean) {
+        if (!initialized) return
+        val change = FlareFriendsPolicy.next(flarePolicyLast, wanted, enhanced) ?: return
+        submit(silent = true) {
+            call("flare_policy", change.toJson())
+            flarePolicyLast = change.allowed
+            if (!change.allowed) flareShownIds.clear()
+        }
+    }
+    /** Posts a photo or clip to every friend. [done] gets null when it was queued, or the reason in plain words. */
+    fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) {
+        val mime = FlareFriendsLimits.mimeFor(kind, data.size)
+        if (mime == null) { main.post { done("That flare is too big to send to friends. People nearby can still get it.") }; return }
+        if (!initialized) { main.post { done("Yap is still opening. Try again in a moment.") }; return }
+        val args = JSONObject().put("kind", if (kind == FlareKind.Clip) 3 else 1).put("mime", mime)
+            .put("data", android.util.Base64.encodeToString(data, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP))
+        val ok = submit(silent = true) {
+            val error = try { call("flare_post", args); null } catch (e: Exception) { e.message ?: "The flare could not be sent to friends" }
+            main.post { done(error) }
+        }
+        if (!ok) main.post { done("The flare could not be sent to friends") }
     }
     /**
      * Something to send was just queued (worker thread): posts it now instead of at the next 3-second
@@ -1312,12 +1370,16 @@ internal class SecureModel(private val application: Application) {
         syncMeshLinks(local)
         // Before the idle return: stuck attachment deletions are retried with no links and internet off too.
         maintainAttachments { repository.call("attachment_maintain") }
+        // Friends flares: queues the next friends' rows and drops expired ones, with or without links or internet.
+        if (flarePolicyLast == true || flareHeldView.isNotEmpty()) try { call("flare_pump", JSONObject().put("internet", nostrOn)) } catch (e: Exception) { MeshLog.i("flare pump: ${e.javaClass.simpleName}") }
         if (local.isEmpty() && !nostrOn) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {
             val packets = call("pending", JSONObject().put("force", force)).optJSONArray("packets")
             if (packets != null) for (i in 0 until packets.length()) {
                 val packet = packets.getJSONObject(i); val raw = decodeToken(packet.getString("bytes"))
                 val key = packet.getString("key")
+                // A friends flare uses the internet route only: no stamp, no offer on any nearby link (flare spec 4.2).
+                if (packet.optString("route") == "internet") { if (nostrOn) nostr.offer(raw, key, packet.optString("contact")); continue }
                 if (local.isNotEmpty() && key !in ownStamps) {
                     // ~0.3-1 s, once per envelope; native then offers it on every link.
                     val stamp = EffortStamp.make(decodeToken(key))

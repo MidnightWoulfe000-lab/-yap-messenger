@@ -408,7 +408,7 @@ impl Store {
             return Err(Err::Crashed(Step::PublishRowCommitted));
         }
         let file = self.row(id)?.1;
-        fs::rename(self.path(&file), self.path(&fin))?;
+        rename(&self.path(&file), &self.path(&fin))?;
         sync_dir(&self.dir.join("files"));
         if crash == Some(Step::PublishRenamed) {
             return Err(Err::Crashed(Step::PublishRenamed));
@@ -687,7 +687,7 @@ impl Store {
                             params![&id[..], PUBLISHED],
                         )?;
                     } else if staging.exists() {
-                        fs::rename(&staging, &final_path)?;
+                        rename(&staging, &final_path)?;
                         sync_dir(&self.dir.join("files"));
                         self.conn.execute(
                             "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
@@ -837,6 +837,33 @@ impl Store {
     pub fn staging_path(&self, id: &[u8; 16]) -> Option<PathBuf> {
         Some(self.path(&self.row(id).ok()?.1))
     }
+}
+
+/// The store's one rename (in `publish` and in `recover`'s `Publishing` branch). In a shipped build it
+/// is `fs::rename`. A test build can make it fail while a switch is set, so the tests can reach the
+/// recovery rename (owner decision, 20 December 2026). Compiled out of every build that ships.
+#[cfg(not(test))]
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test only: makes the store's rename fail (or work again) on this thread.
+#[cfg(test)]
+pub(crate) fn fail_rename(on: bool) {
+    FAIL_RENAME.with(|f| f.set(on));
+}
+
+#[cfg(test)]
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    if FAIL_RENAME.with(|f| f.get()) {
+        return Err(std::io::Error::other("injected rename failure"));
+    }
+    fs::rename(from, to)
 }
 
 fn sync_dir(_dir: &Path) {

@@ -20,6 +20,7 @@ use yap_core::envelope::{BINDING_BYTES, Envelope, Header, MAX_LIFETIME_MS, Token
 mod authoring;
 mod backup;
 mod catchup;
+mod flare;
 mod friends;
 mod group_info;
 mod group_keys;
@@ -29,6 +30,7 @@ mod old_keys;
 mod pair_ops;
 mod removals;
 mod returns;
+pub use flare::{FLARE_KIND, FlareOutcome};
 pub use group_keys::{Handover, PeerKey};
 pub use groups::{GroupStore, JoinRow, LogRow};
 pub use pair_ops::Attempt;
@@ -68,6 +70,13 @@ pub struct State {
     /// Profile backup, restore and the new phone notice (spec `profile-backup-spec-v1.md`).
     #[serde(default)]
     backup: backup::BackupState,
+    /// Friends flares: the policy flag, the record of every flare manifest acknowledged, the class
+    /// index and the fan-out jobs (flare engine specification 4).
+    #[serde(default)]
+    flares: flare::FlareState,
+    /// What this call tells the vault and the host about flares. Taken at the end of every call.
+    #[serde(skip)]
+    flare_out: flare::FlareOut,
     /// The route the envelope being handled now arrived by ("nearby", "internet", "direct"),
     /// if the host said. Set for the length of one `receive` call, never saved.
     #[serde(skip)]
@@ -124,6 +133,8 @@ pub struct NewOutbox {
     pub key: Vec<u8>,
     pub created: u64,
     pub bytes: Vec<u8>,
+    /// `0` any route, `1` the internet only (a friends flare and its receipts).
+    pub route: u8,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
@@ -140,6 +151,12 @@ struct Pending {
     created: u64,
     last_sent: u64,
     attempts: u32,
+    /// `0` any route, `1` the internet only (4.2).
+    #[serde(default)]
+    route: u8,
+    /// The 16-byte flare ID of an outgoing friends flare row, empty for everything else.
+    #[serde(default)]
+    flare: Bytes,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Accepted {
@@ -147,6 +164,15 @@ struct Accepted {
     response: Bytes,
     expires: u64,
     last_scheduled: u64,
+    /// The route the stored receipt was made with, so a regenerated receipt is routed the same way.
+    #[serde(default)]
+    route: u8,
+    /// `0` ordinary, `1` flare, `2` a piece that arrived before its manifest (4.4).
+    #[serde(default)]
+    class: u8,
+    /// The attachment ID of a manifest or piece (empty for anything else).
+    #[serde(default)]
+    attachment: Bytes,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Seen {
@@ -231,7 +257,7 @@ pub fn is_profile_file(name: &str) -> bool {
 pub const GROUP_PHOTO_NAME: &str = "yap-group-photo";
 /// Message kinds that carry user content and are counted as such.
 fn is_data(kind: u8) -> bool {
-    matches!(kind, 1 | 5 | 6 | 7 | 8)
+    matches!(kind, 1 | 5 | 6 | 7 | 8 | 9)
 }
 
 impl State {
@@ -260,6 +286,8 @@ impl State {
             arriving_via: None,
             friends: BTreeMap::new(),
             backup: Default::default(),
+            flares: Default::default(),
+            flare_out: Default::default(),
         };
         result.make_offer(now, false).await?;
         Ok(result)
@@ -316,6 +344,7 @@ impl State {
         self.author_member_names();
         self.stamp_info_changes(now);
         self.prune_group_photos(now);
+        self.prune_flares(now);
         let expired: Vec<String> = self
             .offers
             .iter()
@@ -446,6 +475,20 @@ impl State {
         payload: &[u8],
         now: u64,
     ) -> Result<Envelope> {
+        self.encrypt_until(id, contact, kind, payload, now, None)
+            .await
+    }
+    /// As `encrypt`, with the envelope's expiry given (a friends flare's is `posted + 24 hours`
+    /// whenever the envelope is made, 4.4). `None` is the ordinary 24 hours from now.
+    async fn encrypt_until(
+        &mut self,
+        id: &str,
+        contact: &Contact,
+        kind: u8,
+        payload: &[u8],
+        now: u64,
+        expires: Option<u64>,
+    ) -> Result<Envelope> {
         ensure!(
             !self.backup.reconnecting(id),
             "Waiting to reconnect: this friend has a new phone"
@@ -470,9 +513,12 @@ impl State {
                 remote.hint
             },
             created_ms: now,
-            expires_ms: now
-                .checked_add(MAX_LIFETIME_MS)
-                .ok_or_else(|| anyhow::anyhow!("clock overflow"))?,
+            expires_ms: match expires {
+                Some(at) => at,
+                None => now
+                    .checked_add(MAX_LIFETIME_MS)
+                    .ok_or_else(|| anyhow::anyhow!("clock overflow"))?,
+            },
             hops: 8,
         };
         let mut plain = b"YEP1".to_vec();
@@ -502,6 +548,19 @@ impl State {
             .map_err(|_| anyhow::anyhow!("encrypted message exceeds envelope bound"))
     }
     fn queue(&mut self, id: &str, envelope: Envelope, kind: u8, now: u64) -> Result<()> {
+        self.queue_routed(id, envelope, kind, now, 0, &[])
+    }
+    /// Queues an envelope with its route (`1` is the internet only) and, for a friends flare row,
+    /// the flare's ID (4.2).
+    fn queue_routed(
+        &mut self,
+        id: &str,
+        envelope: Envelope,
+        kind: u8,
+        now: u64,
+        route: u8,
+        flare: &[u8],
+    ) -> Result<()> {
         if matches!(kind, 3 | 4) {
             // Bootstrap messages travel only through the pairing queue, never the outbox.
             let contact = self
@@ -535,6 +594,8 @@ impl State {
                 created: now,
                 last_sent: 0,
                 attempts: 0,
+                route,
+                flare: Bytes(flare.to_vec()),
             },
         );
         Ok(())
@@ -830,14 +891,19 @@ impl State {
                 .retry_windows
                 .get("global")
                 .is_some_and(|w| w.count >= 64)
-            || self.control_count() >= 64
+            || self.control_count()
+                >= if record.class != 0 {
+                    flare::CONTROL_SHARE
+                } else {
+                    64
+                }
         {
             return Ok(());
         }
         let envelope = Envelope::decode(&record.response.0)
             .map_err(|_| anyhow::anyhow!("corrupt stored receipt"))?;
         let kind = if bootstrap { 4 } else { 2 };
-        self.queue(id, envelope, kind, now)?;
+        self.queue_routed(id, envelope, kind, now, record.route, &[])?;
         for name in [id, "global"] {
             self.retry_windows
                 .entry(name.to_owned())
@@ -1022,11 +1088,18 @@ impl State {
         let payload = &plain[4 + BINDING_BYTES + 1..];
         let mut event = Value::Null;
         match kind {
-            1 | 5 | 6 | 7 | 8 => {
+            1 | 5 | 6 | 7 | 8 | 9 => {
                 ensure!(
                     contact.ready || contact.setup_id.is_some(),
                     "session bootstrap is required first"
                 );
+                // Friends flares (4.4): the class of this envelope, its receipt route and what the
+                // vault is to be told. Ordinary kinds keep class 0 and route 0.
+                let mut class = 0u8;
+                let mut route = 0u8;
+                let mut attachment: Vec<u8> = Vec::new();
+                let mut suppressed = false;
+                let mut flare_manifest: Option<flare::Manifest> = None;
                 // What the message shows (nothing for a piece) and what the host must store.
                 let mut text = String::new();
                 let mut info = None;
@@ -1054,26 +1127,57 @@ impl State {
                         let m = Yam1::decode(payload)
                             .map_err(|e| anyhow::anyhow!("invalid attachment manifest: {e:?}"))?;
                         ensure!(m.equations_hold(), "invalid attachment manifest");
-                        text = attachment_label(&m);
-                        event = json!({"type":"manifest","contact":id,"id":bytes::hex(&m.id),
-                            "kind":m.kind,"plaintext":m.plaintext_size,"encrypted":m.encrypted_size,
-                            "segments":m.segments,"manifest":bytes::encode(payload),
-                            "message":bytes::hex(&header.id),"created":header.created_ms});
-                        info = Some(attachment_info(&m));
+                        attachment = m.id.to_vec();
+                        if self.flare_record_exists(&id, &bytes::hex(&m.id)) {
+                            // The first manifest for this contact and ID was a flare's: this one is
+                            // acknowledged and dropped (first manifest wins, 4.4).
+                            suppressed = true;
+                        } else {
+                            text = attachment_label(&m);
+                            event = json!({"type":"manifest","contact":id,"id":bytes::hex(&m.id),
+                                "kind":m.kind,"plaintext":m.plaintext_size,"encrypted":m.encrypted_size,
+                                "segments":m.segments,"manifest":bytes::encode(payload),
+                                "message":bytes::hex(&header.id),"created":header.created_ms});
+                            info = Some(attachment_info(&m));
+                        }
+                    }
+                    9 => {
+                        let parsed = flare::Manifest::parse(payload)?;
+                        attachment = parsed.yam.id.to_vec();
+                        class = 1;
+                        route = 1;
+                        flare_manifest = Some(parsed);
                     }
                     _ => {
                         let piece = Piece::decode(payload, OuterKind::Contact, false)
                             .map_err(|e| anyhow::anyhow!("invalid attachment piece: {e:?}"))?;
+                        attachment = piece.id.to_vec();
+                        class = self.flare_class(&id, &bytes::hex(&piece.id));
+                        route = u8::from(class == 1);
                         event = json!({"type":"piece","contact":id,"id":bytes::hex(&piece.id),
                             "offset":piece.offset,"total":piece.total,"bytes":bytes::encode(&piece.bytes)});
                     }
                 }
+                // A manifest of a friends flare and a piece of a known flare add no history row, so
+                // a full history neither refuses nor delays them (4.1). Everything else is as before.
+                let history_ok =
+                    kind == 9 || (kind == 6 && class == 1) || self.messages.len() < 512;
+                let control_limit = if class != 0 { flare::CONTROL_SHARE } else { 64 };
                 ensure!(
-                    self.messages.len() < 512
-                        && self.texts.len() < 4096
-                        && self.control_count() < 64,
+                    history_ok && self.texts.len() < 4096 && self.control_count() < control_limit,
                     "incoming text storage is full"
                 );
+                if class != 0 {
+                    self.flare_budget_allows(&id, class)?;
+                }
+                // The decision about a flare manifest: admitted, refused, a collision or a repeat.
+                // It is made before the receipt so that a refusal that is not acknowledged leaves
+                // nothing behind (the caller restores the state on an error).
+                if let Some(parsed) = &flare_manifest {
+                    event = self.flare_decide(&id, parsed, &header, now)?;
+                } else if class == 1 && kind == 6 {
+                    event = self.flare_piece_event(&id, event);
+                }
                 let receipt = self.encrypt(&id, &contact, 2, &header.id, now).await?;
                 self.texts.insert(
                     cache_key.clone(),
@@ -1082,12 +1186,20 @@ impl State {
                         response: Bytes(receipt.encode()),
                         expires: header.expires_ms,
                         last_scheduled: now,
+                        route,
+                        class,
+                        attachment: Bytes(attachment.clone()),
                     },
                 );
-                self.queue(&id, receipt, 2, now)?;
+                self.queue_routed(&id, receipt, 2, now, route, &[])?;
+                if kind == 5 && !suppressed {
+                    self.flare_note_ordinary(&id, &attachment, header.expires_ms);
+                } else if kind == 9 {
+                    self.flare_note_manifest(&id, &attachment, header.expires_ms);
+                }
                 if let Some(r) = reaction {
                     event = self.take_reaction(&id, &r, header.created_ms, now);
-                } else if kind != 6 {
+                } else if kind != 6 && kind != 9 && !suppressed {
                     let message_id = bytes::hex(&header.id);
                     let (reply_to, reply_quote, forwarded) = match &extras {
                         Some(e) => (
@@ -1175,6 +1287,9 @@ impl State {
                         response: Bytes(ack.encode()),
                         expires: header.expires_ms,
                         last_scheduled: now,
+                        route: 0,
+                        class: 0,
+                        attachment: Bytes::default(),
                     },
                 );
                 self.queue(&id, ack, 4, now)?;
@@ -1222,6 +1337,7 @@ impl State {
     }
     fn pending(&mut self, now: u64, force: bool) -> Result<Value> {
         let mut packets = Vec::new();
+        let mut attempted: Vec<(String, String)> = Vec::new();
         let mut order: Vec<_> = self
             .outbox
             .iter()
@@ -1241,17 +1357,28 @@ impl State {
                 || pending.last_sent == 0
                 || now.saturating_sub(pending.last_sent) >= seconds * 1000
             {
-                if pending.bytes.0.is_empty() {
+                let mut packet = if pending.bytes.0.is_empty() {
                     // The vault adds the destination and bytes from the `outbox` table.
-                    packets.push(json!({"kind":"envelope","contact":pending.contact,"key":bytes::encode(&pending.key.0)}));
+                    json!({"kind":"envelope","contact":pending.contact,"key":bytes::encode(&pending.key.0)})
                 } else {
                     let envelope = Envelope::decode(&pending.bytes.0)
                         .map_err(|_| anyhow::anyhow!("corrupt outbox envelope"))?;
-                    packets.push(json!({"kind":"envelope","contact":pending.contact,"destination":bytes::encode(&envelope.header().destination),"key":bytes::encode(&envelope.relay_key()),"bytes":bytes::encode(&pending.bytes.0)}));
+                    json!({"kind":"envelope","contact":pending.contact,"destination":bytes::encode(&envelope.header().destination),"key":bytes::encode(&envelope.relay_key()),"bytes":bytes::encode(&pending.bytes.0)})
+                };
+                if pending.route == 1 {
+                    // Internet only: no effort stamp, never offered on the mesh (4.2).
+                    packet["route"] = json!("internet");
                 }
+                if !pending.flare.0.is_empty() {
+                    attempted.push((bytes::hex(&pending.flare.0), pending.contact.clone()));
+                }
+                packets.push(packet);
                 pending.last_sent = now;
                 pending.attempts = pending.attempts.saturating_add(1);
             }
+        }
+        for (flare, contact) in attempted {
+            self.flare_attempted(&flare, &contact);
         }
         Ok(json!({"packets":packets}))
     }
@@ -1261,9 +1388,11 @@ impl State {
             .outbox
             .iter()
             .find(|(_, p)| p.key.0 == key)
-            .map(|(id, p)| (id.clone(), p.kind));
-        if let Some((id, kind)) = found {
-            if is_data(kind) {
+            .map(|(id, p)| (id.clone(), p.kind, !p.flare.0.is_empty()));
+        if let Some((id, kind, is_flare)) = found {
+            if is_flare {
+                // A friends flare row has no message to mark and is not a group message.
+            } else if is_data(kind) {
                 if let Some(m) = self
                     .messages
                     .iter_mut()
@@ -1303,6 +1432,7 @@ impl State {
             self.current_offer = None;
         }
         self.outbox.retain(|_, p| p.contact != id);
+        self.flare_contact_gone(id);
         self.bootstraps
             .retain(|k, _| !k.starts_with(&format!("{id}:")));
         self.retry_windows.remove(id);
@@ -1326,6 +1456,7 @@ impl State {
                     key: p.key.0.clone(),
                     created: p.created,
                     bytes: std::mem::take(&mut p.bytes.0),
+                    route: p.route,
                 });
             }
         }
@@ -1355,7 +1486,7 @@ impl State {
                 "fingerprint":id,"route":bytes::encode(&remote.route),"hint":bytes::encode(&local.hint),"through":c.through,"reconnecting":self.backup.reconnecting(id),"needs_scan":self.backup.needs_scan(id)}))}).collect::<Result<Vec<_>>>()?;
         Ok(
             json!({"identity":fingerprint,"route":bytes::encode(&self.route),"route_bytes":self.route,"offer":offer,
-            "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"groups":self.groups_view()?,"backup":self.backup_view(),"version":1}),
+            "contacts":contacts,"messages":self.messages,"queued":self.outbox.len(),"groups":self.groups_view()?,"backup":self.backup_view(),"flares":self.flare_view(),"version":1}),
         )
     }
 }
@@ -1476,6 +1607,14 @@ pub async fn transact(
             state.set_contact_name(text("contact")?, text("name")?);
             json!({})
         }
+        "flare_policy" => state.flare_policy(args, now)?,
+        "flare_post_check" => state.flare_post_check(now)?,
+        "flare_job_new" => state.flare_job_new(args, now)?,
+        "flare_tick" => state.flare_tick(args, now)?,
+        "flare_send" => state.flare_send(args, now).await?,
+        "flare_discard" => state.flare_discard(args)?,
+        "flare_reconcile" => state.flare_reconcile(args)?,
+        "flare_cancel" => state.flare_cancel(args)?,
         "send_attachment" => {
             let pieces = args
                 .get("pieces")
@@ -1778,6 +1917,7 @@ pub async fn transact(
         _ => bail!("unknown endpoint operation"),
     };
     state.last_time = now;
+    state.flare_finish(&mut data);
     state.check(now)?;
     ensure!(
         serde_json::to_vec(&state)?.len() <= SNAPSHOT_MAX,
