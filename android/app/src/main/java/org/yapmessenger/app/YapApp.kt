@@ -565,6 +565,10 @@ internal fun YapAppContent(
             Spacer(Modifier.fillMaxWidth().background(YapSheetPalette.SheetWhite).windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     } else {
+    // Flare (debug builds only until the mesh part exists): one session for the running app.
+    val flareSession = if (!preview && !inspecting && FlareAvailability.tabShown) remember { FlareRuntime.session(context) } else null
+    LaunchedEffect(host.meshEnabled) { FlareRuntime.nearbyOn = host.meshEnabled; flareSession?.tick(host.meshEnabled); flareSession?.let { FlareRuntime.sync(context) } }
+    if (FlareOpenRequest.requested && flareSession != null) LaunchedEffect(Unit) { FlareOpenRequest.requested = false; screen = "flare" }
     val meshLine = if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
         else if (host.pairingOnly) "Nearby on for pairing"
         else "Mesh is off"
@@ -629,6 +633,9 @@ internal fun YapAppContent(
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar, meshLine = meshLine,
                     meshActive = host.localPeers > 0,
                     openProfile = { settingsScreen() }, openNetwork = { screen = "network" },
+                    flareShown = !preview && !inspecting && FlareAvailability.tabShown,
+                    flareDot = flareSession?.let { it.on && it.unseen() > 0 } == true,
+                    openFlare = { screen = "flare" },
                     dismissWaiting = { host.removeWaiting(it) })
                 "conversation" -> {
                     val activePrefs = if (preview) previewPrefs else livePrefs
@@ -668,6 +675,15 @@ internal fun YapAppContent(
                             else android.widget.Toast.makeText(context, "Forwarded to ${targets.size} chats", android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
+                }
+                "flare" -> flareSession?.let { flare ->
+                    FlareScreen(
+                        session = flare, meshEnabled = host.meshEnabled,
+                        // A friend's flare can open that friend's chat only when they are a real contact on this phone.
+                        replyable = { post -> post.source == FlareSource.Friend && snapshot.contacts.any { it.id == post.posterId } },
+                        back = { back() },
+                        openChat = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" }
+                    )
                 }
                 "network" -> NetworkScreen(
                     preview, reduceMotion, manage = { connections("network") }, back = { back() }, openRelays = { screen = "relays" },

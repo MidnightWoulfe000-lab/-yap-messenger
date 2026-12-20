@@ -37,6 +37,7 @@ class MainActivity : FragmentActivity() {
         )
         appLock
         ChatOpenRequest.chat = intent?.getStringExtra(ChatAlerts.EXTRA_CHAT)
+        if (intent?.getBooleanExtra(FlareOpenRequest.EXTRA, false) == true) FlareOpenRequest.requested = true
         setContent {
             YapTheme {
               // One motion flag for the whole app (the in-app switch and Android's animation scale), and a fade between lock screen and app.
@@ -71,6 +72,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra(ChatAlerts.EXTRA_CHAT)?.let { ChatOpenRequest.chat = it }
+        if (intent.getBooleanExtra(FlareOpenRequest.EXTRA, false)) FlareOpenRequest.requested = true
     }
 
     override fun onStart() {
