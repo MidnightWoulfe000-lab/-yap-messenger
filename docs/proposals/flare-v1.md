@@ -1,177 +1,242 @@
 # Flare: photos and short clips for everyone at an event
 
-**Status: idea for a later update; not reviewed; do not implement.** This is **not part
-of v3.1** and has not been sent to Codex or anyone else for review. Nothing here is
-built, tested or measured. Per `AGENTS.md` it adds new content, a new frame type and new
-spreading rules, so it needs its own written review before any code is written.
+**Status: a plan for the owner to answer. Not reviewed; do not implement** beyond the stage 1
+experiments, which touch no app code. This is **not part of v3.1**. Nothing here is built,
+tested or measured. Per `AGENTS.md` it adds a new
+frame type, new content and new spreading rules, so it needs the owner's answers below,
+then its own written review, before any code is written.
 
-**Audience: the owner and future reviewers.**
+**Audience: the owner.** Updated 1 December 2026 from the 28 November idea, and on 20 December 2026 to join the
+1 December questions and build plan with the 5 December two modes. Anything marked
+**Proposal** is mine and is not decided. Anything marked **Owner decision** is the owner's.
 
 ## What Flare is
 
 A party and festival feature (owner, 28 November 2026). Someone films something
-interesting, a photo or a clip of 15 to 30 seconds, and **broadcasts it to everyone at
-the event**, so that what is happening at one side of a festival can be seen on the other.
-It has its own **Flare tab**, apart from chats.
-
-Flare is for people who are near each other, passing things from phone to phone. It does
-not need the internet, an account or a server.
+interesting, a photo or a clip of 15 to 30 seconds, and **broadcasts it to everyone at the
+event**, so that what happens at one side of a festival can be seen on the other. It has
+its own **Flare tab**, apart from chats. It needs no internet, account or server.
 
 ## Owner decisions
 
-- **Pass on once, straight away, and forget.** A phone that receives a flare passes it on
-  immediately to the phones it is linked to. Nothing goes in the carrier store and
-  nothing is carried for 24 hours. A phone keeps a flare only to show it to its own user,
-  and deletes it after **20 minutes**. Whether a user may save a flare they like to their
-  own phone is an open question (below).
-- **Shot then and there only.** A flare can be taken only with Yap's own camera, and the
+All of these stand as the owner gave them.
+
+- **Pass on once, straight away, and forget.** A phone passes a received flare on at once
+  to the phones it is linked to. Nothing goes in the carrier store and nothing is carried
+  for 24 hours. A phone keeps a flare only to show to its own user, and deletes it after
+  **20 minutes**.
+- **Shot then and there only.** Flares can be taken only with Yap's own camera, and the
   app refuses anything not captured in the last 2 minutes. *Stated honestly:* a modified
-  app could get round this. It is a good-faith rule for a party feature, so that people
-  share what is happening now, not a security guarantee.
+  app could get round this. It is a good-faith rule, not a security guarantee.
 - **Posting limit: 2 flares a minute per phone.**
 - **A throwaway name.** Each phone posts under a fresh random name and key for each event
-  or day. It is never linked to the phone's identity key, its contacts, its address labels
-  or its chats.
+  or day, never linked to its identity key, contacts, address labels or chats.
 - **Enhanced security switches Flare off completely:** no posting, receiving or passing
   on. It sits alongside "Hide me now". There is no default-off setting and no
   blur-until-tapped (the owner decided against both).
+- **Existing open-source codecs only**, no new codec work.
+- **Name: Flare.** (Considered and not chosen: Beacon, Glowstick, Pulse.)
 
 ## Two modes (owner, 5 December 2026)
 
-A flare is posted in one of two modes:
+A flare is posted in one of two modes, or both:
 
-- **Everyone nearby.** Everything above: a throwaway name, passed from phone to phone over
-  the mesh, deleted after 20 minutes, no internet.
-- **Your friends.** Like a story. It goes **only to your friends**, under your real name
-  and avatar, and **only over the internet** (the relay), never over the mesh to
-  strangers. It waits for the internet relay, which is switched off for now.
+- **Everyone nearby.** Everything else in this plan: a throwaway name, passed from phone to
+  phone over the mesh, deleted after 20 minutes, no internet.
+- **Your friends.** Like a story. It goes **only to your friends**, under your real name and
+  avatar, and **only over the internet route chats use**, never over the mesh to strangers.
+- **Posting in both modes at once is allowed** (owner, 5 December 2026). A friend at the same
+  event then sees the same clip under your throwaway name and your real name, and learns
+  which throwaway name is yours. That is the poster's choice; Yap adds no extra warning.
+- What the relay can see for "Your friends": when you post and roughly how big it is, not
+  what it is or who it is for beyond what relay delivery already reveals.
 
-A flare can go to either mode or to both. Still to settle for "Your friends", in writing
-and with its own review before any code:
+## Questions for the owner
 
-1. **Posting in both modes at once is allowed** (owner, 5 December 2026). A friend at the
-   same event then sees the same clip under your throwaway name and your real name, and
-   learns which throwaway name is yours. That is the poster's choice and responsibility;
-   Yap adds no extra warning or protection for it.
-2. **How it reaches many friends.** A 30-second clip is about 380 KB, so encrypting it
-   separately for each friend does not scale. The likely way is the one attachments use:
-   encrypt the media once and send each friend only the small key to open it, over their
-   existing end-to-end encrypted session. That reuses an existing design, but it still needs
-   writing down and reviewing; nothing here is new cryptography until it is reviewed.
-3. **Who sees it:** all friends, chosen friends, or a group.
-4. **How long it lasts** for friends (the nearby mode's 20 minutes, or longer, such as 24
-   hours).
-5. **Whether friends can reply**, which would open the chat with you.
-6. What the relay can see: when you post and roughly how big it is, though not what it is
-   or who it is for beyond what relay delivery already reveals.
+Each has a recommended answer. "Yes" means my recommendation.
+
+| # | Question | Choices | Recommended |
+| --- | --- | --- | --- |
+| 1 | **Saving.** May a user save a flare they like? | A: no, never. B: yes, only by tapping "Save to my phone" in the viewer; Yap never saves on its own. | **B.** The 20-minute rule then only covers Yap's own copy, and the screen says so. Yap cannot stop screenshots anyway. |
+| 2 | **Throwaway name.** When does it change? | A: each time Flare is switched on. B: also after 6 hours, and on "Hide me now". | **B.** |
+| 3 | **Forged or altered flares.** Each flare is signed with the throwaway key so a passing phone can drop tampered copies. This is new cryptography, so it needs review before use. | A: sign it. B: no signature. | **A**, subject to review. Without it a rogue phone can alter a flare in transit. |
+| 4 | **Hide a poster.** A "Hide this poster" button hides that throwaway name on this phone. | A: yes. B: no. | **A.** It lasts as long as the name does. |
+| 5 | **Unwanted flares.** Hiding a flare also stops *this* phone passing it on. There is no reporting, because there is no one to report to. | A: yes. B: no. | **A.** It is the only tool a crowd has. |
+| 6 | **Notifications.** | A: tab only, with a small dot. B: also a notification. | **A.** A notification would show stranger content on a lock screen. |
+| 7 | **What is an "event"?** | A: the user switches Flare on, and it switches itself off after 4 hours. B: the app guesses from crowd size. | **A.** No guessing, and it limits battery use. Flare stays inside the one "nearby messaging" switch; it needs that switch on, and adds no second one. |
+| 8 | **A first-use notice.** Once, plainly: "Anyone nearby can post. You may see things you don't like. Yap can't stop that." | A: yes. B: no. | **A.** |
+| 9 | **Clip length for the first release.** | A: photos and 15-second clips. B: photos only. C: photos and clips up to 30 seconds. | **A.** 30 seconds waits for the codec test. |
+| 10 | **Phones that cannot encode a clip quickly** (no hardware AV1). | A: they send photos only, and still receive everything. B: they encode in software and may get hot. | **A.** Set the time limit by the test. |
+| 11 | **Per-name posting limit** is easy to dodge: a rogue app can invent new names. So each phone also limits what it accepts **per link**, whatever the names. | A: yes. B: no. | **A.** See "Abuse". |
+| 12 | **Proof of effort.** Posting costs a few seconds of phone work, like the existing effort stamp. | A: yes. B: no. | **B** to start, and add it only if the test shows floods getting through. |
+| 13 | **"Your friends": who sees it.** | A: all friends. B: chosen friends. C: one group. | **A** to start; B can follow. |
+| 14 | **"Your friends": how long it lasts.** | A: 20 minutes, as nearby. B: 24 hours, like a story. | **B.** Friends are not all at the event at once. |
+| 15 | **"Your friends": replies.** Replying opens your chat with that friend. | A: yes. B: no. | **A.** |
+| 16 | **"Your friends": sending to many.** Encrypt the media once and send each friend only the small key, over their existing encrypted session, as attachments do. | A: yes, after its own review. B: encrypt separately for each friend. | **A.** It reuses the attachment design; B does not scale. |
+
+## How Flare sits on what is built
+
+What exists in v3.1 today, and how Flare would meet it:
+
+- **Mesh links.** Flare rides the links that nearby messaging already opens (Bluetooth,
+  Wi-Fi, Wi-Fi Aware, Wi-Fi Direct). It opens none of its own and sends no extra
+  adverts, so it adds no new way to spot a phone.
+- **Offer and want.** The existing OFFER and WANT frames list envelopes by a 48-byte key,
+  at most 64 to an offer. Flare would use the same *idea* with its own frames and its own
+  IDs, so that a phone is never sent a flare it already has. It would not share the
+  messaging offers.
+- **New frame types.** Flare needs its own, numbered apart from those in use (1, 4 to 9,
+  11, 12, 17, 18) and apart from the reserved 13 and 14. It does not reuse the envelope
+  format, copy counts, stamp or address labels.
+- **Attachments and size limits.** Chat attachments allow at most 262,144 encrypted bytes
+  and an envelope holds 64 KiB. A 15-second clip (about 190 KB) fits under the first but
+  a 30-second one (about 380 KB) does not, and neither is sent to strangers that way.
+  Flare therefore **does not use attachments**. It cuts a flare into small chunks, each
+  well under 64 KiB, with its own rules.
+- **20-minute deletion.** A flare lives only in memory, or in a small cache folder cleared
+  at start. It never goes into the carrier store, the message store or the encrypted
+  database. It is deleted at 20 minutes, and everything is cleared when Flare is
+  switched off or the app starts. Deleted means *Yap's copy*: a screenshot, or a flare
+  saved under question 1, is out of Yap's hands.
+- **Camera-only rule.** Today photos in chats come from the gallery picker. Flare needs a
+  new in-app capture screen (the app already holds the camera permission for pairing).
+  It stamps the capture time itself, strips metadata by re-encoding, and refuses
+  anything older than 2 minutes.
+- **A Flare tab.** A new tab beside chats: a feed of what has arrived, a capture button,
+  a viewer (full screen, as chat photos now are), hide poster, and the Flare switch.
+  This is ordinary UI work.
+
+### Protected files it would need changed
+
+Each needs **your direct approval** under `AGENTS.md`. I have kept the list as short as I
+can by putting Flare's own logic in new files.
+
+| File | Why |
+| --- | --- |
+| `MeshHub.kt`, `LocalMesh.kt` | new frame types; send flares after messages |
+| `FloodGuard.kt` | a per-link limit on incoming flares (question 11) |
+| `MeshService.kt` | passing on while the screen is off; battery rules |
+| `SecureModel.kt`, `NativeBridge.kt` | host glue to switch Flare on and off with Enhanced security and "Hide me now" |
+| `endpoint/src/mesh.rs` | only if Flare's frames are handled in the Rust engine |
+| `AndroidManifest.xml` | only if capture or media needs a new permission |
+
+**Proposal:** build Flare's engine (frame layout, dedupe, budget, store) as a **new**
+crate or module, so the Rust directories on the protected list change only at the hook
+points above, and stage 4 below is where all of them are reviewed together.
+`MeshBluetooth.kt`, `MeshWifi*.kt`, `SecureModel.kt`'s message paths and the storage
+files should not need to change.
 
 ## Media
 
-Existing open-source codecs only, and no new codec work.
+Existing codecs only (owner decision).
 
 | Kind | Format | Rough size |
 | --- | --- | --- |
-| Clip, 15 seconds | AV1 video, Opus audio; about 480p at 15 frames a second; about 100 kbit/s | about 190 KB |
+| Clip, 15 seconds | AV1 video, Opus audio; about 480p, 15 frames a second; about 100 kbit/s | about 190 KB |
 | Clip, 30 seconds | the same | about 380 KB |
 | Photo | AVIF (the same AV1 family) | roughly 50 to 100 KB |
 
-- **Encoding:** SVT-AV1 or libaom in software, or the phone's own hardware AV1 encoder
+- **Encoding:** SVT-AV1 or libaom in software, or the phone's own AV1 hardware encoder
   where it has one. **Playing:** dav1d.
-- **Metadata** (location, camera, time and everything else) is stripped by re-encoding
-  the media, as attachments do ([attachments](attachments-v1.md) §5).
-- The sizes above are rough. Exact sizes and quality are for an experiment to settle
-  (see "Needed before building").
+- **Metadata** (location, camera, time) is stripped by re-encoding.
+- The sizes are rough and need the experiment. Licences must be checked before any codec
+  is added (`docs/licences`).
 
 ## Spreading across an event
 
-- Each flare has an **ID**. Each phone remembers the IDs it has seen for 20 minutes and
-  **never accepts or passes on a flare twice**, so a reel cannot echo from phone to
-  phone.
-- A phone uses the mesh's existing **offer and want** idea
-  ([local mesh v3.1](local-mesh-v3.1-group-envelopes.md) §1.4) so that it is not sent a
-  flare it already has: it offers IDs, and the other phone asks only for the ones it
-  lacks.
-- Flares travel at **lower priority than messages** and never take message capacity.
+- Each flare has an **ID**. A phone remembers IDs for 20 minutes and **never accepts or
+  passes on a flare twice**, so it cannot echo or loop.
+- A phone offers IDs and the other asks only for ones it lacks.
+- Flares go at **lower priority than messages** and never take message capacity.
 
-## The crowd-size problem
+### The crowd-size problem
 
-Every phone posting 2 flares a minute sounds small until the crowd is big. Taking a 15
-second clip of about 190 KB:
+Taking a 15-second clip of about 190 KB:
 
 | Phones at the event | Flares a phone could receive | Data a phone could receive |
 | --- | --- | --- |
 | 50, each posting 2 a minute | up to 100 a minute | about 20 MB a minute |
 | 5,000, each posting 2 a minute | up to 10,000 a minute | about 2 GB a minute |
 
-The second row is more than Bluetooth or Wi-Fi between phones can carry. So Flare has a
-**passing-on budget** instead of a hop limit. (The owner asked why a hop limit is needed
-at all: with "never accept twice", the flare cannot loop, and the real problem is volume,
-not distance. The budget deals with volume directly.)
+The second row is more than phone-to-phone radios can carry. So, instead of a hop limit,
+each phone has a **passing-on budget**:
 
-- Each phone passes on **at most about 10 flares a minute**, choosing the **newest**, and
-  drops the rest.
-- The number is a starting value, to be set by the spread simulation.
-- Because every phone drops some, **in a big crowd some flares die out before they reach
-  everyone**. That is the price of keeping the radios usable.
+- **Proposal:** at most about **10 flares a minute** passed on, choosing the newest and
+  dropping the rest. The number is a starting value for the spread simulation to set.
+- So **in a big crowd some flares will die out before reaching everyone.** That is the
+  price of keeping the radios usable. Flare promises "many nearby", not "everyone".
 
-## Its own frame type and its own small store
+## Abuse and privacy, honestly
 
-Flare is kept apart from messaging:
-- **Its own mesh frame type**, not a v3.1 envelope. It does not use the v3.1 envelope
-  format, its copy counts, its stamp or its address labels.
-- **Its own small memory store** for flares waiting to be shown, held in memory (or in a
-  small file that is cleared at start) and never in the carrier store, the message store
-  or the SQLCipher store ([local storage](local-storage-v1.md)).
-- A flare never changes how messages are handled, carried or acknowledged.
+- **Spam floods.** The 2-a-minute limit holds only for honest phones, and a rogue app can
+  invent unlimited names. Protection that does not depend on honesty: each receiving phone
+  caps what it takes **per link** and what it passes on (the budget). Result: a flood
+  cannot take over the radio, but a determined rogue can still crowd out other flares in
+  its own neighbourhood. That cannot be fully fixed without a server.
+- **Illegal or unwanted content.** There is no moderation and no one to ask offline.
+  Strangers can see a flare before anyone can act, and a phone may briefly hold illegal
+  material it never chose to receive. Tools: hide poster, stop passing on, a first-use
+  notice, and the 20-minute deletion. **Yap cannot promise to keep a feed clean.** This
+  may also matter for app-store rules on user content; I have not checked them, and
+  they should be checked before any store release.
+- **Linking a flare to a sender.** The name and key are throwaway, the metadata is
+  stripped, and flares carry no location. Not hidden: someone filming can be seen or
+  heard in the flare itself, and the radio link may show that two flares came from one
+  phone for as long as it stays linked. Flare frames go only over links already open for
+  messaging, never on a link made for Flare, which limits this. It is not anonymity.
+- **Seeing who posted nearby.** The app never shows distance or closeness (existing rule).
+- **Battery and data at a big event.** Passing media keeps the radios busier than
+  messages do. Unmeasured. Limits: the 4-hour switch-off, the budget, and messages
+  taking priority. Real figures need real phones.
+- **The "shot just now" rule** can be got round by a modified app.
+- **What Yap can promise:** a flare is passed on once; Yap deletes its own copy after 20
+  minutes; Flare is fully off with Enhanced security; it never touches your chats or
+  identity. **What it cannot:** that a flare is true, kind, legal, seen by everyone, or
+  gone from other people's phones.
 
-The frame's exact layout is not written.
+## Build plan: five stages
 
-## What a flare shows
+Stages 1 to 3 can run **at the same time**. Stage 4 needs stage 2 and your approval of
+the protected files. Stage 5 needs everything.
 
-The media, the throwaway name and when it was taken. It shows nothing that identifies
-the poster's contact, identity key, labels or chats. The flare does not claim where
-the poster is; "someone near this event" is all it shows, and the app must not suggest
-closeness or distance.
+1. **Experiments** (no protected files; desktop tools plus a few phones).
+   - *Codec test:* encode and play photos and 15 and 30-second clips on at least three
+     different phones, with and without a hardware encoder. Record size, time, heat.
+   - *Spread simulation:* 50, 500 and 5,000 phones, to set the budget and show how many
+     flares reach how many phones.
+   - Tests: the results written up with numbers; the simulation reproducible from a seed.
+2. **Flare engine** (a new crate or module, no protected files).
+   - Frame layout and chunking, throwaway name and key, signature (if question 3 is
+     yes), 20-minute dedupe and deletion, passing-on budget, per-link cap.
+   - Tests: unit tests for each rule; tampered, repeated, oversized or out-of-order
+     chunks are refused; a flare is deleted at 20 minutes; the budget drops the oldest;
+     a simulated crowd matches stage 1.
+3. **Capture, tab and viewer** (UI files; the codec library is the only new dependency).
+   - The in-app camera, the 2-minute rule, re-encoding, the Flare tab, viewer, hide
+     poster, first-use notice, and the switch. No real network needed: it can be built
+     against a fake feed.
+   - Tests: UI tests on the emulator for the tab, the viewer, hide, the notice and the
+     switch; unit tests that old or gallery images are refused and metadata is gone.
+4. **Mesh wiring** (**protected files; your direct approval first**).
+   - New frame types in the carrier, lower priority than messages, the per-link cap,
+     Enhanced security and "Hide me now" switching Flare off, background passing on.
+   - Tests: the existing mesh and message tests must pass unchanged; new tests that a
+     message is never delayed by a flare flood, a flare is never sent twice to a link,
+     and Flare off sends and takes nothing.
+5. **Real-phone trial.** Only real phones can show:
+   - encode time, heat and battery over an hour of use;
+   - whether messages stay quick while flares flow;
+   - radio throughput and drop-out with many phones (a few phones, then as many as can
+     be borrowed; the rest must come from the simulation);
+   - that the camera-only rule holds on each device;
+   - that the 20-minute deletion survives the app being killed and restarted.
 
-## Stated limits
+   An emulator or a simulation proves none of these. No claim of festival readiness,
+   independent audit or production readiness comes from them (`AGENTS.md`).
 
-- **No moderation.** There is no server and no one to ask offline. Anyone at the event
-  can broadcast anything they film, and others may see it before they can do anything
-  about it. Hiding one poster's flares, and reporting, are open questions.
-- **Some flares will not reach everyone** in a big crowd (the passing-on budget).
-- **The "shot just now" rule can be got round** by a modified app.
-- **Radio and battery cost at a busy festival are unmeasured.** Passing media on keeps
-  radios busier than messages do.
-- **A throwaway name is not anonymity.** Someone who films a flare can still be seen,
-  heard or recognised in it, and the link-level behaviour of a phone may let others tell
-  that two flares came from one phone (an open question).
+## Before any building
 
-## Open questions for later
-
-1. The exact sizes and quality (an experiment).
-2. Encode time and heat on real phones, including ones with no hardware AV1 encoder.
-3. Whether a user may **save a flare** they like to their own phone, and what that means
-   for the 20-minute rule.
-4. How the throwaway name and key **rotate**, and whether link-level identifiers (link
-   IDs, nonces, timing) could link flares to a phone, or to its messages.
-5. A way to **hide one poster's flares** on this phone.
-6. How Flare interacts with the v3.1 link rules, recognition, "Hide me now" and the
-   single "nearby messaging" switch (`AGENTS.md`): what a stranger's phone sees on a link
-   that carries flares.
-7. Whether flares appear **only in the tab**, or also as a notification.
-8. What "event" means: how a phone knows it is at one, or whether the user chooses.
-
-## Needed before building
-
-1. **v3.1 shipped.** Flare is for a later update. The "Your friends" mode also needs the
-   internet relay switched on.
-2. **A codec experiment:** encode and play the clips and photos on real phones, and settle
-   sizes, quality, encode time and battery.
-3. **A spread simulation** at different crowd sizes (50, 500, 5,000), to set the
-   passing-on budget and show how many flares reach how many phones.
-4. **Its own Codex review** of this design, after the written frame, store and
-   throwaway-name rules exist.
-
-## Name
-
-Flare is the chosen name. Alternatives considered: **Beacon**, **Glowstick**, **Pulse**.
+1. v3.1 shipped (done); Flare is the next update.
+2. The owner's answers to the table above.
+3. Stage 1 results.
+4. Its own written review of the frame, store, signature and throwaway-name rules.
