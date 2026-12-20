@@ -277,3 +277,13 @@ These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and ar
   passing-on budget **40 a minute**, per-link cap **40 a minute**, stores and gates sized to
   match. The 30% message reserve stays.
 - **Q12, signature:** the libsignal signature, pending a cryptographic review.
+
+### Further owner answers (20 December 2026, after the v3 review)
+
+- **Enhanced security off:** Flare returns to the user's stored choice (on if it was on before).
+  Enhanced security overrides the stored `flare_on` without changing it.
+- **Hidden posters:** kept across restarts for their full 6 hours. Up to 256 are stored (only
+  throwaway public keys and times, deleted at 6 hours); if full, the oldest drops off.
+- **Switching Flare off yourself** cancels friends flares still sending; flares already received
+  are hidden until they expire.
+- **Held-media store:** capped at a quarter of the app's memory, oldest deleted first.
