@@ -1,6 +1,6 @@
 # Flare: photos and short clips for everyone at an event
 
-**Status: a plan for the owner to answer. Not reviewed; do not implement** beyond the stage 1
+**Status: owner answers given (20 December 2026). Not reviewed; do not implement** beyond the stage 1
 experiments, which touch no app code. This is **not part of v3.1**. Nothing here is built,
 tested or measured. Per `AGENTS.md` it adds a new
 frame type, new content and new spreading rules, so it needs the owner's answers below,
@@ -51,18 +51,22 @@ A flare is posted in one of two modes, or both:
 - What the relay can see for "Your friends": when you post and roughly how big it is, not
   what it is or who it is for beyond what relay delivery already reveals.
 
-## Questions for the owner
+## Owner answers (20 December 2026)
 
-Each has a recommended answer. "Yes" means my recommendation.
+**Owner decision:** the recommended answer to every question below, except question 6, where
+the owner chose: nearby flares show only a dot on the tab; **flares from friends ("Your friends"
+mode) also give a notification**, shown like a message notification and following the same
+lock-screen privacy setting. Question 3 (signing) and question 16 (sending to many) still need
+their own written review before code, as the table says.
 
-| # | Question | Choices | Recommended |
+| # | Question | Choices | Decided |
 | --- | --- | --- | --- |
 | 1 | **Saving.** May a user save a flare they like? | A: no, never. B: yes, only by tapping "Save to my phone" in the viewer; Yap never saves on its own. | **B.** The 20-minute rule then only covers Yap's own copy, and the screen says so. Yap cannot stop screenshots anyway. |
 | 2 | **Throwaway name.** When does it change? | A: each time Flare is switched on. B: also after 6 hours, and on "Hide me now". | **B.** |
 | 3 | **Forged or altered flares.** Each flare is signed with the throwaway key so a passing phone can drop tampered copies. This is new cryptography, so it needs review before use. | A: sign it. B: no signature. | **A**, subject to review. Without it a rogue phone can alter a flare in transit. |
 | 4 | **Hide a poster.** A "Hide this poster" button hides that throwaway name on this phone. | A: yes. B: no. | **A.** It lasts as long as the name does. |
 | 5 | **Unwanted flares.** Hiding a flare also stops *this* phone passing it on. There is no reporting, because there is no one to report to. | A: yes. B: no. | **A.** It is the only tool a crowd has. |
-| 6 | **Notifications.** | A: tab only, with a small dot. B: also a notification. | **A.** A notification would show stranger content on a lock screen. |
+| 6 | **Notifications.** | A: tab only, with a small dot. B: also a notification. | **A for nearby; B for friends (owner).** A notification for nearby flares would show stranger content on a lock screen; friends' flares notify like messages. |
 | 7 | **What is an "event"?** | A: the user switches Flare on, and it switches itself off after 4 hours. B: the app guesses from crowd size. | **A.** No guessing, and it limits battery use. Flare stays inside the one "nearby messaging" switch; it needs that switch on, and adds no second one. |
 | 8 | **A first-use notice.** Once, plainly: "Anyone nearby can post. You may see things you don't like. Yap can't stop that." | A: yes. B: no. | **A.** |
 | 9 | **Clip length for the first release.** | A: photos and 15-second clips. B: photos only. C: photos and clips up to 30 seconds. | **A.** 30 seconds waits for the codec test. |
