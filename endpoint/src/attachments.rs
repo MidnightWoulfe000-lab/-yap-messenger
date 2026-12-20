@@ -56,6 +56,8 @@ impl From<std::io::Error> for Err {
     }
 }
 type R<T> = Result<T, Err>;
+/// A Deleting row: `(id, staging name, final name or empty)`.
+type DeletingRow = ([u8; 16], Vec<u8>, Vec<u8>);
 /// `(id, chat, state, bytes received)`.
 pub type Listed = ([u8; 16], Vec<u8>, i64, u64);
 
@@ -83,6 +85,8 @@ pub struct Store {
     pub dir: PathBuf,
     /// The attachments space limit in bytes.
     pub limit: u64,
+    /// Where the bounded `retry_deleting` last stopped (in memory only; reopen starts again).
+    cleanup_cursor: Option<[u8; 16]>,
 }
 
 pub fn hex(b: &[u8]) -> String {
@@ -101,6 +105,7 @@ impl Store {
             conn,
             dir: dir.to_path_buf(),
             limit,
+            cleanup_cursor: None,
         })
     }
 
@@ -113,6 +118,7 @@ impl Store {
             conn,
             dir: dir.to_path_buf(),
             limit,
+            cleanup_cursor: None,
         }
     }
 
@@ -121,7 +127,12 @@ impl Store {
         let (dir, limit) = (self.dir.clone(), self.limit);
         drop(self.conn);
         let conn = open(&dir.join("db.sqlite"), key, ENDPOINT_SQL).unwrap();
-        Store { conn, dir, limit }
+        Store {
+            conn,
+            dir,
+            limit,
+            cleanup_cursor: None,
+        }
     }
 
     fn path(&self, name: &[u8]) -> PathBuf {
@@ -409,32 +420,69 @@ impl Store {
         Ok(())
     }
 
-    /// Deleting: commit the change first (row Deleting plus a delete mark), then delete the file,
-    /// then remove the mark and the row, releasing the one charge in the same transaction.
+    /// Deleting: commit the change first (row Deleting plus a delete mark for each of the row's
+    /// filenames), then remove both files, then remove the marks and the row, releasing the one charge
+    /// in the same transaction.
+    ///
+    /// Both names are tried, because a failed publication rename leaves the bytes under the staging
+    /// name although the row already holds the final one. Only "not found" counts as removed. If any
+    /// removal fails, the row stays Deleting (so its bytes stay charged) with both marks, an
+    /// `Err::Io` is returned, and the next `recover` (at open) or a call to `retry_deleting` tries again.
     pub fn delete(&mut self, id: &[u8; 16], crash: Option<Step>) -> R<()> {
         let (_, file, fin, _, _, _) = self.row(id)?;
-        let victim = if fin.is_empty() { file.clone() } else { fin };
+        let names = Store::names(file, fin);
         let tx = self.conn.transaction()?;
         tx.execute(
             "UPDATE attachments SET state=?2 WHERE attachment_id=?1",
             params![&id[..], DELETING],
         )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO file_delete_intents(file_name, marked_ms) VALUES(?1, 0)",
-            [&victim],
-        )?;
+        for n in &names {
+            tx.execute(
+                "INSERT OR REPLACE INTO file_delete_intents(file_name, marked_ms) VALUES(?1, 0)",
+                [n],
+            )?;
+        }
         tx.commit()?;
         if crash == Some(Step::DeleteMarkCommitted) {
             return Err(Err::Crashed(Step::DeleteMarkCommitted));
         }
-        let _ = fs::remove_file(self.path(&victim));
+        let all_gone = self.unlink_all(&names);
         if crash == Some(Step::DeleteFileRemoved) {
             return Err(Err::Crashed(Step::DeleteFileRemoved));
         }
-        self.finish_delete(id, &victim)
+        if !all_gone {
+            return Err(Err::Io(
+                "a file could not be removed; the deletion will be retried".into(),
+            ));
+        }
+        self.finish_delete(id, &names)
     }
 
-    fn finish_delete(&mut self, id: &[u8; 16], victim: &[u8]) -> R<()> {
+    /// The row's filenames: staging, and the final name once one has been recorded.
+    fn names(file: Vec<u8>, fin: Vec<u8>) -> Vec<Vec<u8>> {
+        if fin.is_empty() || fin == file {
+            vec![file]
+        } else {
+            vec![file, fin]
+        }
+    }
+
+    /// Removes one file. Only success or "not found" counts as removed.
+    fn unlink(&self, name: &[u8]) -> bool {
+        match fs::remove_file(self.path(name)) {
+            Ok(()) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Tries every name (no early exit) and says whether all of them are gone.
+    fn unlink_all(&self, names: &[Vec<u8>]) -> bool {
+        // Collected first so that every name is tried even after one fails.
+        let results: Vec<bool> = names.iter().map(|n| self.unlink(n)).collect();
+        results.iter().all(|&ok| ok)
+    }
+
+    fn finish_delete(&mut self, id: &[u8; 16], victims: &[Vec<u8>]) -> R<()> {
         let chat: Vec<u8> = self.conn.query_row(
             "SELECT chat_id FROM attachments WHERE attachment_id=?1",
             [&id[..]],
@@ -442,10 +490,9 @@ impl Store {
         )?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM attachments WHERE attachment_id=?1", [&id[..]])?;
-        tx.execute(
-            "DELETE FROM file_delete_intents WHERE file_name=?1",
-            [victim],
-        )?;
+        for v in victims {
+            tx.execute("DELETE FROM file_delete_intents WHERE file_name=?1", [v])?;
+        }
         let left: i64 = tx.query_row(
             "SELECT COALESCE(SUM(charged_bytes),0) FROM attachments WHERE chat_id=?1",
             [&chat],
@@ -456,30 +503,133 @@ impl Store {
         Ok(())
     }
 
-    // ------------------------------------------------------------- start-up
+    /// The most Deleting rows `retry_deleting` attempts in one call.
+    pub const RETRY_BATCH: usize = 16;
 
-    /// Everything §7a says to do at every start, in order. Returns the attachments that are
-    /// Published with their file missing ("Attachment missing").
-    pub fn recover(&mut self) -> R<Vec<[u8; 16]>> {
-        // Deleting rows and marked files first.
+    /// Tries to finish one Deleting row: both names are tried and the row, its marks and its charge
+    /// go only when both are gone. Returns whether the row is finished.
+    fn retry_row(&mut self, id: &[u8; 16], file: Vec<u8>, fin: Vec<u8>) -> R<bool> {
+        let names = Store::names(file, fin);
+        for n in &names {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO file_delete_intents(file_name, marked_ms) VALUES(?1, 0)",
+                [n],
+            )?;
+        }
+        if self.unlink_all(&names) {
+            self.finish_delete(id, &names)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn deleting_after(
+        &self,
+        after: Option<[u8; 16]>,
+        upto: bool,
+        limit: usize,
+    ) -> R<Vec<DeletingRow>> {
+        // `upto` false: rows with an ID after the cursor; true: rows up to and including it.
+        let cmp = if upto { "<=" } else { ">" };
+        let sql = format!(
+            "SELECT attachment_id, file_name, COALESCE(final_name, x'') FROM attachments \
+             WHERE state=?1 AND attachment_id {cmp} ?2 ORDER BY attachment_id LIMIT ?3"
+        );
+        let bound: Vec<u8> = after.map(|a| a.to_vec()).unwrap_or_default();
+        let rows = self
+            .conn
+            .prepare(&sql)?
+            .query_map(params![DELETING, bound, limit as i64], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?.try_into().unwrap(),
+                    r.get(1)?,
+                    r.get(2)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Bounded retry for a later periodic caller (nothing calls it yet). Attempts at most
+    /// `RETRY_BATCH` Deleting rows per call, in attachment-ID order after a cursor and wrapping
+    /// round; the cursor moves past failed rows too, so every row is tried within ceil(n/16) calls.
+    /// A row goes (with its marks and charge) only when both its files are gone. Returns how many
+    /// Deleting rows remain. Reopen recovery (`recover`) is separate and retries every row.
+    pub fn retry_deleting(&mut self) -> R<usize> {
+        let mut batch = self.deleting_after(self.cleanup_cursor, false, Store::RETRY_BATCH)?;
+        if batch.len() < Store::RETRY_BATCH
+            && let Some(c) = self.cleanup_cursor
+        {
+            let more = Store::RETRY_BATCH - batch.len();
+            batch.extend(self.deleting_after(Some(c), true, more)?);
+        }
+        self.cleanup_cursor = batch.last().map(|r| r.0);
+        for (id, file, fin) in batch {
+            self.retry_row(&id, file, fin)?;
+        }
+        let left: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM attachments WHERE state=?1",
+            [DELETING],
+            |r| r.get(0),
+        )?;
+        Ok(left as usize)
+    }
+
+    /// Retries every outstanding deletion (all Deleting rows and all marks), used at open. A mark or
+    /// row is cleared only when every file it names is gone; otherwise it stays and the row keeps its
+    /// charge. Returns how many deletions are still outstanding.
+    fn retry_all(&mut self) -> R<usize> {
+        let mut outstanding = 0;
+        let deleting: Vec<DeletingRow> = self
+            .conn
+            .prepare("SELECT attachment_id, file_name, COALESCE(final_name, x'') FROM attachments WHERE state=?1")?
+            .query_map([DELETING], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?.try_into().unwrap(), r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (id, file, fin) in deleting {
+            if !self.retry_row(&id, file, fin)? {
+                outstanding += 1;
+            }
+        }
+        // Marks no row accounts for (for example from an older build): remove the file, then the mark.
         let marks: Vec<Vec<u8>> = self
             .conn
             .prepare("SELECT file_name FROM file_delete_intents")?
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        for m in &marks {
-            let _ = fs::remove_file(self.path(m));
+        for m in marks {
+            let tracked: bool = self
+                .conn
+                .query_row(
+                    "SELECT 1 FROM attachments WHERE state=?2 AND (file_name=?1 OR final_name=?1)",
+                    params![&m, DELETING],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if tracked {
+                continue; // its row is still outstanding and was counted above
+            }
+            if self.unlink(&m) {
+                self.conn
+                    .execute("DELETE FROM file_delete_intents WHERE file_name=?1", [&m])?;
+            } else {
+                outstanding += 1;
+            }
         }
-        let deleting: Vec<([u8; 16], Vec<u8>)> = self
-            .conn
-            .prepare("SELECT attachment_id, COALESCE(final_name, file_name) FROM attachments WHERE state=?1")?
-            .query_map([DELETING], |r| Ok((r.get::<_, Vec<u8>>(0)?.try_into().unwrap(), r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        for (id, victim) in deleting {
-            let _ = fs::remove_file(self.path(&victim));
-            self.finish_delete(&id, &victim)?;
-        }
-        self.conn.execute("DELETE FROM file_delete_intents", [])?;
+        Ok(outstanding)
+    }
+
+    // ------------------------------------------------------------- start-up
+
+    /// Everything §7a says to do at every start, in order. Returns the attachments that are
+    /// Published with their file missing ("Attachment missing").
+    pub fn recover(&mut self) -> R<Vec<[u8; 16]>> {
+        // Deleting rows and marked files first. Anything that cannot be removed keeps its mark (and
+        // its row, so its bytes stay charged) and is retried later; it never stops start-up.
+        self.retry_all()?;
 
         #[allow(clippy::type_complexity)] // a local tuple of stored columns
         let rows: Vec<([u8; 16], i64, Vec<u8>, Option<Vec<u8>>)> = self
@@ -557,6 +707,14 @@ impl Store {
         // Files with no reference are deleted. Never a file named by a Receiving, Resetting,
         // Checking, Publishing or Deleting row (all rows keep their names here).
         let mut named: Vec<String> = vec![];
+        // A file with a surviving delete mark is tracked, even if it cannot be removed yet.
+        for m in self
+            .conn
+            .prepare("SELECT file_name FROM file_delete_intents")?
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+        {
+            named.push(hex(&m?));
+        }
         let mut st = self
             .conn
             .prepare("SELECT file_name, final_name FROM attachments")?;
