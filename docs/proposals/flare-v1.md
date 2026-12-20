@@ -294,3 +294,9 @@ These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and ar
   early or late.
 - **Test-only rename fault (owner, 20 December 2026):** allowed. Endpoint tests may use a
   `#[cfg(test)]`-only rename fault in `endpoint/src/attachments.rs`; it changes no production code.
+- **Build approval (owner, 20 December 2026):** after the engine spec passed review (v12, "ready
+  to build"), the owner approved all three build stages, in order, each reviewed and merged before
+  the next: (1) the new `flare/` engine crate; (2) friends flares in `endpoint/`, `core/` attachment
+  format and `SecureModel.kt` glue; (3) mesh wiring in `MeshHub.kt`, `LocalMesh.kt`,
+  `SecureModel.kt` and `NativeBridge.kt` as listed in the spec, section 5. Flare stays debug-only
+  until the cryptographic review.
