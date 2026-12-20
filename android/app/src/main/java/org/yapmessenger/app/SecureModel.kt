@@ -1310,6 +1310,8 @@ internal class SecureModel(private val application: Application) {
         pairTick()
         if (publicState.groups.isNotEmpty() || publicState.waiting.isNotEmpty() || lastBackupView.returning.isNotEmpty() || lastBackupView.restoredFriends.isNotEmpty()) groupTick()
         syncMeshLinks(local)
+        // Before the idle return: stuck attachment deletions are retried with no links and internet off too.
+        maintainAttachments { repository.call("attachment_maintain") }
         if (local.isEmpty() && !nostrOn) return
         if (publicState.queued > 0 || publicState.contacts.any { !it.ready && !it.phase.startsWith("Pairing expired") }) {
             val packets = call("pending", JSONObject().put("force", force)).optJSONArray("packets")
@@ -1344,6 +1346,15 @@ internal class SecureModel(private val application: Application) {
     fun close() {
         closed.set(true); foreground = false; background = false; radio.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
     }
+}
+
+/**
+ * Asks native to retry any attachment deletion the file system refused. Native limits itself to one real attempt a
+ * minute and does nothing when nothing is waiting, so this is cheap on every pump. A failure is logged and ignored;
+ * the next minute tries again. It never blocks sending.
+ */
+internal fun maintainAttachments(maintain: () -> Unit) {
+    try { maintain() } catch (error: Exception) { MeshLog.group("attachment upkeep failed: ${error.javaClass.simpleName}") }
 }
 
 /** Native calls that put something in the outgoing queue, so it can be posted at once. */

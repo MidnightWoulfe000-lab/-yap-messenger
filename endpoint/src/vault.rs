@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use yap_core::attachment::{
     self, CLASS_SMALL, KIND_FILE, KIND_PHOTO, KIND_VOICE, MAX_THUMB, Manifest, PIECE_MAX_BYTES,
     Piece, Yam1,
@@ -59,6 +60,10 @@ const EARLY_MAX: i64 = 40;
 
 pub struct Vault {
     store: Store,
+    /// When the attachment maintenance last ran (monotonic, in memory only), and the shortest gap
+    /// between two runs.
+    last_maintained: Option<Instant>,
+    maintain_every: Duration,
 }
 
 #[derive(Deserialize)]
@@ -174,7 +179,11 @@ impl Vault {
              AND length(key) - length(replace(key, '.', '')) = 2",
             [],
         )?;
-        Ok(Self { store })
+        Ok(Self {
+            store,
+            last_maintained: None,
+            maintain_every: Duration::from_secs(60),
+        })
     }
 
     fn state(&self) -> Result<Option<State>> {
@@ -227,6 +236,38 @@ impl Vault {
             .conn
             .query_row("SELECT bval FROM meta WHERE key = ?1", [key], |r| r.get(0))
             .ok()
+    }
+
+    /// Changes the shortest gap between two runs of `attachment_maintain` (one minute by default).
+    /// Only tests need it.
+    pub fn set_maintenance_interval(&mut self, every: Duration) {
+        self.maintain_every = every;
+    }
+
+    /// Periodic upkeep of the attachment store: retries outstanding deletions (`Store::retry_deleting`,
+    /// at most 16 rows). Runs at most once per interval by the monotonic clock, does nothing when no
+    /// row is `Deleting`, and never fails: an error is reported in the answer and retried next time.
+    fn attachment_maintain(&mut self) -> Value {
+        let due = self
+            .last_maintained
+            .is_none_or(|at| at.elapsed() >= self.maintain_every);
+        if !due {
+            return json!({"ran":false,"remaining":Value::Null,"failed":false});
+        }
+        self.last_maintained = Some(Instant::now());
+        let waiting: Result<i64, _> = self.store.conn.query_row(
+            "SELECT COUNT(*) FROM attachments WHERE state=?1",
+            [crate::attachments::DELETING],
+            |r| r.get(0),
+        );
+        match waiting {
+            Ok(0) => json!({"ran":false,"remaining":0,"failed":false}),
+            Ok(_) => match self.store.retry_deleting() {
+                Ok(left) => json!({"ran":true,"remaining":left,"failed":false}),
+                Err(_) => json!({"ran":true,"remaining":Value::Null,"failed":true}),
+            },
+            Err(_) => json!({"ran":false,"remaining":Value::Null,"failed":true}),
+        }
     }
 
     /// Runs one request and returns the JSON answer. Operations that delete key material set the
@@ -460,6 +501,10 @@ impl Vault {
             }
             "attachment_limit_get" => {
                 return Ok(json!({"ok":true,"data":self.space()}));
+            }
+            // Periodic upkeep from the host's pump: no identity needed, no state written here.
+            "attachment_maintain" => {
+                return Ok(json!({"ok":true,"data":self.attachment_maintain()}));
             }
             "attachment_get" => {
                 let id = id_of(request.args.get("id").and_then(Value::as_str).unwrap_or(""))?;

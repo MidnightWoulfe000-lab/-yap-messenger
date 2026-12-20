@@ -410,3 +410,70 @@ fn deleting_one_message_or_clearing_a_chat_removes_its_files() {
     call(&mut a, "clear_chat", json!({"contact":ca}));
     assert_eq!(count(), 0, "clearing the chat removes the rest");
 }
+
+/// The periodic upkeep retries a deletion the file system refused, keeps the charge meanwhile,
+/// clears it once the obstruction goes (without reopening), and honours its rate limit.
+#[test]
+fn maintenance_retries_a_stuck_deletion_once_per_interval() {
+    let d = dir("maintain");
+    let mut a = Vault::open(&d.join("a.db"), &KEY).unwrap();
+    let mut b = Vault::open(&d.join("b.db"), &KEY).unwrap();
+    call(&mut a, "init", json!({}));
+    call(&mut b, "init", json!({}));
+    pair(&mut a, &mut b);
+    let ca = contact_id(&mut a);
+    call(
+        &mut a,
+        "send_attachment",
+        json!({"contact":ca,"kind":3,"name":"one.bin","mime":"application/octet-stream","data":bytes::encode(&data(70_000))}),
+    );
+    let files = d.join("a.attachments").join("files");
+    let file = std::fs::read_dir(&files)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let charged = space(&mut a);
+    // Nothing is deleting yet: the first call does nothing, and starts the clock.
+    let idle = call(&mut a, "attachment_maintain", json!({}));
+    assert_eq!(idle["data"]["ran"], false);
+    assert_eq!(idle["data"]["remaining"], 0);
+
+    // A non-empty directory where the file was makes the unlink fail.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(&file).unwrap();
+    std::fs::write(file.join("child"), b"x").unwrap();
+    let view = call(&mut a, "view", json!({}));
+    let message = attachment_messages(&view).remove(0);
+    let _ = try_call(
+        &mut a,
+        "delete_message",
+        json!({"contact":ca,"ui_id":message["ui_id"]}),
+    );
+    assert!(file.exists(), "the obstruction is still there");
+    assert_eq!(space(&mut a), charged, "the quota stays charged");
+
+    // Inside the interval nothing is attempted.
+    let early = call(&mut a, "attachment_maintain", json!({}));
+    assert_eq!(early["data"]["ran"], false);
+    assert!(early["data"]["remaining"].is_null());
+
+    // After the interval it tries, fails to unlink, and leaves everything as it was.
+    a.set_maintenance_interval(std::time::Duration::ZERO);
+    let stuck = call(&mut a, "attachment_maintain", json!({}));
+    assert_eq!(stuck["data"]["ran"], true);
+    assert_eq!(stuck["data"]["remaining"], 1);
+    assert_eq!(stuck["data"]["failed"], false);
+    assert!(file.exists());
+    assert_eq!(space(&mut a), charged);
+
+    // Remove the obstruction; the next run clears the row and releases the charge, no reopen.
+    std::fs::remove_dir_all(&file).unwrap();
+    let done = call(&mut a, "attachment_maintain", json!({}));
+    assert_eq!(done["data"]["ran"], true);
+    assert_eq!(done["data"]["remaining"], 0);
+    assert_ne!(space(&mut a), charged, "the charge is released");
+    let after = call(&mut a, "attachment_maintain", json!({}));
+    assert_eq!(after["data"]["ran"], false, "nothing left to do");
+}
