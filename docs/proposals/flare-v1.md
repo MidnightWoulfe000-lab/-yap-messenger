@@ -250,3 +250,30 @@ the protected files. Stage 5 needs everything.
 2. The owner's answers to the table above.
 3. Stage 1 results.
 4. Its own written review of the frame, store, signature and throwaway-name rules.
+
+## Owner answers to the engine spec questions (20 December 2026)
+
+These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and are binding.
+
+- **Q1, friends upload:** accepted. Friends flares are uploaded once per friend for v1, with
+  **one friends flare a minute**; a shared download only if real use shows the cost.
+- **Q2, switches:** the nearby switch ends nearby flares only. Enhanced security and "Hide me
+  now" end both modes. (The 4-hour timer no longer exists; see Q4.)
+- **Q3, "Hide me now":** switches Flare off and clears everything in both modes.
+- **Q4, default state (owner's own rule, replacing the earlier question 7 answer):** **Flare is on
+  by default.** Turning on Enhanced security turns it off. The user's on/off choice **persists
+  across restarts** until they change it. **There is no 4-hour auto-off.** The first-use notice
+  shows the first time the Flare tab is opened.
+- **Q5, hide poster:** lasts 6 hours from the hiding.
+- **Q6, `FLARE_STOP`:** accepted.
+- **Q7, photo format:** WebP lossy, JPEG fallback if a phone's WebP encoder is poor.
+- **Q8, clock check:** keep (5 minutes ahead, 20 minutes behind).
+- **Q9, captions (owner):** the poster can add a caption, Snapchat-style, in both modes. It is
+  **drawn onto the photo or clip during the re-encode**, not sent as a text field, so the frame
+  format does not change; about 80 characters, one or two lines. **Replies only on friends'
+  flares**, never on nearby flares.
+- **Q10, media holding:** memory first, the cache folder only if a player needs it.
+- **Q11, limits (owner): prepare for the worst.** Set every limit to the highest expected need:
+  passing-on budget **40 a minute**, per-link cap **40 a minute**, stores and gates sized to
+  match. The 30% message reserve stays.
+- **Q12, signature:** the libsignal signature, pending a cryptographic review.
