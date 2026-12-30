@@ -82,7 +82,7 @@ class FlareUiTest {
         assertFalse("the off choice is saved for the next start", FlarePrefs.wanted(context))
     }
 
-    @Test fun aCaptionCanBeTypedButNotPastEightyCharacters() {
+    @Test fun aCaptionCanBeTypedButNotPastEightyCharactersAndOnlyOnPhotos() {
         val file = FlareFiles.newFile(context, "webp").also { it.writeBytes(FlareFakeFeed.art(2)) }
         var sent: Triple<FlareModes, String, Float>? = null
         compose.setContent { YapTheme { FlarePostSheet(FlareDraft.fromCamera(FlareKind.Photo, file, 0), { m, c, p -> sent = Triple(m, c, p) }, {}) } }

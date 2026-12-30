@@ -73,14 +73,17 @@ internal object FlareImage {
      * tried at smaller sizes (the specification's 1,280 is a ceiling). Returns null when nothing gets it under the limit.
      */
     fun photo(source: Bitmap, caption: String = "", position: Float = 0f, profile: FlareProfile = FlareProfile.Standard): ByteArray? {
-        for (sixteenths in SIZE_STEPS) {
-            val flat = flatten(source, profile.photoLongEdge * sixteenths / 16)
-            if (FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.paint(Canvas(flat), flat.width, flat.height, caption, position)
-            fun compress(format: Bitmap.CompressFormat, quality: Int) = ByteArrayOutputStream().also { flat.compress(format, quality, it) }.toByteArray()
-            for (q in WEBP_QUALITIES) stripWebpExtras(compress(webp, q)).let { if (it.size <= profile.photoMaxBytes && isSimpleWebp(it)) return it }
-            for (q in JPEG_QUALITIES) stripJpegExtras(compress(Bitmap.CompressFormat.JPEG, q)).let { if (it.size <= profile.photoMaxBytes && isPlainJpeg(it)) return it }
+        fun attempt(format: Bitmap.CompressFormat, qualities: IntArray, fits: (ByteArray) -> ByteArray?): ByteArray? {
+            for (sixteenths in SIZE_STEPS) {
+                val flat = flatten(source, profile.photoLongEdge * sixteenths / 16)
+                if (FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.paint(Canvas(flat), flat.width, flat.height, caption, position)
+                for (quality in qualities) fits(ByteArrayOutputStream().also { flat.compress(format, quality, it) }.toByteArray())?.let { return it }
+            }
+            return null
         }
-        return null
+        // Every size is tried as WebP before JPEG: JPEG is the fallback for a phone whose WebP encoder is poor.
+        return attempt(webp, WEBP_QUALITIES) { made -> stripWebpExtras(made).takeIf { it.size <= profile.photoMaxBytes && isSimpleWebp(it) } }
+            ?: attempt(Bitmap.CompressFormat.JPEG, JPEG_QUALITIES) { made -> stripJpegExtras(made).takeIf { it.size <= profile.photoMaxBytes && isPlainJpeg(it) } }
     }
 
     /**

@@ -3,7 +3,26 @@ package org.yapmessenger.app
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.os.SystemClock
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -12,12 +31,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -185,6 +204,25 @@ private fun FlarePrepareDialog(state: FlarePrepare, kind: FlareKind) {
 /** The draft's preview picture, loaded off the main thread. */
 @Composable
 internal fun rememberFlarePreview(draft: FlareDraft): Bitmap? {
-    val bitmap by produceState<Bitmap?>(null, draft) { value = withContext(Dispatchers.IO) { FlareOutgoing.preview(draft) } }
+    var bitmap by remember(draft) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(draft) { bitmap = withContext(Dispatchers.IO) { FlareOutgoing.preview(draft) } }
     return bitmap
+}
+
+/** The caption field, its two buttons to move the band, and the count. The same for photos and clips. */
+@Composable
+internal fun FlareCaptionEditor(caption: String, onCaption: (String) -> Unit, position: Float, onPosition: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f).clip(YapShapes.Medium).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            if (caption.isEmpty()) Text("Add a caption", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge)
+            BasicTextField(
+                caption, { onCaption(FlareCaptions.limit(it.replace('\n', ' '))) }, maxLines = 2,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Lime),
+                modifier = Modifier.fillMaxWidth().testTag("flare-caption").semantics { contentDescription = "Caption" }
+            )
+        }
+        IconButton(onClick = { onPosition((position - 0.1f).coerceAtLeast(0f)) }, Modifier.size(48.dp).testTag("flare-caption-up")) { Icon(Icons.Default.KeyboardArrowUp, "Move the caption up", tint = Color.White) }
+        IconButton(onClick = { onPosition((position + 0.1f).coerceAtMost(1f)) }, Modifier.size(48.dp).testTag("flare-caption-down")) { Icon(Icons.Default.KeyboardArrowDown, "Move the caption down", tint = Color.White) }
+    }
+    Text("${FlareCaptions.count(caption)} of ${FlareCaptions.MAX_CHARS}. Drag the picture to move the caption.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
 }

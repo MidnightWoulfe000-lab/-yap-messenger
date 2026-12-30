@@ -11,11 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
@@ -244,7 +240,7 @@ internal fun FlareScreen(
                         when (session.post(d, modes, caption)) {
                             PostResult.Posted -> {
                                 val bytes = withContext(Dispatchers.IO) { runCatching { finished.readBytes() }.getOrNull() }
-                                FlareOutgoing.discard(d); draft = null
+                                d.file.delete(); draft = null
                                 val nearbyNote = if (modes.nearby) " Sending to people nearby is not built yet." else ""
                                 if (modes.friends && bytes != null) {
                                     postToFriends(d.kind, bytes) { error -> message = (error ?: "Sent to your friends.") + nearbyNote }
@@ -382,19 +378,7 @@ internal fun FlarePostSheet(draft: FlareDraft, onPost: (FlareModes, String, Floa
             shown?.let { Image(it.asImageBitmap(), "What you took", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         }
         Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f).clip(YapShapes.Medium).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    if (caption.isEmpty()) Text("Add a caption", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge)
-                    BasicTextField(
-                        caption, { caption = FlareCaptions.limit(it.replace('\n', ' ')) }, maxLines = 2,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Lime),
-                        modifier = Modifier.fillMaxWidth().testTag("flare-caption").semantics { contentDescription = "Caption" }
-                    )
-                }
-                IconButton(onClick = { position = (position - 0.1f).coerceAtLeast(0f) }, Modifier.size(48.dp).testTag("flare-caption-up")) { Icon(Icons.Default.KeyboardArrowUp, "Move the caption up", tint = Color.White) }
-                IconButton(onClick = { position = (position + 0.1f).coerceAtMost(1f) }, Modifier.size(48.dp).testTag("flare-caption-down")) { Icon(Icons.Default.KeyboardArrowDown, "Move the caption down", tint = Color.White) }
-            }
-            Text("${FlareCaptions.count(caption)} of ${FlareCaptions.MAX_CHARS}. Drag the picture to move the caption.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
+            FlareCaptionEditor(caption, { caption = it }, position, { position = it })
             ModeRow("Everyone nearby", "Under a throwaway name. Gone from other phones after 20 minutes.", nearby, "flare-mode-nearby") { nearby = it }
             ModeRow("Your friends", "Under your name. They see it for 24 hours.", friends, "flare-mode-friends") { friends = it }
             Text("Post within 2 minutes of taking it.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))

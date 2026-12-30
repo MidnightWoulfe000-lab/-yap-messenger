@@ -233,10 +233,10 @@ class FlareClipCaptionTest {
     }
 
     @Test fun aFullFifteenSecondClipFitsAndTheSoundIsCopiedUnchanged() {
-        val source = master(seconds = 15, noisy = true)
+        val source = master(seconds = 15, marker = true)
         val started = SystemClock.elapsedRealtime()
         val (out, result) = encode(source, "Fifteen seconds")
-        android.util.Log.i("FlareTest", "15 s noisy 640x480: ${SystemClock.elapsedRealtime() - started} ms, $result")
+        android.util.Log.i("FlareTest", "15 s 640x480: ${SystemClock.elapsedRealtime() - started} ms, $result")
         val after = facts(out)
         assertTrue("${out.length()} bytes", out.length() <= 256_000)
         assertTrue("${after.durationMs} ms", after.durationMs in 14_700..15_100)
