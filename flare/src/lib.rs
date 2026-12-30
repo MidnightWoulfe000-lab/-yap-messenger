@@ -33,6 +33,10 @@ pub mod names;
 pub mod policy;
 pub mod store;
 
+/// Re-exported so that the native bridge can pass in the system random source without a second
+/// dependency of its own.
+pub use rand;
+
 mod lists;
 mod reassembly;
 mod sender;

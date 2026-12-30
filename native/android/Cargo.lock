@@ -6747,6 +6747,7 @@ dependencies = [
  "tokio",
  "yap-core",
  "yap-endpoint",
+ "yap-flare",
  "yap-internet",
 ]
 
@@ -6782,6 +6783,15 @@ dependencies = [
  "yap-core",
  "yap-groups",
  "yap-sqlcipher",
+]
+
+[[package]]
+name = "yap-flare"
+version = "0.1.0"
+dependencies = [
+ "libsignal-protocol",
+ "rand 0.9.4",
+ "sha2 0.10.9",
 ]
 
 [[package]]
