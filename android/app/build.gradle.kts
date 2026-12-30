@@ -18,7 +18,7 @@ android {
         versionCode = build ?: 2
         versionName = "0.9.${build ?: 0}-debug"
         buildConfigField("String", "UPDATE_REPO", "\"MidnightWoulfe000-lab/-yap-messenger\"")
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "org.yapmessenger.app.YapTestRunner"
     }
     // CI signs with a private key supplied through environment variables (see docs/signing.md).
     // Without them, a local build uses Android's own per-machine debug key. Such a build cannot

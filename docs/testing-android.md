@@ -53,6 +53,15 @@ Tests Wi-Fi Aware and Wi-Fi Direct. See [local mesh v3](proposals/local-mesh-v3-
 7. Refuse the Nearby devices permission: Bluetooth and shared-network Wi-Fi must still run.
 8. Record phone models, Android versions, which radio linked (adb logcat) and any failure.
 
+## On-screen (instrumented) tests
+
+Run them with `./gradlew :app:connectedDebugAndroidTest` against one booted emulator. We use an Android 9 (API 28) Pixel 4 image.
+
+- The test runner (`YapTestRunner`) sets text size to 1.0 and turns Android's animations off for the run, then puts the old values back. A text size left at 2.0 on a shared emulator once caused about thirty failures.
+- If you start tests with `adb shell am instrument`, name `org.yapmessenger.app.test/org.yapmessenger.app.YapTestRunner`, or those settings are not set.
+- Start a headless emulator with `-gpu swiftshader_indirect`. With `-gpu host` and no window, drawing can stall: screenshots time out, Compose never goes idle, or the app is killed with `ThreadedRenderer.finalize() timed out`.
+- These tests do not cover large text. Check 200% font size by hand, as below.
+
 ## Compose interface checks
 
 Run the [local build and test commands](../android/README.md#build-and-automated-checks) before committing. CI builds the APK, runs unit tests and lint, and compiles the device tests. Run device tests separately with a connected emulator or phone.
