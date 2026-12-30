@@ -140,7 +140,8 @@ class FlareHostTest {
         val released = CopyOnWriteArrayList<String>()
         private val waiting = java.util.concurrent.ConcurrentLinkedQueue<Pair<JSONObject, ByteArray>>()
         fun act(action: JSONObject, blob: ByteArray = ByteArray(0)) { waiting += action to blob }
-        override fun input(json: String, blob: ByteArray?, monoMs: Long, wallMs: Long): Boolean { inputs += JSONObject(json); return true }
+        @Volatile var refusePosts = false
+        override fun input(json: String, blob: ByteArray?, monoMs: Long, wallMs: Long): Boolean { val input = JSONObject(json); inputs += input; return !(refusePosts && input.getString("type") == "post") }
         override fun poll(): ByteArray? {
             val out = java.io.ByteArrayOutputStream()
             val data = java.io.DataOutputStream(out)
@@ -166,6 +167,39 @@ class FlareHostTest {
         thumbnailMs: Long = 200
     ) = FlareHost(engine, { folder }, java.io.File(folder, "hidden.json"), { System.nanoTime() / 1_000_000 }, System::currentTimeMillis,
         inspect = inspect, decode = decode, inspectDeadlineMs = 200, thumbnailDeadlineMs = thumbnailMs).also { it.start(on) }
+
+    @Test fun aPostTheEngineRefusesOutrightIsStillAnswered() {
+        val h = host(inspect = { _, _ -> JSONObject().put("width", 2).put("height", 2).put("duration_ms", 1_000) })
+        engine.refusePosts = true
+        val answers = CopyOnWriteArrayList<String>()
+        h.post(FlareKind.Clip, ByteArray(10), System.nanoTime() / 1_000_000) { answers += it ?: "accepted" }
+        until { answers.isNotEmpty() }
+        h.close()
+        assertEquals(listOf(FlareHost.CANNOT_SEND), answers)
+    }
+
+    @Test fun aPostStillWaitingWhenTheHostClosesIsAnswered() {
+        val h = host(inspect = { _, _ -> JSONObject().put("width", 2).put("height", 2).put("duration_ms", 1_000) })
+        val answers = CopyOnWriteArrayList<String>()
+        h.post(FlareKind.Clip, ByteArray(10), System.nanoTime() / 1_000_000) { answers += it ?: "accepted" }
+        until { engine.inputs.any { it.getString("type") == "post" } }
+        h.close()
+        assertEquals(listOf(FlareHost.NOT_AVAILABLE), answers)
+    }
+
+    @Test fun hideMeNowStoresFlareOffAndSendsTheClearingFlags() {
+        var storedOff = false
+        val h = FlareHost(engine, { folder }, java.io.File(folder, "hidden.json"), { System.nanoTime() / 1_000_000 }, System::currentTimeMillis,
+            storeOff = { storedOff = true }).also { it.start(on) }
+        until { engine.inputs.any { it.getString("type") == "settings" } }
+        h.hideMeNow()
+        until { engine.inputs.count { it.getString("type") == "settings" } == 2 }
+        val sent = engine.inputs.last { it.getString("type") == "settings" }
+        h.close()
+        assertTrue(storedOff)
+        assertFalse(sent.getBoolean("flare_on"))
+        assertEquals(FlareFlags.HIDE_ME_NOW, sent.getInt("flags"))
+    }
 
     @org.junit.After fun cleanUp() { folder.deleteRecursively() }
 

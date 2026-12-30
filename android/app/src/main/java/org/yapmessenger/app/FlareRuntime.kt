@@ -33,6 +33,14 @@ internal object FlarePrefs {
     /** The stored Enhanced security state (see [FlareEnhancedSecurity]). */
     fun enhanced(context: Context) = prefs(context).getBoolean("enhanced", false)
     fun setEnhanced(context: Context, on: Boolean) = prefs(context).edit().putBoolean("enhanced", on).apply()
+
+    /** "Hide me now" was pressed and the endpoint has not yet deleted the friends flares. */
+    fun wipePending(context: Context) = prefs(context).getBoolean("wipe_pending", false)
+    fun setWipePending(context: Context, pending: Boolean) = prefs(context).edit().putBoolean("wipe_pending", pending).apply()
+
+    /** When the last friends flare on this phone, own or received, will have expired (0: none). */
+    fun friendsHeldUntil(context: Context) = prefs(context).getLong("friends_held_until", 0)
+    fun setFriendsHeldUntil(context: Context, until: Long) = prefs(context).edit().putLong("friends_held_until", until).apply()
 }
 
 /**
@@ -100,7 +108,11 @@ internal object FlareRuntime {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })
-        return FlareSession(wantedInitially = FlarePrefs.wanted(app), saveChoice = { FlarePrefs.setWanted(app, it) }).also { s ->
+        FlareEnhancedSecurity.load(app)
+        return FlareSession(
+            wantedInitially = FlarePrefs.wanted(app), saveChoice = { FlarePrefs.setWanted(app, it) },
+            friendsHeldInitially = FlarePrefs.friendsHeldUntil(app), saveFriendsHeld = { FlarePrefs.setFriendsHeldUntil(app, it) }
+        ).also { s ->
             s.clipVideo = FlareEncoders.choose()
             SecureModel.get(app).flareSession = s
             s.onFriendFlare = { post -> if (FlareAlerts.due(post.source, started > 0, NotificationSettings.messages(app))) FlareAlerts.show(app, post) }
@@ -108,16 +120,38 @@ internal object FlareRuntime {
         }
     }
 
+    /** Held while a switch changes, so the background loop cannot report a value read just before the change. */
+    private val switching = Any()
+
+    private fun tellPolicy(app: Application, s: FlareSession) = synchronized(switching) {
+        SecureModel.get(app).flareFriendsPolicy(s.wantsOn(), s.enhancedSecurityOn())
+    }
+
+    /** "Turn Flare off" in Enhanced security. The person's own Flare choice is left as it is. */
+    fun setEnhanced(context: Context, on: Boolean, s: FlareSession = session(context)) = synchronized(switching) {
+        FlareEnhancedSecurity.set(context.applicationContext, on)
+        if (on) s.clearForEnhancedSecurity()
+        s.tick(nearbyOn)
+        sync(context, s)
+    }
+
+    /** "Hide me now" on the Flare tab (flare spec 1.9). */
+    fun hideMeNow(context: Context, s: FlareSession = session(context)) = synchronized(switching) {
+        s.hideMeNow()
+        SecureModel.get(context.applicationContext as Application).flareHideMeNow()
+        sync(context, s)
+    }
+
     /** Starts or stops the background loop to match whether Flare is on. Safe to call often. */
     fun sync(context: Context, s: FlareSession = session(context)) {
         val app = context.applicationContext
         // Friends flares follow the person's choice and Enhanced security, not nearby messaging.
-        SecureModel.get(app as Application).flareFriendsPolicy(s.wantsOn(), s.enhancedSecurityOn())
+        tellPolicy(app as Application, s)
         if (s.on && job?.isActive != true) {
             job = scope.launch {
                 while (isActive && s.on) {
                     s.tick(nearbyOn)
-                    SecureModel.get(app as Application).flareFriendsPolicy(s.wantsOn(), s.enhancedSecurityOn())
+                    tellPolicy(app as Application, s)
                     SecureModel.get(app as Application).flareShowNearby()
                     delay(1000)
                 }

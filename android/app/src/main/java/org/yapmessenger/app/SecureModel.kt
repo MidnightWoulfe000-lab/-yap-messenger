@@ -400,6 +400,7 @@ internal class SecureModel(private val application: Application) {
     // ---- Friends flares over the internet route (flare engine specification 5.3). The endpoint holds and sends them; this part only
     // tells it the switches, hands it what to post, and turns what it holds into posts for the Flare tab.
     private var flarePolicyLast: Boolean? = null
+    private var flareEnhancedLast = false
     @Volatile private var flareHeldView: List<HeldFlare> = emptyList()
     /** Flares the endpoint said are gone or hidden: a retrieval that was already running must not put one back. */
     private val flareGone = HashSet<String>()
@@ -442,12 +443,26 @@ internal class SecureModel(private val application: Application) {
     fun flareFriendsPolicy(wanted: Boolean, enhanced: Boolean) {
         flare?.change { it.copy(flareOn = wanted, enhanced = enhanced) }
         if (!initialized) return
-        val change = FlareFriendsPolicy.next(flarePolicyLast, wanted, enhanced) ?: return
+        val change = FlareFriendsPolicy.next(flarePolicyLast, wanted, enhanced, flareEnhancedLast) ?: return
+        sendFlarePolicy(change) { flareEnhancedLast = enhanced }
+    }
+    private fun sendFlarePolicy(change: FlarePolicyCall, done: () -> Unit) {
         submit(silent = true) {
             call("flare_policy", change.toJson())
             flarePolicyLast = change.allowed
             if (!change.allowed) flareShownIds.clear()
+            done()
         }
+    }
+    /** "Hide me now" (flare spec 1.9): the host clears nearby Flare and the endpoint cancels and deletes the friends side. */
+    fun flareHideMeNow() {
+        flare?.hideMeNow()
+        // Kept until the endpoint has done it, so that closing Yap first does not leave the flares behind.
+        FlarePrefs.setWipePending(application, true)
+        wipeFriendsFlares()
+    }
+    private fun wipeFriendsFlares() {
+        if (initialized) sendFlarePolicy(FlareFriendsPolicy.hideMeNow) { FlarePrefs.setWipePending(application, false) }
     }
     /** Posts a photo or clip to every friend. [done] gets null when it was queued, or the reason in plain words. */
     fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) {
@@ -591,6 +606,7 @@ internal class SecureModel(private val application: Application) {
         // The stored Flare switches and hidden posters go in before the first link or message is handled (flare spec 5.2).
         val wanted = FlarePrefs.wanted(application); val enhanced = FlareEnhancedSecurity.load(application)
         flare?.start(FlareSwitches(wanted, enhanced, settings.optBoolean("mesh"), internetOn))
+        if (FlareAvailability.tabShown && FlarePrefs.wipePending(application)) wipeFriendsFlares()
         if (FlareAvailability.tabShown) flareFriendsPolicy(wanted, enhanced)
         main.post { internetMessages = internetOn; meshEnabled = settings.optBoolean("mesh"); locked = false }
         say("Identity ready · experimental debug build")

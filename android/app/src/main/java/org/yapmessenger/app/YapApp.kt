@@ -324,6 +324,7 @@ internal fun YapAppContent(
     // Where Back goes from Wake-ups and Advanced: the Connections screen or the Settings page that shows it.
     var connectionsSubBack by rememberSaveable { mutableStateOf("connections") }
     var identityFromSecurity by rememberSaveable { mutableStateOf(false) }
+    var securityFromFlare by rememberSaveable { mutableStateOf(false) }
     var pairingBack by rememberSaveable { mutableStateOf("chats") }
     var showOnboardingAvatarSheet by rememberSaveable { mutableStateOf(false) }
     var showProfileAvatarSheet by rememberSaveable { mutableStateOf(false) }
@@ -393,7 +394,8 @@ internal fun YapAppContent(
             "connections" -> controlsBack
             "relays" -> "network"
             "wakeups", "advanced_connections" -> connectionsSubBack
-            "preference" -> if (identityFromSecurity && settingsPage == "Privacy & identity") { identityFromSecurity = false; settingsPage = "Enhanced security"; "preference" } else "settings"
+            "preference" -> if (identityFromSecurity && settingsPage == "Privacy & identity") { identityFromSecurity = false; settingsPage = "Enhanced security"; "preference" }
+                else if (securityFromFlare && settingsPage == "Enhanced security") { securityFromFlare = false; "flare" } else "settings"
             "settings" -> "chats"
             else -> "chats"
         }
@@ -574,6 +576,15 @@ internal fun YapAppContent(
     // Flare (debug builds only until its cryptography is reviewed): one session for the running app.
     val flareSession = if (!preview && !inspecting && FlareAvailability.tabShown) remember { FlareRuntime.session(context) } else null
     LaunchedEffect(host.meshEnabled) { FlareRuntime.nearbyOn = host.meshEnabled; flareSession?.tick(host.meshEnabled); flareSession?.let { FlareRuntime.sync(context) } }
+    // Enhanced security: what its master switch changed, and whether "Turn Flare off" is on.
+    val securityMemory = remember { EnhancedSecurityMemory.on(context) }
+    var flareOff by remember { mutableStateOf(flareSession?.enhancedSecurityOn() == true) }
+    // The same setting changed on another screen is the person's own choice too.
+    fun changedByHand(option: SecurityOption) = securityMemory.changedByHand(option)
+    fun connectionOptions() = host.internetOptions.let { o ->
+        InternetOptions(o.wakeUps, o.unifiedPushAvailable, o.direct, o.setWakeUps, { changedByHand(SecurityOption.DirectTor); o.setDirect(it) },
+            o.directStatus, o.reachedLastHour, o.builtInViaTor, o.setBuiltInViaTor, o.newBuiltInAddress)
+    }
     if (FlareOpenRequest.requested && flareSession != null) LaunchedEffect(Unit) { FlareOpenRequest.requested = false; screen = "flare" }
     val meshLine = if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
         else if (host.pairingOnly) "Nearby on for pairing"
@@ -690,7 +701,8 @@ internal fun YapAppContent(
                         back = { back() },
                         openChat = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" },
                         postToFriends = { kind, data, done -> host.postFriendsFlare(kind, data, done) },
-                        postNearby = { kind, data, captured, done -> host.postNearbyFlare(kind, data, captured, done) }
+                        postNearby = { kind, data, captured, done -> host.postNearbyFlare(kind, data, captured, done) },
+                        openSecurity = { securityFromFlare = true; settingsPage = "Enhanced security"; screen = "preference" }
                     )
                 }
                 "network" -> NetworkScreen(
@@ -704,7 +716,7 @@ internal fun YapAppContent(
                     }
                 )
                 "settings" -> SettingsScreen(
-                    open = { settingsPage = it; screen = "preference" },
+                    open = { securityFromFlare = false; settingsPage = it; screen = "preference" },
                     back = { back() },
                     preview = if (host.offerDesignPreview) ({ preview = true; selectedChat = "ravi"; screen = "chats" }) else null,
                     inPreview = preview,
@@ -726,7 +738,7 @@ internal fun YapAppContent(
                         meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
                                                 route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                         reopen = host::reopen, disableMesh = host::disableMesh, 
-                        internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
+                        internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = connectionOptions(), openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                     )
                     !preview && settingsPage == "Enhanced security" -> EnhancedSecurityContent(
                         appLockEnabled = host.appLockEnabled, appLockUnavailable = host.appLockUnavailable, onAppLock = host::setAppLock,
@@ -734,17 +746,21 @@ internal fun YapAppContent(
                         showText = host.showText, onShowText = { host.showText = it },
                         options = host.internetOptions, locked = host.locked,
                         openIdentity = { identityFromSecurity = true; settingsPage = "Privacy & identity" },
-                        back = { back() }
+                        back = { back() },
+                        flareOff = if (flareSession != null) flareOff else null,
+                        onFlareOff = { off -> flareSession?.let { flareOff = off; FlareRuntime.setEnhanced(context, off, it) } },
+                        flaresHeld = { flareSession?.holdsFlares() == true },
+                        memory = securityMemory
                     )
                     !preview && settingsPage == "About Yap" -> AboutMessagingScreen(licences = { screen = "licences" }, back = { back() })
                     else -> PreferenceScreen(settingsPage, preview, reduceMotion,
                         { host.updateReduceMotion(it) }, back = { back() }, network = { connections("settings") },
                         appLockEnabled = host.appLockEnabled, appLockUnavailable = host.appLockUnavailable,
-                        onAppLock = { host.setAppLock(it) },
-                        hideNames = snapshot.hideNames, onHideNames = { host.setHideNames(it) },
+                        onAppLock = { changedByHand(SecurityOption.AppLock); host.setAppLock(it) },
+                        hideNames = snapshot.hideNames, onHideNames = { changedByHand(SecurityOption.HideNames); host.setHideNames(it) },
                         messageAlerts = host.messageAlerts, onMessageAlerts = { host.messageAlerts = it },
                         joinAlerts = host.joinAlerts, onJoinAlerts = { host.joinAlerts = it },
-                        showText = host.showText, onShowText = { host.showText = it },
+                        showText = host.showText, onShowText = { changedByHand(SecurityOption.HideText); host.showText = it },
                         darkMode = darkTheme, onDarkMode = host::updateDarkMode)
                 }
                 "backup" -> BackupPage(host.backup, back = { back() })
@@ -753,7 +769,7 @@ internal fun YapAppContent(
                     meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
                                         route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
                     reopen = host::reopen, disableMesh = host::disableMesh, 
-                    internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = host.internetOptions, openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
+                    internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = connectionOptions(), openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                 )
                 "group_invite" -> run {
                     val id = inviteGroupId.ifEmpty { null }

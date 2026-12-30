@@ -122,7 +122,10 @@ internal class FlareSession(
     /** The person's saved choice (owner decision: Flare is on by default and the choice survives restarts). */
     wantedInitially: Boolean = true,
     /** Called whenever the person's choice changes, so it can be saved. */
-    private val saveChoice: (Boolean) -> Unit = {}
+    private val saveChoice: (Boolean) -> Unit = {},
+    /** When the last friends flare on this phone will have expired, saved so that a restart still knows there is one. */
+    friendsHeldInitially: Long = 0,
+    private val saveFriendsHeld: (Long) -> Unit = {}
 ) {
     private val all = ArrayList<FlarePost>()
     private val hiddenPosters = HashMap<String, Long>()
@@ -131,6 +134,9 @@ internal class FlareSession(
     private var onSince: Long? = null
     private var seenCount = 0
     private var wanted = wantedInitially
+    private var friendsHeldUntil = friendsHeldInitially
+    /** When this phone's own nearby post will have expired. The engine holds it; it is not in the feed. */
+    private var ownNearbyUntil = 0L
 
     /** Called for a friend's flare that arrived while Flare is on. The Android layer shows the notification. */
     var onFriendFlare: ((FlarePost) -> Unit)? = null
@@ -159,7 +165,21 @@ internal class FlareSession(
      * The person turned the Flare switch off: the choice is saved as off and Flare stops. Flares already received are hidden, not
      * deleted, and show again if Flare is switched back on before they expire (owner decision, 20 December 2026). Hidden names stay hidden.
      */
-    @Synchronized fun switchOff() { choose(false); onSince = null; limiter.clear(); seenCount = 0; bump() }
+    @Synchronized fun switchOff() { choose(false); onSince = null; ownNearbyUntil = 0; limiter.clear(); seenCount = 0; bump() }
+
+    /** "Hide me now" (flare spec 1.9): every flare and hidden name goes, and the choice is saved as off until the person turns Flare on. */
+    @Synchronized fun hideMeNow() { choose(false); stop(); holdFriendsUntil(0) }
+
+    /** Enhanced security went on: as "Hide me now", but the person's choice is left as it is. */
+    @Synchronized fun clearForEnhancedSecurity() { stop(); holdFriendsUntil(0) }
+
+    /**
+     * Whether turning Flare off for Enhanced security would delete anything. Friends flares hidden by an earlier switch-off are
+     * still stored by the endpoint, so they are counted until they would have expired.
+     */
+    @Synchronized fun holdsFlares(): Boolean { val t = now(); return all.isNotEmpty() || t < friendsHeldUntil || t < ownNearbyUntil }
+
+    private fun holdFriendsUntil(until: Long) { if (until != friendsHeldUntil) { friendsHeldUntil = until; saveFriendsHeld(until) } }
 
     private fun choose(want: Boolean) { if (wanted != want) { wanted = want; saveChoice(want) }; bump() }
     private fun start() { if (onSince == null) { onSince = now(); seenCount = 0; bump() } }
@@ -167,6 +187,7 @@ internal class FlareSession(
     /** Ends Flare and clears every copy and hidden name. The saved choice is not touched. */
     private fun stop() {
         onSince = null
+        ownNearbyUntil = 0
         all.forEach { it.file?.let(delete) }
         all.clear(); hiddenPosters.clear(); limiter.clear(); seenCount = 0
         bump()
@@ -180,7 +201,7 @@ internal class FlareSession(
      * time are deleted (also while hidden by the switch being off), and old hidden names forgotten.
      */
     @Synchronized fun tick(nearbyMessagingOn: Boolean) {
-        if (enhancedSecurity.isOn()) { if (onSince != null || all.isNotEmpty() || hiddenPosters.isNotEmpty()) stop(); return }
+        if (enhancedSecurity.isOn()) { if (onSince != null || all.isNotEmpty() || hiddenPosters.isNotEmpty()) stop(); holdFriendsUntil(0); return }
         val t = now()
         val gone = all.filter { t - it.arrivedAt >= FlareRules.life(it.source) }
         if (gone.isNotEmpty()) { gone.forEach { it.file?.let(delete) }; all.removeAll(gone.toSet()); bump() }
@@ -194,6 +215,7 @@ internal class FlareSession(
         if (onSince == null || all.any { it.id == post.id }) { post.file?.let(delete); return false }
         if (post.source == FlareSource.Nearby && post.posterId in hiddenPosters) post.doNotPassOn = true
         all += post
+        if (post.source == FlareSource.Friend) holdFriendsUntil(maxOf(friendsHeldUntil, post.arrivedAt + FlareRules.FRIEND_LIFE_MS))
         bump()
         if (post.source == FlareSource.Friend) onFriendFlare?.invoke(post)
         return true
@@ -260,6 +282,8 @@ internal class FlareSession(
         if (!FlareRules.captureFresh(draft.capturedAtElapsed, elapsed())) return PostResult.TooOld
         if (draft.kind == FlareKind.Clip && clipVideo == null) return PostResult.ClipNotSupported
         if (!limiter.tryPost(now())) return PostResult.TooFast
+        if (modes.friends) holdFriendsUntil(now() + FlareRules.FRIEND_LIFE_MS)
+        if (modes.nearby) ownNearbyUntil = now() + FlareRules.NEARBY_LIFE_MS
         return PostResult.Posted
     }
 
@@ -267,9 +291,8 @@ internal class FlareSession(
 }
 
 /**
- * Flare's one view of Enhanced security. Yap has no single "Enhanced security" state yet: it is a settings page of separate options
- * (app lock, hidden names, notification text, Tor), so nothing turns this on today. It is stored and read at start, and whatever
- * later switches Enhanced security on calls [set]. Every place that must switch Flare off for it goes through this.
+ * Flare's one view of Enhanced security: the "Turn Flare off" row on that page, which the page's master switch also sets. It is
+ * stored and read at start. Every place that must switch Flare off for it goes through this.
  */
 internal object FlareEnhancedSecurity {
     @Volatile var on: Boolean = false
