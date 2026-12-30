@@ -60,7 +60,7 @@ class FlareMediaTest {
         val big = Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
         val bytes = FlareImage.encode(big)
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        assertEquals(FlareImage.MAX_EDGE, maxOf(decoded.width, decoded.height))
+        assertEquals(FlareProfile.Standard.photoLongEdge, maxOf(decoded.width, decoded.height))
         assertFalse(FlareImage.hasMetadata(bytes))
     }
 

@@ -70,13 +70,16 @@ internal fun FlareCaptureScreen(video: ClipVideo?, onTaken: (FlareDraft) -> Unit
     var aspect by remember { mutableStateOf(3f / 4f) }
     var clipMode by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    var taking by remember { mutableStateOf(false) }
     var seconds by remember { mutableIntStateOf(0) }
     var camera by remember { mutableStateOf<FlareCamera?>(null) }
     var texture by remember { mutableStateOf<TextureView?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; if (!it) error = "Allow the camera to take a flare." }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { startClip(context, camera, it, { recording = true; seconds = 0 }, { error = it }, scope, onTaken, { recording = false }) }
     LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
-    BackHandler { if (recording) { camera?.stopClip(); recording = false }; onCancel() }
+    // Leaving while recording throws the unfinished master away.
+    val abandon = { if (recording) { camera?.stopClip(); recording = false; lastClip?.delete() }; onCancel() }
+    BackHandler { abandon() }
 
     // Opens the camera once the preview surface and the permission are both there.
     LaunchedEffect(granted, texture) {
@@ -84,14 +87,16 @@ internal fun FlareCaptureScreen(video: ClipVideo?, onTaken: (FlareDraft) -> Unit
         if (!granted || camera != null || view.surfaceTexture == null) return@LaunchedEffect
         val cam = FlareCamera(context, view, video) { error = it }
         camera = cam
+        cam.setClipMode(clipMode) {}
         cam.open { aspect = cam.size.height.toFloat() / cam.size.width; ready = true }
     }
+    LaunchedEffect(clipMode) { camera?.let { cam -> cam.setClipMode(clipMode) { aspect = cam.size.height.toFloat() / cam.size.width } } }
     DisposableEffect(Unit) { onDispose { camera?.close(); camera = null } }
     LaunchedEffect(recording) { while (recording) { delay(1000); seconds++ } }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().testTag("flare-capture")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (recording) { camera?.stopClip(); recording = false }; onCancel() }, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "Close the camera", tint = Color.White) }
+            IconButton(onClick = abandon, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "Close the camera", tint = Color.White) }
             if (recording) Text("Recording ${seconds}s of ${FlareRules.CLIP_MAX_SECONDS}s", color = Coral, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -119,19 +124,23 @@ internal fun FlareCaptureScreen(video: ClipVideo?, onTaken: (FlareDraft) -> Unit
             } else Text("This phone can post photos only.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 10.dp))
             Box(
                 Modifier.size(76.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp).clip(CircleShape)
-                    .background(if (recording) Coral else Lime)
-                    .clickable(enabled = ready, role = Role.Button, onClickLabel = if (clipMode) (if (recording) "Stop the clip" else "Start the clip") else "Take a photo") {
+                    .background(if (recording) Coral else if (taking) Color.White.copy(alpha = 0.4f) else Lime)
+                    .clickable(enabled = ready && !taking, role = Role.Button, onClickLabel = if (clipMode) (if (recording) "Stop the clip" else "Start the clip") else "Take a photo") {
                         val cam = camera ?: return@clickable
                         if (!clipMode) {
-                            val (bitmap, at) = cam.photo() ?: run { error = "The camera isn't ready yet."; return@clickable }
-                            scope.launch {
-                                val file = withContext(Dispatchers.IO) { FlareImage.encode(bitmap).let { bytes -> FlareFiles.newFile(context, "webp").also { it.writeBytes(bytes) } } }
-                                onTaken(FlareDraft.fromCamera(FlareKind.Photo, file, at))
+                            taking = true
+                            cam.takePhoto(FlareCamera.displayRotation(context)) { shot ->
+                                if (shot == null) { taking = false; error = "The camera isn't ready yet." }
+                                else scope.launch {
+                                    val file = withContext(Dispatchers.IO) { runCatching { FlareFiles.newFile(context, "jpg").also { it.writeBytes(shot.first) } }.getOrNull() }
+                                    taking = false
+                                    if (file != null) onTaken(FlareDraft.fromCamera(FlareKind.Photo, file, shot.second)) else error = FlareOutgoing.NO_SPACE
+                                }
                             }
                         } else if (recording) {
                             val at = cam.stopClip()
                             recording = false
-                            if (at != null) onTaken(FlareDraft.fromCamera(FlareKind.Clip, lastClip ?: return@clickable, at)) else error = "That clip didn't record."
+                            if (at != null) onTaken(FlareDraft.fromCamera(FlareKind.Clip, lastClip ?: return@clickable, at)) else { lastClip?.delete(); error = "That clip didn't record." }
                         } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                             startClip(context, cam, true, { recording = true; seconds = 0 }, { error = it }, scope, onTaken, { recording = false })
                         } else microphone.launch(Manifest.permission.RECORD_AUDIO)
@@ -159,7 +168,7 @@ private fun startClip(
         scope.launch(Dispatchers.Main) {
             val at = cam.stopClip()
             stopped()
-            if (at != null) onTaken(FlareDraft.fromCamera(FlareKind.Clip, file, at)) else fail("That clip didn't record.")
+            if (at != null) onTaken(FlareDraft.fromCamera(FlareKind.Clip, file, at)) else { file.delete(); fail("That clip didn't record.") }
         }
     }
 }

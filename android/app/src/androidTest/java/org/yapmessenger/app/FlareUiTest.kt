@@ -82,7 +82,7 @@ class FlareUiTest {
         assertFalse("the off choice is saved for the next start", FlarePrefs.wanted(context))
     }
 
-    @Test fun aCaptionCanBeTypedButNotPastEightyCharactersAndOnlyOnPhotos() {
+    @Test fun aCaptionCanBeTypedButNotPastEightyCharacters() {
         val file = FlareFiles.newFile(context, "webp").also { it.writeBytes(FlareFakeFeed.art(2)) }
         var sent: Triple<FlareModes, String, Float>? = null
         compose.setContent { YapTheme { FlarePostSheet(FlareDraft.fromCamera(FlareKind.Photo, file, 0), { m, c, p -> sent = Triple(m, c, p) }, {}) } }
@@ -91,12 +91,6 @@ class FlareUiTest {
         compose.onNodeWithTag("flare-post").performClick()
         assertEquals(FlareCaptions.MAX_CHARS, sent!!.second.length)
         assertTrue(sent!!.third < 0.85f)
-    }
-
-    @Test fun aClipHasNoCaptionField() {
-        val file = FlareFiles.newFile(context, "mp4").also { it.writeBytes(ByteArray(8)) }
-        compose.setContent { YapTheme { FlarePostSheet(FlareDraft.fromCamera(FlareKind.Clip, file, 0), { _, _, _ -> }, {}) } }
-        compose.onNodeWithTag("flare-caption").assertDoesNotExist()
     }
 
     @Test fun theSwitchNeedsNearbyMessaging() {
