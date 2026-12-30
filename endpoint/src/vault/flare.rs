@@ -681,6 +681,13 @@ impl Vault {
         plan.delete = list("flare_delete");
         plan.hide = list("flare_hide");
         plan.shown = list("flare_shown");
+        // Manifests the engine refused: their early pieces go with the snapshot that records it.
+        for pair in data["flare_purge"].as_array().into_iter().flatten() {
+            if let (Some(chat), Some(hex)) = (pair[0].as_str(), pair[1].as_str()) {
+                let early = self.read_early(chat, hex)?;
+                plan.early_delete.extend(early.into_iter().map(|row| row.0));
+            }
+        }
         let Some(event) = data.get("attachment").filter(|e| e.is_object()) else {
             return Ok(plan);
         };
@@ -698,7 +705,7 @@ impl Vault {
                     if let Ok(id) = id_of(&hex) {
                         plan.live.push(id);
                     }
-                    plan.early_delete = early;
+                    plan.early_delete.extend(early);
                     if published {
                         plan.new.push(hex);
                     }
@@ -780,6 +787,7 @@ impl Vault {
         if let Value::Object(map) = data {
             map.remove("flare_delete");
             map.remove("flare_hide");
+            map.remove("flare_purge");
             if !gone.is_empty() {
                 gone.sort();
                 gone.dedup();

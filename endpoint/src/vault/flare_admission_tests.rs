@@ -244,6 +244,27 @@ fn a_manifest_refused_for_no_room_purges_that_chats_early_rows_only() {
 }
 
 #[test]
+fn a_manifest_refused_with_flare_off_purges_that_chats_early_rows_only() {
+    a_refusal_purges("refuse-off", |b, _| {
+        ok(b, "flare_policy", json!({"allowed":false}), T0);
+    });
+}
+
+#[test]
+fn a_manifest_refused_at_the_cap_purges_that_chats_early_rows_only() {
+    a_refusal_purges("refuse-cap", |b, _| {
+        // 64 flares already held from other people.
+        edit_snapshot(b, |s| {
+            for n in 0..64 {
+                s["flares"]["records"][format!("{n:032x}:other-{n}")] = json!({
+                    "contact":format!("other-{n}"),"attachment":format!("{n:032x}"),
+                    "state":"live","posted":T0,"local":T0 + DAY,"wire":T0 + DAY});
+            }
+        });
+    });
+}
+
+#[test]
 fn a_replayed_piece_makes_no_second_piece_event() {
     let mut e = pieces_first("replay", 1);
     let out = must_deliver(&mut e.b, &e.sent.pieces[0], T0 + 20_000);
