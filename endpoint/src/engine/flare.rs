@@ -489,6 +489,22 @@ impl State {
         Some(oldest.attachment.clone())
     }
 
+    /// Clear history: every received flare is deleted, its record kept to the wire expiry, and
+    /// every job of this phone's own posts is cancelled with its rows.
+    pub(super) fn flare_clear_history(&mut self) {
+        self.flare_cancel_all();
+        self.flare_delete_held();
+    }
+
+    fn flare_delete_held(&mut self) {
+        for r in self.flares.records.values_mut() {
+            if r.state == RecordState::Live {
+                r.state = RecordState::Deleted;
+                self.flare_out.delete.push(r.attachment.clone());
+            }
+        }
+    }
+
     /// A flare's file was lost after it was admitted (a later piece failed during publication): the
     /// record becomes `deleted` and keeps its expiries.
     pub fn flare_mark_deleted(&mut self, contact: &str, attachment: &str) {
@@ -564,12 +580,7 @@ impl State {
             self.flare_cancel_all();
         }
         if flag("delete_held") {
-            for r in self.flares.records.values_mut() {
-                if r.state == RecordState::Live {
-                    r.state = RecordState::Deleted;
-                    self.flare_out.delete.push(r.attachment.clone());
-                }
-            }
+            self.flare_delete_held();
         } else if flag("hide_held") {
             // Flares still being received are not held: they are deleted, not hidden.
             let incomplete: BTreeSet<&str> = args

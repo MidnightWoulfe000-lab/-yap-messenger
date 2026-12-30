@@ -613,3 +613,153 @@ fn enhanced_security_deletes_every_flare_and_nothing_comes_back() {
     assert!(listed(&on(&mut s.b, later), "flare_shown").is_empty());
     assert_eq!(visible(&mut s, later), [false; 3]);
 }
+
+// ------------------------------------------------------------------- clearing history and chats
+
+/// Every flare kind B can hold: received (whole, hidden, still receiving) and its own (sent, and
+/// with sends still waiting).
+struct Everything {
+    s: Switches,
+    ids: Vec<String>,
+}
+
+fn everything(name: &str) -> Everything {
+    let mut s = switches(name);
+    let mut a = super::flare_support::open(&s.d, "a", NOW);
+    let to = contact(&mut a, "Friend 0");
+    let hidden = Media::photo(5, 500);
+    for p in send_flare(&mut a, &s.b, &to, &hidden, NOW).all() {
+        must_deliver(&mut s.b, &p, NOW);
+    }
+    ok(&mut s.b, "flare_hide", json!({"id":hidden.hex()}), NOW);
+    let receiving = Media::clip(6);
+    let sent = send_flare(&mut a, &s.b, &to, &receiving, NOW);
+    must_deliver(&mut s.b, &sent.manifest, NOW);
+    let data = bytes::encode(&Media::photo(3, 500).plain);
+    let pending = ok(
+        &mut s.b,
+        "flare_post",
+        json!({"kind":1,"mime":"image/webp","data":data}),
+        NOW + 5_000,
+    )["data"]["flare"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        &mut s.b,
+        "flare_pump",
+        json!({"internet":true}),
+        NOW + 5_000,
+    );
+    let mut ids = all_ids(&s);
+    ids.extend([hidden.hex(), receiving.hex(), pending]);
+    ids.sort();
+    Everything { s, ids }
+}
+
+const CLEAR: u64 = NOW + 10_000;
+
+/// Outbox rows of flares, and of anything else.
+fn queued_rows(v: &Vault) -> (usize, usize) {
+    let outbox = snapshot(v)["outbox"].as_object().unwrap().clone();
+    let flare = outbox.values().filter(|r| r["flare"] != "").count();
+    (flare, outbox.len() - flare)
+}
+
+fn nothing_left(e: &mut Everything, now: u64) {
+    assert_gone(&e.s.b, &e.s.d, "f0");
+    let view = ok(&mut e.s.b, "view", json!({}), now)["view"].clone();
+    assert_eq!(view["flares"]["held"], json!([]), "{view}");
+    assert_eq!(view["flares"]["items"], json!([]), "{view}");
+    assert_eq!(view["flares"]["jobs"], json!([]), "{view}");
+    assert_eq!(queued_rows(&e.s.b).0, 0);
+    for r in snapshot(&e.s.b)["flares"]["records"]
+        .as_object()
+        .unwrap()
+        .values()
+    {
+        assert_eq!(r["state"], "deleted");
+        assert_eq!(r["wire"].as_u64().unwrap() / DAY, (T0 + DAY) / DAY);
+    }
+}
+
+#[test]
+fn clear_history_removes_every_flare_and_leaves_ordinary_messages_queued() {
+    let mut e = everything("clear-all");
+    let alice = contact(&mut e.s.b, "Alice");
+    ok(
+        &mut e.s.b,
+        "send",
+        json!({"contact":alice,"text":"still on its way"}),
+        CLEAR,
+    );
+    let (flare_rows, ordinary) = queued_rows(&e.s.b);
+    assert!(flare_rows > 0 && ordinary > 0);
+    let records = snapshot(&e.s.b)["flares"]["records"]
+        .as_object()
+        .unwrap()
+        .len();
+    let out = ok(&mut e.s.b, "clear_history", json!({}), CLEAR);
+    assert_eq!(listed(&out, "flare_gone"), e.ids, "{out}");
+    nothing_left(&mut e, CLEAR);
+    assert_eq!(queued_rows(&e.s.b), (0, ordinary));
+    assert_eq!(
+        snapshot(&e.s.b)["flares"]["records"]
+            .as_object()
+            .unwrap()
+            .len(),
+        records
+    );
+    e.s.b = reopen(e.s.b, &e.s.d, "f0", CLEAR);
+    nothing_left(&mut e, CLEAR);
+}
+
+#[test]
+fn a_clear_history_stopped_after_the_snapshot_is_finished_at_open() {
+    for point in ["committed", "cleanup_marked", "cleanup_deleted"] {
+        let mut e = everything(&format!("clear-{point}"));
+        e.s.b.hooks.crash = Some(point.into());
+        let out = run(&mut e.s.b, "clear_history", json!({}), CLEAR);
+        assert_eq!(out["ok"], false, "{point}: {out}");
+        e.s.b = reopen(e.s.b, &e.s.d, "f0", CLEAR);
+        nothing_left(&mut e, CLEAR);
+    }
+}
+
+#[test]
+fn a_flare_cleared_with_history_stays_suppressed() {
+    let mut g = partly("gone-clear", false);
+    ok(&mut g.b, "clear_history", json!({}), T0);
+    assert_gone(&g.b, &g.d, "f0");
+    stays_suppressed(g, "deleted");
+}
+
+#[test]
+fn clearing_a_chat_or_deleting_a_message_leaves_flares_alone() {
+    let mut s = switches("clear-chat");
+    let mut a = super::flare_support::open(&s.d, "a", NOW);
+    let alice = contact(&mut s.b, "Alice");
+    let friend = contact(&mut a, "Friend 0");
+    ok(
+        &mut a,
+        "send",
+        json!({"contact":friend,"text":"hello"}),
+        NOW,
+    );
+    settle(&mut a, &mut s.b, NOW);
+    let view = ok(&mut s.b, "view", json!({}), NOW)["view"].clone();
+    let message = view["messages"][0]["ui_id"].clone();
+    for (op, args) in [
+        ("delete_message", json!({"contact":alice,"ui_id":message})),
+        ("clear_chat", json!({"contact":alice})),
+    ] {
+        let out = ok(&mut s.b, op, args, NOW);
+        assert!(out["data"]["flare_gone"].is_null(), "{op}: {out}");
+        assert_eq!(visible(&mut s, NOW), [true; 3], "{op}");
+        assert_eq!(record(&s.b, &alice, &s.received)["state"], "live", "{op}");
+    }
+    assert_eq!(
+        ok(&mut s.b, "view", json!({}), NOW)["view"]["messages"],
+        json!([])
+    );
+}

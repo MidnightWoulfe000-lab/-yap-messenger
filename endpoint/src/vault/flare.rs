@@ -736,6 +736,18 @@ impl Vault {
         Ok(plan)
     }
 
+    /// Every flare the vault holds, received and own, that is not already being deleted.
+    pub(super) fn flare_ids(&self) -> Result<Vec<String>> {
+        let mut q = self
+            .store
+            .conn
+            .prepare("SELECT attachment_id FROM flare_items WHERE state != ?1")?;
+        let ids = q
+            .query_map([ITEM_DELETING], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(ids.iter().map(|id| bytes::hex(id)).collect())
+    }
+
     /// The vault's part of the snapshot's transaction: flares become `live` and their early rows go
     /// together with the snapshot; flares the engine asked to delete are marked `deleting` with their
     /// charge saved; flares it asked to hide are flagged.

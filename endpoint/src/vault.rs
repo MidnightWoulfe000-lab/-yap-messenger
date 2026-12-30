@@ -653,7 +653,12 @@ impl Vault {
             .filter(|_| op == "backup_restore");
         // Friends flares: the vault's part (admission, drain, later pieces) runs before the snapshot
         // is stored and the view is built. A failure returns the error, acknowledging nothing.
-        let plan = self.flare_before_commit(&mut state, &data, now)?;
+        let mut plan = self.flare_before_commit(&mut state, &data, now)?;
+        // Clear history takes own posts too, which the engine keeps no record of: marked with the
+        // snapshot, cleaned up after it and listed in `flare_gone`.
+        if op == "clear_history" {
+            plan.delete.extend(self.flare_ids()?);
+        }
         let view = state.view()?;
         let queued = state.take_new_outbox();
         let kept = state.outbox_keys();

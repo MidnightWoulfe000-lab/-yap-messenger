@@ -389,3 +389,68 @@ fn a_friend_is_given_up_after_ten_minutes_of_trying_and_not_before() {
     assert_eq!(fans(&w.a, &flare), ["unconfirmed"]);
     assert_eq!(count(&w.a, "outbox_internet"), 0);
 }
+
+/// Removing a friend goes the same way as clearing history, for that friend only.
+#[test]
+fn removing_a_friend_drops_their_flares_and_their_place_in_every_job_only() {
+    let mut w = world("retire", 3);
+    let mine = posted(&mut w.a, 1, T0);
+    // Friend 0 and Friend 1 by name, and where each comes in the job.
+    let friends = [contact(&mut w.a, "Friend 0"), contact(&mut w.a, "Friend 1")];
+    let at = contacts(&w.a, &mine)
+        .iter()
+        .position(|c| *c == friends[0])
+        .unwrap();
+    // Flares from the first two friends, both held by the poster.
+    let theirs = [Media::photo(21, 500), Media::photo(22, 500)];
+    for (i, m) in theirs.iter().enumerate() {
+        let to = contact(&mut w.friends[i], "Alice");
+        let sent = send_flare(&mut w.friends[i], &w.a, &to, m, T0);
+        for p in sent.all() {
+            must_deliver(&mut w.a, &p, T0);
+        }
+    }
+    // The first friend's rows of the own post are queued and not yet confirmed.
+    let args = send_args(&w.a, &mine, &friends[0]);
+    assert_eq!(
+        w.a.step("flare_send", &args, T0).unwrap().0["result"],
+        "queued"
+    );
+    let kept = own_copy(&w);
+    let out = ok(&mut w.a, "retire", json!({"contact":friends[0]}), T0);
+    assert_eq!(out["data"]["flare_gone"], json!([theirs[0].hex()]), "{out}");
+    assert!(!served(&mut w.a, &theirs[0], T0));
+    assert!(served(&mut w.a, &theirs[1], T0));
+    assert_eq!(record(&w.a, &friends[0], &theirs[0])["state"], "deleted");
+    assert_eq!(record(&w.a, &friends[1], &theirs[1])["state"], "live");
+    let mut expected = ["waiting"; 3];
+    expected[at] = "skipped";
+    assert_eq!(fans(&w.a, &mine), expected);
+    assert!(
+        snapshot(&w.a)["outbox"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|r| r["contact"] != friends[0].as_str())
+    );
+    // The shared copy is untouched; one received flare's file and charge went.
+    let after = own_copy(&w);
+    assert_eq!(
+        (after.0, after.1, after.2),
+        (kept.0, kept.1 - 1, kept.2 - 1)
+    );
+    assert!(served_own(&mut w.a, &mine, T0));
+    // And the job runs to its end for the others.
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    for f in &mut w.friends[1..] {
+        settle(&mut w.a, f, T0);
+    }
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    let mut expected = ["done"; 3];
+    expected[at] = "skipped";
+    assert_eq!(fans(&w.a, &mine), expected);
+}
+
+fn served_own(a: &mut Vault, flare: &str, now: u64) -> bool {
+    run(a, "flare_media", json!({"id":flare}), now)["ok"] == true
+}
