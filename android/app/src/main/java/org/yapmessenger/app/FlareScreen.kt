@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -108,6 +107,15 @@ private fun rememberFlareBitmap(file: File?, clip: Boolean, maxEdge: Int): Bitma
     return bitmap
 }
 
+/** A posted flare's picture. A stranger's media is decoded on the host's bounded worker, never here. */
+@Composable
+private fun rememberFlareBitmap(post: FlarePost, maxEdge: Int): Bitmap? {
+    val guard = post.guard ?: return rememberFlareBitmap(post.file, post.kind == FlareKind.Clip, maxEdge)
+    var bitmap by remember(post, maxEdge) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(post, maxEdge) { if (!post.unplayable) guard.picture(post, maxEdge) { bitmap = it } }
+    return bitmap
+}
+
 internal fun goneIn(ms: Long): String = when {
     ms >= 3_600_000L -> "Gone in ${ms / 3_600_000L} h"
     ms >= 60_000L -> "Gone in ${ms / 60_000L} min"
@@ -116,7 +124,7 @@ internal fun goneIn(ms: Long): String = when {
 
 /**
  * The Flare tab: the switch, the feed, and the way to post. [replyable] says whether a friend's flare can open a chat with them.
- * Everything here works on [session]. Flares for friends go over the internet route; sending to people nearby is built in a later stage, and the debug-only test feed still supplies made-up flares.
+ * Everything here works on [session]. Flares for friends go over the internet route; flares for people nearby over the mesh.
  */
 @Composable
 internal fun FlareScreen(
@@ -126,7 +134,9 @@ internal fun FlareScreen(
     back: () -> Unit,
     openChat: (FlarePost) -> Unit,
     /** Sends a posted flare to friends over the internet route; [done] gets null when it was queued, or the reason. */
-    postToFriends: (FlareKind, ByteArray, (String?) -> Unit) -> Unit = { _, _, done -> done("Flares to friends are not available here.") }
+    postToFriends: (FlareKind, ByteArray, (String?) -> Unit) -> Unit = { _, _, done -> done("Flares to friends are not available here.") },
+    /** Sends a posted flare to the phones linked now; the Long is when it was taken (elapsed time). */
+    postNearby: (FlareKind, ByteArray, Long, (String?) -> Unit) -> Unit = { _, _, _, done -> done(FlareHost.NOT_AVAILABLE) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -136,7 +146,6 @@ internal fun FlareScreen(
     var draft by remember { mutableStateOf<FlareDraft?>(null) }
     var message by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf(!FlarePrefs.noticeSeen(context)) }
-    var testFeed by remember { mutableStateOf(FlarePrefs.testFeed(context)) }
     val on = session.on
     val secure = session.enhancedSecurityOn()
     val posts = session.visible()
@@ -174,17 +183,6 @@ internal fun FlareScreen(
                                 } else { session.switchOff(); FlareRuntime.sync(context, session) }
                             }
                         )
-                        if (BuildConfig.DEBUG) {
-                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
-                            YapSheetSwitchRow(
-                                title = "Test feed (debug builds only)",
-                                subtitle = "Made-up flares so this screen can be tried. Not real people.",
-                                icon = Icons.Outlined.Science,
-                                checked = testFeed,
-                                switchModifier = Modifier.testTag("flare-test-feed").semantics { contentDescription = "Test feed" },
-                                onCheckedChange = { testFeed = it; FlarePrefs.setTestFeed(context, it); FlareRuntime.sync(context, session) }
-                            )
-                        }
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
                     }
                     if (secure) YapSheetInfoBanner("Posting and receiving are off while Enhanced security is on.", Modifier.padding(horizontal = 22.dp, vertical = 8.dp), Icons.Outlined.Lock)
@@ -246,10 +244,16 @@ internal fun FlareScreen(
                             PostResult.Posted -> {
                                 val bytes = burned ?: withContext(Dispatchers.IO) { runCatching { d.file.readBytes() }.getOrNull() }
                                 d.file.delete(); draft = null
-                                val nearbyNote = if (modes.nearby) " Sending to people nearby is not built yet." else ""
-                                if (modes.friends && bytes != null) {
-                                    postToFriends(d.kind, bytes) { error -> message = (error ?: "Sent to your friends.") + nearbyNote }
-                                } else message = (if (burned != null) "Posted with your caption." else "Posted.") + nearbyNote
+                                if (bytes == null) message = "Couldn't read what you took."
+                                else {
+                                    // Each route answers for itself; neither answer says anyone has received it.
+                                    val said = LinkedHashMap<String, String>()
+                                    fun say(route: String, text: String) { said[route] = text; message = said.values.joinToString(" ") }
+                                    val posted = if (burned != null) "Posted with your caption" else "Posted"
+                                    message = ""
+                                    if (modes.nearby) postNearby(d.kind, bytes, d.capturedAtElapsed) { error -> say("nearby", error ?: "$posted to people nearby.") }
+                                    if (modes.friends) postToFriends(d.kind, bytes) { error -> say("friends", error ?: "Sent to your friends.") }
+                                }
                             }
                             PostResult.TooOld -> { d.file.delete(); draft = null; message = "That was taken more than 2 minutes ago, so it can't be posted. Take a new one." }
                             PostResult.TooFast -> message = "You can post 2 flares a minute. Try again in a moment."
@@ -285,7 +289,7 @@ internal fun FlareNoticeDialog(onOk: () -> Unit) {
 
 @Composable
 private fun FlareCard(post: FlarePost, nowMs: Long, open: () -> Unit) {
-    val bitmap = rememberFlareBitmap(post.file, post.kind == FlareKind.Clip, 360)
+    val bitmap = rememberFlareBitmap(post, 360)
     val friend = post.source == FlareSource.Friend
     val left = (FlareRules.life(post.source) - (nowMs - post.arrivedAt)).coerceAtLeast(0)
     Row(
@@ -309,6 +313,7 @@ private fun FlareCard(post: FlarePost, nowMs: Long, open: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Text(if (friend) "Your friend" else "Nearby", color = if (friend) YapSheetPalette.SheetCobalt else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelLarge)
             Text(goneIn(left), color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
+            if (post.unplayable) Text(if (post.kind == FlareKind.Clip) "Can't play this clip here" else "Can't show this photo here", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -318,11 +323,11 @@ private fun FlareCard(post: FlarePost, nowMs: Long, open: () -> Unit) {
 internal fun FlareViewer(post: FlarePost, nowMs: Long, canReply: Boolean, close: () -> Unit, onSave: () -> Unit, onHidePoster: () -> Unit, onReply: () -> Unit) {
     BackHandler(onBack = close)
     val clip = post.kind == FlareKind.Clip
-    val bitmap = rememberFlareBitmap(post.file, clip, 1400)
+    val bitmap = rememberFlareBitmap(post, 1400)
     var playFailed by remember { mutableStateOf(false) }
     val friend = post.source == FlareSource.Friend
     val left = (FlareRules.life(post.source) - (nowMs - post.arrivedAt)).coerceAtLeast(0)
-    val playable = clip && post.file?.name?.endsWith(".mp4") == true && !playFailed
+    val playable = clip && post.file?.name?.endsWith(".mp4") == true && !playFailed && !post.unplayable
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().testTag("flare-viewer").semantics { contentDescription = "Flare viewer" }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = close, Modifier.size(48.dp).testTag("flare-viewer-close")) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
@@ -337,12 +342,12 @@ internal fun FlareViewer(post: FlarePost, nowMs: Long, canReply: Boolean, close:
                     android.widget.VideoView(ctx).apply {
                         setVideoPath(post.file!!.absolutePath)
                         setOnPreparedListener { it.isLooping = true; start() }
-                        setOnErrorListener { _, _, _ -> playFailed = true; true }
+                        setOnErrorListener { _, _, _ -> playFailed = true; post.guard?.reject(post); true }
                     }
                 }, modifier = Modifier.fillMaxSize())
             } else {
                 bitmap?.let { Image(it.asImageBitmap(), "The flare", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                if (clip) Text("Can't play this clip here", color = Color.White, style = MaterialTheme.typography.bodyLarge,
+                if (clip || post.unplayable) Text(if (clip) "Can't play this clip here" else "Can't show this photo here", color = Color.White, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), YapShapes.Small).padding(12.dp).testTag("flare-cant-play"))
             }
         }
@@ -366,7 +371,7 @@ internal fun FlarePostSheet(draft: FlareDraft, onPost: (FlareModes, String, Floa
     var caption by remember { mutableStateOf("") }
     var position by remember { mutableStateOf(0.85f) }
     val photo = draft.kind == FlareKind.Photo
-    val bitmap = rememberFlareBitmap(draft.file, draft.kind == FlareKind.Clip, 1000)
+    val bitmap = rememberFlareBitmap(draft.file, draft.kind == FlareKind.Clip, 1400)
     // What is shown is drawn by the same code that burns the caption in, so what you see is what is posted.
     val shown = remember(bitmap, caption, position) { if (photo && bitmap != null && FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.draw(bitmap, caption, position) ?: bitmap else bitmap }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding().testTag("flare-post-sheet")) {
