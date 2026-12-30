@@ -496,3 +496,203 @@ fn a_published_ordinary_attachment_survives_a_flare_with_its_id() {
     assert_eq!(files(&d, "f0"), held);
     assert!(fetched(&mut b, &file, T0));
 }
+
+// ------------------------------------------------------------------- the ninth from one friend
+
+/// B holding eight flares from A (photos 11 to 18, oldest first) and A's ninth, not delivered.
+struct Ninth {
+    d: std::path::PathBuf,
+    a: Vault,
+    b: Vault,
+    to: String,
+    from: String,
+    ninth: Media,
+    sent: Sent,
+}
+
+/// The first `whole` of the eight are complete; of the rest only the manifest has arrived.
+fn eight(name: &str, ninth: Media, whole: u8) -> Ninth {
+    let (d, mut a, mut b) = duo(name);
+    let to = contact(&mut a, "Friend 0");
+    let from = contact(&mut b, "Alice");
+    for n in 1..=8u8 {
+        let now = T0 + u64::from(n) * 1_000;
+        let sent = send_flare(&mut a, &b, &to, &Media::photo(10 + n, 500), now);
+        if n <= whole {
+            settle(&mut a, &mut b, now);
+        } else {
+            must_deliver(&mut b, &sent.manifest, now);
+        }
+    }
+    let sent = send_flare(&mut a, &b, &to, &ninth, T0 + 9_000);
+    Ninth {
+        d,
+        a,
+        b,
+        to,
+        from,
+        ninth,
+        sent,
+    }
+}
+
+const LATER: u64 = T0 + 10_000;
+
+fn oldest() -> Media {
+    Media::photo(11, 500)
+}
+
+fn states(v: &Vault, state: &str) -> usize {
+    snapshot(v)["flares"]["records"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter(|r| r["state"] == state)
+        .count()
+}
+
+/// What B holds of the eight: live records, live rows, store rows, files and the charge.
+fn holding(e: &Ninth) -> (usize, i64, i64, usize, u64) {
+    (
+        states(&e.b, "live"),
+        count(&e.b, "flare_items WHERE state = 1"),
+        count(&e.b, "attachments"),
+        files(&e.d, "f0").len(),
+        e.b.store.charged_total(),
+    )
+}
+
+fn oldest_is_held(e: &mut Ninth) {
+    assert_eq!(record(&e.b, &e.from, &oldest())["state"], "live");
+    assert_eq!(state_of(&e.b, &oldest().id), Some(ITEM_LIVE));
+    assert!(served(&mut e.b, &oldest(), LATER));
+}
+
+fn oldest_is_gone(e: &mut Ninth) {
+    assert_eq!(record(&e.b, &e.from, &oldest())["state"], "deleted");
+    assert_eq!(state_of(&e.b, &oldest().id), None);
+    assert!(e.b.attachment_owner(&oldest().id).unwrap().is_none());
+    assert!(!served(&mut e.b, &oldest(), LATER));
+}
+
+/// The manifest is acknowledged and refused, and not one thing of the eight has changed.
+fn refused_and_nothing_lost(e: &mut Ninth) {
+    let before = holding(e);
+    assert_eq!(before.0, 8);
+    let out = must_deliver(&mut e.b, &e.sent.manifest, LATER);
+    assert!(out["data"]["flare_gone"].is_null(), "{out}");
+    assert!(out["data"]["flare_delete"].is_null(), "{out}");
+    assert_eq!(record(&e.b, &e.from, &e.ninth)["state"], "refused");
+    assert_eq!(holding(e), before);
+    assert_eq!(states(&e.b, "deleted"), 0);
+    oldest_is_held(e);
+}
+
+#[test]
+fn an_admitted_ninth_takes_the_place_of_the_oldest() {
+    let mut e = eight("ninth-admitted", Media::photo(30, 500), 8);
+    let out = must_deliver(&mut e.b, &e.sent.manifest, LATER);
+    assert_eq!(out["data"]["flare_gone"], json!([oldest().hex()]), "{out}");
+    assert_eq!(states(&e.b, "live"), 8);
+    assert_eq!(count(&e.b, "flare_items WHERE state = 1"), 8);
+    assert_eq!(count(&e.b, "attachments"), 8);
+    oldest_is_gone(&mut e);
+}
+
+#[test]
+fn a_ninth_refused_for_the_byte_share_costs_nothing() {
+    let mut e = eight("ninth-bytes", Media::photo(30, 500), 8);
+    // A quarter of this is exactly what the eight take up.
+    e.b.store.limit = e.b.store.charged_total() * 4;
+    refused_and_nothing_lost(&mut e);
+}
+
+#[test]
+fn a_ninth_refused_for_no_flare_slot_costs_nothing() {
+    // Four of the eight are still receiving: all of this friend's share.
+    let mut e = eight("ninth-slots", Media::photo(30, 500), 4);
+    refused_and_nothing_lost(&mut e);
+}
+
+#[test]
+fn a_ninth_the_store_refuses_costs_nothing() {
+    let mut e = eight("ninth-store", Media::photo(30, 500), 8);
+    // Eight unfinished ordinary files from the same friend: the store has no slot in this chat.
+    for n in 0..8u8 {
+        let file = Media::file(50 + n, 100);
+        let sent = send_ordinary(&mut e.a, &e.b, &e.to, &file, T0 + 9_500);
+        must_deliver(&mut e.b, &sent.manifest, T0 + 9_500);
+    }
+    refused_and_nothing_lost(&mut e);
+}
+
+#[test]
+fn a_ninth_whose_early_piece_is_bad_costs_nothing() {
+    let mut e = eight("ninth-bad", Media::photo(30, 500), 8);
+    must_deliver(&mut e.b, &e.sent.pieces[0], LATER);
+    let key = early(&e.b).remove(0);
+    let mut row = e.b.meta_get(&key).unwrap();
+    row[10] ^= 1;
+    e.b.store
+        .conn
+        .execute(
+            "UPDATE meta SET bval = ?2 WHERE key = ?1",
+            params![key, row],
+        )
+        .unwrap();
+    refused_and_nothing_lost(&mut e);
+}
+
+#[test]
+fn a_ninth_that_cannot_be_committed_costs_nothing_and_a_resend_replaces_the_oldest() {
+    let mut e = eight("ninth-snapshot", Media::photo(30, 500), 8);
+    let before = holding(&e);
+    fail_snapshot(&e.b, true);
+    let out = deliver(&mut e.b, &e.sent.manifest, LATER);
+    assert_eq!(out["ok"], false, "{out}");
+    fail_snapshot(&e.b, false);
+    assert_eq!(holding(&e), before);
+    oldest_is_held(&mut e);
+    let out = must_deliver(&mut e.b, &e.sent.manifest, LATER);
+    assert_eq!(out["data"]["flare_gone"], json!([oldest().hex()]), "{out}");
+    assert_eq!(states(&e.b, "live"), 8);
+    oldest_is_gone(&mut e);
+}
+
+#[test]
+fn a_crash_between_the_ninths_admission_and_the_eviction_never_leaves_nine_or_loses_one() {
+    for (point, committed) in [
+        ("intent", false),
+        ("admit", false),
+        ("range0", false),
+        ("committed", true),
+        ("cleanup_marked", true),
+        ("cleanup_deleted", true),
+    ] {
+        let mut e = eight(&format!("ninth-crash-{point}"), Media::photo(30, 500), 8);
+        if point == "range0" {
+            must_deliver(&mut e.b, &e.sent.pieces[0], LATER);
+        }
+        e.b.hooks.crash = Some(point.into());
+        let out = deliver(&mut e.b, &e.sent.manifest, LATER);
+        assert_eq!(out["ok"], false, "{point}: {out}");
+        assert!(e.b.hooks.crash.is_none(), "{point} was not reached");
+        e.b = reopen(e.b, &e.d, "f0", LATER);
+        assert_eq!(states(&e.b, "live"), 8, "{point}");
+        assert_eq!(count(&e.b, "flare_items"), 8, "{point}");
+        assert_eq!(count(&e.b, "attachments"), 8, "{point}");
+        if committed {
+            oldest_is_gone(&mut e);
+            assert_eq!(record(&e.b, &e.from, &e.ninth)["state"], "live", "{point}");
+            assert_eq!(state_of(&e.b, &e.ninth.id), Some(ITEM_LIVE), "{point}");
+        } else {
+            oldest_is_held(&mut e);
+            assert!(record(&e.b, &e.from, &e.ninth).is_null(), "{point}");
+            assert_eq!(state_of(&e.b, &e.ninth.id), None, "{point}");
+            // Never acknowledged, so it comes again.
+            must_deliver(&mut e.b, &e.sent.manifest, LATER);
+            assert_eq!(states(&e.b, "live"), 8, "{point}");
+            oldest_is_gone(&mut e);
+        }
+    }
+}

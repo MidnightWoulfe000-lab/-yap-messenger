@@ -276,32 +276,20 @@ impl State {
             .copied()
             .filter(|r| r.contact == contact)
             .collect();
-        let mut evict: Option<String> = None;
-        let mut refuse = !self.flares.allowed;
-        if !refuse {
-            if mine.len() >= HELD_PER_FRIEND {
-                let oldest = mine.iter().min_by_key(|r| r.posted).expect("eight held");
-                if posted_ms < oldest.posted {
-                    refuse = true;
-                } else {
-                    evict = Some(key(&oldest.contact, &oldest.attachment));
-                }
-            } else if held.len() >= HELD_TOTAL {
-                refuse = true;
-            }
-        }
+        // With eight held, the oldest goes only once the vault has found room for the newcomer
+        // (`flare_outcome`).
+        let refuse = !self.flares.allowed
+            || if mine.len() >= HELD_PER_FRIEND {
+                mine.iter().all(|r| posted_ms < r.posted)
+            } else {
+                held.len() >= HELD_TOTAL
+            };
         if refuse {
             self.flares.records.insert(k, record(RecordState::Refused));
             self.flare_out
                 .purge
                 .push((contact.to_owned(), attachment.clone()));
             return Ok(Value::Null);
-        }
-        if let Some(old) = evict
-            && let Some(r) = self.flares.records.get_mut(&old)
-        {
-            r.state = RecordState::Deleted;
-            self.flare_out.delete.push(r.attachment.clone());
         }
         self.flares.records.insert(k, record(RecordState::Live));
         Ok(json!({"type":"manifest","contact":contact,"id":attachment,
@@ -449,10 +437,18 @@ impl State {
     }
 
     /// The vault's decision about a manifest the engine let through (called before the snapshot).
-    pub fn flare_outcome(&mut self, contact: &str, attachment: &str, outcome: FlareOutcome) {
+    ///
+    /// Returns the ID of the flare that an admission pushes out, for the vault to delete in the
+    /// same transaction as the snapshot.
+    pub fn flare_outcome(
+        &mut self,
+        contact: &str,
+        attachment: &str,
+        outcome: FlareOutcome,
+    ) -> Option<String> {
         let k = key(contact, attachment);
         match outcome {
-            FlareOutcome::Admitted => {}
+            FlareOutcome::Admitted => return self.flare_evict(contact, &k),
             FlareOutcome::Refused => {
                 if let Some(r) = self.flares.records.get_mut(&k) {
                     r.state = RecordState::Refused;
@@ -474,6 +470,23 @@ impl State {
                 self.flares.index.insert(k, (0, expires));
             }
         }
+        None
+    }
+
+    /// A friend's ninth flare has been admitted under `newcomer`: the oldest of the others goes.
+    fn flare_evict(&mut self, contact: &str, newcomer: &str) -> Option<String> {
+        let live = |r: &&mut Record| r.contact == contact && r.state == RecordState::Live;
+        if self.flares.records.values_mut().filter(live).count() <= HELD_PER_FRIEND {
+            return None;
+        }
+        let (_, oldest) = self
+            .flares
+            .records
+            .iter_mut()
+            .filter(|(k, r)| k.as_str() != newcomer && live(r))
+            .min_by_key(|(_, r)| r.posted)?;
+        oldest.state = RecordState::Deleted;
+        Some(oldest.attachment.clone())
     }
 
     /// A flare's file was lost after it was admitted (a later piece failed during publication): the

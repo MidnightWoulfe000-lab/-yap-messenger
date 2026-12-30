@@ -702,6 +702,10 @@ impl Vault {
         match (text("type").as_str(), event.get("flare")) {
             ("manifest", Some(_)) => match self.admit_flare(event, now)? {
                 Admission::Admitted { early, published } => {
+                    // Room was found, with every held flare still counted: only now does the
+                    // oldest of eight go, committed together with the newcomer.
+                    plan.delete
+                        .extend(state.flare_outcome(&contact, &hex, FlareOutcome::Admitted));
                     if let Ok(id) = id_of(&hex) {
                         plan.live.push(id);
                     }
