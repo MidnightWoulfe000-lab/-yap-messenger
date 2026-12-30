@@ -34,6 +34,16 @@ use yap_sqlcipher::{
 
 mod flare;
 #[cfg(test)]
+mod flare_admission_tests;
+#[cfg(test)]
+mod flare_cleanup_tests;
+#[cfg(test)]
+mod flare_fanout_tests;
+#[cfg(test)]
+mod flare_record_tests;
+#[cfg(test)]
+mod flare_support;
+#[cfg(test)]
 mod flare_tests;
 use flare::Kept;
 
@@ -1399,6 +1409,10 @@ impl Vault {
         let Ok(id) = id_of(text("id")) else { return };
         match text("type") {
             "manifest" => {
+                #[cfg(test)]
+                {
+                    self.hooks.ordinary_manifests += 1;
+                }
                 let Ok(manifest) = bytes::decode(text("manifest"), 4_096 + 512) else {
                     return;
                 };
@@ -1522,6 +1536,10 @@ impl Vault {
     /// Writes a piece into a stored attachment, but only if the attachment belongs to `chat`, the
     /// chat the piece was authenticated from. A piece for another chat's attachment is dropped.
     fn write_piece(&mut self, chat: &str, id: &[u8; 16], offset: u64, total: u64, piece: &[u8]) {
+        #[cfg(test)]
+        {
+            self.hooks.ordinary_writes += 1;
+        }
         // A failed read is not "no owner": either way nothing is written.
         let owner: Result<Option<Vec<u8>>, _> = self
             .store

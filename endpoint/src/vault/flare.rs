@@ -66,7 +66,17 @@ pub(crate) struct Hooks {
     pub seen: Vec<String>,
     /// Calls to `admit_flare`.
     pub flare_admissions: usize,
+    /// Entries into the ordinary manifest arm of `apply_event` and into `write_piece`.
+    pub ordinary_manifests: usize,
+    pub ordinary_writes: usize,
+    /// Run once when a point is reached for the `skip + 1`th time. Its error is the point's error.
+    pub on_point: Option<(&'static str, usize, PointAction)>,
+    /// Makes the next `Store::delete` of the tracked cleanup answer "no such attachment".
+    pub delete_missing: bool,
 }
+
+#[cfg(test)]
+pub(crate) type PointAction = Box<dyn FnOnce(&mut Vault) -> Result<()>>;
 
 /// The owner of an attachment ID: the chat it was stored for, the SHA-256 of its manifest bytes and
 /// what the store charges for it.
@@ -154,6 +164,15 @@ impl Vault {
             if self.hooks.crash.as_deref() == Some(_name) {
                 self.hooks.crash = None;
                 return Err(Crash(_name.to_owned()).into());
+            }
+            if let Some((name, skip, _)) = &mut self.hooks.on_point
+                && *name == _name
+            {
+                if *skip > 0 {
+                    *skip -= 1;
+                } else if let Some((_, _, action)) = self.hooks.on_point.take() {
+                    return action(self);
+                }
             }
         }
         Ok(())
@@ -294,7 +313,15 @@ impl Vault {
             // Not this flare's: nothing of Flare's remains. The flare row alone goes.
             Some(_) if !mine => self.drop_item(id),
             Some(_) => {
-                let result = self.store.delete(id, None);
+                #[cfg(test)]
+                let missing = std::mem::take(&mut self.hooks.delete_missing);
+                #[cfg(not(test))]
+                let missing = false;
+                let result = if missing {
+                    Err(AttachErr::NoSuchAttachment)
+                } else {
+                    self.store.delete(id, None)
+                };
                 self.point("cleanup_deleted")?;
                 match result {
                     Ok(()) => self.drop_item(id),
