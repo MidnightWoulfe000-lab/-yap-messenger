@@ -131,6 +131,8 @@ internal object FlareImage {
      */
     fun reencode(bytes: ByteArray): ByteArray? = upright(bytes)?.let { photo(it) }
 
+    fun startsAsJpeg(m: ByteArray) = m.size >= 3 && m[0] == 0xFF.toByte() && m[1] == 0xD8.toByte() && m[2] == 0xFF.toByte()
+
     /** Simple lossy WebP: a RIFF `WEBP` file whose only chunk is `VP8 `, with sizes that fill the file exactly (as the engine checks). */
     fun isSimpleWebp(m: ByteArray): Boolean {
         if (m.size < 20 || String(m, 0, 4, Charsets.ISO_8859_1) != "RIFF" || String(m, 8, 8, Charsets.ISO_8859_1) != "WEBPVP8 ") return false
@@ -269,8 +271,12 @@ internal object FlareFiles {
 internal object FlareSaver {
     val needsPicker get() = Build.VERSION.SDK_INT < 29
 
-    fun mimeOf(post: FlarePost) = if (post.kind == FlareKind.Clip) "video/mp4" else "image/webp"
-    fun nameOf(post: FlarePost) = "yap-flare-${post.id.take(8)}." + if (post.kind == FlareKind.Clip) "mp4" else "webp"
+    /** A photo is WebP, or JPEG where the phone's WebP encoder was poor, so it is named and typed from its first bytes. */
+    private fun jpeg(post: FlarePost) = post.file?.let { file ->
+        runCatching { file.inputStream().use { input -> val head = ByteArray(4); input.read(head) == 4 && FlareImage.startsAsJpeg(head) } }.getOrDefault(false)
+    } == true
+    fun mimeOf(post: FlarePost) = if (post.kind == FlareKind.Clip) "video/mp4" else if (jpeg(post)) "image/jpeg" else "image/webp"
+    fun nameOf(post: FlarePost) = "yap-flare-${post.id.take(8)}." + if (post.kind == FlareKind.Clip) "mp4" else if (jpeg(post)) "jpg" else "webp"
 
     /** Copies the file into the gallery (Android 10 and up). Returns true when it was saved. */
     fun saveToGallery(context: Context, post: FlarePost): Boolean {

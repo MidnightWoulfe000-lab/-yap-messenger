@@ -1,12 +1,13 @@
 //! Small JNI host boundary. Endpoint secrets are committed by Android Keystore;
 //! the separate native relay database contains only opaque envelopes.
 mod backup;
+mod flare;
 mod internet;
 
 use anyhow::{ensure, Result};
 use jni::{
-    objects::{JClass, JString},
-    sys::{jlong, jstring},
+    objects::{JByteArray, JClass, JString},
+    sys::{jboolean, jbyteArray, jint, jlong, jstring},
     JNIEnv,
 };
 use serde_json::{json, Value};
@@ -455,6 +456,108 @@ pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_execute(
             }
         }
     }
+}
+
+/// Runs one Flare bridge call with native panics kept out of logcat; `None` when it failed.
+fn flare_guarded<T>(env: &mut JNIEnv, call: impl FnOnce(&mut JNIEnv) -> Result<T>) -> Option<T> {
+    PANIC_HOOK.call_once(|| std::panic::set_hook(Box::new(|_| {})));
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(env)));
+    let _ = env.exception_clear();
+    out.ok().and_then(Result::ok)
+}
+
+fn byte_array(env: &mut JNIEnv, bytes: Option<Vec<u8>>) -> jbyteArray {
+    bytes
+        .and_then(|b| env.byte_array_from_slice(&b).ok())
+        .map_or(std::ptr::null_mut(), JByteArray::into_raw)
+}
+
+/// A new Flare engine; 0 when it could not be made.
+#[no_mangle]
+pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_flareOpen(
+    mut env: JNIEnv,
+    _: JClass,
+    store_cap: jlong,
+    boot_count: jint,
+) -> jlong {
+    flare_guarded(&mut env, |_| flare::open(store_cap, boot_count)).map_or(0, |h| h as jlong)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_flareClose(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) {
+    flare_guarded(&mut env, |_| {
+        flare::close(handle as u64);
+        Ok(())
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_flareInput(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    input: JString,
+    blob: JByteArray,
+    mono_ms: jlong,
+    wall_ms: jlong,
+) -> jboolean {
+    let done = flare_guarded(&mut env, |env| {
+        ensure!(mono_ms >= 0 && wall_ms >= 0, "invalid clock");
+        let input: String = env.get_string(&input)?.into();
+        ensure!(input.len() <= 64 * 1024, "Flare input too large");
+        let blob = if blob.is_null() {
+            Vec::new()
+        } else {
+            ensure!(env.get_array_length(&blob)? <= 1024 * 1024, "too large");
+            env.convert_byte_array(&blob)?
+        };
+        flare::input(handle as u64, &input, blob, mono_ms as u64, wall_ms as u64)
+    });
+    done.is_some().into()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_flarePoll(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) -> jbyteArray {
+    let out = flare_guarded(&mut env, |_| Ok(flare::poll(handle as u64)));
+    byte_array(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_flareMedia(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    flare: JString,
+) -> jbyteArray {
+    let out = flare_guarded(&mut env, |env| {
+        let id: String = env.get_string(&flare)?.into();
+        flare::media(handle as u64, &id)
+    });
+    byte_array(&mut env, out.flatten())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_yapmessenger_app_NativeBridge_flareRelease(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    flare: JString,
+    mono_ms: jlong,
+    wall_ms: jlong,
+) {
+    flare_guarded(&mut env, |env| {
+        ensure!(mono_ms >= 0 && wall_ms >= 0, "invalid clock");
+        let id: String = env.get_string(&flare)?.into();
+        flare::release(handle as u64, &id, mono_ms as u64, wall_ms as u64)
+    });
 }
 
 #[cfg(test)]

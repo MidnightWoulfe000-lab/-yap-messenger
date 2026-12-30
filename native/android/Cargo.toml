@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 [dependencies]
 yap-endpoint = { path = "../../endpoint" }
 yap-core = { path = "../../core" }
+# The Flare engine. A proposal with no cryptographic review: the app shows Flare in debug builds only.
+yap-flare = { path = "../../flare" }
 # Tor and Nostr relays for held-for-later messages. Arti's directory cache uses the SQLite that
 # yap-sqlcipher already links, so the crate's own copy is off.
 yap-internet = { path = "../../internet", default-features = false }

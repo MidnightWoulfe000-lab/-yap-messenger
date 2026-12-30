@@ -415,4 +415,67 @@ class FlareClipCaptionTest {
         compose.waitForIdle()
         assertEquals(emptyList<String>(), files())
     }
+
+    /**
+     * [media] posted by one phone to another over a loopback link, through the real engine and the platform's inspection, as nearby
+     * flares go. Returns what the second phone keeps. Says nothing about radios.
+     */
+    private fun arrivesNearby(kind: FlareKind, media: ByteArray): ByteArray {
+        val root = File(context.cacheDir, "flare-output-mesh").apply { deleteRecursively(); mkdirs() }
+        fun host(name: String) = FlareHost(NativeFlareEngine(FlareHost.storeCap(256L shl 20), 1), { File(root, name) }, File(root, "$name-hidden.json"),
+            SystemClock::elapsedRealtime, System::currentTimeMillis, storeOff = {}).also { it.start(FlareSwitches(flareOn = true, enhanced = false, nearbyOn = true, internetOn = true)) }
+        fun hub(host: FlareHost) = MeshHub(report = {}, changed = {}, record = { _, _, _ -> }, elapsed = { System.nanoTime() / 1_000_000 }, idleTimeoutMs = 300_000, flare = host).also { it.start() }
+        fun waitFor(condition: () -> Boolean) {
+            val until = SystemClock.elapsedRealtime() + 20_000
+            while (!condition()) { check(SystemClock.elapsedRealtime() < until) { "it did not arrive" }; Thread.sleep(20) }
+        }
+        val from = host("a"); val to = host("b")
+        val a = hub(from); val b = hub(to)
+        val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val client = java.net.Socket(java.net.InetAddress.getLoopbackAddress(), server.localPort)
+        val accepted = server.accept()
+        try {
+            a.attach(MeshStream(client.getInputStream(), client.getOutputStream(), client), MeshTransport.WIFI, outbound = true)
+            b.attach(MeshStream(accepted.getInputStream(), accepted.getOutputStream(), accepted), MeshTransport.WIFI, outbound = false)
+            waitFor { a.connections().isNotEmpty() && b.connections().isNotEmpty() }
+            Thread.sleep(500)
+            val answer = java.util.concurrent.LinkedBlockingQueue<String>()
+            from.post(kind, media, SystemClock.elapsedRealtime()) { answer += it ?: "" }
+            assertEquals("the engine accepts it", "", answer.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+            waitFor { to.heldPosts().size == 1 }
+            return to.heldPosts().single().file!!.readBytes()
+        } finally {
+            a.close(); b.close(); from.close(); to.close()
+            client.close(); accepted.close(); server.close(); root.deleteRecursively()
+        }
+    }
+
+    @Test fun theNewPhotoPathIsAcceptedNearbyAndArrivesUnchanged() {
+        for (caption in listOf("", "Over the crowd \uD83C\uDF89")) {
+            val draft = FlareDraft.fromCamera(FlareKind.Photo, still(), SystemClock.elapsedRealtime())
+            assertNull(FlareOutgoing.make(draft, caption, 0.5f, emptyList()))
+            val sent = FlareOutgoing.file(draft).readBytes()
+            assertArrayEquals("already in the wire's shape", sent, FlareProbe.plainPhoto(sent))
+            val header = FlareProbe.facts(sent) {}
+            assertEquals(960 to 1280, header.getInt("width") to header.getInt("height"))
+            assertArrayEquals(sent, arrivesNearby(FlareKind.Photo, sent))
+            FlareOutgoing.discard(draft)
+        }
+    }
+
+    @Test fun theNewClipPathIsAcceptedNearbyAlsoWhenTheFramesAreStoredSideways() {
+        for ((rotation, caption) in listOf(0 to "", 90 to "", 90 to "Sideways", 270 to "Other way")) {
+            val source = master(1280, 720, rotation = rotation, marker = true)
+            val draft = FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())
+            assertNull(FlareOutgoing.make(draft, caption, 0.5f, FlareOutgoing.codecs()))
+            val sent = FlareOutgoing.file(draft).readBytes()
+            val header = FlareProbe.facts(sent) {}
+            // The header carries the stored frame's size; the turn travels inside the file.
+            assertEquals("rotation $rotation", 854 to 480, header.getInt("width") to header.getInt("height"))
+            assertEquals(rotation, facts(FlareOutgoing.file(draft)).rotation)
+            assertFalse(header.getBoolean("location"))
+            assertArrayEquals(sent, arrivesNearby(FlareKind.Clip, sent))
+            FlareOutgoing.discard(draft)
+        }
+    }
 }

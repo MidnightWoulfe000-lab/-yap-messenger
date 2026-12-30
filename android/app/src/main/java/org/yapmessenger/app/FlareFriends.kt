@@ -54,6 +54,10 @@ internal object FlareFriendsLimits {
         kind == FlareKind.Clip && size <= CLIP_MAX -> CLIP_MIME
         else -> null
     }
+
+    /** As above, but labels a photo from its own bytes: it is JPEG where the phone's WebP encoder was poor. */
+    fun mimeFor(kind: FlareKind, data: ByteArray): String? =
+        mimeFor(kind, data.size)?.let { if (kind == FlareKind.Photo && FlareImage.startsAsJpeg(data)) "image/jpeg" else it }
 }
 
 /** One held flare as the endpoint lists it. */

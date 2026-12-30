@@ -242,10 +242,12 @@ internal class SecureModel(private val application: Application) {
     private val floodGuard = FloodGuard({ SystemClock.elapsedRealtime() })
     // Effort stamps of our own envelopes (worker thread only), made once each and handed to native.
     private val ownStamps = LinkedHashMap<String, ByteArray>()
+    /** Nearby Flare (debug builds only: its cryptography has had no review). Null means nearby mode stays inactive. */
+    private val flare: FlareHost? = if (FlareAvailability.tabShown) FlareHost.create(application) else null
     private val radio = LocalMesh(application,
         report = { say(it) }, changed = { count -> main.post { localPeers = count } },
         visibility = { visible -> main.post { meshDiscoverable = visible } }, record = ::localRecord,
-        links = { links -> main.post { localLinks = links } })
+        links = { links -> main.post { localLinks = links } }, flare = flare)
     private val nostr = NostrTransport(
         directory = File(application.noBackupFilesDir, "tor"),
         enabled = { internetOn && !closed.get() },
@@ -404,6 +406,13 @@ internal class SecureModel(private val application: Application) {
     private val flareShownIds = HashSet<String>()
     /** The Flare session that shows received flares, set by the app when the Flare tab exists. */
     @Volatile var flareSession: FlareSession? = null
+        set(value) { field = value; value?.let { flare?.attach(it) } }
+    /** Hands the session any nearby flare that arrived while it was off. */
+    fun flareShowNearby() { flare?.show() }
+    fun postNearbyFlare(kind: FlareKind, data: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) {
+        val host = flare ?: return done(FlareHost.NOT_AVAILABLE)
+        host.post(kind, data, capturedAtElapsed) { error -> main.post { done(error) } }
+    }
     /** Called on the worker after every native call: the endpoint's lists of gone, hidden and new flares are acted on before anything else. */
     private fun flareChanged(data: JSONObject, view: JSONObject?) {
         val gone = FlareFriendsView.ids(data, "flare_gone")
@@ -431,6 +440,7 @@ internal class SecureModel(private val application: Application) {
     }
     /** The Flare switches may have changed: tells the endpoint what is allowed and what to do about flares it holds. */
     fun flareFriendsPolicy(wanted: Boolean, enhanced: Boolean) {
+        flare?.change { it.copy(flareOn = wanted, enhanced = enhanced) }
         if (!initialized) return
         val change = FlareFriendsPolicy.next(flarePolicyLast, wanted, enhanced) ?: return
         submit(silent = true) {
@@ -578,6 +588,10 @@ internal class SecureModel(private val application: Application) {
         val unifiedPushHere = UnifiedPushWakeUps.available(application)
         main.post { wakeUpChoice = choice.id; wakeUpsAvailable = unifiedPushHere; directMessages = directOn }
         syncWakeUps()
+        // The stored Flare switches and hidden posters go in before the first link or message is handled (flare spec 5.2).
+        val wanted = FlarePrefs.wanted(application); val enhanced = FlareEnhancedSecurity.load(application)
+        flare?.start(FlareSwitches(wanted, enhanced, settings.optBoolean("mesh"), internetOn))
+        if (FlareAvailability.tabShown) flareFriendsPolicy(wanted, enhanced)
         main.post { internetMessages = internetOn; meshEnabled = settings.optBoolean("mesh"); locked = false }
         say("Identity ready · experimental debug build")
         if (settings.optBoolean("mesh") && foreground) MeshService.start(application)
@@ -807,11 +821,13 @@ internal class SecureModel(private val application: Application) {
         val runningForPairing = pairingNearby.userTurnedOn()
         submit {
         val settings = repository.settings().put("mesh", true); repository.saveSettings(settings)
+        flare?.change { it.copy(nearbyOn = true) }
         main.post { meshEnabled = true; pairingOnly = false }; synchronized(lifecycleLock) { if (active && !runningForPairing) { radio.stop(); radio.start(bluetoothAllowed = permissions(), proximityWifiAllowed = proximityWifiPermission()) } }
         if (foreground) MeshService.start(application)
     } }
     fun disableMesh() {
         pairingNearby.end(); main.post { pairingOnly = false }
+        flare?.change { it.copy(nearbyOn = false) }
         radio.stop(); MeshService.stop(application)
         submit { repository.saveSettings(repository.settings().put("mesh", false)); main.post { meshEnabled = false } }
     }
@@ -1135,6 +1151,7 @@ internal class SecureModel(private val application: Application) {
     /** The Settings switch: with it off nothing here touches the internet. */
     fun switchInternetMessages(on: Boolean) {
         internetOn = on
+        flare?.change { it.copy(internetOn = on) }
         main.post { internetMessages = on }
         submit { repository.saveSettings(repository.settings().put("internet", on)); syncWakeUps() }
     }
@@ -1406,7 +1423,7 @@ internal class SecureModel(private val application: Application) {
     }
     /** Only for tests that create their own instance; the process-wide one lives until the process ends. */
     fun close() {
-        closed.set(true); foreground = false; background = false; radio.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
+        closed.set(true); foreground = false; background = false; radio.close(); flare?.close(); nostr.close(); direct.close(); timer.shutdownNow(); worker.shutdown()
     }
 }
 

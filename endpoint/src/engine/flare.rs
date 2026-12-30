@@ -132,6 +132,9 @@ pub(super) struct FlareOut {
     delete: Vec<String>,
     hide: Vec<String>,
     shown: Vec<String>,
+    /// (contact, attachment) of each flare manifest refused here, for the vault to drop that chat's
+    /// early pieces (4.4). The vault takes the list out of the result.
+    purge: Vec<(String, String)>,
 }
 
 /// A `YEP1` kind 9 body: the poster's time (seconds since 1970, big-endian `u32`), then the manifest
@@ -289,6 +292,9 @@ impl State {
         }
         if refuse {
             self.flares.records.insert(k, record(RecordState::Refused));
+            self.flare_out
+                .purge
+                .push((contact.to_owned(), attachment.clone()));
             return Ok(Value::Null);
         }
         if let Some(old) = evict
@@ -496,6 +502,9 @@ impl State {
                 if !list.is_empty() {
                     map.insert(name.into(), json!(list));
                 }
+            }
+            if !out.purge.is_empty() {
+                map.insert("flare_purge".into(), json!(out.purge));
             }
         }
     }
@@ -979,6 +988,9 @@ impl State {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod limit_tests;
 
 #[cfg(test)]
 mod tests {

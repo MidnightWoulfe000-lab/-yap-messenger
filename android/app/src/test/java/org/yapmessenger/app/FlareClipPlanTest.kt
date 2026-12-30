@@ -112,6 +112,14 @@ class FlareClipPlanTest {
         assertArrayEquals("left for the check to refuse", seeThrough, FlareImage.stripWebpExtras(seeThrough))
     }
 
+    @Test fun aFriendsPhotoIsLabelledFromItsBytes() {
+        val jpeg = byteArrayOf(-1, -40, -1, -32, 0, 0)
+        assertEquals("image/jpeg", FlareFriendsLimits.mimeFor(FlareKind.Photo, jpeg))
+        assertEquals("image/webp", FlareFriendsLimits.mimeFor(FlareKind.Photo, "RIFF....WEBP".toByteArray()))
+        assertEquals("video/mp4", FlareFriendsLimits.mimeFor(FlareKind.Clip, jpeg))
+        assertNull(FlareFriendsLimits.mimeFor(FlareKind.Photo, ByteArray(0)))
+    }
+
     @Test fun theFinishedFileSitsBesideTheOriginalAndBothAreRemovedTogether() {
         val original = File.createTempFile("flare", ".mp4").apply { writeText("original") }
         val draft = FlareDraft.fromCamera(FlareKind.Clip, original, 0)
