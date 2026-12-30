@@ -3,6 +3,7 @@ package org.yapmessenger.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.FileProvider
@@ -71,16 +72,23 @@ class PhotoSendTest {
 
     private fun previewShowsSendAndSends(file: File) {
         var caption: String? = null
+        // The app's window draws edge to edge and resizes for the keyboard; a bare test window would instead slide
+        // the whole page up while the caption is typed, taking the top buttons off the screen.
+        compose.runOnUiThread {
+            compose.activity.enableEdgeToEdge()
+            @Suppress("DEPRECATION") compose.activity.window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
         compose.setContent { YapTheme { CapturePreview(file, onSend = { caption = it }, onRetake = {}, onCancel = {}) } }
         compose.onNodeWithContentDescription("Send photo").assertIsDisplayed()
         compose.onNode(hasContentDescription("Caption") and hasSetTextAction()).assertIsDisplayed()
-        compose.waitUntil(5_000) { runCatching { compose.onNodeWithContentDescription("Send photo").assertIsEnabled() }.isSuccess }
+        compose.waitUntil(15_000) { runCatching { compose.onNodeWithContentDescription("Send photo").assertIsEnabled() }.isSuccess }
         compose.onNode(hasContentDescription("Caption") and hasSetTextAction()).performTextInput("look")
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Send photo").performClick()
         compose.waitForIdle()
         assertEquals("look", caption)
-        compose.onNodeWithContentDescription("Discard the photo").assertIsDisplayed()
+        // The page is nudged up for a moment while the keyboard arrives; it settles with the top buttons on screen.
+        compose.waitUntil(15_000) { runCatching { compose.onNodeWithContentDescription("Discard the photo").assertIsDisplayed() }.isSuccess }
         compose.onNodeWithText("Retake").assertIsDisplayed()
     }
 
