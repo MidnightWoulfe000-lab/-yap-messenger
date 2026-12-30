@@ -59,7 +59,8 @@ Run them with `./gradlew :app:connectedDebugAndroidTest` against one booted emul
 
 - The test runner (`YapTestRunner`) sets text size to 1.0 and turns Android's animations off for the run, then puts the old values back. A text size left at 2.0 on a shared emulator once caused about thirty failures.
 - If you start tests with `adb shell am instrument`, name `org.yapmessenger.app.test/org.yapmessenger.app.YapTestRunner`, or those settings are not set.
-- Start a headless emulator with `-gpu swiftshader_indirect`. With `-gpu host` and no window, drawing can stall: screenshots time out, Compose never goes idle, or the app is killed with `ThreadedRenderer.finalize() timed out`.
+- To run with animations on, add `-e animations 1` to `am instrument`.
+- On a headless emulator, drawing sometimes stalls on a busy computer: a screenshot times out, Compose never goes idle, or the app is killed with `ThreadedRenderer.finalize() timed out`. Restart the emulator and run again.
 - These tests do not cover large text. Check 200% font size by hand, as below.
 
 ## Compose interface checks
