@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -22,35 +23,92 @@ import android.provider.MediaStore
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.BreakIterator
 
 /*
- * Flare's media: built-in encoders only. Photos are re-encoded as WebP with Android's own Bitmap.compress. WebP rather than JPEG
- * because it is smaller for the same look (the flare has to travel over slow links later), every Android version Yap supports
- * decodes it (API 18 and up), and Bitmap.compress writes only the picture: no location, camera, date or thumbnail. Clips are made by
- * the camera screen with MediaRecorder (hardware H.264 or HEVC, AAC sound), so no codec library is added.
+ * Flare's media: built-in encoders only. Photos are encoded as WebP with Android's own Bitmap.compress (JPEG if the phone's WebP
+ * encoder is poor), following section 3 of the flare engine specification. WebP comes first because it is smaller for the same look,
+ * and Bitmap.compress writes only the picture: no location, camera, date or thumbnail. Clips are recorded by the camera screen with
+ * MediaRecorder as a good-quality temporary master and encoded once to the flare limits (FlareClipEncode.kt). No codec library is added.
  */
 
-internal object FlareImage {
-    /** Longest side of a flare photo, in pixels. */
-    const val MAX_EDGE = 720
-    const val QUALITY = 60
+/**
+ * The limits one finished flare is encoded to. There is one profile, [Standard], with the specification's limits (section 3); the
+ * encoders take it as a value so that the same camera original could later be encoded for another target, which needs a spec change first.
+ */
+internal data class FlareProfile(
+    val photoLongEdge: Int,
+    val photoMaxBytes: Int,
+    val clipLongEdge: Int,
+    val clipShortEdge: Int,
+    val clipFps: Int,
+    val clipMaxBytes: Int,
+    /** The sound is recorded at this rate and copied into the finished clip, so it is encoded only once. */
+    val audioBitrate: Int
+) {
+    companion object {
+        val Standard = FlareProfile(
+            photoLongEdge = 1280, photoMaxBytes = 102_400,
+            clipLongEdge = 854, clipShortEdge = 480, clipFps = 15, clipMaxBytes = 256_000, audioBitrate = 24_000
+        )
+    }
+}
 
-    private val format: Bitmap.CompressFormat
+internal object FlareImage {
+    private val WEBP_QUALITIES = intArrayOf(80, 70, 60, 50, 40)
+    private val JPEG_QUALITIES = intArrayOf(80, 70, 60, 50)
+    /** The longest side in sixteenths of the profile's: 1,280, 1,120, 960, 800 and 640 pixels. */
+    private val SIZE_STEPS = intArrayOf(16, 14, 12, 10, 8)
+
+    private val webp: Bitmap.CompressFormat
         get() = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
 
-    /** A picture already in memory (a camera frame) as a clean, shrunk WebP. */
-    fun encode(source: Bitmap): ByteArray {
-        val scale = MAX_EDGE.toFloat() / maxOf(source.width, source.height)
-        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
-        return ByteArrayOutputStream().also { bitmap.compress(format, QUALITY, it) }.toByteArray()
+    /** A picture already in memory as a clean, shrunk flare photo. Only for pictures that are sure to fit, such as made-up test art. */
+    fun encode(source: Bitmap): ByteArray = photo(source) ?: error("The picture does not fit a flare")
+
+    /**
+     * The one encode of a flare photo: [source] (upright) is shrunk, made opaque, has the caption drawn on it and is compressed.
+     * Quality goes from 80 down to 40 as WebP, then 80 down to 50 as JPEG, and each result must pass the same structural check
+     * receivers apply. A very detailed picture can still be too big at full size; rather than refuse it, the same steps are then
+     * tried at smaller sizes (the specification's 1,280 is a ceiling). Returns null when nothing gets it under the limit.
+     */
+    fun photo(source: Bitmap, caption: String = "", position: Float = 0f, profile: FlareProfile = FlareProfile.Standard): ByteArray? {
+        fun attempt(format: Bitmap.CompressFormat, qualities: IntArray, fits: (ByteArray) -> ByteArray?): ByteArray? {
+            for (sixteenths in SIZE_STEPS) {
+                val flat = flatten(source, profile.photoLongEdge * sixteenths / 16)
+                if (FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.paint(Canvas(flat), flat.width, flat.height, caption, position)
+                for (quality in qualities) fits(ByteArrayOutputStream().also { flat.compress(format, quality, it) }.toByteArray())?.let { return it }
+            }
+            return null
+        }
+        // Every size is tried as WebP before JPEG: JPEG is the fallback for a phone whose WebP encoder is poor.
+        return attempt(webp, WEBP_QUALITIES) { made -> stripWebpExtras(made).takeIf { it.size <= profile.photoMaxBytes && isSimpleWebp(it) } }
+            ?: attempt(Bitmap.CompressFormat.JPEG, JPEG_QUALITIES) { made -> stripJpegExtras(made).takeIf { it.size <= profile.photoMaxBytes && isPlainJpeg(it) } }
     }
 
     /**
-     * Any encoded picture (for example a JPEG that carries a location) re-encoded without its metadata. The picture is turned upright
-     * using its orientation tag first, because that tag is thrown away. Returns null when the bytes are not a picture.
+     * The picture at most [maxEdge] on its longest side, on an opaque black background in ARGB_8888 (sRGB), so the encoder writes no
+     * alpha chunk and no colour profile. Large pictures are halved first, which averages the pixels instead of skipping them.
      */
-    fun reencode(bytes: ByteArray): ByteArray? {
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    fun flatten(source: Bitmap, maxEdge: Int = FlareProfile.Standard.photoLongEdge): Bitmap {
+        var current = source
+        while (maxOf(current.width, current.height) >= maxEdge * 2) current = Bitmap.createScaledBitmap(current, current.width / 2, current.height / 2, true)
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(current.width, current.height))
+        val width = Math.round(current.width * scale).coerceAtLeast(1)
+        val height = Math.round(current.height * scale).coerceAtLeast(1)
+        val flat = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(flat).apply { drawColor(Color.BLACK); drawBitmap(current, null, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)) }
+        flat.setHasAlpha(false)
+        return flat
+    }
+
+    /** Any encoded picture decoded and turned upright by its orientation tag, or null when the bytes are not a picture. */
+    fun upright(bytes: ByteArray, maxEdge: Int = FlareProfile.Standard.photoLongEdge): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdge) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
         val orientation = runCatching {
             ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
@@ -61,9 +119,100 @@ internal object FlareImage {
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
         }
-        val upright = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-        return encode(upright)
+        return if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+    }
+
+    /**
+     * Any encoded picture (for example a JPEG that carries a location) re-encoded without its metadata. The picture is turned upright
+     * first, because the orientation tag is thrown away. Returns null when the bytes are not a picture or it cannot be made to fit.
+     */
+    fun reencode(bytes: ByteArray): ByteArray? = upright(bytes)?.let { photo(it) }
+
+    fun startsAsJpeg(m: ByteArray) = m.size >= 3 && m[0] == 0xFF.toByte() && m[1] == 0xD8.toByte() && m[2] == 0xFF.toByte()
+
+    /** Simple lossy WebP: a RIFF `WEBP` file whose only chunk is `VP8 `, with sizes that fill the file exactly (as the engine checks). */
+    fun isSimpleWebp(m: ByteArray): Boolean {
+        if (m.size < 20 || String(m, 0, 4, Charsets.ISO_8859_1) != "RIFF" || String(m, 8, 8, Charsets.ISO_8859_1) != "WEBPVP8 ") return false
+        fun le(at: Int) = (0..3).fold(0L) { n, i -> n or ((m[at + i].toLong() and 0xff) shl (8 * i)) }
+        val chunk = le(16)
+        return le(4) == m.size - 8L && 20 + chunk + (chunk and 1) == m.size.toLong()
+    }
+
+    /**
+     * Android 15 writes the sRGB colour profile into every WebP, in the extended form (a `VP8X` header and an `ICCP` chunk), which
+     * receivers refuse. An opaque lossy picture needs only its `VP8 ` chunk, so this keeps that one alone. Anything else, such as a
+     * lossless or see-through picture, is returned as it was for the check to refuse.
+     */
+    fun stripWebpExtras(m: ByteArray): ByteArray {
+        fun name(at: Int) = String(m, at, 4, Charsets.ISO_8859_1)
+        if (m.size < 30 || name(0) != "RIFF" || name(8) != "WEBP" || name(12) != "VP8X") return m
+        var at = 12
+        while (at + 8 <= m.size) {
+            val size = (0..3).fold(0L) { n, i -> n or ((m[at + 4 + i].toLong() and 0xff) shl (8 * i)) }
+            val end = at + 8 + size + (size and 1)
+            if (end > m.size) return m
+            if (name(at) == "ALPH" || name(at) == "ANIM" || name(at) == "VP8L") return m
+            if (name(at) == "VP8 ") {
+                val chunk = m.copyOfRange(at, end.toInt())
+                val riff = 4 + chunk.size
+                return "RIFF".toByteArray() + ByteArray(4) { (riff shr (8 * it)).toByte() } + "WEBP".toByteArray() + chunk
+            }
+            at = end.toInt()
+        }
+        return m
+    }
+
+    /** Removes application and comment segments (for example a colour profile), keeping APP0. Anything unexpected is left for the check to refuse. */
+    fun stripJpegExtras(m: ByteArray): ByteArray {
+        if (m.size < 4 || m[0] != 0xFF.toByte() || m[1] != 0xD8.toByte()) return m
+        val out = ByteArrayOutputStream(m.size).apply { write(m, 0, 2) }
+        var at = 2
+        while (at + 4 <= m.size && m[at] == 0xFF.toByte()) {
+            val marker = m[at + 1].toInt() and 0xff
+            if (marker == 0xDA) break
+            val length = 2 + (((m[at + 2].toInt() and 0xff) shl 8) or (m[at + 3].toInt() and 0xff))
+            if (length < 4 || at + length > m.size) break
+            if (marker !in 0xE1..0xEF && marker != 0xFE) out.write(m, at, length)
+            at += length
+        }
+        out.write(m, at, m.size - at)
+        return out.toByteArray()
+    }
+
+    /** Baseline, single-scan JPEG with no metadata: a copy of the engine's gate (flare/src/media.rs). */
+    fun isPlainJpeg(m: ByteArray): Boolean {
+        fun b(i: Int) = m[i].toInt() and 0xff
+        if (m.size < 4 || b(0) != 0xFF || b(1) != 0xD8 || b(2) != 0xFF) return false
+        var at = 2
+        var segments = 0
+        var frame = false
+        while (segments < 64) {
+            if (at + 4 > m.size || b(at) != 0xFF) return false
+            val marker = b(at + 1)
+            val first = segments++ == 0
+            when {
+                marker == 0xE0 && first -> {}
+                marker == 0xDB || marker == 0xC4 || marker == 0xDD -> {}
+                marker == 0xC0 && !frame -> frame = true
+                marker == 0xDA && frame -> {}
+                else -> return false
+            }
+            val length = (b(at + 2) shl 8) or b(at + 3)
+            if (length < 2 || at + 2 + length > m.size) return false
+            at += 2 + length
+            if (marker != 0xDA) continue
+            var i = at
+            while (i + 1 < m.size) {
+                if (b(i) != 0xFF) i++
+                else if (b(i + 1) == 0 || b(i + 1) in 0xD0..0xD7) i += 2
+                else return b(i + 1) == 0xD9 && i + 2 == m.size
+            }
+            return false
+        }
+        return false
     }
 
     /**
@@ -122,8 +271,12 @@ internal object FlareFiles {
 internal object FlareSaver {
     val needsPicker get() = Build.VERSION.SDK_INT < 29
 
-    fun mimeOf(post: FlarePost) = if (post.kind == FlareKind.Clip) "video/mp4" else "image/webp"
-    fun nameOf(post: FlarePost) = "yap-flare-${post.id.take(8)}." + if (post.kind == FlareKind.Clip) "mp4" else "webp"
+    /** A photo is WebP, or JPEG where the phone's WebP encoder was poor, so it is named and typed from its first bytes. */
+    private fun jpeg(post: FlarePost) = post.file?.let { file ->
+        runCatching { file.inputStream().use { input -> val head = ByteArray(4); input.read(head) == 4 && FlareImage.startsAsJpeg(head) } }.getOrDefault(false)
+    } == true
+    fun mimeOf(post: FlarePost) = if (post.kind == FlareKind.Clip) "video/mp4" else if (jpeg(post)) "image/jpeg" else "image/webp"
+    fun nameOf(post: FlarePost) = "yap-flare-${post.id.take(8)}." + if (post.kind == FlareKind.Clip) "mp4" else if (jpeg(post)) "jpg" else "webp"
 
     /** Copies the file into the gallery (Android 10 and up). Returns true when it was saved. */
     fun saveToGallery(context: Context, post: FlarePost): Boolean {
@@ -152,40 +305,64 @@ internal object FlareSaver {
 internal enum class CaptionCheck { Ok, Empty, TooLong }
 
 /**
- * Snapchat-style captions (owner decision, 20 December 2026): text drawn onto the picture while it is encoded, so the flare format is
- * unchanged. At most 80 characters, shown on one or two lines in a translucent band that can sit anywhere from the top to the bottom.
- * Photos only in this stage: burning text into a clip needs a decode, draw and encode pass through MediaCodec and OpenGL that is not built.
+ * Snapchat-style captions (owner decision, 20 December 2026): text drawn onto the photo, or onto every frame of a clip, while it is
+ * encoded, so the flare format is unchanged. At most 80 characters, shown on one or two lines in a translucent band that can sit
+ * anywhere from the top to the bottom. The preview, the photo and the clip all draw it with [paint].
  */
 internal object FlareCaptions {
     const val MAX_CHARS = 80
     const val MAX_LINES = 2
+    /** The caption is always laid out for a picture this wide and then scaled, so lines break the same way at every size. */
+    private const val LAYOUT_WIDTH = 1000
 
-    /** Spaces and line breaks are squeezed to single spaces, so the 80 characters are what is drawn. */
-    fun clean(text: String) = text.trim().replace(Regex("\\s+"), " ")
+    /** Spaces and line breaks are squeezed to single spaces and other control characters dropped, so what is counted is what is drawn. */
+    fun clean(text: String) = text.replace(Regex("\\s+"), " ").filterNot { it.isISOControl() }.trim()
 
-    fun check(text: String): CaptionCheck = clean(text).let { if (it.isEmpty()) CaptionCheck.Empty else if (it.length > MAX_CHARS) CaptionCheck.TooLong else CaptionCheck.Ok }
+    /** Characters as the specification counts them (Unicode scalar values), so an emoji is not counted twice. */
+    fun count(text: String) = text.codePointCount(0, text.length)
 
-    /** The picture with the caption drawn on it. [position] is 0 (band at the top) to 1 (band at the bottom). Returns null if the text is refused. */
+    /** [text] cut to the limit without splitting an emoji or an accented letter in half. */
+    fun limit(text: String): String {
+        if (count(text) <= MAX_CHARS) return text
+        val breaks = BreakIterator.getCharacterInstance().apply { setText(text) }
+        var end = 0
+        while (true) {
+            val next = breaks.next()
+            if (next == BreakIterator.DONE || count(text.substring(0, next)) > MAX_CHARS) break
+            end = next
+        }
+        return text.substring(0, end)
+    }
+
+    fun check(text: String): CaptionCheck = clean(text).let { if (it.isEmpty()) CaptionCheck.Empty else if (count(it) > MAX_CHARS) CaptionCheck.TooLong else CaptionCheck.Ok }
+
+    /** Draws the band onto a picture [width] by [height]. [position] is 0 (band at the top) to 1 (band at the bottom). */
+    fun paint(canvas: Canvas, width: Int, height: Int, text: String, position: Float) {
+        val line = clean(text)
+        val pad = LAYOUT_WIDTH * 0.04f
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            color = Color.WHITE; textSize = LAYOUT_WIDTH * 0.055f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val layout = StaticLayout.Builder.obtain(line, 0, line.length, paint, (LAYOUT_WIDTH - 2 * pad).toInt())
+            .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(MAX_LINES).setEllipsize(TextUtils.TruncateAt.END).build()
+        val scale = width.toFloat() / LAYOUT_WIDTH
+        val band = (layout.height + 2 * pad) * scale
+        val top = (position.coerceIn(0f, 1f) * (height - band)).coerceAtLeast(0f)
+        canvas.drawRect(0f, top, width.toFloat(), top + band, Paint().apply { color = Color.argb(165, 0, 0, 0) })
+        canvas.save(); canvas.translate(0f, top); canvas.scale(scale, scale); canvas.translate(pad, pad); layout.draw(canvas); canvas.restore()
+    }
+
+    /** A copy of the picture with the caption on it, for the preview. Returns null if the text is refused. */
     fun draw(source: Bitmap, text: String, position: Float): Bitmap? {
         if (check(text) != CaptionCheck.Ok) return null
         val out = source.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-        val width = out.width
-        val pad = width * 0.04f
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = width * 0.055f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
-        val layout = StaticLayout.Builder.obtain(clean(text), 0, clean(text).length, paint, (width - 2 * pad).toInt())
-            .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(MAX_LINES).setEllipsize(TextUtils.TruncateAt.END).build()
-        val band = layout.height + 2 * pad
-        val top = (position.coerceIn(0f, 1f) * (out.height - band)).coerceAtLeast(0f)
-        val canvas = Canvas(out)
-        canvas.drawRect(0f, top, width.toFloat(), top + band, Paint().apply { color = Color.argb(165, 0, 0, 0) })
-        canvas.save(); canvas.translate(pad, top + pad); layout.draw(canvas); canvas.restore()
+        paint(Canvas(out), out.width, out.height, text, position)
         return out
     }
 
-    /** An encoded flare photo with the caption burned in, as a clean WebP again. Null when the caption is refused or the bytes are no picture. */
+    /** A camera picture with the caption burned in and encoded once. Null when the caption is refused or the bytes are no picture. */
     fun burnIn(photo: ByteArray, text: String, position: Float): ByteArray? {
-        val decoded = BitmapFactory.decodeByteArray(photo, 0, photo.size) ?: return null
-        val drawn = draw(decoded, text, position) ?: return null
-        return FlareImage.encode(drawn)
+        if (check(text) != CaptionCheck.Ok) return null
+        return FlareImage.upright(photo)?.let { FlareImage.photo(it, text, position) }
     }
 }

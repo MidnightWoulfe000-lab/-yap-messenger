@@ -844,7 +844,9 @@ API 29 a quality of 100 gives **lossless** output, which this wire contract refu
    on a phone that ignores the quality) or is still over 102,400 bytes at quality 40 counts as a poor
    WebP encoder for this phone.
 4. **Fallback:** encode JPEG (`Bitmap.CompressFormat.JPEG`, quality 80 down to 50 in steps of 10), container `3`,
-   checked by the JPEG gate below. If that is also over 102,400 bytes the app refuses to post the photo
+   checked by the JPEG gate below.
+   Each format is first tried again at smaller sizes (longest side 1,120, 960, 800, then 640), because a
+   very detailed picture can be over the ceiling at 1,280. If that is also over 102,400 bytes the app refuses to post the photo
    and says so; it never sends an oversize or unchecked file.
 
 | Photo rule | Value |
@@ -864,8 +866,8 @@ API 29 a quality of 100 gives **lossless** output, which this wire contract refu
 | Audio | at most one track, AAC-LC (`audio/mp4a-latm`), mono or stereo, 16 to 24 kbit/s |
 | Size | longer side at most 854, shorter at most 480 (either orientation), at most 15 frames a second |
 | Length | at most 15 seconds (`duration` field at most 15,000 ms) |
-| Video bitrate target | about 100 kbit/s, as in the codec notes |
-| Size ceiling | **256,000 bytes**, whole file. If the encode comes out over it, the app re-encodes at a lower bitrate once, then offers a photo instead |
+| Video bitrate target | chosen from the length so that the file fills most of the 256,000 bytes: about 100 kbit/s at 15 seconds, more for a shorter clip. Constant bitrate, because Android 12 and later raise a low variable bitrate to a floor that breaks the size ceiling |
+| Size ceiling | **256,000 bytes**, whole file. If the encode comes out over it, the app re-encodes once at a lower bitrate (and, if it was far over, a smaller picture), then offers a photo instead |
 | Metadata | `setLocation` is never called; receivers refuse a clip whose platform metadata reports a location |
 
 **Sound size is not measured.** The codec notes' 215 to 250 KB estimate for a 15-second clip

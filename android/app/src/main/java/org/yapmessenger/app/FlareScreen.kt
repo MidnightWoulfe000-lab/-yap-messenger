@@ -11,15 +11,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -260,19 +257,18 @@ internal fun FlareScreen(
                 draft = d,
                 onPost = { modes, caption, position ->
                     scope.launch {
-                        // The caption is burned into the photo as it is encoded. In this stage the result has nowhere to go and is discarded.
-                        val burned = if (d.kind == FlareKind.Photo && FlareCaptions.check(caption) == CaptionCheck.Ok)
-                            withContext(Dispatchers.Default) { FlareCaptions.burnIn(d.file.readBytes(), caption, position) } else null
+                        // The post sheet has already made the finished file (size limits met, caption drawn). The camera's original is never read here.
+                        val finished = FlareOutgoing.file(d)
                         when (session.post(d, modes, caption)) {
                             PostResult.Posted -> {
-                                val bytes = burned ?: withContext(Dispatchers.IO) { runCatching { d.file.readBytes() }.getOrNull() }
+                                val bytes = withContext(Dispatchers.IO) { runCatching { finished.readBytes() }.getOrNull() }
                                 d.file.delete(); draft = null
                                 if (bytes == null) message = "Couldn't read what you took."
                                 else {
                                     // Each route answers for itself; neither answer says anyone has received it.
                                     val said = LinkedHashMap<String, String>()
                                     fun say(route: String, text: String) { said[route] = text; message = said.values.joinToString(" ") }
-                                    val posted = if (burned != null) "Posted with your caption" else "Posted"
+                                    val posted = if (FlareCaptions.check(caption) == CaptionCheck.Ok) "Posted with your caption" else "Posted"
                                     message = ""
                                     if (modes.nearby) postNearby(d.kind, bytes, d.capturedAtElapsed) { error -> say("nearby", error ?: "$posted to people nearby.") }
                                     if (modes.friends) postToFriends(d.kind, bytes) { error -> say("friends", error ?: "Sent to your friends.") }
@@ -396,7 +392,7 @@ internal fun FlareViewer(post: FlarePost, nowMs: Long, canReply: Boolean, close:
 }
 
 /**
- * The flare just taken: an optional caption (photos), who sees it, then post. The caption band can be dragged up and down, or moved with
+ * The flare just taken: an optional caption, who sees it, then post. The caption band can be dragged up and down, or moved with
  * the two buttons. Both modes at once is allowed with no extra warning.
  */
 @Composable
@@ -406,45 +402,39 @@ internal fun FlarePostSheet(draft: FlareDraft, onPost: (FlareModes, String, Floa
     var friends by remember { mutableStateOf(true) }
     var caption by remember { mutableStateOf("") }
     var position by remember { mutableStateOf(0.85f) }
-    val photo = draft.kind == FlareKind.Photo
-    val bitmap = rememberFlareBitmap(draft.file, draft.kind == FlareKind.Clip, 1400)
+    val bitmap = rememberFlarePreview(draft)
+    val prepare = rememberFlarePrepare(draft)
     // What is shown is drawn by the same code that burns the caption in, so what you see is what is posted.
-    val shown = remember(bitmap, caption, position) { if (photo && bitmap != null && FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.draw(bitmap, caption, position) ?: bitmap else bitmap }
+    val shown = remember(bitmap, caption, position) { if (bitmap != null && FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.draw(bitmap, caption, position) ?: bitmap else bitmap }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding().testTag("flare-post-sheet")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDiscard, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "Throw it away", tint = Color.White) }
             Text("Post a flare", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         }
-        var boxHeight by remember { mutableStateOf(1) }
-        Box(
-            Modifier.weight(1f).fillMaxWidth().onSizeChanged { boxHeight = it.height.coerceAtLeast(1) }
-                .pointerInput(photo) { if (photo) detectVerticalDragGestures { change, _ -> position = (change.position.y / boxHeight).coerceIn(0f, 1f) } },
-            contentAlignment = Alignment.Center
-        ) {
-            shown?.let { Image(it.asImageBitmap(), "What you took", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-        }
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
-            if (photo) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f).clip(YapShapes.Medium).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        if (caption.isEmpty()) Text("Add a caption", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge)
-                        BasicTextField(
-                            caption, { caption = it.replace('\n', ' ').take(FlareCaptions.MAX_CHARS) }, maxLines = 2,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Lime),
-                            modifier = Modifier.fillMaxWidth().testTag("flare-caption").semantics { contentDescription = "Caption" }
-                        )
-                    }
-                    IconButton(onClick = { position = (position - 0.1f).coerceAtLeast(0f) }, Modifier.size(48.dp).testTag("flare-caption-up")) { Icon(Icons.Default.KeyboardArrowUp, "Move the caption up", tint = Color.White) }
-                    IconButton(onClick = { position = (position + 0.1f).coerceAtMost(1f) }, Modifier.size(48.dp).testTag("flare-caption-down")) { Icon(Icons.Default.KeyboardArrowDown, "Move the caption down", tint = Color.White) }
+        // The controls may take most of the height but never all of it, so that the picture and its caption stay in sight with
+        // the keyboard up and large text.
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val room = maxHeight
+            Column {
+                var boxHeight by remember { mutableStateOf(1) }
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().onSizeChanged { boxHeight = it.height.coerceAtLeast(1) }
+                        .pointerInput(Unit) { detectVerticalDragGestures { change, _ -> position = (change.position.y / boxHeight).coerceIn(0f, 1f) } },
+                    contentAlignment = Alignment.Center
+                ) {
+                    shown?.let { Image(it.asImageBitmap(), "What you took", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 }
-                Text("${caption.length} of ${FlareCaptions.MAX_CHARS}. Drag the picture to move the caption.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
+                Column(Modifier.heightIn(max = (room * 0.65f - 72.dp).coerceAtLeast(96.dp)).padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
+                    FlareCaptionEditor(caption, { caption = it }, position, { position = it })
+                    ModeRow("Everyone nearby", "Under a throwaway name. Gone from other phones after 20 minutes.", nearby, "flare-mode-nearby") { nearby = it }
+                    ModeRow("Your friends", "Under your name. They see it for 24 hours.", friends, "flare-mode-friends") { friends = it }
+                    Text("Post within 2 minutes of taking it.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                }
+                // Outside the part that scrolls, so that Post is always in reach, keyboard or not.
+                val problem = prepare.error.ifEmpty { message }
+                if (problem.isNotEmpty()) Text(problem, color = Coral, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 18.dp).testTag("flare-post-message"))
+                Button(onClick = { prepare.run(caption, position) { onPost(FlareModes(nearby, friends), caption, position) } }, enabled = (nearby || friends) && !prepare.busy, modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 8.dp).heightIn(min = 52.dp).testTag("flare-post")) { Text("Post") }
             }
-            ModeRow("Everyone nearby", "Under a throwaway name. Gone from other phones after 20 minutes.", nearby, "flare-mode-nearby") { nearby = it }
-            ModeRow("Your friends", "Under your name. They see it for 24 hours.", friends, "flare-mode-friends") { friends = it }
-            Text("Post within 2 minutes of taking it.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-            if (message.isNotEmpty()) Text(message, color = Coral, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp).testTag("flare-post-message"))
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = { onPost(FlareModes(nearby, friends), caption, position) }, enabled = nearby || friends, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("flare-post")) { Text("Post") }
         }
     }
 }

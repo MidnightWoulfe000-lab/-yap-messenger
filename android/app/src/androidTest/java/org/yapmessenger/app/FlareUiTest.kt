@@ -89,14 +89,10 @@ class FlareUiTest {
         compose.onNodeWithTag("flare-caption").performTextInput("x".repeat(100))
         compose.onNodeWithTag("flare-caption-up").performClick()
         compose.onNodeWithTag("flare-post").performClick()
+        // The finished file is made first, unless the capture is already too old to post.
+        compose.waitUntil(10_000) { sent != null }
         assertEquals(FlareCaptions.MAX_CHARS, sent!!.second.length)
         assertTrue(sent!!.third < 0.85f)
-    }
-
-    @Test fun aClipHasNoCaptionField() {
-        val file = FlareFiles.newFile(context, "mp4").also { it.writeBytes(ByteArray(8)) }
-        compose.setContent { YapTheme { FlarePostSheet(FlareDraft.fromCamera(FlareKind.Clip, file, 0), { _, _, _ -> }, {}) } }
-        compose.onNodeWithTag("flare-caption").assertDoesNotExist()
     }
 
     @Test fun theSwitchNeedsNearbyMessaging() {
@@ -188,6 +184,7 @@ class FlareUiTest {
         compose.onNodeWithText("Your friends").assertIsDisplayed()
         compose.onNodeWithTag("flare-mode-nearby").performClick()
         compose.onNodeWithTag("flare-post").performClick()
+        compose.waitUntil(10_000) { chosen != null }
         assertEquals(FlareModes(nearby = true, friends = true), chosen)
         compose.onNodeWithTag("flare-mode-friends").performClick()
         compose.onNodeWithTag("flare-mode-nearby").performClick()

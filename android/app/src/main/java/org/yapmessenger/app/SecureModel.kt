@@ -466,7 +466,7 @@ internal class SecureModel(private val application: Application) {
     }
     /** Posts a photo or clip to every friend. [done] gets null when it was queued, or the reason in plain words. */
     fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) {
-        val mime = FlareFriendsLimits.mimeFor(kind, data.size)
+        val mime = FlareFriendsLimits.mimeFor(kind, data)
         if (mime == null) { main.post { done("That flare is too big to send to friends. People nearby can still get it.") }; return }
         if (!initialized) { main.post { done("Yap is still opening. Try again in a moment.") }; return }
         val args = JSONObject().put("kind", if (kind == FlareKind.Clip) 3 else 1).put("mime", mime)
