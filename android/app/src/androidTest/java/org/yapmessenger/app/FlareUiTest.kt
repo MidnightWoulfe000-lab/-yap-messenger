@@ -89,6 +89,8 @@ class FlareUiTest {
         compose.onNodeWithTag("flare-caption").performTextInput("x".repeat(100))
         compose.onNodeWithTag("flare-caption-up").performClick()
         compose.onNodeWithTag("flare-post").performClick()
+        // The finished file is made first, unless the capture is already too old to post.
+        compose.waitUntil(10_000) { sent != null }
         assertEquals(FlareCaptions.MAX_CHARS, sent!!.second.length)
         assertTrue(sent!!.third < 0.85f)
     }
@@ -182,6 +184,7 @@ class FlareUiTest {
         compose.onNodeWithText("Your friends").assertIsDisplayed()
         compose.onNodeWithTag("flare-mode-nearby").performClick()
         compose.onNodeWithTag("flare-post").performClick()
+        compose.waitUntil(10_000) { chosen != null }
         assertEquals(FlareModes(nearby = true, friends = true), chosen)
         compose.onNodeWithTag("flare-mode-friends").performClick()
         compose.onNodeWithTag("flare-mode-nearby").performClick()

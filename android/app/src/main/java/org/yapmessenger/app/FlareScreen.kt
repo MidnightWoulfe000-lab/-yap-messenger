@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -374,23 +375,30 @@ internal fun FlarePostSheet(draft: FlareDraft, onPost: (FlareModes, String, Floa
             IconButton(onClick = onDiscard, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "Throw it away", tint = Color.White) }
             Text("Post a flare", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         }
-        var boxHeight by remember { mutableStateOf(1) }
-        Box(
-            Modifier.weight(1f).fillMaxWidth().onSizeChanged { boxHeight = it.height.coerceAtLeast(1) }
-                .pointerInput(Unit) { detectVerticalDragGestures { change, _ -> position = (change.position.y / boxHeight).coerceIn(0f, 1f) } },
-            contentAlignment = Alignment.Center
-        ) {
-            shown?.let { Image(it.asImageBitmap(), "What you took", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-        }
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
-            FlareCaptionEditor(caption, { caption = it }, position, { position = it })
-            ModeRow("Everyone nearby", "Under a throwaway name. Gone from other phones after 20 minutes.", nearby, "flare-mode-nearby") { nearby = it }
-            ModeRow("Your friends", "Under your name. They see it for 24 hours.", friends, "flare-mode-friends") { friends = it }
-            Text("Post within 2 minutes of taking it.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-            val problem = prepare.error.ifEmpty { message }
-            if (problem.isNotEmpty()) Text(problem, color = Coral, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp).testTag("flare-post-message"))
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = { prepare.run(caption, position) { onPost(FlareModes(nearby, friends), caption, position) } }, enabled = (nearby || friends) && !prepare.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("flare-post")) { Text("Post") }
+        // The controls may take most of the height but never all of it, so that the picture and its caption stay in sight with
+        // the keyboard up and large text.
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val room = maxHeight
+            Column {
+                var boxHeight by remember { mutableStateOf(1) }
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().onSizeChanged { boxHeight = it.height.coerceAtLeast(1) }
+                        .pointerInput(Unit) { detectVerticalDragGestures { change, _ -> position = (change.position.y / boxHeight).coerceIn(0f, 1f) } },
+                    contentAlignment = Alignment.Center
+                ) {
+                    shown?.let { Image(it.asImageBitmap(), "What you took", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                }
+                Column(Modifier.heightIn(max = (room * 0.65f - 72.dp).coerceAtLeast(96.dp)).padding(horizontal = 18.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
+                    FlareCaptionEditor(caption, { caption = it }, position, { position = it })
+                    ModeRow("Everyone nearby", "Under a throwaway name. Gone from other phones after 20 minutes.", nearby, "flare-mode-nearby") { nearby = it }
+                    ModeRow("Your friends", "Under your name. They see it for 24 hours.", friends, "flare-mode-friends") { friends = it }
+                    Text("Post within 2 minutes of taking it.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                }
+                // Outside the part that scrolls, so that Post is always in reach, keyboard or not.
+                val problem = prepare.error.ifEmpty { message }
+                if (problem.isNotEmpty()) Text(problem, color = Coral, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 18.dp).testTag("flare-post-message"))
+                Button(onClick = { prepare.run(caption, position) { onPost(FlareModes(nearby, friends), caption, position) } }, enabled = (nearby || friends) && !prepare.busy, modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 8.dp).heightIn(min = 52.dp).testTag("flare-post")) { Text("Post") }
+            }
         }
     }
 }
