@@ -30,7 +30,7 @@ class MessageDetailsUiTest {
 
     @Test fun networkKeepsYourPhoneCentred() {
         compose.setContent { YapTheme { YapApp(secure = secure, discoverMesh = {}, scan = {}, share = {}, profile = profile) } }
-        compose.onNodeWithText("Mesh activity").performClick()
+        compose.onNodeWithContentDescription("Mesh activity", substring = true).performClick()
         fun checkCentre() {
             val map = compose.onNodeWithTag("network-map").fetchSemanticsNode().boundsInRoot
             val phone = compose.onNodeWithTag("network-self").fetchSemanticsNode().boundsInRoot

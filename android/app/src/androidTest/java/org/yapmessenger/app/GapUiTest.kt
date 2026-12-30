@@ -57,7 +57,7 @@ class GapUiTest {
         compose.onNodeWithText("Tap to edit profile").performClick()
         assertEquals(1, opened)
         // Settings lives on this page, not behind another one.
-        compose.onNodeWithText("Network & connections").assertExists()
+        compose.onNodeWithText("Connections").assertExists()
     }
 
     private fun settings(added: MutableList<Int>, enabled: Boolean = true) {
@@ -69,7 +69,7 @@ class GapUiTest {
     @Test fun pullingTheSettingsSheetPastTheTriggerOpensAddAFriend() {
         val added = mutableListOf<Int>()
         settings(added)
-        compose.onNodeWithText("Privacy & security", ignoreCase = true).performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
+        compose.onNodeWithText("Connections").performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
         compose.waitForIdle()
         assertEquals(1, added.size)
         // The header and profile never moved, and the small QR icon is gone.
@@ -80,7 +80,7 @@ class GapUiTest {
     @Test fun aShortPullSpringsBackAndDoesNothing() {
         val added = mutableListOf<Int>()
         settings(added)
-        compose.onNodeWithText("Privacy & security", ignoreCase = true).performTouchInput { swipe(center, center.copy(y = center.y + 60f), 200) }
+        compose.onNodeWithText("Connections").performTouchInput { swipe(center, center.copy(y = center.y + 60f), 200) }
         compose.waitForIdle()
         assertEquals(0, added.size)
         compose.onNodeWithText("Tap to edit profile").assertIsDisplayed()
@@ -98,7 +98,7 @@ class GapUiTest {
     @Test fun nothingToPullWithoutAddFriend() {
         val added = mutableListOf<Int>()
         settings(added, enabled = false)
-        compose.onNodeWithText("Privacy & security", ignoreCase = true).performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
+        compose.onNodeWithText("Connections").performTouchInput { swipe(center, center.copy(y = center.y + 700f), 300) }
         compose.waitForIdle()
         assertEquals(0, added.size)
     }

@@ -116,20 +116,25 @@ class YapUiTest {
     }
 
     @Test fun networkAndSettingsRemainReachableAndTruthful() {
-        compose.onNodeWithText("Mesh activity").performClick()
-        compose.onNodeWithText("Your local network").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Mesh activity", substring = true).performClick()
+        compose.onNodeWithText("Your network").assertIsDisplayed()
         compose.onNodeWithText("Internet · planned").assertDoesNotExist()
         compose.onNodeWithText("Connections, not physical positions").assertDoesNotExist()
         compose.onNodeWithContentDescription("Network details").performClick()
-        compose.onNodeWithText("Advanced: relay and nearby log").performScrollTo().performClick()
-        compose.onNodeWithText("Relay URL").performScrollTo().assertIsDisplayed()
-        back()
-        back()
+        compose.onNodeWithText("Advanced").performScrollTo().performClick()
+        compose.onNodeWithText("Copy mesh log").performScrollTo().assertIsDisplayed()
+        // The old internet relay was removed, so there is no address to type.
+        compose.onNodeWithText("Relay URL").assertDoesNotExist()
+        back() // Advanced to Connections
+        back() // Connections to Mesh activity
+        back() // Mesh activity to Chats
         compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Enhanced security").performScrollTo().performClick()
         compose.onNodeWithText("Privacy & identity").performScrollTo().performClick()
         compose.onNodeWithText("Your fingerprint").performScrollTo().assertIsDisplayed()
-        back()
-        back()
+        back() // Identity to Enhanced security
+        back() // Enhanced security to Settings
+        back() // Settings to Chats
         compose.onNodeWithText("All").assertIsDisplayed()
     }
 
@@ -151,7 +156,7 @@ class YapUiTest {
         compose.onNodeWithText("Membership requests").performScrollTo().assertIsDisplayed()
         back()
         back()
-        compose.onNodeWithText("Mesh activity").performClick()
+        compose.onNodeWithContentDescription("Mesh activity", substring = true).performClick()
         compose.onNodeWithText("3 sample devices").assertIsDisplayed()
         compose.onNodeWithText("Via Ravi · Local mesh").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Exit preview").performClick()
