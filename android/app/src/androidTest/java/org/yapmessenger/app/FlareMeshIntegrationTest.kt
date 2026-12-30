@@ -128,9 +128,7 @@ class FlareMeshIntegrationTest {
         b.host.attach(session)
         assertEquals(listOf(got.id), session.visible().map { it.id })
         session.hidePoster(got.posterId)
-        waitFor { b.held().isEmpty() }
-        assertFalse(got.file.exists())
-        assertTrue(session.heldPosts().isEmpty())
+        waitFor { b.held().isEmpty() && !got.file.exists() && session.heldPosts().isEmpty() }
         waitFor { b.hidden.isFile }
 
         // The hide outlives the process, and the same poster's next flare is refused at its head.
@@ -171,9 +169,8 @@ class FlareMeshIntegrationTest {
 
         val copy = b.held().single().file!!
         b.host.change { it.copy(enhanced = true) }
-        waitFor { b.held().isEmpty() }
+        waitFor { b.held().isEmpty() && !copy.exists() }
         assertFalse(b.host.nearbyActive)
-        assertFalse(copy.exists())
         b.host.change { it.copy(enhanced = false) }
         assertTrue("back to the stored choice", b.host.nearbyActive)
         quiet()

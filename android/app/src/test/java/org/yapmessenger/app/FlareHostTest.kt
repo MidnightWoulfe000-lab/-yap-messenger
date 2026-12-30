@@ -133,6 +133,115 @@ class FlareHostTest {
         assertTrue(2 * FlareHost.storeCap(8L * 1024 * 1024 * 1024) + 512_000 <= 204_800_000)
     }
 
+    // ---- The host around the engine (6.2 item 12), with a scripted engine in place of the native one.
+
+    private class Scripted : FlareEngineCalls {
+        val inputs = CopyOnWriteArrayList<JSONObject>()
+        val released = CopyOnWriteArrayList<String>()
+        private val waiting = java.util.concurrent.ConcurrentLinkedQueue<Pair<JSONObject, ByteArray>>()
+        fun act(action: JSONObject, blob: ByteArray = ByteArray(0)) { waiting += action to blob }
+        override fun input(json: String, blob: ByteArray?, monoMs: Long, wallMs: Long): Boolean { inputs += JSONObject(json); return true }
+        override fun poll(): ByteArray? {
+            val out = java.io.ByteArrayOutputStream()
+            val data = java.io.DataOutputStream(out)
+            while (true) {
+                val (action, blob) = waiting.poll() ?: break
+                val bytes = action.toString().toByteArray()
+                data.writeInt(bytes.size); data.write(bytes); data.writeInt(blob.size); data.write(blob)
+            }
+            return out.toByteArray()
+        }
+        override fun media(flare: String): ByteArray = byteArrayOf(1, 2, 3)
+        override fun release(flare: String, monoMs: Long, wallMs: Long) { released += flare }
+        override fun close() {}
+        fun of(type: String) = inputs.filter { it.getString("type") == type }
+    }
+
+    private val folder = java.nio.file.Files.createTempDirectory("flare-host").toFile()
+    private val engine = Scripted()
+
+    private fun host(
+        inspect: (ByteArray, (() -> Unit) -> Unit) -> JSONObject = { _, _ -> JSONObject() },
+        decode: (java.io.File, Boolean, Int) -> android.graphics.Bitmap? = { _, _, _ -> null },
+        thumbnailMs: Long = 200
+    ) = FlareHost(engine, { folder }, java.io.File(folder, "hidden.json"), { System.nanoTime() / 1_000_000 }, System::currentTimeMillis,
+        inspect = inspect, decode = decode, inspectDeadlineMs = 200, thumbnailDeadlineMs = thumbnailMs).also { it.start(on) }
+
+    @org.junit.After fun cleanUp() { folder.deleteRecursively() }
+
+    private fun until(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!condition()) { check(System.currentTimeMillis() < end) { "condition not met" }; Thread.sleep(5) }
+    }
+
+    private fun deliver(id: String) = JSONObject().put("type", "deliver").put("flare", id).put("own", false).put("clip", true).put("poster", "p").put("name", "n")
+    private fun delete(id: String) = JSONObject().put("type", "delete").put("flare", id)
+    private fun session(n: Long) = JSONObject().put("type", "session").put("session", n)
+    private fun screen() = FlareSession(elapsed = { 0 }, enhancedSecurity = { false }, wantedInitially = true).apply { switchOn(true) }
+
+    @Test fun deleteRemovesEveryCopyAndIsAlwaysAnswered() {
+        val host = host(); val screen = screen(); host.attach(screen)
+        engine.act(deliver("aa"))
+        until { screen.heldPosts().size == 1 }
+        val file = screen.heldPosts().single().file!!
+        assertTrue(file.isFile)
+        engine.act(delete("aa")); engine.act(delete("never-held"))
+        until { engine.released.size == 2 }
+        assertFalse(file.exists())
+        assertTrue(screen.heldPosts().isEmpty() && host.heldPosts().isEmpty())
+        host.close()
+    }
+
+    @Test fun aPictureThatCannotBeMadeRejectsTheFlareAndKeepsItsTile() {
+        val host = host(); val screen = screen(); host.attach(screen)
+        engine.act(session(3)); engine.act(deliver("bb"))
+        until { screen.heldPosts().size == 1 }
+        val post = screen.heldPosts().single()
+        val answers = CopyOnWriteArrayList<Boolean>()
+        host.picture(post, 360) { answers += it == null }
+        until { engine.of("reject").size == 1 && answers.size == 1 }
+        assertEquals(3L, engine.of("reject").single().getLong("session"))
+        assertTrue(post.unplayable)
+        engine.act(delete("bb"))
+        until { engine.released.size == 1 }
+        assertFalse(post.file!!.exists())
+        assertEquals("the tile stays to say so", 1, screen.heldPosts().size)
+        host.close()
+    }
+
+    @Test fun aPictureForAnOldSessionNeverReachesTheScreen() {
+        val gate = CountDownLatch(1)
+        val host = host(decode = { _, _, _ -> gate.await(); null }, thumbnailMs = 10_000); val screen = screen(); host.attach(screen)
+        engine.act(deliver("cc"))
+        until { screen.heldPosts().size == 1 }
+        val answers = CopyOnWriteArrayList<Boolean>()
+        host.picture(screen.heldPosts().single(), 360) { answers += it == null }
+        engine.act(session(9))
+        until { host.session == 9L }
+        gate.countDown()
+        until { answers.size == 1 }
+        assertEquals(listOf(true), answers)
+        Thread.sleep(100)
+        assertTrue("no reject for an old session", engine.of("reject").isEmpty())
+        host.close()
+    }
+
+    @Test fun aBlockedInspectorFailsThenPausesAndResumes() {
+        val release = CountDownLatch(1)
+        val host = host(inspect = { _, _ -> release.await(); JSONObject() })
+        repeat(5) { engine.act(JSONObject().put("type", "inspect").put("session", 1).put("op", it).put("flare", "f$it"), byteArrayOf(1)) }
+        until { engine.of("inspected").size == 5 && engine.of("inspector_paused").size == 1 }
+        val results = engine.of("inspected").map { it.getString("result") }
+        assertEquals(2, results.count { it == "failed" })
+        assertEquals(3, results.count { it == "paused" })
+        assertTrue(engine.of("inspector_paused").single().getBoolean("paused"))
+        release.countDown()
+        until { engine.of("inspector_paused").size == 2 }
+        assertFalse(engine.of("inspector_paused").last().getBoolean("paused"))
+        assertEquals("late successes are ignored", 5, engine.of("inspected").size)
+        host.close()
+    }
+
     // ---- Photo shapes.
 
     private fun riff(vararg chunks: Pair<String, ByteArray>): ByteArray {

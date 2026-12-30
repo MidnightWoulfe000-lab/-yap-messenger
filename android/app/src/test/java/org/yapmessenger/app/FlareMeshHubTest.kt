@@ -306,10 +306,10 @@ class FlareMeshHubTest {
         message.peer.send(MeshFrames.ENVELOPE, envelope())
         waitFor { flare.gate.stuckSince > 0 && message.gate.stuckSince > 0 }
         val flareStarted = flare.gate.stuckSince; val messageStarted = message.gate.stuckSince
-        waitFor(15_000) { flare.peer.isClosed }
+        waitFor(15_000) { flare.closedByHub > 0 } // set once the stream is closed, after the flag
         assertTrue("${flare.closedByHub - flareStarted}", flare.closedByHub - flareStarted in 7_900..13_500)
         assertFalse(message.peer.isClosed)
-        waitFor(20_000) { message.peer.isClosed }
+        waitFor(20_000) { message.closedByHub > 0 }
         assertTrue("${message.closedByHub - messageStarted}", message.closedByHub - messageStarted in 19_900..25_500)
         assertFalse(healthy.peer.isClosed)
         waitFor { links.downs.size == 2 }
