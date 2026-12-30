@@ -44,7 +44,7 @@ internal enum class PostResult { Posted, FlareOff, NothingChosen, TooOld, TooFas
 /** Why Flare could not be switched on. */
 internal enum class SwitchResult { On, NeedsNearbyMessaging, EnhancedSecurity }
 
-/** The one named check for Enhanced security (see [FlareGate]). */
+/** The one named check for Enhanced security (see [FlareEnhancedSecurity]). */
 internal fun interface EnhancedSecurityCheck { fun isOn(): Boolean }
 
 internal object FlareRules {
@@ -111,7 +111,7 @@ internal fun chooseClipEncoder(encoders: List<EncoderCandidate>): ClipVideo? = w
 internal class FlareSession(
     private val now: () -> Long = System::currentTimeMillis,
     private val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime,
-    private val enhancedSecurity: EnhancedSecurityCheck = FlareGate.enhancedSecurity,
+    private val enhancedSecurity: EnhancedSecurityCheck = FlareEnhancedSecurity.enhancedSecurity,
     private val delete: (File) -> Unit = { runCatching { it.delete() } },
     /** The person's saved choice (owner decision: Flare is on by default and the choice survives restarts). */
     wantedInitially: Boolean = true,
@@ -254,7 +254,7 @@ internal class FlareSession(
  * state cannot change in this stage, so this stub answers "off" until the mesh stage adds it. Every place that must switch Flare off
  * for Enhanced security goes through [FlareSession]'s [EnhancedSecurityCheck], which is built here.
  */
-internal object FlareGate {
+internal object FlareEnhancedSecurity {
     @Volatile var enhancedSecurityOn: Boolean = false
     val enhancedSecurity = EnhancedSecurityCheck { enhancedSecurityOn }
 }
