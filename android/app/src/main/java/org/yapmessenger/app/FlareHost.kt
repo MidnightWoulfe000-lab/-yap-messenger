@@ -67,6 +67,8 @@ internal class FlareHost(
     @Volatile private var shownIn: FlareSession? = null
     private val waitingPosts = HashMap<Long, (String?) -> Unit>()
     private var nextPost = 1L
+    /** Posts whose screen has had no answer yet; closing answers them. */
+    private val unanswered: MutableSet<(String?) -> Unit> = ConcurrentHashMap.newKeySet()
     private val thread = Thread({ loop() }, "yap-flare").apply { isDaemon = true; start() }
 
     init { timers.scheduleWithFixedDelay({ lane.tick(); wake() }, 1, 1, TimeUnit.SECONDS) }
@@ -85,7 +87,8 @@ internal class FlareHost(
     }
 
     fun hideMeNow() {
-        if (!lane.hideMeNow()) return
+        // Before the stored switches are in there is nothing in memory to clear, only the stored hidden posters.
+        if (!lane.hideMeNow()) { hiddenFile.delete(); storeOff(); return }
         active = false
         storeOff()
         wake()
@@ -112,18 +115,26 @@ internal class FlareHost(
      * not. Accepted is all that is claimed: nothing says another phone has it.
      */
     fun post(kind: FlareKind, media: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) {
-        if (closed) return done(NOT_AVAILABLE)
+        // Exactly one answer, whatever happens to the request.
+        lateinit var answer: (String?) -> Unit
+        answer = { error -> if (unanswered.remove(answer)) done(error) }
+        unanswered += answer
+        if (closed) return answer(NOT_AVAILABLE)
         try {
             poster.execute {
-                val prepared = prepare(kind, media, capturedAtElapsed)
+                val prepared = try { prepare(kind, media, capturedAtElapsed) }
+                    catch (e: Throwable) { log("flare: ${e.javaClass.simpleName}"); Triple(null, CANNOT_SEND, null) }
                 val request = prepared.first
-                if (request == null) done(prepared.second) else task {
+                if (request == null) answer(prepared.second) else task {
                     val id = nextPost++
-                    waitingPosts[id] = done
-                    step(request.put("post_ref", id), prepared.third)
+                    waitingPosts[id] = answer
+                    // A refused input has no action that would answer it.
+                    val taken = try { step(request.put("post_ref", id), prepared.third) }
+                        catch (e: Exception) { log("flare: ${e.javaClass.simpleName}"); false }
+                    if (!taken) waitingPosts.remove(id)?.invoke(CANNOT_SEND)
                 }
             }
-        } catch (_: RejectedExecutionException) { done(NOT_AVAILABLE) }
+        } catch (_: RejectedExecutionException) { answer(NOT_AVAILABLE) }
     }
 
     /** The request, or why not, and the bytes to send. */
@@ -200,15 +211,18 @@ internal class FlareHost(
         runCatching { engine.close() }
     }
 
-    private fun step(json: JSONObject, blob: ByteArray? = null) {
-        if (!engine.input(json.toString(), blob, mono(), wall())) log("flare: the engine refused ${json.optString("type")}")
-        val out = engine.poll() ?: return
+    /** False when the engine refused the input. */
+    private fun step(json: JSONObject, blob: ByteArray? = null): Boolean {
+        val taken = engine.input(json.toString(), blob, mono(), wall())
+        if (!taken) log("flare: the engine refused ${json.optString("type")}")
+        val out = engine.poll() ?: return taken
         val records = ByteBuffer.wrap(out)
         fun part() = ByteArray(records.int).also { records.get(it) }
         while (records.hasRemaining()) {
             val action = JSONObject(String(part(), Charsets.UTF_8))
             act(action, part())
         }
+        return taken
     }
 
     private fun act(a: JSONObject, blob: ByteArray) {
@@ -297,12 +311,14 @@ internal class FlareHost(
         timers.shutdownNow(); poster.shutdown(); inspector.close(); thumbnails.close()
         wake()
         runCatching { thread.join(2_000) }
+        unanswered.toList().forEach { it(NOT_AVAILABLE) }
     }
 
     companion object {
         const val INSPECT_DEADLINE_MS = 3_000L
         const val THUMBNAIL_DEADLINE_MS = 5_000L
         const val NOT_AVAILABLE = "Flare for people nearby is not available."
+        const val CANNOT_SEND = "That can't be sent to people nearby."
         private const val PACING_WAKE_MS = 250L
 
         /**

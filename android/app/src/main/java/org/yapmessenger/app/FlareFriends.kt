@@ -24,18 +24,23 @@ internal object FlareFriendsPolicy {
     /** Friends flares are allowed while the person's Flare choice is on and Enhanced security is off. Nearby messaging and the internet setting do not change this. */
     fun allowed(wanted: Boolean, enhanced: Boolean) = wanted && !enhanced
 
+    /** "Hide me now": pending sends cancelled and held friends flares, own ones too, deleted (section 1.9). */
+    val hideMeNow = FlarePolicyCall(false, cancelSends = true, deleteHeld = true)
+
     /**
      * The call to make when the answer may have changed, or null when nothing changed. [previous] is null at app start: the endpoint is told
      * where things stand, and flares hidden by an earlier switch-off are shown if Flare is on. Switching off hides what is held (it comes back if
      * Flare is switched on before it expires); Enhanced security deletes it. Cancelled sends are never restarted.
+     * Enhanced security deletes even when Flare was already switched off ([previousEnhanced] says whether it was on at the last call), because
+     * flares hidden by that switch-off are still stored.
      */
-    fun next(previous: Boolean?, wanted: Boolean, enhanced: Boolean): FlarePolicyCall? {
+    fun next(previous: Boolean?, wanted: Boolean, enhanced: Boolean, previousEnhanced: Boolean = false): FlarePolicyCall? {
         val now = allowed(wanted, enhanced)
         return when {
+            enhanced && (previous == null || !previousEnhanced) -> hideMeNow
             previous == null -> FlarePolicyCall(now, showAgain = now)
             previous == now -> null
             now -> FlarePolicyCall(true, showAgain = true)
-            enhanced -> FlarePolicyCall(false, cancelSends = true, deleteHeld = true)
             else -> FlarePolicyCall(false, cancelSends = true, hideHeld = true)
         }
     }

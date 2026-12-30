@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -168,7 +169,7 @@ internal fun RelaysPage(back: () -> Unit) {
     }
 }
 
-/** Enhanced security: the privacy and security options that were spread over Settings and Connections, grouped. */
+/** Enhanced security: one master switch, then the privacy and security options that were spread over Settings and Connections. */
 @Composable
 internal fun EnhancedSecurityContent(
     appLockEnabled: Boolean,
@@ -181,8 +182,63 @@ internal fun EnhancedSecurityContent(
     options: InternetOptions,
     locked: Boolean,
     openIdentity: () -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    /** Whether "Turn Flare off" is on; null where Flare is not shown, and then there is no row. */
+    flareOff: Boolean? = null,
+    onFlareOff: (Boolean) -> Unit = {},
+    /** True when there are flares on this phone that turning Flare off would delete. */
+    flaresHeld: () -> Boolean = { false },
+    /** What the master switch changed, so that turning it off can put it back. */
+    memory: EnhancedSecurityMemory = remember { EnhancedSecurityMemory.inMemory() }
 ) {
+    val available = buildSet {
+        if (appLockUnavailable == null) add(SecurityOption.AppLock)
+        if (!locked) { add(SecurityOption.HideNames); add(SecurityOption.DirectTor) }
+        add(SecurityOption.HideText)
+        if (flareOff != null) add(SecurityOption.FlareOff)
+    }
+    val state = SecurityState(
+        on = buildSet {
+            if (appLockEnabled) add(SecurityOption.AppLock)
+            if (hideNames) add(SecurityOption.HideNames)
+            if (!showText) add(SecurityOption.HideText)
+            if (options.direct) add(SecurityOption.DirectTor)
+            if (flareOff == true) add(SecurityOption.FlareOff)
+        },
+        available = available
+    )
+    val masterOn = EnhancedSecurityRules.masterOn(state)
+    var askedForAppLock by remember { mutableStateOf(false) }
+    // Waiting for the person to agree to the flares being deleted.
+    var confirm by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun set(option: SecurityOption, private: Boolean) {
+        when (option) {
+            SecurityOption.AppLock -> { askedForAppLock = private; onAppLock(private) }
+            SecurityOption.HideNames -> onHideNames(private)
+            SecurityOption.HideText -> onShowText(!private)
+            SecurityOption.DirectTor -> options.setDirect(private)
+            SecurityOption.FlareOff -> onFlareOff(private)
+        }
+    }
+    fun byHand(option: SecurityOption, private: Boolean) { memory.changedByHand(option); set(option, private) }
+    fun unlessFlaresWouldGo(deletes: Boolean, action: () -> Unit) { if (deletes && flaresHeld()) confirm = action else action() }
+    fun master(on: Boolean) {
+        if (on) {
+            val changes = EnhancedSecurityRules.toTurnOn(state)
+            unlessFlaresWouldGo(SecurityOption.FlareOff in changes) {
+                val remembered = EnhancedSecurityRules.rememberedAfterTurnOn(state, memory.remembered())
+                changes.forEach { set(it, true) }
+                memory.remember(remembered)
+            }
+        } else {
+            val back = EnhancedSecurityRules.toTurnOff(state, memory.remembered())
+            askedForAppLock = false
+            back.forEach { set(it, false) }
+            memory.clear()
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk)) {
         YapSheetStageHeader("Enhanced security", back)
         YapSheetSurface {
@@ -190,13 +246,34 @@ internal fun EnhancedSecurityContent(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 4.dp).padding(bottom = 24.dp)
             ) {
                 YapSheetSwitchRow(
+                    title = "Enhanced security",
+                    subtitle = "Sets everything below to its most private.\n" +
+                        "${EnhancedSecurityRules.count(state)} of ${state.available.size} protections on",
+                    icon = Icons.Outlined.Shield,
+                    checked = masterOn,
+                    switchModifier = Modifier.testTag("security-master").semantics { contentDescription = "Enhanced security" },
+                    onCheckedChange = ::master
+                )
+                val notes = buildList {
+                    if (askedForAppLock && !appLockEnabled && appLockUnavailable == null) add("App lock did not turn on.")
+                    if (appLockUnavailable != null) add("App lock is not available on this phone, so it is not counted.")
+                    if (locked) add("Yap is locked, so group names and Direct through Tor cannot be changed and are not counted.")
+                }
+                if (notes.isNotEmpty()) Text(
+                    notes.joinToString("\n"),
+                    color = YapSheetPalette.SheetInk,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(bottom = 8.dp).testTag("security-notes").semantics { liveRegion = LiveRegionMode.Polite }
+                )
+                HorizontalDivider(thickness = 3.dp, color = YapSheetPalette.SheetDivider)
+                YapSheetSwitchRow(
                     title = "App lock",
                     subtitle = if (appLockUnavailable == null) "Fingerprint, face or phone PIN to open Yap" else "Not available on this phone",
                     icon = Icons.Outlined.Lock,
                     checked = appLockEnabled,
                     enabled = appLockUnavailable == null,
-                    switchModifier = Modifier.semantics { contentDescription = "App lock" },
-                    onCheckedChange = onAppLock
+                    switchModifier = Modifier.testTag("security-app-lock").semantics { contentDescription = "App lock" },
+                    onCheckedChange = { byHand(SecurityOption.AppLock, it) }
                 )
                 if (appLockUnavailable != null) YapSheetInfoBanner(appLockUnavailable, danger = true, modifier = Modifier.padding(bottom = 8.dp))
                 HorizontalDivider(color = YapSheetPalette.SheetDivider)
@@ -205,8 +282,9 @@ internal fun EnhancedSecurityContent(
                     subtitle = "Pick a fresh alias for each group instead of your profile",
                     icon = Icons.Outlined.VisibilityOff,
                     checked = hideNames,
-                    switchModifier = Modifier.semantics { contentDescription = "Hide my real name in groups" },
-                    onCheckedChange = onHideNames
+                    enabled = !locked,
+                    switchModifier = Modifier.testTag("security-hide-names").semantics { contentDescription = "Hide my real name in groups" },
+                    onCheckedChange = { byHand(SecurityOption.HideNames, it) }
                 )
                 HorizontalDivider(color = YapSheetPalette.SheetDivider)
                 YapSheetSwitchRow(
@@ -214,8 +292,8 @@ internal fun EnhancedSecurityContent(
                     subtitle = "Hidden by default on lock screen & notifications",
                     icon = Icons.Outlined.NotificationsNone,
                     checked = showText,
-                    switchModifier = Modifier.semantics { contentDescription = "Show message text in notifications" },
-                    onCheckedChange = onShowText
+                    switchModifier = Modifier.testTag("security-show-text").semantics { contentDescription = "Show message text in notifications" },
+                    onCheckedChange = { byHand(SecurityOption.HideText, !it) }
                 )
                 HorizontalDivider(color = YapSheetPalette.SheetDivider)
                 YapSheetSwitchRow(
@@ -224,8 +302,8 @@ internal fun EnhancedSecurityContent(
                     icon = Icons.Outlined.SyncAlt,
                     checked = options.direct,
                     enabled = !locked,
-                    switchModifier = Modifier.semantics { contentDescription = "Direct through Tor (fallback)" },
-                    onCheckedChange = options.setDirect
+                    switchModifier = Modifier.testTag("security-tor").semantics { contentDescription = "Direct through Tor (fallback)" },
+                    onCheckedChange = { byHand(SecurityOption.DirectTor, it) }
                 )
                 if (options.direct) {
                     Text(
@@ -247,6 +325,17 @@ internal fun EnhancedSecurityContent(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
+                if (flareOff != null) {
+                    HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                    YapSheetSwitchRow(
+                        title = "Turn Flare off",
+                        subtitle = "Deletes the flares on this phone",
+                        icon = Icons.Outlined.Bolt,
+                        checked = flareOff,
+                        switchModifier = Modifier.testTag("security-flare-off").semantics { contentDescription = "Turn Flare off" },
+                        onCheckedChange = { off -> unlessFlaresWouldGo(off) { byHand(SecurityOption.FlareOff, off) } }
+                    )
+                }
                 HorizontalDivider(color = YapSheetPalette.SheetDivider)
                 YapSheetActionRow(
                     title = "Privacy & identity",
@@ -256,5 +345,13 @@ internal fun EnhancedSecurityContent(
                 )
             }
         }
+    }
+    confirm?.let { agreed ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            text = { Text("This deletes the flares on this phone, and they cannot be brought back.", Modifier.testTag("security-confirm")) },
+            confirmButton = { TextButton(onClick = { confirm = null; agreed() }, Modifier.heightIn(min = 48.dp).testTag("security-confirm-yes")) { Text("Delete and turn on") } },
+            dismissButton = { TextButton(onClick = { confirm = null }, Modifier.heightIn(min = 48.dp).testTag("security-confirm-no")) { Text("Cancel") } }
+        )
     }
 }

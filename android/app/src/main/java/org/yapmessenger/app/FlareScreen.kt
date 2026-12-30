@@ -37,6 +37,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Lock
@@ -136,7 +138,11 @@ internal fun FlareScreen(
     /** Sends a posted flare to friends over the internet route; [done] gets null when it was queued, or the reason. */
     postToFriends: (FlareKind, ByteArray, (String?) -> Unit) -> Unit = { _, _, done -> done("Flares to friends are not available here.") },
     /** Sends a posted flare to the phones linked now; the Long is when it was taken (elapsed time). */
-    postNearby: (FlareKind, ByteArray, Long, (String?) -> Unit) -> Unit = { _, _, _, done -> done(FlareHost.NOT_AVAILABLE) }
+    postNearby: (FlareKind, ByteArray, Long, (String?) -> Unit) -> Unit = { _, _, _, done -> done(FlareHost.NOT_AVAILABLE) },
+    /** Opens the Enhanced security page; null where there is no way there. */
+    openSecurity: (() -> Unit)? = null,
+    /** "Hide me now"; null uses the running app's Flare. */
+    hideMeNow: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -146,6 +152,7 @@ internal fun FlareScreen(
     var draft by remember { mutableStateOf<FlareDraft?>(null) }
     var message by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf(!FlarePrefs.noticeSeen(context)) }
+    var confirmHide by remember { mutableStateOf(false) }
     val on = session.on
     val secure = session.enhancedSecurityOn()
     val posts = session.visible()
@@ -165,7 +172,7 @@ internal fun FlareScreen(
                         YapSheetSwitchRow(
                             title = "Flare",
                             subtitle = when {
-                                secure -> "Off while Enhanced security is on"
+                                secure -> "Turned off in Enhanced security"
                                 !meshEnabled -> "Needs nearby messaging, which is off"
                                 else -> "Photos and short clips from people nearby and your friends"
                             },
@@ -178,14 +185,30 @@ internal fun FlareScreen(
                                     when (session.switchOn(meshEnabled)) {
                                         SwitchResult.On -> { FlareRuntime.sync(context, session) }
                                         SwitchResult.NeedsNearbyMessaging -> message = "Turn on nearby messaging first."
-                                        SwitchResult.EnhancedSecurity -> message = "Flare is off while Enhanced security is on."
+                                        SwitchResult.EnhancedSecurity -> message = "Flare is turned off in Enhanced security."
                                     }
                                 } else { session.switchOff(); FlareRuntime.sync(context, session) }
                             }
                         )
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        if (!secure) {
+                            Box(Modifier.testTag("flare-hide-me")) {
+                                YapSheetActionRow(
+                                    title = "Hide me now",
+                                    subtitle = "Delete the flares here and turn Flare off",
+                                    icon = Icons.Outlined.VisibilityOff,
+                                    onClick = { confirmHide = true }
+                                )
+                            }
+                            HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        }
                     }
-                    if (secure) YapSheetInfoBanner("Posting and receiving are off while Enhanced security is on.", Modifier.padding(horizontal = 22.dp, vertical = 8.dp), Icons.Outlined.Lock)
+                    if (secure) {
+                        YapSheetInfoBanner("Posting and receiving are off while \"Turn Flare off\" is on in Enhanced security.", Modifier.padding(horizontal = 22.dp, vertical = 8.dp), Icons.Outlined.Lock)
+                        if (openSecurity != null) TextButton(onClick = openSecurity, Modifier.padding(horizontal = 14.dp).heightIn(min = 48.dp).testTag("flare-open-security")) {
+                            Text("Open Enhanced security", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     if (message.isNotEmpty()) Text(
                         message, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp).testTag("flare-message")
@@ -268,6 +291,19 @@ internal fun FlareScreen(
                 message = message
             )
         }
+        if (confirmHide) AlertDialog(
+            onDismissRequest = { confirmHide = false },
+            title = { Text("Hide me now?") },
+            text = { Text("This deletes the flares on this phone and turns Flare off. Copies already on other phones stay there until they expire.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmHide = false; viewing = null
+                    if (hideMeNow != null) hideMeNow() else FlareRuntime.hideMeNow(context, session)
+                    message = "Done. Flare stays off until you turn it on."
+                }, Modifier.heightIn(min = 48.dp).testTag("flare-hide-me-yes")) { Text("Hide me now") }
+            },
+            dismissButton = { TextButton(onClick = { confirmHide = false }, Modifier.heightIn(min = 48.dp).testTag("flare-hide-me-no")) { Text("Cancel") } }
+        )
         if (notice) FlareNoticeDialog { FlarePrefs.setNoticeSeen(context); notice = false }
     }
 }
