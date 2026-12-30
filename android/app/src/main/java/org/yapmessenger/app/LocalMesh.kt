@@ -16,9 +16,11 @@ internal class LocalMesh(
     visibility: (Boolean) -> Unit,
     record: (MeshHub.Peer, Int, ByteArray) -> Unit,
     /** What carries each current link (Bluetooth, Wi-Fi Aware, ...), for display. */
-    links: (List<MeshLink>) -> Unit = {}
+    links: (List<MeshLink>) -> Unit = {},
+    /** Flare's host, told of link ups and downs and given Flare frames. Null in a release build. */
+    flare: FlareLinks? = null
 ) {
-    private val hub: MeshHub = MeshHub(report, { count -> MeshLog.i("links now $count: ${linkSummary()}"); changed(count); links(hub.connections().map { it.link }) }, record, trace = { MeshLog.i(it) })
+    private val hub: MeshHub = MeshHub(report, { count -> MeshLog.i("links now $count: ${linkSummary()}"); changed(count); links(hub.connections().map { it.link }) }, record, trace = { MeshLog.i(it) }, flare = flare)
     private fun linkSummary(): String = runCatching { hub.connections().groupingBy { it.link.label }.eachCount().toString() }.getOrDefault("?")
     @Volatile private var bluetoothVisible = false
     @Volatile private var wifiOn = false
