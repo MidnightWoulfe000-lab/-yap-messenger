@@ -1649,6 +1649,7 @@ pub async fn transact(
         }
         "clear_history" => {
             state.messages.clear();
+            state.flare_clear_history();
             json!({})
         }
         "delete_message" => {

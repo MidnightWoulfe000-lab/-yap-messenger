@@ -478,8 +478,16 @@ fn a_ninth_flare_evicts_the_oldest_unless_it_is_older_than_all_eight() {
         held(&mut d, &from, 8, posted);
         let data = d.receive(&ninth.manifest).unwrap();
         assert_eq!(record_of(&d, &ninth), expected);
-        assert_eq!(data["flare_delete"].as_array().map_or(0, Vec::len), evicted);
+        // Nothing goes before the vault has found room.
+        assert!(data["flare_delete"].is_null());
         let oldest = format!("{:032x}", 1_000);
+        let mut gone = None;
+        if evicted == 1 {
+            gone =
+                d.b.flare_outcome(&from, &bytes::hex(&ninth.id), FlareOutcome::Admitted);
+            assert_eq!(gone.as_deref(), Some(oldest.as_str()));
+        }
+        assert_eq!(usize::from(gone.is_some()), evicted);
         assert_eq!(
             d.b.flares.records[&key(&from, &oldest)].state == RecordState::Deleted,
             evicted == 1
@@ -488,9 +496,7 @@ fn a_ninth_flare_evicts_the_oldest_unless_it_is_older_than_all_eight() {
 }
 
 /// Spec 4.4 lists "no room" among the refusals, and deletes the oldest of eight only "otherwise".
-/// The engine evicts before the vault has looked for room, so a refusal costs a held flare too.
 #[test]
-#[ignore = "spec 4.4: a newcomer the vault refuses for no room still evicts the friend's oldest flare"]
 fn a_newcomer_the_vault_refuses_does_not_cost_a_held_flare() {
     let mut d = duo();
     let ninth = d.attachment(9);

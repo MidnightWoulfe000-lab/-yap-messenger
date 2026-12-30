@@ -1131,7 +1131,6 @@ fn clearing_history_leaves_no_flare_file_or_row() {
 
 /// Spec 4.4 item 5: the host is told which flares were deleted so that it drops its copies.
 #[test]
-#[ignore = "clear_history deletes held flares without listing them in flare_gone (spec 4.4 item 5)"]
 fn clearing_history_tells_the_host_which_flares_went() {
     let mut o = held("clear-history-told");
     let out = ok(&mut o.b, "clear_history", json!({}), T0);
