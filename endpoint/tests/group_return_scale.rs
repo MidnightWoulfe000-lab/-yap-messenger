@@ -56,10 +56,10 @@ async fn install(p: &mut Phone, logs: &[&Log]) {
     p.state.hydrate_group_log(rows);
     // The phone is the genesis author of each fabricated log: the fallback inbox key it holds is
     // the one that log gives it, as the backup writer now requires (specification 3.3, v1.5).
-    let k = identity_of(p).key().0;
+    let key = made_up_fallback(&identity_of(p));
     for log in logs {
         let id = yap_endpoint::bytes::encode(&log.events()[0].group.0);
-        p.state.debug_set_held_fallback(&id, [k[1]; 32]);
+        p.state.debug_set_held_fallback(&id, key);
     }
 }
 

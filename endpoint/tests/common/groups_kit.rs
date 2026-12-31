@@ -50,6 +50,11 @@ impl Fake {
     }
 }
 
+/// A made-up fallback inbox key for `who`. Never all zeros, which the engine refuses.
+pub fn made_up_fallback(who: &Identity) -> [u8; 32] {
+    [who.key().0[1] | 1; 32]
+}
+
 /// The founding event of a normal group made by `owner` with `second` as the second founder.
 pub fn genesis_of(owner: &Identity, second: &Fake, group: GroupId, now: u64) -> Event {
     let k = owner.key().0;
@@ -61,7 +66,7 @@ pub fn genesis_of(owner: &Identity, second: &Fake, group: GroupId, now: u64) -> 
             settings: Settings::new(1, true, true, false, false).unwrap(),
             second: second.request(group, 1, now),
             author_bundle: vec![k[0]; yap_groups::BUNDLE_LEN],
-            author_fallback: [k[1]; 32],
+            author_fallback: made_up_fallback(owner),
             origin: yap_groups::Origin::Ordinary,
         },
     )

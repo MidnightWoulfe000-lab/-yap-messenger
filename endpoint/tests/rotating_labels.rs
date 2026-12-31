@@ -430,6 +430,11 @@ fn only_the_two_friends_know_their_labels_and_a_retired_friend_stops_matching() 
 fn expected_labels_list_what_the_friend_will_address_and_stay_in_the_window() {
     run(async {
         let (mut a, mut b) = paired().await;
+        // Phones paired this week hold no secret for the week before, so early in a week the
+        // window is rightly shorter. The middle of next week always has all of it.
+        let t = (a.now / WEEK + 1) * WEEK + 3 * 24 * HOUR;
+        moved(&mut a, t);
+        moved(&mut b, t);
         let id = contact_id(&a);
         a.call("send", json!({"contact":id,"text":"hi"}))
             .await
