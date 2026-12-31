@@ -1,5 +1,6 @@
 package org.yapmessenger.app
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /*
@@ -63,6 +64,15 @@ internal object FlareFriendsLimits {
     /** As above, but labels a photo from its own bytes: it is JPEG where the phone's WebP encoder was poor. */
     fun mimeFor(kind: FlareKind, data: ByteArray): String? =
         mimeFor(kind, data.size)?.let { if (kind == FlareKind.Photo && FlareImage.startsAsJpeg(data)) "image/jpeg" else it }
+}
+
+/** Who a friends flare goes to: null is every friend, a list is exactly those contact ids (`SecureContact.id`). */
+internal object FlareFriendsRecipients {
+    /** The reason to refuse before asking the endpoint, or null. An empty list must never become "every friend". */
+    fun refusal(to: List<String>?): String? = if (to != null && to.isEmpty()) "Choose at least one friend." else null
+
+    /** Adds `to` to the `flare_post` arguments, leaving the key out for every friend. */
+    fun put(args: JSONObject, to: List<String>?): JSONObject = if (to == null) args else args.put("to", JSONArray(to))
 }
 
 /** One held flare as the endpoint lists it. */

@@ -61,7 +61,6 @@ class FlareUiTest {
     private var replied: FlarePost? = null
     private var friendsAnswer: String? = null
     private var nearbyAnswer: String? = null
-    private var refusal: String? = null
     private var holdAnswer = false
     private var answerFriends: ((String?) -> Unit)? = null
     private val friendSends = ArrayList<List<String>?>()
@@ -83,7 +82,6 @@ class FlareUiTest {
                     say = { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } },
                     myAvatar = { size -> YapAvatar("Sam", size = size) },
                     friends = people,
-                    friendsRefusal = { to -> if (to == null) null else refusal },
                     postToFriends = { _, _, to, done -> friendSends += to; if (holdAnswer) answerFriends = done else done(friendsAnswer) },
                     postNearby = { _, _, _, done -> nearbySends++; done(nearbyAnswer) },
                     camera = { _, taken, _ ->
@@ -650,23 +648,6 @@ class FlareUiTest {
         compose.onNodeWithTag("flare-post").assertIsNotEnabled()
     }
 
-    @Test fun aChoiceThatCannotBeSentPostsNothingNotEvenThePublicPart() {
-        refusal = "Choosing friends isn't ready yet."
-        val s = session()
-        chats(s)
-        tap("flare-story-own")
-        compose.onNodeWithText("Fake shutter").performClick()
-        tap("flare-send")
-        tap("flare-pick-public")
-        tap("flare-pick-maya")
-        tap("flare-post")
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Choosing friends isn't ready yet.").fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(friendSends.isEmpty())
-        assertEquals(0, nearbySends)
-        assertTrue(s.ownPosts().isEmpty())
-        compose.onNodeWithTag("flare-post-sheet").assertExists()
-    }
-
     private fun sendToMayaAndPublic(s: FlareSession) {
         chats(s)
         tap("flare-story-own")
@@ -697,6 +678,27 @@ class FlareUiTest {
         compose.waitUntil(15_000) { !shows("flare-post-sheet") }
         assertEquals(listOf("maya"), friendSends.last())
         assertEquals(1, nearbySends)
+    }
+
+    /** The list is what the app hands to the endpoint: YapApp passes it on unchanged, and FlareFriendsRecipients writes it out. */
+    @Test fun anUntickedFriendIsNeverInTheListAndTheListNeverBecomesEveryone() {
+        chats(session())
+        tap("flare-story-own")
+        compose.onNodeWithText("Fake shutter").performClick()
+        tap("flare-send")
+        tap("flare-pick-all")
+        tap("flare-pick-ravi")
+        tap("flare-post")
+        compose.waitUntil(15_000) { !shows("flare-post-sheet") }
+        assertEquals(listOf<List<String>?>(listOf("maya", "sam")), friendSends)
+    }
+
+    @Test fun yourFriendsAllTickedGoesAsEveryone() {
+        chats(session())
+        tap("flare-story-own")
+        postOne()
+        compose.waitUntil(15_000) { friendSends.isNotEmpty() }
+        assertEquals(listOf<List<String>?>(null), friendSends)
     }
 
     @Test fun nothingCanBeSentTwiceWhileAChosenListIsAwaited() {

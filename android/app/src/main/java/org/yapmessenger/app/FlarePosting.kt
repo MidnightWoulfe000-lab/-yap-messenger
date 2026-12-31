@@ -89,8 +89,6 @@ internal fun FlareOverlays(
     myAvatar: @Composable (Int) -> Unit,
     /** The friends a friends flare can go to now. */
     friends: List<FlareFriend> = emptyList(),
-    /** Why a flare cannot go to this choice of friends, or null. */
-    friendsRefusal: (List<String>?) -> String? = { null },
     /** Sends a posted flare to friends over the internet route; [done] gets null when it was queued, or the reason. */
     postToFriends: (FlareKind, ByteArray, List<String>?, (String?) -> Unit) -> Unit,
     /** Sends a posted flare to the phones linked now; the Long is when it was taken (elapsed time). */
@@ -135,9 +133,7 @@ internal fun FlareOverlays(
             sending = awaiting,
             publicUnavailable = if (meshEnabled) null else "Needs nearby messaging, which is off",
             onPost = { modes, caption, _, to ->
-                // A choice that cannot be sent as it stands stops the whole post, its public part too.
-                val refusal = if (modes.friends) friendsRefusal(to) else null
-                if (refusal != null) problem = refusal else scope.launch {
+                scope.launch {
                     // The post sheet has already made the finished file (size limits met, caption drawn). The camera's original is never read here.
                     val finished = FlareOutgoing.file(d)
                     fun close(message: String) { d.file.delete(); ui.draft = null; say(message) }

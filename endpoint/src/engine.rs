@@ -1608,7 +1608,7 @@ pub async fn transact(
             json!({})
         }
         "flare_policy" => state.flare_policy(args, now)?,
-        "flare_post_check" => state.flare_post_check(now)?,
+        "flare_post_check" => state.flare_post_check(args, now)?,
         "flare_job_new" => state.flare_job_new(args, now)?,
         "flare_tick" => state.flare_tick(args, now)?,
         "flare_send" => state.flare_send(args, now).await?,
