@@ -41,7 +41,11 @@ fn key33(pair: &IdentityKeyPair) -> [u8; 33] {
 }
 
 async fn world() -> World {
-    let (mut old, friend) = paired().await;
+    let (old, friend) = paired().await;
+    world_of(old, friend).await
+}
+
+async fn world_of(mut old: Phone, friend: Phone) -> World {
     let id = old.view()["contacts"][0]["id"].as_str().unwrap().to_owned();
     let out = old
         .call("backup_export", json!({"name":"Alice","verified":[id]}))
@@ -590,7 +594,11 @@ fn restoring_into_a_store_that_has_an_identity_is_refused() {
 #[test]
 fn a_backup_made_more_than_two_days_ahead_is_refused_with_check_your_clock() {
     futures::executor::block_on(async {
-        let w = world().await;
+        // The backup is made in the middle of a week. In a week's first two days, going back two days
+        // lands in the week before, and the pair secret's own week rule refuses the restore.
+        let (mut old, friend) = paired().await;
+        old.now = (old.now / WEEK + 1) * WEEK + 3 * DAY;
+        let w = world_of(old, friend).await;
         let created = w.body.created_ms;
         let err = restore(&w.backup, created - 2 * DAY - 1)
             .await
