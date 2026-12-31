@@ -33,13 +33,17 @@ import java.io.File
  * quality than a flare allows. Neither is ever sent: FlarePrepare makes the finished file from them and they are then deleted. No
  * location is ever set. Every picture is stamped with the phone's monotonic clock the moment it is taken (FlareDraft).
  */
-internal class FlareCamera(private val context: Context, private val texture: TextureView, private val video: ClipVideo?, private val onError: (String) -> Unit) {
+internal class FlareCamera(
+    private val context: Context, private val texture: TextureView, private val video: ClipVideo?, private val onError: (String) -> Unit,
+    /** The camera on the screen's side, when the phone has one. */
+    private val wantFront: Boolean = false
+) {
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val thread = HandlerThread("flare-camera").apply { start() }
     private val handler = Handler(thread.looper)
-    private var device: CameraDevice? = null
+    @Volatile private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
-    private var recorder: MediaRecorder? = null
+    @Volatile private var recorder: MediaRecorder? = null
     private var reader: ImageReader? = null
     private var sensorOrientation = 90
     private var front = false
@@ -64,9 +68,9 @@ internal class FlareCamera(private val context: Context, private val texture: Te
     @SuppressLint("MissingPermission")
     fun open(onReady: () -> Unit) {
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { onError("Allow the camera to take a flare."); return }
-        val id = manager.cameraIdList.firstOrNull {
-            manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-        } ?: manager.cameraIdList.firstOrNull()
+        val facing = if (wantFront) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+        val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == facing }
+            ?: manager.cameraIdList.firstOrNull()
         if (id == null) { onError("This phone has no camera Yap can use."); return }
         try {
             val characteristics = manager.getCameraCharacteristics(id)
@@ -81,21 +85,13 @@ internal class FlareCamera(private val context: Context, private val texture: Te
             stillSize = chooseStill(map?.getOutputSizes(ImageFormat.JPEG).orEmpty().toList())
             photoPreview = choosePreview(previewSizes, stillSize)
             recordSize = chooseRecord(previewSizes.intersect(map?.getOutputSizes(MediaRecorder::class.java).orEmpty().toSet()))
-            size = if (clipMode) recordSize else photoPreview
+            size = photoPreview
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) { if (closed) camera.close() else { device = camera; startPreview(onReady) } }
                 override fun onDisconnected(camera: CameraDevice) { camera.close(); device = null }
                 override fun onError(camera: CameraDevice, error: Int) { camera.close(); device = null; this@FlareCamera.onError("The camera could not start.") }
             }, handler)
         } catch (_: CameraAccessException) { onError("The camera could not start.") } catch (_: SecurityException) { onError("Allow the camera to take a flare.") }
-    }
-
-    /** Photo and clip use differently shaped pictures, so the preview is set up again when the mode changes. */
-    fun setClipMode(clip: Boolean, onReady: () -> Unit) {
-        if (clip == clipMode) return
-        clipMode = clip
-        size = if (clip) recordSize else photoPreview
-        if (device != null && recorder == null) startPreview(onReady)
     }
 
     private fun CaptureRequest.Builder.pictureSettings() {
@@ -202,19 +198,26 @@ internal class FlareCamera(private val context: Context, private val texture: Te
         val tall = texture.height >= texture.width
         val longSide = maxOf(size.width, size.height)
         val shortSide = minOf(size.width, size.height)
-        val bitmap = texture.getBitmap(if (tall) shortSide else longSide, if (tall) longSide else shortSide) ?: return null
+        var bitmap = texture.getBitmap(if (tall) shortSide else longSide, if (tall) longSide else shortSide) ?: return null
+        // The front preview is a mirror, as people expect; what is saved is turned back, so that writing in it can be read.
+        if (front) bitmap = android.graphics.Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, android.graphics.Matrix().apply { postScale(-1f, 1f) }, true)
         val at = SystemClock.elapsedRealtime()
         return ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() to at
     }
 
-    /** Starts recording the master to [file]. Sound is recorded only when [withAudio] (the person allowed the microphone). */
-    fun startClip(file: File, withAudio: Boolean, rotation: Int, onStopped: () -> Unit) {
+    /**
+     * Starts recording the master to [file]. Sound is recorded only when [withAudio] (the person allowed the microphone). A clip's
+     * picture is a different shape from a photo's, so the preview changes to it: [onStarted] comes once frames are being recorded.
+     */
+    fun startClip(file: File, withAudio: Boolean, rotation: Int, onStarted: () -> Unit, onStopped: () -> Unit) {
         val camera = device ?: return
         val codec = video ?: return
         val surfaceTexture = texture.surfaceTexture ?: return
         if ((file.parentFile?.usableSpace ?: 0L) < MASTER_SPACE) { onError("Your phone is out of space. Free some up to record a clip."); return }
         try {
             session?.close(); session = null
+            clipMode = true
+            size = recordSize
             @Suppress("DEPRECATION")
             val r = MediaRecorder().also { recorder = it }
             val profile = FlareProfile.Standard
@@ -243,10 +246,14 @@ internal class FlareCamera(private val context: Context, private val texture: Te
             @Suppress("DEPRECATION")
             camera.createCaptureSession(listOf(preview, r.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
+                    // Stopped before it began: the preview has been set up again since.
+                    if (recorder !== r || closed) { runCatching { s.close() }; return }
                     session = s
-                    runCatching { s.setRepeatingRequest(request.build(), null, handler); r.start() }.onFailure { onError("The clip could not start.") }
+                    runCatching { s.setRepeatingRequest(request.build(), null, handler); r.start() }
+                        .onSuccess { texture.post(onStarted) }
+                        .onFailure { if (recorder === r) onError("The clip could not start.") }
                 }
-                override fun onConfigureFailed(s: CameraCaptureSession) { onError("The clip could not start.") }
+                override fun onConfigureFailed(s: CameraCaptureSession) { if (recorder === r) onError("The clip could not start.") }
             }, handler)
         } catch (_: Exception) { releaseRecorder(); onError("The clip could not start.") }
     }
@@ -259,6 +266,8 @@ internal class FlareCamera(private val context: Context, private val texture: Te
         val at = SystemClock.elapsedRealtime()
         runCatching { r.reset(); r.release() }
         runCatching { session?.close() }; session = null
+        clipMode = false
+        size = photoPreview
         if (!closed && device != null) startPreview {}
         return if (ok) at else null
     }
@@ -315,6 +324,13 @@ internal class FlareCamera(private val context: Context, private val texture: Te
 
         /** How far a picture must be turned to stand upright, for a screen turned [rotation] quarter turns. */
         fun orientation(sensor: Int, rotation: Int, front: Boolean): Int = ((if (front) sensor + rotation * 90 else sensor - rotation * 90) + 360) % 360
+
+        /** Whether there is a camera on each side, so that there is something to switch to. */
+        fun hasBothSides(context: Context): Boolean = runCatching {
+            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val sides = manager.cameraIdList.map { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) }
+            CameraCharacteristics.LENS_FACING_BACK in sides && CameraCharacteristics.LENS_FACING_FRONT in sides
+        }.getOrDefault(false)
 
         fun displayRotation(context: Context): Int {
             val display = if (android.os.Build.VERSION.SDK_INT >= 30) context.display else @Suppress("DEPRECATION") (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay

@@ -348,7 +348,29 @@ class FlareClipCaptionTest {
         assertEquals(Range(24, 30), FlareCamera.frameRate(listOf(Range(15, 30), Range(24, 30))))
     }
 
-    private fun sheet(draft: FlareDraft, posted: (String) -> Unit) = compose.setContent { YapTheme { FlarePostSheet(draft, { _, caption, _ -> posted(caption) }, {}) } }
+    private val friends = listOf(FlareFriend("maya", "Maya"))
+    private fun sheet(draft: FlareDraft, codecs: () -> List<ClipVideo> = FlareOutgoing::codecs, posted: (String) -> Unit) =
+        compose.setContent { YapTheme { FlarePostScreen(draft, { _, caption, _, _ -> posted(caption) }, {}, friends = friends, codecs = codecs) } }
+
+    /** Holds the preparing back until released, so that it can be cancelled or left part way however fast the encoder is. */
+    private val held = java.util.concurrent.CountDownLatch(1)
+    private val heldCodecs = { held.await(30, java.util.concurrent.TimeUnit.SECONDS); FlareOutgoing.codecs() }
+    private fun typeCaption(text: String) {
+        compose.onNodeWithTag("flare-aa").performClick()
+        compose.onNodeWithTag("flare-caption").performTextInput(text)
+        compose.onNodeWithTag("flare-caption-done").performClick()
+    }
+    private fun send() {
+        compose.onNodeWithTag("flare-send").performClick()
+        compose.onNodeWithTag("flare-pick-all").performClick()
+        compose.onNodeWithTag("flare-post").performClick()
+    }
+    private fun assertCaptionKept(text: String) {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("flare-aa").performClick()
+        compose.onNodeWithText(text).assertExists()
+    }
 
     @Test fun aClipTakesACaptionAndIsReadyWhenPostIsCalled() {
         val source = master(seconds = 2)
@@ -356,8 +378,8 @@ class FlareClipCaptionTest {
         var posted: String? = null
         var ready = 0L
         sheet(draft) { posted = it; ready = FlareOutgoing.file(draft).length() }
-        compose.onNodeWithTag("flare-caption").performTextInput("مرحبا 😀 " + "x".repeat(100))
-        compose.onNodeWithTag("flare-post").performClick()
+        typeCaption("مرحبا 😀 " + "x".repeat(100))
+        send()
         compose.waitUntil(60_000) { posted != null }
         assertEquals(FlareCaptions.MAX_CHARS, FlareCaptions.count(posted!!))
         assertTrue(ready in 1..256_000L)
@@ -367,12 +389,12 @@ class FlareClipCaptionTest {
         val source = FlareFiles.newFile(context, "mp4").apply { writeBytes(ByteArray(500)) }
         var posted = false
         sheet(FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())) { posted = true }
-        compose.onNodeWithTag("flare-caption").performTextInput("Still here")
-        compose.onNodeWithTag("flare-post").performClick()
+        typeCaption("Still here")
+        send()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("flare-post-message").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(FlareOutgoing.CLIP_FAILED).assertExists()
-        compose.onNodeWithText("Still here").assertExists()
         compose.onNodeWithTag("flare-post").assertIsEnabled()
+        assertCaptionKept("Still here")
         assertFalse(posted); assertTrue(source.exists())
         assertEquals(listOf(source.name), files())
     }
@@ -380,26 +402,28 @@ class FlareClipCaptionTest {
     @Test fun cancelStopsTheWorkAndPostsNothing() {
         val source = master(1280, 720, seconds = 8)
         var posted = false
-        sheet(FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())) { posted = true }
-        compose.onNodeWithTag("flare-caption").performTextInput("Not this one")
-        compose.onNodeWithTag("flare-post").performClick()
+        sheet(FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime()), heldCodecs) { posted = true }
+        typeCaption("Not this one")
+        send()
         compose.onNodeWithTag("flare-preparing-cancel").performClick()
         compose.onNodeWithTag("flare-preparing").assertDoesNotExist()
+        held.countDown()
         compose.waitUntil(30_000) { files() == listOf(source.name) }
         SystemClock.sleep(500)
         assertFalse(posted)
-        compose.onNodeWithText("Not this one").assertExists()
+        assertCaptionKept("Not this one")
     }
 
     @Test fun leavingYapPartWayStopsAndSaysSo() {
         val source = master(1280, 720, seconds = 8)
         var posted = false
-        sheet(FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())) { posted = true }
-        compose.onNodeWithTag("flare-post").performClick()
+        sheet(FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime()), heldCodecs) { posted = true }
+        send()
         compose.onNodeWithTag("flare-preparing").assertExists()
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         compose.onNodeWithText("Stopped because you left Yap", substring = true).assertExists()
+        held.countDown()
         compose.waitUntil(30_000) { files() == listOf(source.name) }
         assertFalse(posted)
     }
@@ -409,8 +433,8 @@ class FlareClipCaptionTest {
         var shown by mutableStateOf(true)
         val draft = FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())
         var posted = false
-        compose.setContent { YapTheme { if (shown) FlarePostSheet(draft, { _, _, _ -> posted = true }, {}) } }
-        compose.onNodeWithTag("flare-post").performClick()
+        compose.setContent { YapTheme { if (shown) FlarePostScreen(draft, { _, _, _, _ -> posted = true }, {}, friends = friends) } }
+        send()
         compose.waitUntil(60_000) { posted }
         assertTrue(FlareOutgoing.file(draft).exists())
         compose.runOnIdle { shown = false }

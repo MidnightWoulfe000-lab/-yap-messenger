@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,8 @@ internal fun YapBottomSheet(
     label: String,
     onDismiss: () -> Unit,
     resizable: Boolean = true,
+    /** True takes the sheet to its full height, such as while the keyboard is up and the room is short. */
+    full: Boolean = false,
     content: @Composable ColumnScope.(close: (() -> Unit) -> Unit) -> Unit
 ) {
     val motion = yapMotionAllowed()
@@ -79,6 +82,7 @@ internal fun YapBottomSheet(
         }
     }
     BackHandler { close(onDismiss) }
+    LaunchedEffect(full) { if (full) fraction.snapTo(1f) else if (fraction.value == 1f) fraction.snapTo(RestHeight) }
     BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = label }) {
         val fullPx = with(LocalDensity.current) { maxHeight.toPx() }
         val closePx = with(LocalDensity.current) { 96.dp.toPx() }

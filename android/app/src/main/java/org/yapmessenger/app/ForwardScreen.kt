@@ -61,6 +61,9 @@ private const val RecentShown = 6
 
 internal data class ForwardSection(val title: String?, val chats: List<ChatSummary>)
 
+/** Whether a name is found by what was typed in a sheet's search box. */
+internal fun nameMatches(name: String, query: String) = name.contains(query.trim(), ignoreCase = true)
+
 private fun eligible(chats: List<ChatSummary>) = chats.filter { !it.waiting && !it.removed }
 
 /** The most recently active chats that are not archived, newest first: the round avatars at the top. */
@@ -75,7 +78,7 @@ internal fun forwardSections(chats: List<ChatSummary>, archived: Set<String>, qu
     val order = compareBy<ChatSummary>({ it.id in archived }, { -it.lastAt }, { it.name.lowercase() })
     val all = eligible(chats)
     if (query.isNotBlank()) {
-        val found = all.filter { it.name.contains(query.trim(), ignoreCase = true) }.sortedWith(order)
+        val found = all.filter { nameMatches(it.name, query) }.sortedWith(order)
         return if (found.isEmpty()) emptyList() else listOf(ForwardSection(null, found))
     }
     return listOf(
@@ -111,28 +114,7 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                         if (count == 1) "1 message" else "$count messages", color = YapSheetPalette.SheetMuted,
                         style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 22.dp)
                     )
-                    // The same rounded pill as the chat list search.
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp).height(48.dp)
-                            .clip(YapShapes.Medium).background(YapSheetPalette.PillIdleBg).padding(start = 14.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Search, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text("Search chats", color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyLarge)
-                            BasicTextField(
-                                query, { query = it }, singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = YapSheetPalette.SheetInk),
-                                cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
-                                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search chats" }
-                            )
-                        }
-                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Default.Close, "Clear search", tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp))
-                        }
-                    }
+                    SheetSearchBox(query, { query = it }, "Search chats")
                     if (sections.isEmpty()) Text(
                         if (query.isBlank()) "There are no other chats to forward to yet." else "No chats found",
                         color = YapSheetPalette.SheetMuted, modifier = Modifier.padding(24.dp)
@@ -232,9 +214,35 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
     }
 }
 
+/** The rounded search box at the head of a sheet, the same pill as the chat list search. */
+@Composable
+internal fun SheetSearchBox(query: String, onQuery: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 48.dp)
+            .clip(YapShapes.Medium).background(YapSheetPalette.PillIdleBg).padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Search, null, tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text(hint, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicTextField(
+                query, onQuery, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = YapSheetPalette.SheetInk),
+                cursorBrush = SolidColor(YapSheetPalette.PillActiveText),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint }
+            )
+        }
+        if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Default.Close, "Clear search", tint = YapSheetPalette.SheetMuted, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
 /** The lime tick on a chosen chat's avatar, as in the chat list. */
 @Composable
-private fun Tick(modifier: Modifier) {
+internal fun Tick(modifier: Modifier) {
     Box(modifier.size(20.dp).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
         Icon(Icons.Default.Check, null, tint = Ink, modifier = Modifier.size(14.dp))
     }

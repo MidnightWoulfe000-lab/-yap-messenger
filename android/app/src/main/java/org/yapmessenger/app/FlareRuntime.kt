@@ -26,6 +26,10 @@ internal object FlarePrefs {
     fun noticeSeen(context: Context) = prefs(context).getBoolean("notice_seen", false)
     fun setNoticeSeen(context: Context) = prefs(context).edit().putBoolean("notice_seen", true).apply()
 
+    /** The camera screen has asked for the microphone once; after that a clip is recorded with or without sound, unasked. */
+    fun microphoneAsked(context: Context) = prefs(context).getBoolean("microphone_asked", false)
+    fun setMicrophoneAsked(context: Context) = prefs(context).edit().putBoolean("microphone_asked", true).apply()
+
     /** The person's Flare choice. On by default, and kept across restarts until they change it (owner decision, 20 December 2026). */
     fun wanted(context: Context) = prefs(context).getBoolean("wanted", true)
     fun setWanted(context: Context, on: Boolean) = prefs(context).edit().putBoolean("wanted", on).apply()

@@ -106,7 +106,7 @@ internal fun rememberTouchExploration(): Boolean {
 
 /** Whether Yap is in front: not in the background, and no dialog or menu has taken the window's focus. */
 @Composable
-private fun rememberInFront(): Boolean {
+internal fun rememberInFront(): Boolean {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resumed by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(lifecycle) {

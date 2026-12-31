@@ -1,0 +1,235 @@
+package org.yapmessenger.app
+
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** The camera screen with a camera, permissions and a clock stood in: taps, holds and what each leaves behind. No real camera. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class FlareCaptureUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private var now = 10_000L
+    private var taken: FlareDraft? = null
+    private var cancelled = false
+
+    private class FakeDevice(private val clock: () -> Long) : FlareCaptureDevice {
+        override var ready = true
+        override val aspect = 0.75f
+        override val canSwitch = true
+        var switches = 0
+        var drops = 0
+        var recording = false
+        var withAudio: Boolean? = null
+        var limit: () -> Unit = {}
+        @Composable override fun Preview(modifier: Modifier) { Box(modifier.background(Color.DarkGray).testTag("fake-preview")) }
+        override fun switch() { switches++ }
+        override fun takePhoto(done: (FlareDraft?, String?) -> Unit) = done(FlareDraft.fromCamera(FlareKind.Photo, File("photo"), clock()), null)
+        override fun startClip(withAudio: Boolean, started: () -> Unit, limit: () -> Unit, failed: (String) -> Unit) {
+            this.withAudio = withAudio; recording = true; this.limit = limit; started()
+        }
+        override fun stopClip(): FlareDraft { recording = false; return FlareDraft.fromCamera(FlareKind.Clip, File("clip"), clock()) }
+        override fun dropClip() { if (recording) drops++; recording = false }
+        override fun close() { dropClip() }
+    }
+
+    private class FakePermissions : FlareCapturePermissions {
+        override var camera by mutableStateOf(true)
+        override var cameraNeedsSettings by mutableStateOf(false)
+        override var microphone = true
+        override var microphoneUndecided by mutableStateOf(false)
+        var cameraRequests = 0
+        var settingsOpened = 0
+        var microphoneRequests = 0
+        override fun requestCamera() { cameraRequests++ }
+        override fun openSettings() { settingsOpened++ }
+        override fun requestMicrophone() { microphoneRequests++; microphoneUndecided = false }
+        override fun refresh() {}
+    }
+
+    private val device = FakeDevice { now }
+    private val permissions = FakePermissions()
+
+    private fun show(video: ClipVideo? = ClipVideo.Avc, scale: Float = 1f) = compose.setContent {
+        val base = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(base.density, scale)) {
+            YapTheme { FlareCaptureScreen(video, { taken = it }, { cancelled = true }, permissions, device) { now } }
+        }
+    }
+
+    private val shutter get() = compose.onNodeWithTag("flare-shutter")
+    private fun holdDown() { shutter.performTouchInput { down(center) }; compose.mainClock.advanceTimeBy(1_000); compose.waitForIdle() }
+    private fun lift() { shutter.performTouchInput { up() }; compose.waitForIdle() }
+    /** Moves the injected clock on and lets the screen redraw. */
+    private fun record(ms: Long) { now += ms; compose.mainClock.advanceTimeBy(100); compose.waitForIdle() }
+    private fun ring() = compose.onNodeWithTag("flare-ring", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+    private fun actions() = shutter.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+    private fun act(label: String) { val action = actions().single { it.label == label }; compose.runOnUiThread { action.action() }; compose.waitForIdle() }
+
+    @Test fun aTapTakesAPhoto() {
+        show()
+        compose.onNodeWithText("Tap for a photo, hold for a clip").assertIsDisplayed()
+        shutter.performClick()
+        compose.waitForIdle()
+        assertEquals(FlareKind.Photo, taken!!.kind)
+    }
+
+    @Test fun aHoldRecordsAClipWithTheRingAndSecondsAndNoSwitchButton() {
+        show()
+        compose.onNodeWithTag("flare-switch-camera").assertIsDisplayed()
+        holdDown()
+        assertTrue(device.recording)
+        compose.onNodeWithTag("flare-switch-camera").assertDoesNotExist()
+        record(7_500)
+        assertEquals(0.5f, ring(), 0.04f)
+        compose.onNodeWithTag("flare-capture-seconds").assertTextEquals("7 s of 15 s")
+        assertNull(taken)
+        lift()
+        assertEquals(FlareKind.Clip, taken!!.kind)
+    }
+
+    @Test fun slidingOffTheButtonDoesNotStopTheClip() {
+        show()
+        holdDown()
+        shutter.performTouchInput { moveTo(center.copy(x = center.x + 600f, y = center.y - 900f)) }
+        record(3_000)
+        assertTrue(device.recording)
+        lift()
+        assertEquals(FlareKind.Clip, taken!!.kind)
+    }
+
+    @Test fun liftingTooSoonDropsTheClipAndSaysSo() {
+        show()
+        holdDown()
+        record(300)
+        lift()
+        assertNull(taken)
+        assertEquals(1, device.drops)
+        compose.onNodeWithText("Hold for longer to record a clip.").assertIsDisplayed()
+    }
+
+    @Test fun theLimitKeepsTheClipOnce() {
+        show()
+        holdDown()
+        record(15_000)
+        compose.runOnUiThread { device.limit() }
+        val first = taken
+        assertNotNull(first)
+        lift()
+        assertSame(first, taken)
+        assertEquals(0, device.drops)
+    }
+
+    @Test fun aCancelledGestureAndBackBothStopAndDelete() {
+        show()
+        holdDown()
+        record(3_000)
+        shutter.performTouchInput { cancel() }
+        compose.waitForIdle()
+        assertEquals(1, device.drops)
+        holdDown()
+        record(3_000)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(2, device.drops)
+        assertTrue(cancelled)
+        assertNull(taken)
+    }
+
+    @Test fun leavingYapStopsAndDeletes() {
+        show()
+        holdDown()
+        record(3_000)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        assertEquals(1, device.drops)
+        assertNull(taken)
+    }
+
+    @Test fun theFirstHoldAsksAboutTheMicrophoneAndRecordsNothing() {
+        permissions.microphone = false
+        permissions.microphoneUndecided = true
+        show()
+        holdDown()
+        lift()
+        assertEquals(1, permissions.microphoneRequests)
+        assertFalse(device.recording)
+        assertNull(taken)
+        holdDown()
+        assertEquals("refused: a clip without sound", false, device.withAudio)
+        record(2_000)
+        lift()
+        assertEquals(FlareKind.Clip, taken!!.kind)
+    }
+
+    @Test fun withNoEncoderHoldingDoesNothing() {
+        show(video = null)
+        compose.onNodeWithText("Tap for a photo").assertIsDisplayed()
+        assertEquals(listOf("Take a photo"), actions().map { it.label })
+        holdDown()
+        lift()
+        assertFalse(device.recording)
+        assertNull(taken)
+    }
+
+    @Test fun aScreenReaderCanStartAndStopAClip() {
+        show()
+        act("Start a clip")
+        assertTrue(device.recording)
+        record(4_000)
+        assertEquals(listOf("Stop the clip"), actions().map { it.label })
+        act("Stop the clip")
+        assertEquals(FlareKind.Clip, taken!!.kind)
+    }
+
+    @Test fun theEnterKeyTakesAPhoto() {
+        show()
+        shutter.requestFocus()
+        shutter.performKeyInput { pressKey(Key.Enter) }
+        compose.waitForIdle()
+        assertEquals(FlareKind.Photo, taken!!.kind)
+    }
+
+    @Test fun switchingCamerasAsksTheDevice() {
+        show()
+        compose.onNodeWithContentDescription("Switch camera").performClick()
+        assertEquals(1, device.switches)
+    }
+
+    @Test fun withNoCameraPermissionThereIsAWayToAllowIt() {
+        permissions.camera = false
+        show()
+        compose.onNodeWithText("Yap needs the camera").assertIsDisplayed()
+        compose.onNodeWithTag("flare-shutter").assertDoesNotExist()
+        compose.onNodeWithTag("flare-allow-camera").performClick()
+        assertEquals("asked on opening and again by the button", 2, permissions.cameraRequests)
+        compose.runOnUiThread { permissions.cameraNeedsSettings = true }
+        compose.onNodeWithText("Open settings").performClick()
+        assertEquals(1, permissions.settingsOpened)
+    }
+
+    @Test fun theControlsFitAtTwiceTheTextSize() {
+        show(scale = 2f)
+        shutter.assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close the camera").assertIsDisplayed()
+        compose.onNodeWithTag("flare-capture-hint").assertIsDisplayed()
+    }
+}

@@ -304,3 +304,5 @@ These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and ar
 ### 31 December 2026: a story row in place of the tab
 
 **Owner decision:** flares appear as a row of circles at the top of Chats, in place of the Flare tab. Where this document says "Flare tab", read the story row, the full-screen viewer and the Flare page. How flares are sent, limited, encrypted and expired is unchanged. Replies are still only on friends' flares.
+
+**Owner decisions, the same day:** one capture button (tap for a photo, hold for a clip). Posting is one send button and a sheet listing "Public flare", "Your friends" and each friend by name, with search; nothing is ticked to begin with and the last choice is not remembered. Sending to chosen friends needs a change to the endpoint, approved separately; until it lands the app refuses such a post.

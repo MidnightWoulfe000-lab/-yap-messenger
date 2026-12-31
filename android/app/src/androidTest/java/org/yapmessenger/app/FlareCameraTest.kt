@@ -54,12 +54,11 @@ class FlareCameraTest {
 
     @Test fun aClipIsRecordedAsAMasterAndMadeIntoAFlare() {
         open()
-        compose.onNodeWithText("Clip, up to", substring = true).performClick()
-        // The camera is set up again for the clip's picture shape.
-        Thread.sleep(2_000)
-        compose.onNodeWithTag("flare-shutter").performClick()
-        Thread.sleep(4_000)
-        compose.onNodeWithTag("flare-shutter").performClick()
+        compose.onNodeWithTag("flare-shutter").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        // The camera is set up again for the clip's picture shape, then records for as long as the finger stays.
+        Thread.sleep(5_000)
+        compose.onNodeWithTag("flare-shutter").performTouchInput { up() }
         compose.waitUntil(15_000) { taken != null }
         val draft = taken!!
         assertEquals(FlareKind.Clip, draft.kind)

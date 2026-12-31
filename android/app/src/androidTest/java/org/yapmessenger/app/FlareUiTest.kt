@@ -1,5 +1,9 @@
 package org.yapmessenger.app
 
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.SnackbarHostState
@@ -57,6 +61,12 @@ class FlareUiTest {
     private var replied: FlarePost? = null
     private var friendsAnswer: String? = null
     private var nearbyAnswer: String? = null
+    private var refusal: String? = null
+    private var holdAnswer = false
+    private var answerFriends: ((String?) -> Unit)? = null
+    private val friendSends = ArrayList<List<String>?>()
+    private var nearbySends = 0
+    private var people by mutableStateOf(listOf(FlareFriend("maya", "Maya"), FlareFriend("ravi", "Ravi"), FlareFriend("sam", "Sam")))
 
     /** Chats with the Flare row and everything Flare draws over it, put together as the app does it. */
     private fun chats(s: FlareSession, contacts: List<ChatSummary> = listOf(maya, ravi), meshEnabled: Boolean = true) {
@@ -72,8 +82,10 @@ class FlareUiTest {
                     reply = { replied = it },
                     say = { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } },
                     myAvatar = { size -> YapAvatar("Sam", size = size) },
-                    postToFriends = { _, _, done -> done(friendsAnswer) },
-                    postNearby = { _, _, _, done -> done(nearbyAnswer) },
+                    friends = people,
+                    friendsRefusal = { to -> if (to == null) null else refusal },
+                    postToFriends = { _, _, to, done -> friendSends += to; if (holdAnswer) answerFriends = done else done(friendsAnswer) },
+                    postNearby = { _, _, _, done -> nearbySends++; done(nearbyAnswer) },
                     camera = { _, taken, _ ->
                         val file = FlareFiles.newFile(context, "jpg").also { it.writeBytes(FlareFakeFeed.art(1)) }
                         Box { androidx.compose.material3.TextButton(onClick = { taken(FlareDraft.fromCamera(FlareKind.Photo, file, SystemClock.elapsedRealtime())) }) { androidx.compose.material3.Text("Fake shutter") } }
@@ -389,6 +401,8 @@ class FlareUiTest {
 
     private fun postOne() {
         compose.onNodeWithText("Fake shutter").performClick()
+        compose.onNodeWithTag("flare-send").performClick()
+        compose.onNodeWithTag("flare-pick-all").performClick()
         compose.onNodeWithTag("flare-post").performClick()
         compose.waitUntil(15_000) { !shows("flare-post-sheet") }
     }
@@ -497,33 +511,228 @@ class FlareUiTest {
         assertFalse(s.on)
     }
 
-    // ---- The post screen.
+    // ---- The posting screen and who gets it.
 
-    @Test fun aCaptionCanBeTypedButNotPastEightyCharactersAndOnlyOnPhotos() {
+    private var sent: Sent? = null
+    private data class Sent(val modes: FlareModes, val caption: String, val position: Float, val to: List<String>?)
+
+    private fun postScreen(publicUnavailable: String? = null, scale: Float = 1f, elapsed: () -> Long = { 0L }) {
         val file = FlareFiles.newFile(context, "webp").also { it.writeBytes(FlareFakeFeed.art(2)) }
-        var sent: Triple<FlareModes, String, Float>? = null
-        compose.setContent { YapTheme { FlarePostSheet(FlareDraft.fromCamera(FlareKind.Photo, file, 0), { m, c, p -> sent = Triple(m, c, p) }, {}) } }
-        compose.onNodeWithTag("flare-caption").performTextInput("x".repeat(100))
-        compose.onNodeWithTag("flare-caption-up").performClick()
-        compose.onNodeWithTag("flare-post").performClick()
-        // The finished file is made first, unless the capture is already too old to post.
-        compose.waitUntil(10_000) { sent != null }
-        assertEquals(FlareCaptions.MAX_CHARS, sent!!.second.length)
-        assertTrue(sent!!.third < 0.85f)
+        val draft = FlareDraft.fromCamera(FlareKind.Photo, file, 0)
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, scale)) {
+                YapTheme { FlarePostScreen(draft, { m, c, p, to -> sent = Sent(m, c, p, to) }, {}, friends = people, publicUnavailable = publicUnavailable, elapsed = elapsed) }
+            }
+        }
     }
 
-    @Test fun postingOffersEveryoneNearbyYourFriendsOrBoth() {
-        var chosen: FlareModes? = null
-        val file = FlareFiles.newFile(context, "webp").also { it.writeBytes(FlareFakeFeed.art(1)) }
-        compose.setContent { YapTheme { FlarePostSheet(FlareDraft.fromCamera(FlareKind.Photo, file, 0), { modes, _, _ -> chosen = modes }, {}) } }
-        compose.onNodeWithText("Everyone nearby").assertIsDisplayed()
-        compose.onNodeWithText("Your friends").assertIsDisplayed()
-        compose.onNodeWithTag("flare-mode-nearby").performClick()
-        compose.onNodeWithTag("flare-post").performClick()
-        compose.waitUntil(10_000) { chosen != null }
-        assertEquals(FlareModes(nearby = true, friends = true), chosen)
-        compose.onNodeWithTag("flare-mode-friends").performClick()
-        compose.onNodeWithTag("flare-mode-nearby").performClick()
+    private fun tap(tag: String) = compose.onNodeWithTag(tag).performClick()
+    private fun summary() = compose.onNodeWithTag("flare-summary").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("")
+    private fun ticked(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
+    private fun postedNow() { tap("flare-post"); compose.waitUntil(15_000) { sent != null } }
+
+    @Test fun thePostingScreenHasOneSendButtonAndNoChoicesOnIt() {
+        postScreen()
+        compose.onNodeWithContentDescription("Choose who gets it").assertIsDisplayed()
+        compose.onNodeWithTag("flare-pick-public").assertDoesNotExist()
+        compose.onNodeWithTag("flare-time-left").assertDoesNotExist()
+    }
+
+    @Test fun theSheetOpensWithNothingTickedAndNothingToSend() {
+        postScreen()
+        tap("flare-send")
+        for (tag in listOf("flare-pick-public", "flare-pick-all", "flare-pick-maya", "flare-pick-ravi", "flare-pick-sam")) assertEquals(tag, ToggleableState.Off, ticked(tag))
+        compose.onNodeWithText("Everyone nearby, for 20 minutes").assertExists()
+        compose.onNodeWithText("All 3 friends, for 24 hours").assertExists()
+        assertEquals("Choose who gets it", summary())
         compose.onNodeWithTag("flare-post").assertIsNotEnabled()
+    }
+
+    @Test fun allFriendsGoAsAllAndPublicCanGoWithThem() {
+        postScreen()
+        tap("flare-send")
+        tap("flare-pick-all")
+        for (tag in listOf("flare-pick-maya", "flare-pick-ravi", "flare-pick-sam")) assertEquals(tag, ToggleableState.On, ticked(tag))
+        tap("flare-pick-public")
+        assertEquals("Public, all friends", summary())
+        postedNow()
+        assertEquals(FlareModes(nearby = true, friends = true), sent!!.modes)
+        assertNull(sent!!.to)
+    }
+
+    @Test fun someFriendsShowInBetweenAndGoAsExactlyThatList() {
+        postScreen()
+        tap("flare-send")
+        tap("flare-pick-all")
+        tap("flare-pick-ravi")
+        assertEquals(ToggleableState.Indeterminate, ticked("flare-pick-all"))
+        assertEquals("2 of 3 chosen", compose.onNodeWithTag("flare-pick-all").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals(ToggleableState.On, ticked("flare-pick-maya"))
+        assertEquals("Maya and Sam", summary())
+        postedNow()
+        assertEquals(FlareModes(nearby = false, friends = true), sent!!.modes)
+        assertEquals(listOf("maya", "sam"), sent!!.to)
+    }
+
+    @Test fun friendsComingAndGoingNeverWidenAChoice() {
+        postScreen()
+        tap("flare-send")
+        tap("flare-pick-maya")
+        tap("flare-pick-ravi")
+        compose.runOnUiThread { people = people.filter { it.id != "sam" } }
+        assertEquals(ToggleableState.On, ticked("flare-pick-all"))
+        compose.runOnUiThread { people = people + FlareFriend("priya", "Priya") }
+        assertEquals(ToggleableState.Off, ticked("flare-pick-priya"))
+        compose.runOnUiThread { people = people.filter { it.id != "priya" } }
+        postedNow()
+        assertEquals(listOf("maya", "ravi"), sent!!.to)
+    }
+
+    @Test fun searchingShowsOnlyMatchingFriendsAndKeepsTheTicks() {
+        postScreen()
+        tap("flare-send")
+        tap("flare-pick-maya")
+        compose.onNodeWithContentDescription("Search friends").performTextInput("ra")
+        compose.onNodeWithTag("flare-pick-ravi").assertExists()
+        compose.onNodeWithTag("flare-pick-maya").assertDoesNotExist()
+        compose.onNodeWithTag("flare-pick-all").assertDoesNotExist()
+        compose.onNodeWithTag("flare-pick-public").assertDoesNotExist()
+        tap("flare-pick-ravi")
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        assertEquals(ToggleableState.On, ticked("flare-pick-maya"))
+        assertEquals(ToggleableState.On, ticked("flare-pick-ravi"))
+    }
+
+    @Test fun closingTheSheetKeepsTheTicksForThisFlare() {
+        postScreen()
+        tap("flare-send")
+        tap("flare-pick-sam")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("flare-summary").assertDoesNotExist()
+        tap("flare-send")
+        assertEquals(ToggleableState.On, ticked("flare-pick-sam"))
+    }
+
+    @Test fun withNoFriendsThereIsOnlyThePublicChoice() {
+        people = emptyList()
+        postScreen()
+        tap("flare-send")
+        compose.onNodeWithText("You have no friends to send to yet.").assertExists()
+        compose.onNodeWithTag("flare-pick-all").assertDoesNotExist()
+        tap("flare-pick-public")
+        compose.onNodeWithTag("flare-post").assertIsEnabled()
+    }
+
+    @Test fun publicSaysWhyWhenItCannotBeChosen() {
+        postScreen(publicUnavailable = "Needs nearby messaging, which is off")
+        tap("flare-send")
+        compose.onNodeWithText("Needs nearby messaging, which is off").assertExists()
+        compose.onNodeWithTag("flare-pick-public").assertIsNotEnabled()
+        compose.onNodeWithTag("flare-post").assertIsNotEnabled()
+    }
+
+    @Test fun aChoiceThatCannotBeSentPostsNothingNotEvenThePublicPart() {
+        refusal = "Choosing friends isn't ready yet."
+        val s = session()
+        chats(s)
+        tap("flare-story-own")
+        compose.onNodeWithText("Fake shutter").performClick()
+        tap("flare-send")
+        tap("flare-pick-public")
+        tap("flare-pick-maya")
+        tap("flare-post")
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Choosing friends isn't ready yet.").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(friendSends.isEmpty())
+        assertEquals(0, nearbySends)
+        assertTrue(s.ownPosts().isEmpty())
+        compose.onNodeWithTag("flare-post-sheet").assertExists()
+    }
+
+    private fun sendToMayaAndPublic(s: FlareSession) {
+        chats(s)
+        tap("flare-story-own")
+        compose.onNodeWithText("Fake shutter").performClick()
+        tap("flare-aa")
+        compose.onNodeWithTag("flare-caption").performTextInput("At the gate")
+        tap("flare-caption-done")
+        tap("flare-send")
+        tap("flare-pick-public")
+        tap("flare-pick-maya")
+        tap("flare-pick-ravi")
+        tap("flare-post")
+        compose.waitUntil(15_000) { friendSends.isNotEmpty() }
+    }
+
+    @Test fun aChosenFriendWhoHasGoneLeavesThePostInTheSheetToTryAgain() {
+        friendsAnswer = FlareFriendGone
+        val s = session()
+        sendToMayaAndPublic(s)
+        compose.onNodeWithText(FlareFriendGone).assertExists()
+        assertEquals(listOf(listOf("maya", "ravi")), friendSends)
+        assertEquals("the public part waits for a choice that can be sent", 0, nearbySends)
+        assertTrue(s.ownPosts().isEmpty())
+        compose.runOnUiThread { people = people.filter { it.id != "ravi" } }
+        assertEquals("Public, Maya", summary())
+        friendsAnswer = null
+        tap("flare-post")
+        compose.waitUntil(15_000) { !shows("flare-post-sheet") }
+        assertEquals(listOf("maya"), friendSends.last())
+        assertEquals(1, nearbySends)
+    }
+
+    @Test fun nothingCanBeSentTwiceWhileAChosenListIsAwaited() {
+        holdAnswer = true
+        sendToMayaAndPublic(session())
+        compose.onNodeWithTag("flare-post").assertIsNotEnabled()
+        compose.runOnUiThread { answerFriends!!(null) }
+        compose.waitUntil(15_000) { !shows("flare-post-sheet") }
+        assertEquals(1, nearbySends)
+    }
+
+    @Test fun removingTheOnlyTickedFriendTurnsSendOff() {
+        postScreen()
+        tap("flare-send")
+        tap("flare-pick-sam")
+        compose.onNodeWithTag("flare-post").assertIsEnabled()
+        compose.runOnUiThread { people = people.filter { it.id != "sam" } }
+        compose.onNodeWithTag("flare-post").assertIsNotEnabled()
+        assertEquals("Choose who gets it", summary())
+    }
+
+    @Test fun theCaptionIsTypedOnThePictureMovedAndKeptToEightyCharacters() {
+        postScreen()
+        compose.onNodeWithTag("flare-caption").assertDoesNotExist()
+        tap("flare-aa")
+        compose.onNodeWithTag("flare-caption").performTextInput("x".repeat(100))
+        compose.onNodeWithTag("flare-caption-count").assertTextEquals("80 of 80")
+        tap("flare-caption-up")
+        tap("flare-caption-done")
+        val actions = compose.onNodeWithTag("flare-preview").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnUiThread { actions.single { it.label == "Move the caption up" }.action() }
+        tap("flare-send")
+        tap("flare-pick-all")
+        postedNow()
+        assertEquals(FlareCaptions.MAX_CHARS, sent!!.caption.length)
+        assertEquals(0.65f, sent!!.position, 0.001f)
+    }
+
+    @Test fun theTimeLeftShowsOnlyAtTheEnd() {
+        postScreen(elapsed = { FlareRules.MAX_CAPTURE_AGE_MS - 20_000 })
+        compose.onNodeWithTag("flare-time-left").assertTextEquals("Post within 20 s")
+    }
+
+    @Test fun postingStaysInReachAtTwiceTheTextSize() {
+        postScreen(scale = 2f)
+        compose.onNodeWithTag("flare-send").assertIsDisplayed()
+        tap("flare-send")
+        compose.onNodeWithTag("flare-post").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Search friends").performClick()
+        compose.onNodeWithContentDescription("Search friends").performTextInput("ma")
+        tap("flare-pick-maya")
+        compose.onNodeWithTag("flare-post").assertIsDisplayed()
+        postedNow()
+        assertEquals(listOf("maya"), sent!!.to)
     }
 }

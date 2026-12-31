@@ -54,7 +54,10 @@ internal interface YapAppHost {
     val status: String
     val meshEnabled: Boolean
     /** Sends a flare to every friend over the internet route; [done] gets null when it was queued, or the reason. */
-    fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = done("Flares to friends are not available here.")
+    /** [to] holds the ids of the chosen friends; null means all friends. */
+    fun postFriendsFlare(kind: FlareKind, data: ByteArray, to: List<String>?, done: (String?) -> Unit) = done("Flares to friends are not available here.")
+    /** Why a flare cannot go to [to], or null. Asked before any part of a post is sent. */
+    fun friendsFlareRefusal(to: List<String>?): String? = null
     /** Sends a flare to the phones linked now over the mesh. */
     fun postNearbyFlare(kind: FlareKind, data: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) = done(FlareHost.NOT_AVAILABLE)
     /** Nearby messaging is running only for a pairing in progress. */
@@ -193,7 +196,13 @@ private fun rememberSecureAppHost(
             override val searching get() = secure.searching
             override val status get() = secure.status
             override val meshEnabled get() = secure.meshEnabled
-            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = secure.postFriendsFlare(kind, data, done)
+            // CHOSEN FRIENDS, TO BE JOINED UP: the engine can only send to every friend, so a list is refused and never widened.
+            // Replace these two when SecureModel.postFriendsFlare takes the list.
+            override fun friendsFlareRefusal(to: List<String>?) = if (to == null) null else "Choosing friends isn't ready yet."
+            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, to: List<String>?, done: (String?) -> Unit) {
+                val refusal = friendsFlareRefusal(to)
+                if (refusal != null) done(refusal) else secure.postFriendsFlare(kind, data, done)
+            }
             override fun postNearbyFlare(kind: FlareKind, data: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) = secure.postNearbyFlare(kind, data, capturedAtElapsed, done)
             override val pairingOnly get() = secure.pairingOnly
             override val localPeers get() = secure.localPeers
@@ -960,7 +969,9 @@ internal fun YapAppContent(
         reply = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" },
         say = { message -> scope.launch { chatsSnackbar.currentSnackbarData?.dismiss(); chatsSnackbar.showSnackbar(message) } },
         myAvatar = { size -> YapAvatar(host.myName, size = size, tint = avatarColour(host.myColour), photo = host.myPhoto, avatar = host.myAvatar) },
-        postToFriends = { kind, data, done -> host.postFriendsFlare(kind, data, done) },
+        friends = flareFriends(snapshot.contacts) { avatarOf(it) },
+        friendsRefusal = host::friendsFlareRefusal,
+        postToFriends = { kind, data, to, done -> host.postFriendsFlare(kind, data, to, done) },
         postNearby = { kind, data, captured, done -> host.postNearbyFlare(kind, data, captured, done) },
         mayOpenFromNotification = { screen == "chats" }
     )

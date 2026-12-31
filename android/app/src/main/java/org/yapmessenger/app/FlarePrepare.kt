@@ -60,13 +60,13 @@ import java.util.concurrent.CancellationException
 
 /*
  * Between the camera and posting. The camera hands over an original (a full still, or a high-quality master clip) that must never be
- * sent: it is too big, and a still carries the camera's details. When the person taps Post, the finished file is made from it here, with
+ * sent: it is too big, and a still carries the camera's details. When the person taps send, the finished file is made from it here, with
  * the caption drawn on, and only that finished file is read for sending. Both are deleted when the draft goes away.
  */
 internal object FlareOutgoing {
-    const val NO_SPACE = "Your phone is out of space. Free some up, then tap Post again."
-    const val PHOTO_FAILED = "That photo couldn't be made ready. Tap Post to try again."
-    const val CLIP_FAILED = "That clip couldn't be made ready. Tap Post to try again."
+    const val NO_SPACE = "Your phone is out of space. Free some up, then tap send again."
+    const val PHOTO_FAILED = "That photo couldn't be made ready. Tap send to try again."
+    const val CLIP_FAILED = "That clip couldn't be made ready. Tap send to try again."
     const val PHOTO_TOO_BIG = "That photo has too much detail to fit a flare. Take another one."
     const val CLIP_TOO_BIG = "That clip wouldn't fit a flare. Take a shorter one, or a photo."
 
@@ -157,8 +157,8 @@ internal class FlarePrepare(private val scope: CoroutineScope, private val draft
 }
 
 /**
- * The post screen's hold on a draft: it shows progress with a way to cancel while the finished file is made, stops if Yap is left, and
- * deletes the draft's files when the screen goes, however that happens.
+ * The post screen's hold on a draft: it stops the preparing if Yap is left, and deletes the draft's files when the screen goes,
+ * however that happens. The audience sheet shows the progress and the way to cancel.
  */
 @Composable
 internal fun rememberFlarePrepare(draft: FlareDraft, codecs: () -> List<ClipVideo> = FlareOutgoing::codecs): FlarePrepare {
@@ -168,37 +168,12 @@ internal fun rememberFlarePrepare(draft: FlareDraft, codecs: () -> List<ClipVide
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, state) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) state.cancel("Stopped because you left Yap. Tap Post to try again.")
+            if (event == Lifecycle.Event.ON_STOP) state.cancel("Stopped because you left Yap. Tap send to try again.")
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    FlarePrepareDialog(state, draft.kind)
     return state
-}
-
-@Composable
-private fun FlarePrepareDialog(state: FlarePrepare, kind: FlareKind) {
-    if (!state.busy) return
-    // The keyboard is put away, so that the progress and Cancel are in view.
-    val focus = LocalFocusManager.current
-    DisposableEffect(Unit) { focus.clearFocus(); onDispose {} }
-    AlertDialog(
-        onDismissRequest = { state.cancel() },
-        properties = DialogProperties(dismissOnClickOutside = false),
-        modifier = Modifier.testTag("flare-preparing"),
-        title = { Text(if (kind == FlareKind.Clip) "Getting your clip ready" else "Getting your photo ready") },
-        text = {
-            Column {
-                Text("It hasn't been posted yet.")
-                Spacer(Modifier.height(12.dp))
-                if (kind == FlareKind.Clip) LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { state.cancel() }, Modifier.heightIn(min = 48.dp).testTag("flare-preparing-cancel")) { Text("Cancel") } }
-    )
 }
 
 /** The draft's preview picture, loaded off the main thread. */
@@ -207,22 +182,4 @@ internal fun rememberFlarePreview(draft: FlareDraft): Bitmap? {
     var bitmap by remember(draft) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(draft) { bitmap = withContext(Dispatchers.IO) { FlareOutgoing.preview(draft) } }
     return bitmap
-}
-
-/** The caption field, its two buttons to move the band, and the count. The same for photos and clips. */
-@Composable
-internal fun FlareCaptionEditor(caption: String, onCaption: (String) -> Unit, position: Float, onPosition: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f).clip(YapShapes.Medium).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            if (caption.isEmpty()) Text("Add a caption", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodyLarge)
-            BasicTextField(
-                caption, { onCaption(FlareCaptions.limit(it.replace('\n', ' '))) }, maxLines = 2,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Lime),
-                modifier = Modifier.fillMaxWidth().testTag("flare-caption").semantics { contentDescription = "Caption" }
-            )
-        }
-        IconButton(onClick = { onPosition((position - 0.1f).coerceAtLeast(0f)) }, Modifier.size(48.dp).testTag("flare-caption-up")) { Icon(Icons.Default.KeyboardArrowUp, "Move the caption up", tint = Color.White) }
-        IconButton(onClick = { onPosition((position + 0.1f).coerceAtMost(1f)) }, Modifier.size(48.dp).testTag("flare-caption-down")) { Icon(Icons.Default.KeyboardArrowDown, "Move the caption down", tint = Color.White) }
-    }
-    Text("${FlareCaptions.count(caption)} of ${FlareCaptions.MAX_CHARS}. Drag the picture to move the caption.", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
 }

@@ -121,3 +121,5 @@ Flare has no tab of its own (31 December 2026). It lives in a row of circles on 
 - One circle for each friend with a live flare: lime ring while one is unseen, quiet grey when all are seen.
 
 The row is hidden in the archive, while searching and whenever Flare is off. Watching is full screen, with a bar for each flare: tap the right half for the next, the left half for the previous one, and press and hold to pause. With TalkBack on nothing moves on by itself. The Flare page holds only the switch, "Hide me now" and the Enhanced security notice, and is also reached from Settings.
+
+The camera has one button: tap for a photo, hold for a clip, with a lime ring running round it over the 15 seconds and the seconds written above. The preview is fitted with rounded corners, never cropped, so what is shown is what is saved; a clip's picture is a different shape from a photo's, so the preview changes shape as recording starts. The picture to be posted fills the screen, the caption is typed and dragged on it, and one lime send button opens a sheet like Forward's: Public flare, Your friends and each friend by name, all unticked to begin with.
