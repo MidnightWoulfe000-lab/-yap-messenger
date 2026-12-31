@@ -213,13 +213,30 @@ class FlareModelTest {
         assertEquals(1, s.visible().size)
     }
 
-    @Test fun theDotShowsNewFlaresUntilTheyAreLookedAt() {
+    @Test fun eachFlareIsNewUntilItHasItselfBeenLookedAt() {
         val s = session(); s.switchOn(true)
-        assertEquals(0, s.unseen())
         s.receive(nearby("a")); s.receive(friend("b"))
-        assertEquals(2, s.unseen())
-        s.markSeen(); assertEquals(0, s.unseen())
-        s.receive(nearby("c")); assertEquals(1, s.unseen())
+        assertEquals(setOf("a", "b"), s.stories().unseen)
+        s.markSeen("a")
+        assertTrue(s.isSeen("a")); assertFalse(s.isSeen("b"))
+        assertEquals(setOf("b"), s.stories().unseen)
+        s.receive(nearby("c"))
+        assertEquals(setOf("b", "c"), s.stories().unseen)
+    }
+
+    @Test fun seenIdsAreForgottenWhenTheirFlaresGo() {
+        val s = session(); s.switchOn(true)
+        fun seenOnes() { listOf(nearby("n"), friend("f"), friend("g")).forEach { s.receive(it); s.markSeen(it.id) } }
+        seenOnes()
+        clock += FlareRules.NEARBY_LIFE_MS; s.tick(true)
+        assertFalse("expired", s.isSeen("n"))
+        s.drop(setOf("f")); assertFalse("gone from the endpoint", s.isSeen("f"))
+        assertTrue(s.isSeen("g"))
+        s.hideMeNow(); assertFalse(s.isSeen("g"))
+        s.switchOn(true); seenOnes()
+        s.dropNearby(setOf("n")); assertFalse("deleted by the engine", s.isSeen("n"))
+        secure = true; s.tick(true); assertFalse(s.isSeen("f"))
+        s.markSeen("never held"); assertFalse(s.isSeen("never held"))
     }
 
     @Test fun onlyFriendsFlaresRaiseAnAlert() {

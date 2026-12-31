@@ -59,7 +59,9 @@ internal fun SettingsScreen(
     myAvatar: AvatarSpec? = null,
     openProfile: () -> Unit = {},
     /** Opens Add a friend: from the pull-down panel and a screen-reader action. Null means no pull-down. */
-    addFriend: (() -> Unit)? = null
+    addFriend: (() -> Unit)? = null,
+    /** Opens the Flare page. Null where Flare is not shown. */
+    openFlare: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -164,6 +166,10 @@ internal fun SettingsScreen(
                     if (!inPreview) {
                         HorizontalDivider(color = YapSheetPalette.SheetDivider)
                         YapSheetActionRow("Notifications", "Messages and group join requests", Icons.Outlined.NotificationsNone, onClick = { open("Notifications") })
+                    }
+                    if (openFlare != null) {
+                        HorizontalDivider(color = YapSheetPalette.SheetDivider)
+                        YapSheetActionRow("Flare", "On or off, and Hide me now", Icons.Outlined.Bolt, onClick = openFlare)
                     }
                     HorizontalDivider(color = YapSheetPalette.SheetDivider)
                     YapSheetActionRow("Appearance", "Dark mode and reduce motion", Icons.Outlined.DarkMode, onClick = { open("Appearance") })

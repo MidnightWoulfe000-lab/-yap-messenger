@@ -300,3 +300,7 @@ These answer section 7 of [the engine spec](flare-engine-spec-v1.md) (v2) and ar
   format and `SecureModel.kt` glue; (3) mesh wiring in `MeshHub.kt`, `LocalMesh.kt`,
   `SecureModel.kt` and `NativeBridge.kt` as listed in the spec, section 5. Flare stays debug-only
   until the cryptographic review.
+
+### 31 December 2026: a story row in place of the tab
+
+**Owner decision:** flares appear as a row of circles at the top of Chats, in place of the Flare tab. Where this document says "Flare tab", read the story row, the full-screen viewer and the Flare page. How flares are sent, limited, encrypted and expired is unchanged. Replies are still only on friends' flares.

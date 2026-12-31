@@ -163,8 +163,8 @@ internal enum class ScreenMove { Sibling, Push, Pop }
  */
 internal fun screenLevel(screen: String): Int = when (screen) {
     "chats" -> 0
-    "settings", "conversation", "group_join", "group_create", "flare" -> 1
-    "network", "pairing", "profile", "preference", "details", "group", "contact_identity" -> 2
+    "settings", "conversation", "group_join", "group_create" -> 1
+    "network", "pairing", "profile", "preference", "details", "group", "contact_identity", "flare" -> 2
     "connections", "licences", "relays", "group_settings", "group_edit", "group_invite", "backup" -> 3
     "wakeups", "advanced_connections" -> 4
     else -> 0

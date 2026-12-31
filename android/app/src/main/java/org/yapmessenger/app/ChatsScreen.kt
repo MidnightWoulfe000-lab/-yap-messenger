@@ -113,10 +113,10 @@ internal fun ChatsScreen(
     meshActive: Boolean = false,
     openProfile: () -> Unit = {},
     openNetwork: () -> Unit = {},
-    /** The Flare tab: shown only when [flareShown], with a dot while there are flares not yet looked at. */
-    flareShown: Boolean = false,
-    flareDot: Boolean = false,
-    openFlare: () -> Unit = {},
+    /** The Flare circles above the search box; null hides them. */
+    flare: FlareRowModel? = null,
+    /** Where short messages are shown. Passed in so that other parts of the app can speak here. */
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
     dismissWaiting: (String) -> Unit = {},
     prefs: ChatPrefs = remember { ChatPrefs() },
     clearHistory: ((List<String>) -> Unit)? = null,
@@ -137,7 +137,6 @@ internal fun ChatsScreen(
     var selectedRaw by rememberSaveable(preview) { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
     var muteMenu by remember { mutableStateOf(false) }
-    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val motion = yapMotionAllowed()
     val archivedIds = prefs.archivedIds()
@@ -198,27 +197,6 @@ internal fun ChatsScreen(
                 Box(Modifier.weight(1f)) {
                     Wordmark(46.dp)
                 }
-                if (!showArchived && flareShown) {
-                    Box(Modifier.size(48.dp)) {
-                        Surface(
-                            onClick = openFlare,
-                            shape = CircleShape,
-                            color = YapSheetPalette.StageCard,
-                            modifier = Modifier.size(48.dp).border(1.dp, if (flareDot) Lime.copy(alpha = 0.45f) else YapSheetPalette.StageBorder, CircleShape)
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Outlined.Bolt,
-                                    contentDescription = if (flareDot) "Flare, new flares" else "Flare",
-                                    tint = if (flareDot) Lime else YapSheetPalette.StageMuted,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        if (flareDot) Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp).size(10.dp).clip(CircleShape).background(Coral).testTag("flare-dot"))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                }
                 if (!showArchived) {
                     val statusLine = if (preview) "3 sample devices" else meshLine
                     val meshDescription = "Mesh activity: " + (if (statusLine.isNotBlank()) statusLine else if (meshActive) "mesh is on" else "mesh is off")
@@ -256,6 +234,13 @@ internal fun ChatsScreen(
                     }
                 }
             }
+
+            // Flare circles, on the dark stage so that the rings stand out. They stay above the list like the search box, and make
+            // way while searching, when the keyboard needs the room.
+            if (!showArchived && flare != null && !searchFocused && query.isBlank()) FlareStoryRow(
+                flare, myName, myColour, myPhoto, myAvatar,
+                friendChat = { id -> chats.firstOrNull { it.id == "secure:$id" } }
+            )
 
             // Rounded sheet below
             YapSheetSurface(showHandle = false, rise = false, modifier = Modifier.weight(1f)) {
