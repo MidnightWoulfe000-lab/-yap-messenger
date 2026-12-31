@@ -209,8 +209,10 @@ internal class MeshHub(
         }
         val now = elapsed()
         peersSnapshot().forEach { peer ->
+            // Read once: a write that finishes between two reads would leave 0 here and look stalled for ever.
+            val writeStarted = peer.writeStarted
             if (now - peer.lastRead > idleTimeoutMs) peer.close("nothing received for ${idleTimeoutMs / 1000} s")
-            else if (peer.writeStarted > 0 && now - peer.writeStarted > (if (peer.writingFlare) FLARE_STALL_MS else MESSAGE_STALL_MS))
+            else if (writeStarted > 0 && now - writeStarted > (if (peer.writingFlare) FLARE_STALL_MS else MESSAGE_STALL_MS))
                 peer.close(if (peer.writingFlare) "a Flare write stalled for 8 s" else "a write stalled for 20 s")
             else if (now - peer.lastWrite > keepaliveMs) peer.send(MeshFrames.KEEPALIVE, ByteArray(0))
         }

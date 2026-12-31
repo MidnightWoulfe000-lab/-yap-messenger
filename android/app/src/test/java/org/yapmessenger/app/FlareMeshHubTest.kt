@@ -249,7 +249,11 @@ class FlareMeshHubTest {
 
     @Test fun noMessageIsLostBetweenSendingAndTheTokenBeingFreed() {
         val links = Links()
-        val remote = Remote(hub(links))
+        val hub = hub(links)
+        val remote = Remote(hub)
+        // The hub refuses a message when its 128 drain tasks are full, for the outbox to retry. This test has no outbox,
+        // so it keeps clear of that limit, which a busy computer can otherwise reach.
+        val drains = MeshHub::class.java.getDeclaredField("writes").apply { isAccessible = true }.get(hub) as java.util.concurrent.ThreadPoolExecutor
         var sent = 0
         repeat(1_500) { round ->
             // The holder is in turn a message drain and a Flare writer.
@@ -257,7 +261,7 @@ class FlareMeshHubTest {
             remote.peer.send(MeshFrames.ENVELOPE, envelope()); sent++
             if (round % 3 == 0) Thread.yield()
             if (round % 2 == 1) { remote.peer.send(MeshFrames.ACK, ByteArray(9)) }
-            waitFor { remote.peer.queuedMessages().first < 8 && links.written.size >= round / 2 }
+            waitFor { drains.queue.size < 64 && remote.peer.queuedMessages().first < 8 && links.written.size >= round / 2 }
         }
         waitFor(20_000) { remote.of(MeshFrames.ENVELOPE).size == sent && remote.of(MeshFrames.FLARE_CHUNK).size == 750 }
         assertEquals(0 to 0, remote.peer.queuedMessages())
