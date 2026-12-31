@@ -85,6 +85,8 @@ class YapUiTest {
         return other to other.call("view").getJSONObject("view").getJSONObject("offer").getString("qr")
     }
 
+    // Invites to a new group and goes back first: leaving the invitation screen once left this phone's code marked
+    // as that invitation, and the scan was then refused.
     // The scan from "Join a group" is a group-join scan: the engine lists a join attempt. (It reserves this
     // phone's code for ten minutes, so it runs last; the plain-scan case is tested in the engine.)
     @Test fun zzScanningFromJoinAGroupMakesAGroupJoinAttempt() {
@@ -92,7 +94,19 @@ class YapUiTest {
         val model = SecureModel.get(app)
         val (other, qr) = otherPhonesCode()
         try {
-            compose.onNodeWithText("Join a group").performClick()
+            if (compose.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithContentDescription("New chat").performClick()
+                compose.onNodeWithText("New group").performClick()
+            } else compose.onNodeWithText("Start a group").performScrollTo().performClick()
+            compose.onNodeWithText("Group name").performTextInput("Invited group")
+            compose.onNodeWithText("Create group").performScrollTo().performClick()
+            compose.waitUntil(20_000) { compose.onAllNodesWithText("Invite to Group").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Your Yap pairing code", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            back()
+            if (compose.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithContentDescription("New chat").performClick()
+                compose.onNodeWithText("Join a group").performClick()
+            } else compose.onNodeWithText("Join a group").performScrollTo().performClick()
             compose.onNode(hasText("Scan the group invite") and hasClickAction()).assertIsDisplayed()
             compose.runOnUiThread { model.scannedQr = qr }
             // Scanning may raise the system's nearby-devices permission dialog, which hides the
