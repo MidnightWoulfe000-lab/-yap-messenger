@@ -399,6 +399,29 @@ class FlareClipCaptionTest {
         assertEquals(listOf(source.name), files())
     }
 
+    /**
+     * A real player that is not ready for half a second, as a large clip on a busy phone may not be. A small clip here is prepared
+     * before the screen's next frame, which would hide a start asked for too early.
+     */
+    private class SlowToPrepare : android.media.MediaPlayer() {
+        override fun prepareAsync() {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { super.prepareAsync() } }, 500)
+        }
+    }
+
+    @Test fun theClipOnTheScreenReallyPlaysAndStopsWhileYapIsNotInFront() {
+        val source = master(seconds = 3)
+        val draft = FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())
+        var player: android.media.MediaPlayer? = null
+        compose.setContent { YapTheme { FlarePostScreen(draft, { _, _, _, _ -> }, {}, clipPlayer = { SlowToPrepare().also { player = it } }) } }
+        fun playing() = runCatching { player?.isPlaying == true }.getOrDefault(false)
+        compose.waitUntil(15_000) { playing() && player!!.currentPosition > 300 }
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        compose.waitUntil(15_000) { !playing() }
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitUntil(15_000) { playing() }
+    }
+
     @Test fun cancelStopsTheWorkAndPostsNothing() {
         val source = master(1280, 720, seconds = 8)
         var posted = false

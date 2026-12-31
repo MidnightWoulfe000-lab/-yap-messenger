@@ -428,6 +428,23 @@ class FlareUiTest {
         assertTrue(s.ownPosts().isEmpty())
     }
 
+    @Test fun theCirclesStayEvenlySpacedOnceThereIsABadgeAndTheTargetsDoNotOverlap() {
+        val s = session()
+        s.receive(friend("m1"))
+        chats(s)
+        fun bounds(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+        fun gap() = (bounds("flare-story-maya").left - bounds("flare-story-own").right).value
+        assertEquals("nothing of your own", 6f, gap(), 1f)
+        compose.onNodeWithTag("flare-story-own").performClick()
+        postOne()
+        compose.waitUntil(10_000) { s.ownPosts().size == 1 }
+        assertEquals("with the badge", 6f, gap(), 1f)
+        val own = bounds("flare-story-own")
+        val add = bounds("flare-story-add")
+        assertTrue("the circle keeps 48 dp above the badge", (add.top - own.top).value >= 47.5f)
+        assertTrue("the badge stays inside its own column", add.right.value <= own.right.value + 0.5f && add.left.value >= own.left.value - 0.5f)
+    }
+
     @Test fun thePlusBadgeOpensTheCameraOnceYouHaveFlares() {
         val s = session()
         chats(s)

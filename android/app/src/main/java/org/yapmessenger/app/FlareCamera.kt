@@ -57,6 +57,8 @@ internal class FlareCamera(
     /** The size of the preview's buffers now: what the screen's shape is taken from. */
     var size: Size = Size(640, 480); private set
     @Volatile private var closed = false
+    /** The camera is open and ours: false once Android has taken it away. */
+    val alive: Boolean get() = !closed && device != null
     /** Told about each preview result while a still is waiting for focus and exposure. */
     @Volatile private var watching: ((CaptureResult) -> Unit)? = null
     private var previewRequest: CaptureRequest.Builder? = null
@@ -88,7 +90,8 @@ internal class FlareCamera(
             size = photoPreview
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) { if (closed) camera.close() else { device = camera; startPreview(onReady) } }
-                override fun onDisconnected(camera: CameraDevice) { camera.close(); device = null }
+                // Another app, or Android itself, has taken the camera.
+                override fun onDisconnected(camera: CameraDevice) { camera.close(); device = null; if (!closed) this@FlareCamera.onError("The camera stopped.") }
                 override fun onError(camera: CameraDevice, error: Int) { camera.close(); device = null; this@FlareCamera.onError("The camera could not start.") }
             }, handler)
         } catch (_: CameraAccessException) { onError("The camera could not start.") } catch (_: SecurityException) { onError("Allow the camera to take a flare.") }
@@ -255,7 +258,13 @@ internal class FlareCamera(
                 }
                 override fun onConfigureFailed(s: CameraCaptureSession) { if (recorder === r) onError("The clip could not start.") }
             }, handler)
-        } catch (_: Exception) { releaseRecorder(); onError("The clip could not start.") }
+        } catch (_: Exception) {
+            releaseRecorder()
+            // The preview's session has gone already, so it is set up again.
+            clipMode = false; size = photoPreview
+            startPreview {}
+            onError("The clip could not start.")
+        }
     }
 
     /** Stops recording. Returns the moment it stopped (the clip counts as taken then) or null when nothing usable was recorded. */

@@ -52,6 +52,17 @@ class FlareCameraTest {
         assertTrue(FlareImage.isSimpleWebp(FlareOutgoing.file(draft).readBytes()))
     }
 
+    @Test fun afterLeavingYapTheCameraOpensAgainAndStillTakesAPhoto() {
+        open()
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        Thread.sleep(3_000)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitUntil(15_000) { runCatching { compose.onNodeWithTag("flare-shutter").assertIsEnabled() }.isSuccess }
+        compose.onNodeWithTag("flare-shutter").performClick()
+        compose.waitUntil(15_000) { taken != null }
+        assertEquals("a real still from the reopened camera", 0xFF.toByte(), taken!!.file.readBytes()[0])
+    }
+
     @Test fun aClipIsRecordedAsAMasterAndMadeIntoAFlare() {
         open()
         compose.onNodeWithTag("flare-shutter").performTouchInput { down(center) }

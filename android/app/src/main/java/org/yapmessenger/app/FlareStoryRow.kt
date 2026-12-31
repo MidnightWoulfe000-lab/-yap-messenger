@@ -59,9 +59,11 @@ private const val PictureSize = 54
 private val NewRing = 3.dp
 private val SeenRing = 1.5.dp
 private val NameWidth = 72.dp
-/** Where the plus badge's 48 dp target starts, from the circle's left and top: the circle keeps 48 dp of its own. */
-private val BadgeLeft = 48.dp
-private val BadgeTop = 30.dp
+/**
+ * The plus badge's 48 dp target sits below the circle's own: the circle keeps the top 48 dp, and the badge takes the 48 dp under it,
+ * against the right edge. Nothing reaches outside the circle's column, so the circles stay evenly spaced.
+ */
+private val BadgeTop = 48.dp
 private val BadgeTarget = 48.dp
 private val BadgeSize = 24.dp
 
@@ -138,12 +140,10 @@ private fun Story(name: String, description: String, tag: String, width: Dp, uns
 @Composable
 private fun OwnCircle(model: FlareRowModel, width: Dp, myName: String, myColour: Color, myPhoto: ImageBitmap?, myAvatar: AvatarSpec?) {
     val own = model.stories.own
-    val circleLeft = (width - CircleSize) / 2
     val description = if (own == null) "Your flare, take a photo or clip"
         else "Your flare, watch your ${own.posts.size} ${if (own.posts.size == 1) "flare" else "flares"}"
     val tap = { if (own == null) model.openCamera() else model.open(OwnStoryKey) }
-    // The extra room is only needed once the badge is a target of its own.
-    Box(Modifier.width(if (own == null) width else max(width, circleLeft + BadgeLeft + BadgeTarget))) {
+    Box(Modifier.width(width)) {
         Column(
             Modifier.width(width)
                 .combinedClickable(role = Role.Button, onClickLabel = if (own == null) "Open the camera" else "Watch",
@@ -166,7 +166,7 @@ private fun OwnCircle(model: FlareRowModel, width: Dp, myName: String, myColour:
         }
         // With nothing posted the badge only marks the circle; with flares of your own it is the way to the camera.
         Box(
-            Modifier.offset(x = circleLeft + BadgeLeft, y = BadgeTop).size(BadgeTarget)
+            Modifier.offset(x = width - BadgeTarget, y = BadgeTop).size(BadgeTarget)
                 .then(
                     if (own == null) Modifier
                     else Modifier.clickable(role = Role.Button, onClickLabel = "Open the camera", onClick = model.openCamera)
@@ -174,7 +174,8 @@ private fun OwnCircle(model: FlareRowModel, width: Dp, myName: String, myColour:
                 )
         ) {
             Box(
-                Modifier.offset(y = 6.dp).size(BadgeSize).background(Lime, CircleShape).border(2.dp, YapSheetPalette.StageInk, CircleShape),
+                // At the circle's lower right, wherever the circle sits in a column widened by large text.
+                Modifier.offset(x = BadgeTarget - BadgeSize - (width - CircleSize) / 2 + 4.dp, y = (-4).dp).size(BadgeSize).background(Lime, CircleShape).border(2.dp, YapSheetPalette.StageInk, CircleShape),
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Rounded.Add, null, tint = Ink, modifier = Modifier.size(18.dp)) }
         }

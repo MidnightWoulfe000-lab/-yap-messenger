@@ -33,6 +33,14 @@ internal interface FlareCaptureDevice {
     val aspect: Float
     /** There is a camera on each side of the phone. */
     val canSwitch: Boolean
+    /** What is wrong with the camera, in words for the person, or empty. */
+    val problem: String
+    /** Lets go of the camera while Yap is out of sight, as Android would take it anyway. */
+    fun stop()
+    /** Opens it again. Also used before the preview exists, when it does nothing. */
+    fun start()
+    /** Tries again after [problem]. */
+    fun retry()
     @Composable fun Preview(modifier: Modifier)
     fun switch()
     fun takePhoto(done: (FlareDraft?, String?) -> Unit)
@@ -99,7 +107,38 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
     /** The file the clip in progress is writing to. */
     private var clip: File? = null
     private var failed: ((String) -> Unit)? = null
-    var problem by mutableStateOf("")
+    override var problem by mutableStateOf(""); private set
+    private var view: TextureView? = null
+    private var stopped = false
+
+    /** A camera that has been replaced or closed is not listened to: its answers are about something that has gone. */
+    private fun open(texture: TextureView) {
+        problem = ""; ready = false
+        lateinit var made: FlareCamera
+        made = FlareCamera(texture.context, texture, video, { message -> texture.post { if (camera === made) trouble(message) } }, front)
+        camera = made
+        made.open { if (camera === made) { turn(texture, texture.width, texture.height); shape(); ready = true } }
+    }
+
+    private fun trouble(message: String) {
+        val clipFailed = failed
+        // A clip that could not be made leaves a working camera; anything else leaves none until it is opened again.
+        if (clipFailed == null || camera?.alive != true) { ready = false; problem = message }
+        clipFailed?.invoke(message)
+    }
+
+    private fun release() { dropClip(); camera?.close(); camera = null; ready = false; problem = "" }
+
+    override fun stop() { stopped = true; release() }
+
+    override fun start() {
+        stopped = false
+        // The preview's surface may have lived through it, and then nothing else would say to open the camera.
+        val texture = view ?: return
+        if (camera == null && texture.isAvailable) open(texture)
+    }
+
+    override fun retry() { release(); start() }
 
     private fun shape() {
         val size = camera?.size ?: return
@@ -115,12 +154,14 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
                     TextureView(ctx).apply {
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) {
-                                val made = FlareCamera(ctx, this@apply, video, { message -> post { problem = message; failed?.invoke(message) } }, front)
-                                camera = made
-                                made.open { turn(this@apply, width, height); shape(); ready = true }
+                                view = this@apply
+                                if (!stopped) { camera?.close(); open(this@apply) }
                             }
                             override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = turn(this@apply, w, h)
-                            override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
+                            override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
+                                if (view === this@apply) { release(); view = null }
+                                return true
+                            }
                             override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
                         }
                     }
@@ -146,7 +187,7 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
         view.setTransform(matrix)
     }
 
-    override fun switch() { close(); front = !front }
+    override fun switch() { release(); view = null; front = !front }
 
     override fun takePhoto(done: (FlareDraft?, String?) -> Unit) {
         val cam = camera ?: return done(null, "The camera isn't ready yet.")
@@ -184,7 +225,7 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
         file.delete()
     }
 
-    override fun close() { dropClip(); camera?.close(); camera = null; ready = false }
+    override fun close() { release(); view = null }
 }
 
 @Composable

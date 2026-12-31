@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -47,6 +48,10 @@ import kotlinx.coroutines.delay
 
 /** How often the ring is redrawn while recording. */
 private const val RingFrameMs = 33L
+/** Narrow enough for the capture row to sit within the preview on a small screen with large text. */
+private val ShutterGap = 16.dp
+/** Solid, so that a round control reads as a whole circle over a picture, the dark around it or both. */
+internal val FlareControlFill = Color.White.copy(alpha = 0.14f).compositeOver(Ink)
 
 /**
  * Yap's own camera for Flare, with one button: tap it for a photo, hold it for a clip of up to 15 seconds where the phone has a
@@ -112,6 +117,9 @@ internal fun FlareCaptureScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) latest(control.cancel())
             if (event == Lifecycle.Event.ON_RESUME) permissions.refresh()
+            // Stop rather than pause: a permission question only pauses, and the preview stays behind it.
+            if (event == Lifecycle.Event.ON_STOP) { control.photoDone(); device.stop() }
+            if (event == Lifecycle.Event.ON_START) device.start()
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
@@ -121,7 +129,7 @@ internal fun FlareCaptureScreen(
     Box(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.testTag("flare-capture")) {
         Box(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding().navigationBarsPadding()) {
             val close = @Composable {
-                IconButton(onClick = leave, Modifier.padding(8.dp).size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
+                IconButton(onClick = leave, Modifier.padding(8.dp).size(48.dp).clip(CircleShape).background(FlareControlFill)) {
                     Icon(Icons.Default.Close, "Close the camera", tint = Color.White)
                 }
             }
@@ -138,17 +146,23 @@ internal fun FlareCaptureScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val overPicture = Modifier.clip(YapShapes.Small).background(Ink.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 8.dp)
-                        if (message.isNotEmpty()) Text(
-                            message, color = Color.White, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                        val words = message.ifEmpty { device.problem }
+                        if (words.isNotEmpty()) Text(
+                            words, color = Color.White, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
                             modifier = overPicture.testTag("flare-capture-error").semantics { liveRegion = LiveRegionMode.Polite }
                         )
+                        if (device.problem.isNotEmpty()) Button(
+                            onClick = { message = ""; device.retry() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink), shape = YapShapes.Medium,
+                            modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("flare-camera-retry")
+                        ) { Text("Try again") }
                         if (recording) Text(
                             "${recordedMs / 1000} s of ${FlareRules.CLIP_MAX_SECONDS} s", color = Color.White, style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.padding(top = 8.dp).then(overPicture).testTag("flare-capture-seconds")
                         )
                         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.size(56.dp))
-                            Spacer(Modifier.width(32.dp))
+                            Spacer(Modifier.width(ShutterGap))
                             Box(Modifier.background(Ink.copy(alpha = 0.45f), CircleShape)) {
                                 Shutter(
                                     phase = phase, enabled = device.ready && phase != CapturePhase.TakingPhoto, motion = motion,
@@ -157,10 +171,10 @@ internal fun FlareCaptureScreen(
                                     release = { held -> latest(control.release(held)) }, cancel = { latest(control.cancel()) }
                                 )
                             }
-                            Spacer(Modifier.width(32.dp))
+                            Spacer(Modifier.width(ShutterGap))
                             if (device.canSwitch && !recording) IconButton(
                                 onClick = { message = ""; device.switch() },
-                                Modifier.size(56.dp).clip(CircleShape).background(Ink.copy(alpha = 0.6f)).testTag("flare-switch-camera")
+                                Modifier.size(56.dp).clip(CircleShape).background(FlareControlFill).testTag("flare-switch-camera")
                             ) { Icon(Icons.Outlined.Cameraswitch, "Switch camera", tint = Color.White) }
                             else Spacer(Modifier.size(56.dp))
                         }

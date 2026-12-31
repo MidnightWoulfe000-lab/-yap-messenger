@@ -80,7 +80,9 @@ internal fun FlarePostScreen(
     elapsed: () -> Long = SystemClock::elapsedRealtime,
     /** The post is on its way to chosen friends and their answer is awaited: nothing can be changed meanwhile. */
     sending: Boolean = false,
-    codecs: () -> List<ClipVideo> = FlareOutgoing::codecs
+    codecs: () -> List<ClipVideo> = FlareOutgoing::codecs,
+    /** The player for the clip on this screen; tests watch the one they give. */
+    clipPlayer: () -> MediaPlayer = ::MediaPlayer
 ) {
     var audience by remember(draft) { mutableStateOf(FlareAudience()) }
     var caption by remember(draft) { mutableStateOf("") }
@@ -123,7 +125,7 @@ internal fun FlarePostScreen(
                     ) {
                         Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                         // The clip plays over its first frame. It stops while the finished file is made, so as not to compete for the decoder.
-                        if (draft.kind == FlareKind.Clip && !prepare.busy) ClipLoop(draft, sound, caption, position, picture.width, picture.height)
+                        if (draft.kind == FlareKind.Clip && !prepare.busy) ClipLoop(draft, sound, caption, position, picture.width, picture.height, clipPlayer)
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -168,7 +170,7 @@ internal fun FlarePostScreen(
 @Composable
 private fun OverPicture(onClick: () -> Unit, label: String, tag: String, content: @Composable () -> Unit) {
     Box(
-        Modifier.padding(4.dp).defaultMinSize(48.dp, 48.dp).clip(CircleShape).background(Ink.copy(alpha = 0.6f))
+        Modifier.padding(4.dp).defaultMinSize(48.dp, 48.dp).clip(CircleShape).background(FlareControlFill)
             .clickable(role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) { content() }
@@ -202,31 +204,37 @@ private fun CaptionBar(caption: String, onCaption: (String) -> Unit, up: () -> U
 
 /** A clip playing round and round over its still frame, silent until asked, with the caption drawn over it. */
 @Composable
-private fun ClipLoop(draft: FlareDraft, sound: Boolean, caption: String, position: Float, width: Int, height: Int) {
+private fun ClipLoop(draft: FlareDraft, sound: Boolean, caption: String, position: Float, width: Int, height: Int, newPlayer: () -> MediaPlayer) {
+    // Two names for one player: [player] is what has to be released, [prepared] what may be started or paused. Asking a player to
+    // start while it is still preparing is an error that stops it for good.
     var player by remember(draft) { mutableStateOf<MediaPlayer?>(null) }
+    var prepared by remember(draft) { mutableStateOf<MediaPlayer?>(null) }
     val inFront = rememberInFront()
-    DisposableEffect(draft) { onDispose { runCatching { player?.release() }; player = null } }
-    LaunchedEffect(player, sound) { runCatching { player?.setVolume(if (sound) 1f else 0f, if (sound) 1f else 0f) } }
-    LaunchedEffect(player, inFront) { runCatching { player?.let { if (inFront) it.start() else it.pause() } } }
+    fun release() { prepared = null; runCatching { player?.release() }; player = null }
+    DisposableEffect(draft) { onDispose { release() } }
+    LaunchedEffect(prepared, sound) { runCatching { prepared?.setVolume(if (sound) 1f else 0f, if (sound) 1f else 0f) } }
+    LaunchedEffect(prepared, inFront) { runCatching { prepared?.let { if (inFront) it.start() else if (it.isPlaying) it.pause() } } }
     AndroidView(
         factory = { context ->
             TextureView(context).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
-                        val made = MediaPlayer()
+                        release()
+                        val made = newPlayer()
                         runCatching {
                             made.setDataSource(draft.file.absolutePath)
                             made.setSurface(Surface(texture))
                             made.isLooping = true
-                            made.setOnPreparedListener { it.setVolume(0f, 0f); it.start(); player = it }
+                            // Starting and the volume are left to the effects above, which know what is wanted now.
+                            made.setOnPreparedListener { if (player === it) prepared = it }
                             // A clip that cannot be played here leaves the still frame in view.
-                            made.setOnErrorListener { it, _, _ -> it.reset(); true }
+                            made.setOnErrorListener { it, _, _ -> if (prepared === it) prepared = null; it.reset(); true }
                             made.prepareAsync()
                             player = made
                         }.onFailure { made.release() }
                     }
                     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) {}
-                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { runCatching { player?.release() }; player = null; return true }
+                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { release(); return true }
                     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
                 }
             }
@@ -293,7 +301,8 @@ private fun FlareAudienceSheet(
             }
         }
         // The footer stays put under the list.
-        Column(Modifier.fillMaxWidth().background(YapSheetPalette.SheetSurface).padding(horizontal = 20.dp, vertical = 8.dp)) {
+        // Its ground runs under the navigation buttons and its contents stay above them; with the keyboard up the sheet has used that room already.
+        Column(Modifier.fillMaxWidth().background(YapSheetPalette.SheetSurface).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
             if (problem.isNotEmpty()) Text(
                 problem, color = YapSheetPalette.SheetDanger, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(bottom = 4.dp).testTag("flare-post-message").semantics { liveRegion = LiveRegionMode.Polite }

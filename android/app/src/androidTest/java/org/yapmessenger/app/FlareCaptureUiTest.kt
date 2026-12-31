@@ -32,9 +32,16 @@ class FlareCaptureUiTest {
     private var cancelled = false
 
     private class FakeDevice(private val clock: () -> Long) : FlareCaptureDevice {
-        override var ready = true
+        override var ready by mutableStateOf(true)
         override val aspect = 0.75f
         override val canSwitch = true
+        override var problem by mutableStateOf("")
+        var stops = 0
+        var starts = 0
+        var retries = 0
+        override fun stop() { stops++; dropClip() }
+        override fun start() { starts++ }
+        override fun retry() { retries++; problem = ""; ready = true }
         var switches = 0
         var drops = 0
         var recording = false
@@ -206,6 +213,33 @@ class FlareCaptureUiTest {
         shutter.performKeyInput { pressKey(Key.Enter) }
         compose.waitForIdle()
         assertEquals(FlareKind.Photo, taken!!.kind)
+    }
+
+    @Test fun aCameraThatCannotStartSaysWhyAndCanBeTriedAgain() {
+        show()
+        compose.runOnUiThread { device.ready = false; device.problem = "The camera could not start." }
+        compose.onNodeWithTag("flare-capture-error").assertTextEquals("The camera could not start.")
+        compose.onNodeWithTag("flare-shutter").assertIsNotEnabled()
+        compose.onNodeWithTag("flare-camera-retry").performClick()
+        assertEquals(1, device.retries)
+        compose.onNodeWithTag("flare-capture-error").assertDoesNotExist()
+        compose.onNodeWithTag("flare-camera-retry").assertDoesNotExist()
+        compose.onNodeWithTag("flare-shutter").assertIsEnabled()
+    }
+
+    @Test fun theCameraIsLetGoOutOfSightButNotForAQuestionOnTop() {
+        show()
+        compose.waitForIdle()
+        val starts = device.starts
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals("a pause keeps the preview", 0, device.stops)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        assertEquals(1, device.stops)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(starts + 1, device.starts)
     }
 
     @Test fun switchingCamerasAsksTheDevice() {
