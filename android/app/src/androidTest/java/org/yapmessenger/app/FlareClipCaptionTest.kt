@@ -120,7 +120,9 @@ class FlareClipCaptionTest {
             val index = codec.dequeueOutputBuffer(info, 5_000)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) result = codec.outputFormat
             else if (index >= 0) {
-                if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                // Android 9's sound encoder ends with a leftover buffer stamped 0, which MediaMuxer refuses as out of order.
+                val leftover = out.isNotEmpty() && info.presentationTimeUs == 0L
+                if (info.size > 0 && !leftover && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                     val data = ByteArray(info.size)
                     codec.getOutputBuffer(index)!!.apply { position(info.offset); get(data) }
                     out += MediaCodec.BufferInfo().apply { set(0, info.size, info.presentationTimeUs, info.flags) } to data

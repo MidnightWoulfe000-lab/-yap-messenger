@@ -118,7 +118,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete debug-latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
-          gh release create debug-latest yap-debug-*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "Latest debug build" \
-            --notes "Debug build from commit $GITHUB_SHA ($GITHUB_REF_NAME). Debug build signed with the project's private key; not a production release."
+          # GitHub sometimes answers with a server error after the old release has gone, so try more than once.
+          for attempt in 1 2 3 4 5; do
+            gh release delete debug-latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
+            if gh release create debug-latest yap-debug-*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --title "Latest debug build" \
+              --notes "Debug build from commit $GITHUB_SHA ($GITHUB_REF_NAME). Debug build signed with the project's private key; not a production release."
+            then exit 0; fi
+            echo "::warning::Publishing attempt $attempt failed"
+            sleep $((attempt * 20))
+          done
+          exit 1
