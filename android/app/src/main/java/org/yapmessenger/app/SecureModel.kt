@@ -464,13 +464,18 @@ internal class SecureModel(private val application: Application) {
     private fun wipeFriendsFlares() {
         if (initialized) sendFlarePolicy(FlareFriendsPolicy.hideMeNow) { FlarePrefs.setWipePending(application, false) }
     }
-    /** Posts a photo or clip to every friend. [done] gets null when it was queued, or the reason in plain words. */
-    fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) {
+    /**
+     * Posts a photo or clip to every friend ([to] null) or to exactly the contact ids in [to]. [done] gets null when it was queued,
+     * or the reason in plain words.
+     */
+    fun postFriendsFlare(kind: FlareKind, data: ByteArray, to: List<String>?, done: (String?) -> Unit) {
+        FlareFriendsRecipients.refusal(to)?.let { reason -> main.post { done(reason) }; return }
         val mime = FlareFriendsLimits.mimeFor(kind, data)
         if (mime == null) { main.post { done("That flare is too big to send to friends. People nearby can still get it.") }; return }
         if (!initialized) { main.post { done("Yap is still opening. Try again in a moment.") }; return }
         val args = JSONObject().put("kind", if (kind == FlareKind.Clip) 3 else 1).put("mime", mime)
             .put("data", android.util.Base64.encodeToString(data, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP))
+        FlareFriendsRecipients.put(args, to)
         val ok = submit(silent = true) {
             val error = try { call("flare_post", args); null } catch (e: Exception) { e.message ?: "The flare could not be sent to friends" }
             main.post { done(error) }

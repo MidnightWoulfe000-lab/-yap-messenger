@@ -192,7 +192,7 @@ private fun rememberSecureAppHost(
             override val searching get() = secure.searching
             override val status get() = secure.status
             override val meshEnabled get() = secure.meshEnabled
-            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = secure.postFriendsFlare(kind, data, done)
+            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = secure.postFriendsFlare(kind, data, null, done)
             override fun postNearbyFlare(kind: FlareKind, data: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) = secure.postNearbyFlare(kind, data, capturedAtElapsed, done)
             override val pairingOnly get() = secure.pairingOnly
             override val localPeers get() = secure.localPeers

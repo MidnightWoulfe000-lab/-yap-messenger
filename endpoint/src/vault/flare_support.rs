@@ -47,7 +47,7 @@ pub(super) fn reopen(v: Vault, d: &std::path::Path, db: &str, now: u64) -> Vault
     open(d, db, now)
 }
 
-fn pair(a: &mut Vault, b: &mut Vault, name: &str) {
+pub(super) fn pair(a: &mut Vault, b: &mut Vault, name: &str) {
     // A used offer is gone: each friend needs a new one.
     ok(a, "offer", json!({"force":true}), T0);
     let qr_b = ok(b, "view", json!({}), T0)["view"]["offer"]["qr"].clone();

@@ -36,6 +36,11 @@ const POST_GAP_MS: u64 = 60_000;
 const KEEP_FINISHED: usize = 8;
 /// The most friends a tick starts in one call.
 const START_PER_TICK: usize = 8;
+/// The most entries a post's `to` may list, repeats included: well above the 64 contacts a phone can
+/// hold, and checked before the list is read.
+const TO_MAX: usize = 256;
+/// The refusal for anything in `to` that is not a current friend. It names nobody.
+const NOT_AVAILABLE: &str = "One of the friends you chose is no longer available. Choose again.";
 
 /// What the vault decided about a flare manifest the engine let through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -715,7 +720,44 @@ impl State {
             .collect()
     }
 
-    pub(super) fn flare_post_check(&self, now: u64) -> Result<Value> {
+    /// Who a post goes to, in the friends' own order: every friend where `to` is absent or null,
+    /// otherwise exactly the friends it lists (repeats count once). Anything else is refused and
+    /// never read as "every friend".
+    fn flare_recipients(&self, to: Option<&Value>) -> Result<Vec<String>> {
+        let friends = self.flare_friends();
+        ensure!(
+            !friends.is_empty(),
+            "you have no friends to send a flare to yet"
+        );
+        let Some(to) = to.filter(|v| !v.is_null()) else {
+            return Ok(friends);
+        };
+        let to = to
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!(NOT_AVAILABLE))?;
+        ensure!(!to.is_empty(), "Choose at least one friend.");
+        ensure!(to.len() <= TO_MAX, NOT_AVAILABLE);
+        let current: BTreeSet<&str> = friends.iter().map(String::as_str).collect();
+        let chosen = to
+            .iter()
+            .map(|v| v.as_str().filter(|id| current.contains(id)))
+            .collect::<Option<BTreeSet<&str>>>()
+            .ok_or_else(|| anyhow::anyhow!(NOT_AVAILABLE))?;
+        Ok(friends
+            .iter()
+            .filter(|f| chosen.contains(f.as_str()))
+            .cloned()
+            .collect())
+    }
+
+    /// Whether a post to `args["to"]` may be made now: how many friends it would go to.
+    pub(super) fn flare_post_check(&self, args: &Value, now: u64) -> Result<Value> {
+        let friends = self.flare_post_to(args, now)?.len();
+        Ok(json!({"friends": friends}))
+    }
+
+    /// Every check a post must pass, and the friends it goes to.
+    fn flare_post_to(&self, args: &Value, now: u64) -> Result<Vec<String>> {
         ensure!(self.flares.allowed, "Flare is off");
         ensure!(
             self.flares.jobs.iter().filter(|j| j.unfinished()).count() < MAX_JOBS,
@@ -729,15 +771,13 @@ impl State {
             u32::try_from(now / 1000).is_ok(),
             "this phone's clock is out of range"
         );
-        let friends = self.flare_friends().len();
-        ensure!(friends > 0, "you have no friends to send a flare to yet");
-        Ok(json!({"friends": friends}))
+        self.flare_recipients(args.get("to"))
     }
 
     /// Creates the fan-out job for an own flare the vault has prepared. The friend list and its
     /// round-robin order are fixed here.
     pub(super) fn flare_job_new(&mut self, args: &Value, now: u64) -> Result<Value> {
-        self.flare_post_check(now)?;
+        let recipients = self.flare_post_to(args, now)?;
         let flare = args
             .get("flare")
             .and_then(Value::as_str)
@@ -758,8 +798,7 @@ impl State {
             "this flare is already being sent"
         );
         let posted = (now / 1000) * 1000;
-        let friends: Vec<FriendJob> = self
-            .flare_friends()
+        let friends: Vec<FriendJob> = recipients
             .into_iter()
             .map(|contact| FriendJob {
                 contact,

@@ -992,9 +992,29 @@ no auto-play with sound. This is a risk the owner accepts by adding the feature,
 **Owner decisions:** only over the existing internet route, never the mesh; media encrypted
 once and each friend sent the key over their existing end-to-end session, reusing the
 attachment design (question 16, A, after its own review); **uploaded once per friend for v1, one friends
-flare a minute** (Q1); lasts 24 hours (question 14, B); all friends (question 13, A); **replies only on
-friends' flares** (Q9); notifications like messages (question 6). Posting limit: nearby 2 a minute,
+flare a minute** (Q1); lasts 24 hours (question 14, B); all friends or chosen friends
+(question 13, B; see below); **replies only on friends' flares** (Q9); notifications like messages (question 6). Posting limit: nearby 2 a minute,
 friends 1 a minute, 2 captures a minute in all.
+
+**Chosen friends (31 December 2026).** The owner chose option B of question 13, chosen friends, on
+31 December 2026. This replaces "A to start". Where this document says a flare goes to "every friend",
+read "every friend it was posted to". The rules:
+
+- `flare_post` takes an optional `to`: a list of contact IDs as the engine's view gives them
+  (`contacts[].id`). Absent or JSON `null` means every friend. A list means exactly those friends and
+  nobody else.
+- Anything else is refused whole and never read as "every friend". An empty list: "Choose at least one
+  friend." A value that is not a list, an entry that is not a string, or an ID that is unknown, retired or
+  otherwise not a current friend (paired, ready and not a hidden record): "One of the friends you chose is
+  no longer available. Choose again." The refusal names nobody.
+- Repeated IDs count once. A list of more than 256 entries, repeats included, is refused with the second
+  message before it is read.
+- `to` is checked before the media is prepared, so a refused post leaves no own copy, row or job and does
+  not start the one-a-minute wait. It is checked again when the job is made.
+- The job's friends are fixed at posting. Someone added later never receives the flare.
+- Nothing else changes: the rate and job limits, sizes, 24-hour life, encryption, round-robin sending,
+  cancelling and the own copy. The wire format is unchanged and no envelope carries a list or count of
+  recipients. The relay sees the same pattern as in 4.6, for fewer friends.
 
 This section is for the **friends work item**, a separate piece of work from the mesh stages and
 from the real-phone trial (plan stage 5). It needs the owner's approval for protected files (5.3).
@@ -1695,7 +1715,8 @@ decision 1).
   copies dropped, 4.4); **when Flare is switched on again they are shown again if they have not expired** (owner
   answer; 1.9). Cancelled sends are not restored. Enhanced security off returns Flare to the stored `flare_on`,
   nothing more.
-- **Groups:** not in scope. "All friends" means paired contacts, never a group (owner, question 13).
+- **Groups:** not in scope. "All friends" and chosen friends mean paired contacts, never a group (owner,
+  question 13).
 
 ### 4.6 What the relay learns
 

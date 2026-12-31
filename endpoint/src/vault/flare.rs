@@ -1085,10 +1085,13 @@ impl Vault {
         })
     }
 
-    /// Posts a flare to all friends: checks, one prepared own copy, then the job and the `live` row in
-    /// one transaction. An own copy whose creation fails or is cut short is rolled back.
+    /// Posts a flare to all friends, or to exactly those `to` lists: checks, one prepared own copy,
+    /// then the job and the `live` row in one transaction. An own copy whose creation fails or is cut
+    /// short is rolled back.
     fn flare_post(&mut self, args: &Value, now: u64) -> Result<(Value, Value)> {
-        self.step("flare_post_check", &json!({}), now)?;
+        // Who it goes to is checked before the media is touched, and again when the job is made.
+        let to = args.get("to").cloned().unwrap_or(Value::Null);
+        self.step("flare_post_check", &json!({"to":to}), now)?;
         let prepared = self.prepare_flare(args, now)?;
         let hex = prepared["flare"].as_str().unwrap_or_default().to_owned();
         let id = id_of(&hex)?;
@@ -1098,7 +1101,7 @@ impl Vault {
         let encrypted = prepared["encrypted"].as_i64().unwrap_or(0);
         let result = self.step_with(
             "flare_job_new",
-            &json!({"flare":hex,"manifest":manifest}),
+            &json!({"flare":hex,"manifest":manifest,"to":to}),
             now,
             &mut |tx, data| {
                 let posted = data["posted"].as_i64().unwrap_or(now as i64);

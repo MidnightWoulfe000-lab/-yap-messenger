@@ -75,7 +75,7 @@ their own written review before code, as the table says.
 | 10 | **Phones that cannot encode a clip quickly** (no hardware AV1). | A: they send photos only, and still receive everything. B: they encode in software and may get hot. | **A.** Set the time limit by the test. |
 | 11 | **Per-name posting limit** is easy to dodge: a rogue app can invent new names. So each phone also limits what it accepts **per link**, whatever the names. | A: yes. B: no. | **A.** See "Abuse". |
 | 12 | **Proof of effort.** Posting costs a few seconds of phone work, like the existing effort stamp. | A: yes. B: no. | **B** to start, and add it only if the test shows floods getting through. |
-| 13 | **"Your friends": who sees it.** | A: all friends. B: chosen friends. C: one group. | **A** to start; B can follow. |
+| 13 | **"Your friends": who sees it.** | A: all friends. B: chosen friends. C: one group. | **A** to start; B can follow. **Owner, 31 December 2026: B, chosen friends** (all friends stays the choice where no list is given; an empty or out-of-date list is refused, never widened; [engine specification, section 4](flare-engine-spec-v1.md)). |
 | 14 | **"Your friends": how long it lasts.** | A: 20 minutes, as nearby. B: 24 hours, like a story. | **B.** Friends are not all at the event at once. |
 | 15 | **"Your friends": replies.** Replying opens your chat with that friend. | A: yes. B: no. | **A.** |
 | 16 | **"Your friends": sending to many.** Encrypt the media once and send each friend only the small key, over their existing encrypted session, as attachments do. | A: yes, after its own review. B: encrypt separately for each friend. | **A.** It reuses the attachment design; B does not scale. |
