@@ -26,7 +26,8 @@ class ChatListMenuUiTest {
     /** Saves what the screen shows, for looking at by hand; tests do not depend on it. */
     private fun shot(name: String) {
         val dir = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null) ?: return
-        File(dir, "$name.png").outputStream().use { compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // A screenshot the emulator cannot take in time must not fail the test.
+        runCatching { File(dir, "$name.png").outputStream().use { compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) } }
     }
 
     @Test fun roundPlusOpensItsChoicesInPlace() {
@@ -59,6 +60,8 @@ class ChatListMenuUiTest {
         compose.onAllNodesWithText("Maya").onLast().performClick()
         compose.waitForIdle(); shot("tab-editor")
         compose.onNodeWithText("Make tab").performClick()
+        // The tab is saved once the sheet has slid away, a few frames after the tap.
+        compose.waitUntil(15_000) { prefs.customTabs().isNotEmpty() }
         assertEquals(listOf("secure:maya"), prefs.customTabs().single().chats)
         // The new tab is chosen straight away and shows only its chats.
         compose.onNodeWithText("Family").assertIsDisplayed()

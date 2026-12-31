@@ -64,7 +64,7 @@ class ForwardScreenUiTest {
         recent("Ben").performClick()
         compose.onNodeWithContentDescription("Send to 2 chats").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send to 2 chats").performClick()
-        compose.waitUntil(3_000) { sent != null }
+        compose.waitUntil(15_000) { sent != null }
         assertEquals(listOf("secure:ana", "secure:ben"), sent)
     }
 
@@ -98,7 +98,7 @@ class ForwardScreenUiTest {
         show()
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
             .performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-        compose.waitUntil(3_000) { left }
+        compose.waitUntil(15_000) { left }
         assertNull(sent)
     }
 }

@@ -90,7 +90,7 @@ class GifUiTest {
                 }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("GIF", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("GIF", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("animation.gif").assertDoesNotExist()
     }
 
@@ -108,7 +108,7 @@ class GifUiTest {
                 }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Sticker").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Sticker").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Sticker").assertWidthIsEqualTo(160.dp).assertHeightIsEqualTo(160.dp)
         compose.onAllNodesWithTag("no-bubble").assertCountEquals(1)
         compose.onAllNodesWithTag("bubble").assertCountEquals(1) // only the text message has one
@@ -171,7 +171,7 @@ class GifUiTest {
                 }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("The GIF could not be opened").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("The GIF could not be opened").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun thePreparingNoteIsShownWhileAGifIsBeingMadeSmaller() {

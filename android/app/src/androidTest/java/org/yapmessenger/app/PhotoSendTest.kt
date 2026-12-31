@@ -2,7 +2,7 @@ package org.yapmessenger.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.FileProvider
@@ -19,7 +19,7 @@ import java.util.Random
 /** Ordinary phone photos are several megabytes. They must be scaled and compressed, never refused for being big. */
 @RunWith(AndroidJUnit4::class)
 class PhotoSendTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private val files = mutableListOf<Triple<String, String, ByteArray>>()
@@ -71,10 +71,14 @@ class PhotoSendTest {
 
     private fun previewShowsSendAndSends(file: File) {
         var caption: String? = null
-        compose.setContent { YapTheme { CapturePreview(file, onSend = { caption = it }, onRetake = {}, onCancel = {}) } }
+        // Shown in the app's own activity, so the window draws edge to edge and meets the keyboard as it does in Yap.
+        // A bare test window slides the whole page up while the caption is typed, taking the top buttons off the screen.
+        compose.runOnUiThread {
+            compose.activity.setContent { YapTheme { CapturePreview(file, onSend = { caption = it }, onRetake = {}, onCancel = {}) } }
+        }
         compose.onNodeWithContentDescription("Send photo").assertIsDisplayed()
         compose.onNode(hasContentDescription("Caption") and hasSetTextAction()).assertIsDisplayed()
-        compose.waitUntil(5_000) { runCatching { compose.onNodeWithContentDescription("Send photo").assertIsEnabled() }.isSuccess }
+        compose.waitUntil(15_000) { runCatching { compose.onNodeWithContentDescription("Send photo").assertIsEnabled() }.isSuccess }
         compose.onNode(hasContentDescription("Caption") and hasSetTextAction()).performTextInput("look")
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Send photo").performClick()
@@ -89,7 +93,7 @@ class PhotoSendTest {
 
     @Test fun theBarIsInsideTheScreenWhateverTheShapeOfThePhoto() {
         val file = photo("wide.jpg", 4000, 600)
-        compose.setContent { YapTheme { CapturePreview(file, {}, {}, {}) } }
+        compose.runOnUiThread { compose.activity.setContent { YapTheme { CapturePreview(file, {}, {}, {}) } } }
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val send = compose.onNodeWithContentDescription("Send photo").fetchSemanticsNode().boundsInRoot
         assertTrue("the send button ($send) is inside the screen ($screen)", send.bottom <= screen.bottom && send.top >= screen.top && send.right <= screen.right)

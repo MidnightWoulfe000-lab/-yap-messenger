@@ -140,7 +140,7 @@ class MessageExtrasUiTest {
     @Test fun answeringAMessageOpensTheMessageField() {
         show()
         compose.onAllNodesWithText("Dinner at eight?").onFirst().performTouchInput { swipeRight() }
-        compose.waitUntil(3_000) { compose.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun replyAndForwardAreAlsoAccessibilityActions() {

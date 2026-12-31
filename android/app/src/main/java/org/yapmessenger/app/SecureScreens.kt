@@ -105,7 +105,11 @@ internal fun rememberPairingCode(model: SecureModel, startNearby: () -> Unit, jo
     val groupFlow = joinGroup || inviteGroup != null || model.inviteGroup != null || model.joinGroupScan
     val heldAtEntry: String? = androidx.compose.runtime.saveable.rememberSaveable { offer?.takeIf { o -> o.reserved }?.qr.orEmpty() }.ifEmpty { null }
     LaunchedEffect(Unit) { if (groupFlow && heldAtEntry != null) model.newCode() }
+    // Leaving the invitation screen ends the invitation while the screen is still on its way out, so it must not mark
+    // the code again. A code left marked made the next "Join a group" scan fail.
+    var invited by remember { mutableStateOf(false) }
     LaunchedEffect(offer?.qr, model.inviteGroup, inviteGroup) {
+        if (model.inviteGroup != null) invited = true else if (invited) return@LaunchedEffect
         val group = inviteGroup ?: model.inviteGroup
         if (group != null && offer != null && offer.qr != heldAtEntry) model.inviteToGroup(group)
     }
