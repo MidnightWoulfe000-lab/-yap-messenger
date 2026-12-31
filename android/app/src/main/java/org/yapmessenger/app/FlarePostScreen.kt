@@ -84,7 +84,7 @@ internal fun FlarePostScreen(
 ) {
     var audience by remember(draft) { mutableStateOf(FlareAudience()) }
     var caption by remember(draft) { mutableStateOf("") }
-    var position by remember(draft) { mutableStateOf(0.85f) }
+    var position by remember(draft) { mutableFloatStateOf(0.85f) }
     var editing by remember(draft) { mutableStateOf(false) }
     var choosing by remember(draft) { mutableStateOf(false) }
     var sound by remember(draft) { mutableStateOf(false) }
@@ -302,8 +302,10 @@ private fun FlareAudienceSheet(
                 Column(Modifier.weight(1f)) {
                     Text(if (kind == FlareKind.Clip) "Getting your clip ready" else "Getting your photo ready", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(6.dp))
-                    if (kind == FlareKind.Clip) LinearProgressIndicator(progress = { prepare.progress }, modifier = Modifier.fillMaxWidth(), color = Lime, trackColor = YapSheetPalette.PillIdleBg)
-                    else LinearProgressIndicator(Modifier.fillMaxWidth(), color = Lime, trackColor = YapSheetPalette.PillIdleBg)
+                    val done = YapSheetPalette.PillActiveText
+                    val track = YapSheetPalette.SheetHandle
+                    if (kind == FlareKind.Clip) LinearProgressIndicator(progress = { prepare.progress }, modifier = Modifier.fillMaxWidth(), color = done, trackColor = track, drawStopIndicator = {})
+                    else LinearProgressIndicator(Modifier.fillMaxWidth(), color = done, trackColor = track)
                 }
                 TextButton(onClick = { prepare.cancel() }, Modifier.heightIn(min = 48.dp).testTag("flare-preparing-cancel")) { Text("Cancel", color = YapSheetPalette.PillActiveText) }
             }
@@ -311,10 +313,10 @@ private fun FlareAudienceSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     audience.summary(friends), color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 12.dp).testTag("flare-summary")
+                    maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 12.dp).testTag("flare-summary")
                 )
                 Box(
-                    Modifier.size(56.dp).clip(CircleShape).background(if (ready) Lime else YapSheetPalette.PillIdleBg)
+                    Modifier.size(56.dp).clip(CircleShape).background(if (ready) Lime else YapSheetPalette.SheetHandle)
                         .clickable(enabled = ready, role = Role.Button, onClick = post)
                         .testTag("flare-post").semantics { contentDescription = "Post"; if (!ready) disabled() },
                     contentAlignment = Alignment.Center

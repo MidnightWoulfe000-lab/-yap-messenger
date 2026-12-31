@@ -36,7 +36,8 @@ class FlareNavigationAppTest {
         waitFor(hasContentDescription("Settings"))
         compose.waitUntil(30_000) { !model.locked }
         // The row is there only while Flare is on, and Flare needs nearby messaging.
-        compose.runOnUiThread { model.enableMesh() }
+        // The session outlives a test in this process, so an earlier test may have left Flare off whatever the stored choice says.
+        compose.runOnUiThread { model.enableMesh(); FlareRuntime.session(context).switchOn(true) }
         waitFor(hasTestTag("flare-story-own"))
         compose.onNodeWithTag("flare-story-own").performTouchInput { longClick() }
         waitFor(hasTestTag("flare-switch"))
