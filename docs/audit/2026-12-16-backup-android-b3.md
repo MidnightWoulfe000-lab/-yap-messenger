@@ -1,8 +1,11 @@
 # Profile backup, build task B3: what Android's documentation says, and what an emulator showed
 
-16 December 2026. Stage 4 of `docs/proposals/profile-backup-spec-v1.md` (v1.6). This note records the platform facts the
-Android build relies on, with sources, and what was and was not tested. **No real-phone result exists.** An emulator result is not evidence of
-how Google's or any manufacturer's backup transport behaves.
+These are the Android facts that Yap's profile backup relies on, and what I could and could not test. It is for anyone
+checking stage 4 (Off, Easy and Strict) of the [backup specification](../proposals/profile-backup-spec-v1.md), build
+task B3. The tests were run on 16 December 2026.
+
+**No real-phone result exists.** An emulator result is not evidence of how Google's or any manufacturer's backup
+transport behaves. The list of what still needs a phone is in section 4.
 
 ## 1. The exact cloud-encryption condition (from Android's documentation)
 
@@ -19,7 +22,7 @@ What they say, and what Yap does about it:
    screen lock (PIN, pattern or password). A phone that was upgraded to Android 9 must have backup turned off and on again before the
    backup is encrypted with the client-side secret. Yap cannot see any of that. It only sees the transport flag.
 2. **Android 11 and lower, `full-backup-content`:** `<include ... requireFlags="clientSideEncryption">` is available from Android 9 (API 28), per file.
-   Spec section 5.1 was right to correct v1: this attribute belongs to this older file. Yap does not use it, because Easy is not
+   This attribute belongs only to this older file (spec section 5.1). Yap does not use it, because Easy is not
    offered below Android 12 (product choice, spec 5.1 rule 1), and the sealed Strict file needs no flag.
 3. **Android 12 and later, `data-extraction-rules`:** the encryption condition is the attribute `disableIfNoEncryptionCapabilities="true|false"` on the
    **whole `<cloud-backup>` element**, not on one file. Yap deliberately **does not set it**: it would also stop the sealed Strict file being backed
@@ -37,19 +40,22 @@ What they say, and what Yap does about it:
 7. **Full backup needs `fullBackupOnly`.** With a custom agent the system expects key-value backup unless `android:fullBackupOnly="true"` is set. It is set.
 8. `fullBackupFile` silently skips files under `getNoBackupFilesDir()` (the engine store, the carrier store and the pending restore live there), and
    these directories are always excluded even if included. Nothing in the rules can reach them.
-9. A backup is only run for apps that are not in the "stopped" state (see 3.3), at most about daily, on Wi-Fi and while idle. A phone may never back up.
+9. A backup is only run for apps that are not in the "stopped" state, at most about daily, on Wi-Fi and while idle. A phone may never back up.
 10. Google's real transport is not documented by these pages beyond the points above. **How it protects the key, and whether it
     honours `disableIfNoEncryptionCapabilities` the same way on every manufacturer's build, is not something Yap can check.**
 
 ## 2. Rules written (exact)
 
-`allowBackup="true"`, `fullBackupOnly="true"`, `backupAgent=".YapBackupAgent"`, both rule files as in the commit. In short:
+`allowBackup="true"`, `fullBackupOnly="true"`, `backupAgent=".YapBackupAgent"` and two rule files. In short:
 
-- `backup_rules.xml` (Android 6 to 11): one include, `file` domain `backup/yap-profile-backup-v1.ybs`; excludes kept for root, database, sharedpref,
-  external and the four device domains. The Easy file is not named, so it is excluded on every version this file serves. (The `file` exclude was
-  dropped because an exclude beats an include: it would remove the included file.)
-- `data_extraction_rules.xml` (Android 12 and later): `cloud-backup` with includes for the `.ybs` and `.ybk` files and the same excludes;
-  `device-transfer` excludes every domain.
+- `backup_rules.xml` (Android 6 to 11): one include, `file` domain `backup/yap-profile-backup-v1.ybs`, and no excludes. An
+  include means nothing else in any domain is backed up. The Easy file is not named, so it is left out on every version
+  this file serves. (There is no `file` exclude, because an exclude beats an include and would remove the included file.)
+- `data_extraction_rules.xml` (Android 12 and later): `cloud-backup` includes the `.ybs` and `.ybk` files and nothing
+  else; `device-transfer` excludes every domain.
+
+The emulator runs below used an earlier version of these files, which also listed excludes. Those were removed afterwards
+because the includes already limit the backup, and the runs have not been repeated.
 
 ## 3. What was tested on an emulator
 
@@ -69,7 +75,7 @@ is_encrypted=true` (API 35) makes it advertise client-side encryption.
 | Device-to-device transfer exclusion | | **Cannot be tested here.** The only D2D transport is Google's, and it needs a Google-enabled image and phone. The XML is written and reviewed, nothing more. |
 | Process death during a backup run, the sweep afterwards | | Not shown end to end. The sweep and the `finally` delete are unit and instrumented tested; killing the process in the middle of a real run was not done. |
 
-Two defects were found by this testing and fixed:
+Testing found these problems, which are fixed:
 
 - Android's restore kills the app's processes when it finishes (`killAfterRestore`). On a fresh `adb install` with a backup set present, that
   can cut the first creation of the encrypted database short, leaving a file with no attachment tables that cannot be opened. It never held an identity,
@@ -82,11 +88,13 @@ Two defects were found by this testing and fixed:
 
 ## 3.1 Test totals
 
-Unit tests: all pass (42 suites, 17 new). Instrumented, API 35 emulator, whole suite before the last fix: 150 of 160 passed; the 10 failures were
-the 9 that also fail on the unmodified base commit `ed841cf` (checked by running those classes there: `GapUiTest` x4, `ChatListMenuUiTest`, `ForwardScreenUiTest`
-(search), `MessageDetailsUiTest`, `YapUiTest` x2) plus one `YapUiTest` case caused by the first defect above. After the fix, `YapUiTest` and the 7 new `BackupUiTest`
-cases were run again: only the 2 base failures remain. A full API 28 run was started but stopped when one test hung; it showed the same kind of failures
-(26) and is not counted. The 9 base failures are old text that the tests still look for (for example "Privacy & security") and layout checks; they are not touched by this stage.
+At the time of these runs, all unit tests passed (42 suites, 17 new). On the API 35 emulator, the whole instrumented
+suite before the last fix gave 150 of 160 passes. Nine of the 10 failures also happen without the backup work (checked
+on commit `ed841cf`): `GapUiTest` x4, `ChatListMenuUiTest`, `ForwardScreenUiTest` (search), `MessageDetailsUiTest` and
+`YapUiTest` x2. They are tests looking for old screen text (for example "Privacy & security") and layout checks. The
+tenth was a `YapUiTest` case caused by the first problem above. After the fix, `YapUiTest` and the 7 new `BackupUiTest`
+cases were run again and only the 2 older `YapUiTest` failures remained. A full API 28 run was stopped when one test
+hung; it showed the same kind of failures (26) and is not counted.
 
 ## 4. What needs a real phone (nothing below has a result)
 
@@ -98,4 +106,4 @@ cases were run again: only the 2 base failures remain. A full API 28 run was sta
 6. Android 16 and later restricted-mode behaviour.
 7. The ordering between package install and restore on a real set-up wizard (that no Yap component runs and makes an identity first). The emulator test used `adb install`
    followed by `bmgr restore`, which is not the same ordering.
-8. The owner's phone (Android 15, gesture navigation): the screens' edge and dialog layout. They were checked on the API 35 emulator only.
+8. A real Android 15 phone with gesture navigation: the screens' edge and dialog layout. They were checked on the API 35 emulator only.
