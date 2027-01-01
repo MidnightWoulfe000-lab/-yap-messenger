@@ -210,6 +210,16 @@ A normal group has no objections and no window; the objection steps below are fo
 - Distinction between suspending a member and expelling a member.
 - Whether the affected person can appeal.
 
+### Coming back after restoring a backup
+
+A [profile backup](proposals/profile-backup-spec-v1.md) keeps your identity, so a restored phone can rejoin its groups. This is built in debug builds. The full rules are in sections 10 and 10.5 of the specification. In short:
+
+- You are still the same member. Your phone announces new keys with a signed `MemberReturn`, which changes no membership, role, vote or setting.
+- Someone who has left or been removed stays out. They need a new proposal.
+- Messages sent while you were away stay unreadable, and the group chat starts fresh.
+- If nobody answers within 7 days, the app shows "This group may have changed. Ask a member."
+- A group can say **members can't back up this group**. Members may back up by default. Honest phones then leave that group out of their backups; it cannot erase an earlier backup or stop a modified app. The switch exists in the engine but has no screen yet. Who may set it (the same people who may edit the group's details, with the same clash rule) is **proposed, not yet confirmed**.
+
 ## 6. Scramble on revocation
 
 **Agreed direction**
@@ -419,6 +429,7 @@ The rules are in [`groups/`](../groups/README.md), and the app uses them through
 - Creating a group with a name, description and photo, and inviting people in person.
 - Admitting people, making and removing admins, voting to remove a member, voting on a collective's settings, and leaving.
 - Member names, hiding your real name, and adding a friend from a group.
+- Rejoining groups after restoring a profile backup (§5, debug builds).
 - Encrypted group messages, with attachments, replies and reactions.
 - Toolkit settings and admin controls on the group details screen, in a "Group settings" section that shows each person only what they may use. The SuperAdmin changes the settings; a collective votes on them. Turning on rejection review needs at least 2 members, and asks for confirmation first. The objection window choices are 1, 5, 15, 30 and 60 minutes. The app offers a collective two votes, turning group scramble on or off and going back to a normal group, though the crate allows a vote on any settings change.
 
@@ -427,6 +438,7 @@ The rules are in [`groups/`](../groups/README.md), and the app uses them through
 - Electing a SuperAdmin.
 - An admin removing a member without a vote.
 - Scramble: the group scramble setting can be switched on in a collective, but no command is sent and nothing is wiped. The owner-triggered scramble is not there either.
+- A screen for the "members can't back up this group" switch (§5).
 - Temporary groups for cut-off members (§9).
 - Confiscation reporting (§7).
 
