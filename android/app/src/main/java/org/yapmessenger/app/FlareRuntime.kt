@@ -30,6 +30,10 @@ internal object FlarePrefs {
     fun microphoneAsked(context: Context) = prefs(context).getBoolean("microphone_asked", false)
     fun setMicrophoneAsked(context: Context) = prefs(context).edit().putBoolean("microphone_asked", true).apply()
 
+    /** How many flares have been taken here, counted only until the camera's hint is no longer shown. */
+    fun flaresTaken(context: Context) = prefs(context).getInt("flares_taken", 0)
+    fun setFlaresTaken(context: Context, count: Int) = prefs(context).edit().putInt("flares_taken", count).apply()
+
     /** The person's Flare choice. On by default, and kept across restarts until they change it (owner decision, 20 December 2026). */
     fun wanted(context: Context) = prefs(context).getBoolean("wanted", true)
     fun setWanted(context: Context, on: Boolean) = prefs(context).edit().putBoolean("wanted", on).apply()
