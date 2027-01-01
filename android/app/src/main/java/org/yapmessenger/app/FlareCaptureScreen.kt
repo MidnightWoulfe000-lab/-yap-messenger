@@ -56,7 +56,7 @@ internal val FlareControlFill = Color.White.copy(alpha = 0.14f).compositeOver(In
 /**
  * Yap's own camera for Flare, with one button: tap it for a photo, hold it for a clip of up to 15 seconds where the phone has a
  * hardware H.264 or HEVC encoder. There is no gallery here. What it takes is handed back as a [FlareDraft], stamped with the moment
- * it was taken. The preview is fitted, never cropped, so what is shown is what is saved.
+ * it was taken. The preview shows the 9:16 that is saved, trimmed from the camera's picture, so what is shown is what is saved.
  */
 @Composable
 internal fun FlareCaptureScreen(
@@ -133,67 +133,75 @@ internal fun FlareCaptureScreen(
                     Icon(Icons.Default.Close, "Close the camera", tint = Color.White)
                 }
             }
-            if (permissions.camera) Column(Modifier.fillMaxSize()) {
-                close()
-                // The picture has the space between the close button and the hint and sits at the bottom of it, so that the controls
-                // are always wholly on the picture, however much taller than it the screen is.
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                        val byHeight = maxWidth / maxHeight > device.aspect
-                        device.Preview(Modifier.aspectRatio(device.aspect, matchHeightConstraintsFirst = byHeight).clip(YapShapes.Large))
-                    }
-                    Column(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        val overPicture = Modifier.clip(YapShapes.Small).background(Ink.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 8.dp)
-                        val words = message.ifEmpty { device.problem }
-                        if (words.isNotEmpty()) Text(
-                            words, color = Color.White, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
-                            modifier = overPicture.testTag("flare-capture-error").semantics { liveRegion = LiveRegionMode.Polite }
-                        )
-                        if (device.problem.isNotEmpty()) Button(
-                            onClick = { message = ""; device.retry() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink), shape = YapShapes.Medium,
-                            modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("flare-camera-retry")
-                        ) { Text("Try again") }
-                        if (recording) Text(
-                            "${recordedMs / 1000} s of ${FlareRules.CLIP_MAX_SECONDS} s", color = Color.White, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 8.dp).then(overPicture).testTag("flare-capture-seconds")
-                        )
-                        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(Modifier.size(56.dp))
-                            Spacer(Modifier.width(ShutterGap))
-                            Box(Modifier.background(Ink.copy(alpha = 0.45f), CircleShape)) {
-                                Shutter(
-                                    phase = phase, enabled = device.ready && phase != CapturePhase.TakingPhoto, motion = motion,
-                                    ring = FlareCaptureControl.ring(recordedMs, motion), canRecord = video != null,
-                                    tap = ::tap, hold = ::hold,
-                                    release = { held -> latest(control.release(held)) }, cancel = { latest(control.cancel()) }
-                                )
-                            }
-                            Spacer(Modifier.width(ShutterGap))
-                            if (device.canSwitch && !recording) IconButton(
-                                onClick = { message = ""; device.switch() },
-                                Modifier.size(56.dp).clip(CircleShape).background(FlareControlFill).testTag("flare-switch-camera")
-                            ) { Icon(Icons.Outlined.Cameraswitch, "Switch camera", tint = Color.White) }
-                            else Spacer(Modifier.size(56.dp))
+            if (permissions.camera) FlareFrame(
+                device.aspect,
+                // Kept in place while recording, so that the button does not move under the finger.
+                hint = { FlareHint(video != null, shown = !recording) }
+            ) {
+                device.Preview(Modifier.fillMaxSize().clip(YapShapes.Large))
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val overPicture = Modifier.clip(YapShapes.Small).background(Ink.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 8.dp)
+                    val words = message.ifEmpty { device.problem }
+                    if (words.isNotEmpty()) Text(
+                        words, color = Color.White, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                        modifier = overPicture.testTag("flare-capture-error").semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                    if (device.problem.isNotEmpty()) Button(
+                        onClick = { message = ""; device.retry() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink), shape = YapShapes.Medium,
+                        modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("flare-camera-retry")
+                    ) { Text("Try again") }
+                    Row(Modifier.padding(top = 8.dp).testTag("flare-capture-controls"), verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.size(56.dp))
+                        Spacer(Modifier.width(ShutterGap))
+                        Box(Modifier.background(Ink.copy(alpha = 0.45f), CircleShape)) {
+                            Shutter(
+                                phase = phase, enabled = device.ready && phase != CapturePhase.TakingPhoto, motion = motion,
+                                ring = FlareCaptureControl.ring(recordedMs, motion), canRecord = video != null,
+                                tap = ::tap, hold = ::hold,
+                                release = { held -> latest(control.release(held)) }, cancel = { latest(control.cancel()) }
+                            )
                         }
+                        Spacer(Modifier.width(ShutterGap))
+                        if (device.canSwitch && !recording) IconButton(
+                            onClick = { message = ""; device.switch() },
+                            Modifier.size(56.dp).clip(CircleShape).background(FlareControlFill).testTag("flare-switch-camera")
+                        ) { Icon(Icons.Outlined.Cameraswitch, "Switch camera", tint = Color.White) }
+                        else Spacer(Modifier.size(56.dp))
                     }
                 }
-                // Kept in place while recording, so that the button does not move under the finger.
-                Text(
-                    if (video != null) "Tap for a photo, hold for a clip" else "Tap for a photo",
-                    color = if (recording) Color.Transparent else Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-                        .then(if (recording) Modifier.clearAndSetSemantics {} else Modifier.testTag("flare-capture-hint"))
-                )
-            } else {
-                NoCamera(permissions)
-                close()
-            }
+            } else NoCamera(permissions)
+            close()
         }
     }
+}
+
+/**
+ * Where the picture goes, on the camera and on the post screen alike, so that a photo does not move once taken: as wide as the screen
+ * from the top, or fitted by height on a short screen, with [hint] at the bottom and any spare room between them.
+ */
+@Composable
+internal fun FlareFrame(aspect: Float, hint: @Composable () -> Unit, picture: @Composable BoxScope.() -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = maxWidth / maxHeight > aspect), content = picture)
+        }
+        hint()
+    }
+}
+
+/** The camera's hint. The post screen keeps the same room for it, unseen. */
+@Composable
+internal fun FlareHint(clips: Boolean, shown: Boolean) {
+    Text(
+        if (clips) "Tap for a photo, hold for a clip" else "Tap for a photo",
+        color = if (shown) Color.White else Color.Transparent, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+            .then(if (shown) Modifier.testTag("flare-capture-hint") else Modifier.clearAndSetSemantics {})
+    )
 }
 
 /** The one button: a lime centre, coral while a clip is being taken, inside a ring that runs clockwise over the 15 seconds. */
@@ -254,6 +262,8 @@ private fun Shutter(
             .testTag("flare-shutter")
             .semantics {
                 role = Role.Button
+                // Said once, as recording starts: the ring shows the length and nothing counts the seconds aloud.
+                if (recording) stateDescription = "Recording, ${FlareRules.CLIP_MAX_SECONDS} seconds at most"
                 contentDescription = if (recording) "Stop the clip" else if (canRecord) "Take a photo, or hold to record a clip" else "Take a photo"
                 if (!enabled) disabled()
                 onClick(if (recording) "Stop the clip" else "Take a photo") { press(); true }

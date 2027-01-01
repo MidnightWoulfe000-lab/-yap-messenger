@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit
 
 /*
  * The one encode of a flare clip, with Android's own MediaExtractor, MediaCodec, OpenGL and MediaMuxer. The camera's good-quality
- * master is decoded, scaled to the flare size, thinned to 15 frames a second, has the caption drawn on every frame and is encoded at a
+ * master is decoded, trimmed to 9:16 as the preview showed it, scaled to the flare size, thinned to 15 frames a second, has the caption drawn on every frame and is encoded at a
  * bitrate chosen from its length so that the file fills most of the bytes a flare may take. The sound is copied as recorded (it is
  * already AAC at the flare's bitrate), so it is encoded only once and stays in step. Nothing but picture and sound is written.
  */
@@ -240,7 +240,8 @@ internal object FlareClipEncoder {
     ): Pair<Int, Int> {
         // A shrunk second go uses whole blocks of 16, which every encoder handles.
         fun side(edge: Int) = if (scale < 1.0) (edge * scale).toInt() / 16 * 16 else edge
-        val (width, height) = FlareClipPlan.fit(source.width, source.height, side(profile.clipLongEdge), side(profile.clipShortEdge))
+        val (keptWidth, keptHeight) = FlareImage.kept(source.width, source.height)
+        val (width, height) = FlareClipPlan.fit(keptWidth, keptHeight, side(profile.clipLongEdge), side(profile.clipShortEdge))
         val extractor = MediaExtractor()
         var encoder: MediaCodec? = null
         var decoder: MediaCodec? = null
@@ -256,7 +257,7 @@ internal object FlareClipEncoder {
             configure(enc, codec.mime, width, height, bitrate, profile.clipFps)
             input = enc.createInputSurface()
             enc.start()
-            val screen = Gl(input, width, height).also { gl = it }
+            val screen = Gl(input, width, height, keptWidth.toFloat() / source.width, keptHeight.toFloat() / source.height).also { gl = it }
             if (FlareCaptions.check(caption) == CaptionCheck.Ok) screen.caption(overlay(width, height, source.rotation, caption, position))
             // The rotation is written into the new file instead, so the decoder must hand frames over as they were stored.
             coded.setInteger("rotation-degrees", 0)
@@ -356,7 +357,14 @@ internal object FlareClipEncoder {
     }
 
     /** OpenGL drawing into the encoder's surface: the decoded frame, then the caption over it. Used from one thread only. */
-    private class Gl(target: Surface, private val width: Int, private val height: Int) {
+    private class Gl(
+        target: Surface, private val width: Int, private val height: Int,
+        /** How much of the decoded frame is kept, across and down, from its middle. */
+        keptAcross: Float, keptDown: Float
+    ) {
+        private val left = (1 - keptAcross) / 2
+        private val low = (1 - keptDown) / 2
+        private val middle = floatArrayOf(left, low, 1 - left, low, left, 1 - low, 1 - left, 1 - low)
         private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var context: EGLContext = EGL14.EGL_NO_CONTEXT
         private var surface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -411,7 +419,7 @@ internal object FlareClipEncoder {
             GLES20.glViewport(0, 0, width, height)
             GLES20.glDisable(GLES20.GL_BLEND)
             // Frames from the decoder: the texture's own transform says which way up they are.
-            quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTexture, floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f), matrix)
+            quad(videoProgram, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTexture, middle, matrix)
             if (captionTexture != 0) {
                 GLES20.glEnable(GLES20.GL_BLEND)
                 // Android bitmaps have their colours already multiplied by their transparency.

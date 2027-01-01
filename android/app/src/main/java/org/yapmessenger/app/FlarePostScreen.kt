@@ -1,13 +1,12 @@
 package org.yapmessenger.app
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,18 +18,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,27 +41,41 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /** The count appears once a caption is within this many characters of the limit. */
 private const val CountFrom = 20
 /** The time left to post is shown only in this last stretch of the two minutes. */
 internal const val FlareLastCallMs = 30_000L
-/** How far one tap of a move button takes the caption, as a share of the picture. */
+/** How far one "Move up" or "Move down" takes the caption, as a share of the picture. */
 private const val CaptionStep = 0.1f
 
 /**
- * The flare just taken, filling the screen: the caption is typed onto it and dragged up and down, and one button opens the sheet
+ * The flare just taken, where the camera showed it: the caption is typed onto it and dragged up and down, and one button opens the sheet
  * that says who gets it. [onPost] is called only once the finished file has been made; its last value is the chosen friends' ids,
  * or null for all of them.
  */
@@ -85,7 +96,8 @@ internal fun FlarePostScreen(
     clipPlayer: () -> MediaPlayer = ::MediaPlayer
 ) {
     var audience by remember(draft) { mutableStateOf(FlareAudience()) }
-    var caption by remember(draft) { mutableStateOf("") }
+    var field by remember(draft) { mutableStateOf(TextFieldValue()) }
+    val caption = field.text
     var position by remember(draft) { mutableFloatStateOf(0.85f) }
     var editing by remember(draft) { mutableStateOf(false) }
     var choosing by remember(draft) { mutableStateOf(false) }
@@ -93,64 +105,107 @@ internal fun FlarePostScreen(
     val focus = LocalFocusManager.current
     val prepare = rememberFlarePrepare(draft, codecs)
     val still = rememberFlarePreview(draft)
-    // What is shown is drawn by the same code that burns the caption in, so what you see is what is posted.
-    val captioned = remember(still, caption, position) { still?.let { if (FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.draw(it, caption, position) else it } }
     var left by remember(draft) { mutableLongStateOf(FlareRules.MAX_CAPTURE_AGE_MS) }
     LaunchedEffect(draft) { while (true) { left = FlareRules.MAX_CAPTURE_AGE_MS - (elapsed() - draft.capturedAtElapsed); delay(1000) } }
+    fun edit() { field = field.copy(selection = TextRange(caption.length)); editing = true }
     fun stopEditing() { editing = false; focus.clearFocus() }
     fun up() { position = (position - CaptionStep).coerceAtLeast(0f) }
     fun down() { position = (position + CaptionStep).coerceAtMost(1f) }
+    // Back closes the keyboard without telling the app, so a keyboard that goes ends the typing.
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+    var keyboardSeen by remember(draft) { mutableStateOf(false) }
+    LaunchedEffect(editing, keyboard > 0) {
+        if (!editing) keyboardSeen = false else if (keyboard > 0) keyboardSeen = true else if (keyboardSeen) stopEditing()
+    }
     LaunchedEffect(friends) { audience = audience.keeping(friends) }
     BackHandler { if (editing) stopEditing() else if (!sending) onDiscard() }
 
     Box(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.testTag("flare-post-sheet")) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding().navigationBarsPadding().imePadding()
+        // Nothing here makes room for the keyboard: the picture stays put and only the caption moves out of its way.
+        Box(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding().navigationBarsPadding()
             .then(if (choosing) Modifier.clearAndSetSemantics {} else Modifier)) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val picture = captioned
-                    if (picture != null) Box(
-                        Modifier.aspectRatio(picture.width.toFloat() / picture.height).clip(YapShapes.Large)
-                            .pointerInput(Unit) { detectVerticalDragGestures { change, _ -> position = (change.position.y / size.height).coerceIn(0f, 1f) } }
-                            .pointerInput(Unit) { detectTapGestures { editing = true } }
-                            .testTag("flare-preview")
-                            .semantics {
-                                contentDescription = if (draft.kind == FlareKind.Clip) "Your clip" else "Your photo"
-                                customActions = listOf(
-                                    CustomAccessibilityAction("Write a caption") { editing = true; true },
-                                    CustomAccessibilityAction("Move the caption up") { up(); true },
-                                    CustomAccessibilityAction("Move the caption down") { down(); true }
-                                )
+            // The frame is there before the picture has loaded, so that nothing moves when it arrives. A camera held upright gives 9:16.
+            val shape = still?.let { it.width.toFloat() / it.height } ?: (9f / 16f)
+            FlareFrame(shape, hint = { FlareHint(clips = true, shown = false) }) {
+                var picture by remember { mutableStateOf(IntSize.Zero) }
+                var pictureTop by remember { mutableFloatStateOf(0f) }
+                val written = FlareCaptions.check(caption) == CaptionCheck.Ok
+                val (top, band) = remember(picture, caption, position) { FlareCaptions.band(picture.width, picture.height, caption, position) }
+                val window = LocalView.current.rootView
+                val lift = if (editing && keyboard > 0) FlareCaptions.lift(top, band, pictureTop, (window.height - keyboard).toFloat()) else 0f
+                // The touch handler below outlives the composition, so it reads where the band is now through this.
+                val lifted by rememberUpdatedState(lift)
+                Box(
+                    Modifier.fillMaxSize().clip(YapShapes.Large)
+                        .onGloballyPositioned { picture = it.size; pictureTop = it.positionInWindow().y }
+                        .testTag("flare-preview")
+                        .semantics {
+                            contentDescription = if (draft.kind == FlareKind.Clip) "Your clip" else "Your photo"
+                            customActions = listOf(CustomAccessibilityAction("Write a caption") { edit(); true })
+                        }
+                ) {
+                    if (still != null) Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    // The clip plays over its first frame. It stops while the finished file is made, so as not to compete for the decoder.
+                    if (draft.kind == FlareKind.Clip && still != null && !prepare.busy) ClipLoop(draft, sound, shape, clipPlayer)
+                    // Drawn by the same code that burns the caption in, so that it lands and wraps as shown.
+                    if (editing || written) Canvas(Modifier.fillMaxSize()) {
+                        drawIntoCanvas {
+                            it.nativeCanvas.save()
+                            it.nativeCanvas.translate(0f, -lift)
+                            FlareCaptions.paint(it.nativeCanvas, picture.width, picture.height, caption, position, if (editing) field.selection.end else null)
+                            it.nativeCanvas.restore()
+                        }
+                    }
+                    if (editing || written) with(LocalDensity.current) {
+                        val place = Modifier.offset { IntOffset(0, (top - lift).roundToInt()) }.fillMaxWidth().height(band.toDp())
+                        if (editing) CaptionInput(field, { field = it }, ::stopEditing, place)
+                        else Box(place.testTag("flare-caption-band").semantics {
+                            contentDescription = "Caption: ${FlareCaptions.clean(caption)}"
+                            onClick("Edit the caption") { edit(); true }
+                            customActions = listOf(
+                                CustomAccessibilityAction("Move up") { up(); true },
+                                CustomAccessibilityAction("Move down") { down(); true }
+                            )
+                        })
+                    }
+                    // Over the text field, so that a touch goes by what is drawn and not by the field's own unseen text.
+                    Box(
+                        Modifier.fillMaxSize()
+                            .pointerInput(draft) {
+                                detectVerticalDragGestures { change, _ -> if (!editing) position = (change.position.y / size.height).coerceIn(0f, 1f) }
                             }
-                    ) {
-                        Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        // The clip plays over its first frame. It stops while the finished file is made, so as not to compete for the decoder.
-                        if (draft.kind == FlareKind.Clip && !prepare.busy) ClipLoop(draft, sound, caption, position, picture.width, picture.height, clipPlayer)
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OverPicture({ if (!sending) onDiscard() }, "Throw it away", "flare-discard") { Icon(Icons.Default.Close, null, tint = Color.White) }
-                    Spacer(Modifier.weight(1f))
-                    if (left in 0..FlareLastCallMs) Text(
-                        "Post within ${(left + 999) / 1000} s", color = Color.White, style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.clip(YapShapes.Small).background(Ink.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 8.dp).testTag("flare-time-left")
+                            .pointerInput(draft) {
+                                detectTapGestures { tap ->
+                                    if (!editing) return@detectTapGestures edit()
+                                    val (y, height) = FlareCaptions.band(size.width, size.height, field.text, position)
+                                    val from = y - lifted
+                                    if (tap.y in from..from + height) field = field.copy(selection = TextRange(FlareCaptions.cursorAt(size.width, field.text, tap.x, tap.y - from)))
+                                    else stopEditing()
+                                }
+                            }
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (draft.kind == FlareKind.Clip) OverPicture({ sound = !sound }, if (sound) "Turn sound off" else "Turn sound on", "flare-sound") {
-                        Icon(if (sound) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, null, tint = Color.White)
-                    }
-                    OverPicture({ if (editing) stopEditing() else editing = true }, "Write a caption", "flare-aa") {
-                        Text("Aa", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    }
                 }
-                if (!editing) Box(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).size(72.dp).clip(CircleShape).background(Lime)
-                        .clickable(role = Role.Button) { choosing = true }
-                        .testTag("flare-send").semantics { contentDescription = "Choose who gets it" },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Ink, modifier = Modifier.size(30.dp)) }
             }
-            if (editing) CaptionBar(caption, { caption = it }, ::up, ::down) { stopEditing() }
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OverPicture({ if (!sending) onDiscard() }, "Throw it away", "flare-discard") { Icon(Icons.Default.Close, null, tint = Color.White) }
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val count = FlareCaptions.count(caption)
+                    if (editing && count >= FlareCaptions.MAX_CHARS - CountFrom) Pill("$count of ${FlareCaptions.MAX_CHARS}", "flare-caption-count")
+                    if (left in 0..FlareLastCallMs) Pill("Post within ${(left + 999) / 1000} s", "flare-time-left")
+                }
+                if (draft.kind == FlareKind.Clip) OverPicture({ sound = !sound }, if (sound) "Turn sound off" else "Turn sound on", "flare-sound") {
+                    Icon(if (sound) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, null, tint = Color.White)
+                }
+                OverPicture({ if (editing) stopEditing() else edit() }, "Write a caption", "flare-aa") {
+                    Text("Aa", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+            if (!editing) Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).size(72.dp).clip(CircleShape).background(Lime)
+                    .clickable(role = Role.Button) { choosing = true }
+                    .testTag("flare-send").semantics { contentDescription = "Choose who gets it" },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Ink, modifier = Modifier.size(30.dp)) }
         }
         if (choosing) FlareAudienceSheet(
             friends = friends, audience = audience, onAudience = { audience = it }, publicUnavailable = publicUnavailable,
@@ -176,35 +231,39 @@ private fun OverPicture(onClick: () -> Unit, label: String, tag: String, content
     ) { content() }
 }
 
-/** The caption's field, docked above the keyboard while the picture above shows the words as they will be burned in. */
 @Composable
-private fun CaptionBar(caption: String, onCaption: (String) -> Unit, up: () -> Unit, down: () -> Unit, done: () -> Unit) {
-    val requester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Box(Modifier.fillMaxWidth().clip(YapShapes.Medium).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            if (caption.isEmpty()) Text("Add a caption", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyLarge)
-            BasicTextField(
-                caption, { onCaption(FlareCaptions.limit(it.replace('\n', ' '))) }, maxLines = 2,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Lime),
-                modifier = Modifier.fillMaxWidth().focusRequester(requester).testTag("flare-caption").semantics { contentDescription = "Caption" }
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = up, Modifier.size(48.dp).testTag("flare-caption-up")) { Icon(Icons.Default.KeyboardArrowUp, "Move the caption up", tint = Color.White) }
-            IconButton(onClick = down, Modifier.size(48.dp).testTag("flare-caption-down")) { Icon(Icons.Default.KeyboardArrowDown, "Move the caption down", tint = Color.White) }
-            val count = FlareCaptions.count(caption)
-            Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                if (count >= FlareCaptions.MAX_CHARS - CountFrom) Text("$count of ${FlareCaptions.MAX_CHARS}", color = Color.White, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("flare-caption-count"))
-            }
-            TextButton(onClick = done, Modifier.heightIn(min = 48.dp).testTag("flare-caption-done")) { Text("Done", color = Lime, fontWeight = FontWeight.Bold) }
-        }
-    }
+private fun Pill(words: String, tag: String) {
+    Text(
+        words, color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+        modifier = Modifier.padding(2.dp).clip(YapShapes.Small).background(Ink.copy(alpha = 0.7f)).padding(horizontal = 12.dp, vertical = 8.dp).testTag(tag)
+    )
 }
 
-/** A clip playing round and round over its still frame, silent until asked, with the caption drawn over it. */
+/**
+ * What the keyboard and a screen reader type into while a caption is written on the picture. It shows nothing itself: the words and the
+ * cursor on the picture are drawn by [FlareCaptions.paint].
+ */
 @Composable
-private fun ClipLoop(draft: FlareDraft, sound: Boolean, caption: String, position: Float, width: Int, height: Int, newPlayer: () -> MediaPlayer) {
+private fun CaptionInput(value: TextFieldValue, onValue: (TextFieldValue) -> Unit, done: () -> Unit, modifier: Modifier) {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+    BasicTextField(
+        value,
+        { typed ->
+            val text = FlareCaptions.limit(typed.text.replace('\n', ' '))
+            onValue(if (text == typed.text) typed else typed.copy(text = text, selection = TextRange(minOf(typed.selection.end, text.length))))
+        },
+        singleLine = true, textStyle = TextStyle(color = Color.Transparent), cursorBrush = SolidColor(Color.Transparent),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { done() }),
+        modifier = modifier.focusRequester(requester).testTag("flare-caption").semantics { contentDescription = "Caption" }
+    )
+}
+
+/** A clip playing round and round over its still frame, silent until asked. It covers the picture's shape as the camera's preview did. */
+@Composable
+private fun ClipLoop(draft: FlareDraft, sound: Boolean, picture: Float, newPlayer: () -> MediaPlayer) {
+    var whole by remember(draft) { mutableFloatStateOf(picture) }
     // Two names for one player: [player] is what has to be released, [prepared] what may be started or paused. Asking a player to
     // start while it is still preparing is an error that stops it for good.
     var player by remember(draft) { mutableStateOf<MediaPlayer?>(null) }
@@ -214,7 +273,7 @@ private fun ClipLoop(draft: FlareDraft, sound: Boolean, caption: String, positio
     DisposableEffect(draft) { onDispose { release() } }
     LaunchedEffect(prepared, sound) { runCatching { prepared?.setVolume(if (sound) 1f else 0f, if (sound) 1f else 0f) } }
     LaunchedEffect(prepared, inFront) { runCatching { prepared?.let { if (inFront) it.start() else if (it.isPlaying) it.pause() } } }
-    AndroidView(
+    FlareCover(whole, Modifier.fillMaxSize()) { sized -> AndroidView(
         factory = { context ->
             TextureView(context).apply {
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -226,7 +285,11 @@ private fun ClipLoop(draft: FlareDraft, sound: Boolean, caption: String, positio
                             made.setSurface(Surface(texture))
                             made.isLooping = true
                             // Starting and the volume are left to the effects above, which know what is wanted now.
-                            made.setOnPreparedListener { if (player === it) prepared = it }
+                            made.setOnPreparedListener {
+                                if (player !== it) return@setOnPreparedListener
+                                if (it.videoWidth > 0 && it.videoHeight > 0) whole = it.videoWidth.toFloat() / it.videoHeight
+                                prepared = it
+                            }
                             // A clip that cannot be played here leaves the still frame in view.
                             made.setOnErrorListener { it, _, _ -> if (prepared === it) prepared = null; it.reset(); true }
                             made.prepareAsync()
@@ -239,13 +302,8 @@ private fun ClipLoop(draft: FlareDraft, sound: Boolean, caption: String, positio
                 }
             }
         },
-        modifier = Modifier.fillMaxSize()
-    )
-    val band = remember(caption, position, width, height) {
-        if (FlareCaptions.check(caption) != CaptionCheck.Ok) null
-        else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { FlareCaptions.paint(Canvas(it), width, height, caption, position) }
-    }
-    if (band != null) Image(band.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        modifier = sized
+    ) }
 }
 
 /** Who gets the flare: the same sheet, search box, rows and ticks as Forward. */
@@ -301,8 +359,8 @@ private fun FlareAudienceSheet(
             }
         }
         // The footer stays put under the list.
-        // Its ground runs under the navigation buttons and its contents stay above them; with the keyboard up the sheet has used that room already.
-        Column(Modifier.fillMaxWidth().background(YapSheetPalette.SheetSurface).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        // Its contents stay above the navigation buttons, on the sheet's own ground; with the keyboard up the sheet has used that room already.
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
             if (problem.isNotEmpty()) Text(
                 problem, color = YapSheetPalette.SheetDanger, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(bottom = 4.dp).testTag("flare-post-message").semantics { liveRegion = LiveRegionMode.Polite }
@@ -342,7 +400,7 @@ private fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
     }
 }
 
-/** A row that is ticked, unticked or, for "Your friends", partly ticked. The tick says so as well as the colour. */
+/** A row with a tick at its end when chosen. "Your friends" partly chosen shows none, and says how many in [stateWords]. */
 @Composable
 private fun PickRow(
     state: ToggleableState,
@@ -356,24 +414,19 @@ private fun PickRow(
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp)
-            .background(if (state == ToggleableState.On) YapSheetPalette.PillActiveBg else Color.Transparent)
             .triStateToggleable(state, enabled = enabled, role = Role.Checkbox, onClick = onClick)
             .testTag(tag)
             .then(if (stateWords != null) Modifier.semantics { stateDescription = stateWords } else Modifier)
             .padding(horizontal = 18.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
-            leading()
-            if (state == ToggleableState.On) Tick(Modifier.align(Alignment.BottomEnd))
-            if (state == ToggleableState.Indeterminate) Box(Modifier.align(Alignment.BottomEnd).size(20.dp).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Remove, null, tint = Ink, modifier = Modifier.size(14.dp))
-            }
-        }
+        leading()
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail != null) Text(detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelMedium)
         }
+        // The tick's room is kept either way, so that nothing moves when a row is chosen.
+        Box(Modifier.padding(start = 12.dp).size(20.dp)) { if (state == ToggleableState.On) Tick(Modifier.testTag("$tag-tick")) }
     }
 }
