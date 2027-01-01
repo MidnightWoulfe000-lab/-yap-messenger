@@ -46,7 +46,6 @@ class EndpointIntegrationTest {
             val result = b.call("receive", args("bytes" to got.getString("deliver"))).getJSONObject("data")
             a.call("ack", args("key" to result.getString("custody")))
         }
-        assertEquals(0, a.mesh("mesh_count").getInt("own"))
     }
     /** Moves QR v2 pairing frames (PAIR_FIND, PAIR_HANDSHAKE, PAIR_DATA) between two endpoints over one link. */
     private fun pairOverOneLink(a: EndpointRepository, b: EndpointRepository) {
@@ -89,6 +88,8 @@ class EndpointIntegrationTest {
             a = phone(0).also { it.open() }
             b = phone(1).also { it.open() }
             transferOverNearbyMesh(a, b); transfer(b, a)
+            // Kept until the receipt comes back, so only now is nothing left to carry.
+            assertEquals(0, a.mesh("mesh_count").getInt("own"))
             assertEquals("Delivered", view(a).getJSONArray("messages").getJSONObject(0).getString("status"))
             assertEquals(text, view(b).getJSONArray("messages").getJSONObject(0).getString("body"))
             assertEquals(0, view(a).getInt("queued"))
