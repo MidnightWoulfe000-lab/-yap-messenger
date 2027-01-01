@@ -1,8 +1,9 @@
 # Noise pairing handshake check (gate 4)
 
-Feasibility check for the handshake in [encrypted-pairing §1–§3](../../docs/proposals/encrypted-pairing.md),
-gate 4 of the [eighth review](../../docs/audit/2026-11-28-v3.1-update-eighth-review.md).
-**Not linked into the app, not reviewed, not an audit.**
+A check that the `snow` library can run the pairing handshake (Noise, a standard pattern for setting up an
+encrypted channel) in [encrypted-pairing §1–§3](../../docs/proposals/encrypted-pairing.md). It is for anyone checking
+that design. **This code is not linked into the app, not reviewed, not an audit.** The app's pairing is built in
+`endpoint/` with the same `snow` version.
 
 ## What was run, and on what
 
@@ -10,7 +11,7 @@ gate 4 of the [eighth review](../../docs/audit/2026-11-28-v3.1-update-eighth-rev
   sides of every exchange in one process.
 - **Android:** `build-android.ps1` cross-compiles the library and test binaries for `aarch64-linux-android`
   and `x86_64-linux-android` with NDK 28.2.13676358. Both **built**. **Not run on a phone**; see the emulator run below.
-- `cargo test`: **12 passed, 0 failed** (`results/test-output.txt`). Re-run on the emulator after the message-2 fix: **12 passed, 0 failed** (`results/emulator-test-output.txt`).
+- `cargo test`: **12 passed, 0 failed** (`results/test-output.txt`). On the emulator: **12 passed, 0 failed** (`results/emulator-test-output.txt`).
 
 ## Pinned versions (`Cargo.lock` is committed)
 
@@ -42,7 +43,7 @@ smaller identity key.
 | **Wrong prologue** (one byte; QR order reversed; one QR missing; empty; a third phone's QR) | all fail, in both directions |
 | Message 1 **truncated** to 0, 1, 31, 32, 33, 47 bytes; **lengthened** to 49 and 149 bytes | all refused |
 | Message 1: **every bit of every byte flipped** (384 cases) | none accepted |
-| Message 2 damaged: truncated to 0, 1, 16, 31, 32, 33, 47 bytes; lengthened by 1 and 100; every bit of every byte flipped (384); a well-formed message 2 from a *different* pair | all refused. **Each case builds a fresh matching pair, produces its own messages 1 and 2, and delivers the damaged message 2 to that pair's own waiting initiator**, so the damage is the only thing wrong. An **unchanged control** in the same set-up is accepted and finishes the handshake; a refused message leaves the handshake unfinished. (The first version built a new initiator for each mutation, so it tested the wrong transcript; corrected after the ninth review.) |
+| Message 2 damaged: truncated to 0, 1, 16, 31, 32, 33, 47 bytes; lengthened by 1 and 100; every bit of every byte flipped (384); a well-formed message 2 from a *different* pair | all refused. **Each case builds a fresh matching pair, produces its own messages 1 and 2, and delivers the damaged message 2 to that pair's own waiting initiator**, so the damage is the only thing wrong. An **unchanged control** in the same set-up is accepted and finishes the handshake; a refused message leaves the handshake unfinished.  |
 | Message 1 read twice on one responder state | second read refused |
 | Transport messages out of order or replayed | refused; a refused read does **not** advance the counter (the in-order message still opens afterwards) |
 | **Maximum transport message:** 65,519 bytes plaintext → exactly **65,535** bytes with the tag, round-trips | pass |
@@ -64,8 +65,8 @@ recorded because it changes every run.
 2. **"QR payload" and "identity keys in order" are ambiguous.** The prologue says "both QR payloads in
    identity order". I read this as the decoded 133 bytes (`YPR2` ‖ identity 33 ‖ nonce 16 ‖ bundle hash 32 ‖
    token 16 ‖ pairing key 32), not the `yap:v2:` text or its base64url. Any other reading (text form, length
-   prefixes) gives a different prologue and phones would not agree. The proposal should say which, and give
-   one prologue vector. The resume prologue's "both identity keys" I read as the raw 33-byte keys, smaller
+   prefixes) gives a different prologue and phones would not agree. The proposal now says it is these 133 decoded
+   bytes, and gives a prologue vector. The resume prologue's "both identity keys" I read as the raw 33-byte keys, smaller
    first.
 3. **A wrong `psk` or prologue gives no signal to the sender.** It fails on the responder's first read, so the
    initiator just gets silence. That matches the "drop" rule but means the UI cannot tell "other phone not
@@ -95,12 +96,12 @@ cargo test
 powershell -File build-android.ps1   # builds both Android ABIs (needs the NDK)
 ```
 
-## Added: PAIR_DATA, signed bytes, weeks, dispatch (gate 4, B8; second run, 28 November 2026)
+## PAIR_DATA, signed bytes, weeks and dispatch (28 November 2026)
 
-`src/pair.rs` and `tests/pair.rs` add: `PAIR_DATA` types `01`-`05` and their phase table (types `06` and `07` are left
-out on purpose and are unknown types here); the `Yap pairing confirm v2` signed bytes (the bytes only, the libsignal
+`src/pair.rs` and `tests/pair.rs` add: `PAIR_DATA` types `01`-`05` and their phase table (types `06` and `07` are not
+covered and are unknown types here); the `Yap pairing confirm v2` signed bytes (the bytes only, the libsignal
 signature is not run); the starting-week rule and its boundary cases; `PAIR_FIND` dispatch (33-byte body, at most 3
 lookup values, 2 retained attempts, 4 bound links, one handshake start per 10 seconds, 48-byte gate); queue hand-off;
 and a Ready-responder restart that resumes with a real `snow` handshake from saved state only. `cargo test`: **28
-passed, 0 failed** on desktop (12 earlier + 16 new). Not run on Android, an emulator or a phone (arm64 and real-device
-runs are still owed). The saved-state byte format is for this experiment only. Open questions are in the planner's notes.
+passed, 0 failed** on desktop (12 earlier + 16 new). These additions were not run on Android, an emulator, arm64 or a phone.
+The saved-state byte format is for this experiment only.

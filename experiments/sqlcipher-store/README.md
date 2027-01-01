@@ -1,8 +1,9 @@
 # SQLCipher storage check (gate 1)
 
-Feasibility check for [local-storage-v1 §5](../../docs/proposals/local-storage-v1.md) ("Gate 1's measurement"),
-gate 1 of the [eighth review](../../docs/audit/2026-11-28-v3.1-update-eighth-review.md).
-**Test harness only: not linked into the app, not reviewed, not an audit.**
+A check that SQLCipher (an encrypted form of the SQLite database) can do what
+[local-storage-v1 §5](../../docs/proposals/local-storage-v1.md) asks of it, including its size estimates ("Gate 1's
+measurement"). It is for anyone checking the storage design. **This folder is a test harness: not linked into the app,
+not reviewed, not an audit.** The app now uses the same SQLCipher release and LibTomCrypt provider, built by `storage/`.
 
 ## What was run, and on what
 
@@ -29,7 +30,7 @@ gate 1 of the [eighth review](../../docs/audit/2026-11-28-v3.1-update-eighth-rev
 | Settings (all read back from a live connection, `results/settings.txt`) | raw key `PRAGMA key = "x'<64 hex>'"`, `cipher_memory_security = 1`, `journal_mode = wal`, `synchronous = 2` (FULL), `auto_vacuum = 2` (INCREMENTAL), `secure_delete = 1` |
 | Compile options of interest | `HAS_CODEC`, `THREADSAFE=1`, `TEMP_STORE=2` on desktop (`3` on Android, mirroring `libsqlite3-sys`), `DEFAULT_WAL_SYNCHRONOUS=2` |
 
-### Finding: rusqlite's stock bundled SQLCipher could not be built here, so the provider choice is mine
+### Finding: rusqlite's stock bundled SQLCipher could not be built here
 
 rusqlite's `bundled-sqlcipher` feature compiles SQLCipher against **OpenSSL** (for Windows and Android it is
 `bundled-sqlcipher-vendored-openssl`, which builds OpenSSL from source with Perl and `make`). On this machine
@@ -47,7 +48,7 @@ the build is **my recipe, not rusqlite's**: `ltc-sys/build.rs` compiles `sqlciph
 compile options `libsqlite3-sys` 0.40.0 uses for its own bundled build. `libsqlite3-sys` is then pointed at the
 resulting static `sqlcipher` library through `SQLCIPHER_LIB_DIR` (`.cargo/config.toml`, or the script).
 (Because the C library is built by a separate package, build it first: `cargo build -p yap-sqlcipher-ltc-sys`.)
-A phone build of the design needs one of two decisions the design should make explicitly:
+There were two choices of provider for a phone build. The app uses the first:
 
 - **LibTomCrypt** (this experiment): pure C, builds with no Perl/OpenSSL on Windows and for both Android ABIs,
   but it is a less widely used SQLCipher provider and **its speed was not measured** (no AES-NI, portable C),
@@ -74,7 +75,7 @@ A phone build of the design needs one of two decisions the design should make ex
 
 ### Measurement rules from §5 (`src/lib.rs`, `cargo run --release`)
 
-- **What counts as a pass** (`Outcome::pass()`): the truncating checkpoint returned `(0, 0, 0)` (not busy, nothing left in the log) **and** the log file was 0 bytes at the start; the hook ran the right number of times; the hook's count equals the log file's length; frames appended and peak extra space are both within the estimate. (Earlier versions did not include the first two, and the runner printed FAIL but exited 0; both fixed after the ninth review.)
+- **What counts as a pass** (`Outcome::pass()`): the truncating checkpoint returned `(0, 0, 0)` (not busy, nothing left in the log) **and** the log file was 0 bytes at the start; the hook ran the right number of times; the hook's count equals the log file's length; frames appended and peak extra space are both within the estimate. 
 - Each operation gets **its own directory and its own connection**. On that connection the harness runs
   `PRAGMA wal_checkpoint(TRUNCATE)` itself, checks that it returned `(0, 0, 0)` and that the log file is 0 bytes,
   and only then installs the hook.
@@ -91,7 +92,7 @@ A phone build of the design needs one of two decisions the design should make ex
 - **Estimate** = sum of each row's maximum rounded up to 4,096-byte pages, doubled, plus 16. Row maxima: 512 KiB
   session (128 pages → 272), 64 KiB envelope (16 pages → 48), two sessions (528).
 
-### An incomplete run cannot leave an old passing report (tenth review)
+### An incomplete run cannot leave an old passing report
 
 `src/report.rs` writes `results/measurements.md` as follows. The first thing every run does, before any set-up or measurement, is replace the file with an **INCOMPLETE: run in progress** marker. A passing report is written only after the matrix is checked to be **exactly** the 56 expected (operation, cache_spill, cache_size, fresh/used) tuples, each once, with no extras. A panic leaves the marker (the process exits 101); an operation error, a missing or duplicated row or an extra row leaves a FAILED report; a failing outcome exits 1 after the report is written. `assert_all_pass` refuses an empty slice. Regression tests (`tests/report.rs`, 7 tests):
 
@@ -140,7 +141,7 @@ truncated without moving data; a database with free pages in the middle would co
    each index" were not tested, nor was group state, retirement, or a full session being rewritten alongside its
    history. The estimate was never close to exceeded, so those need their own gate-1 runs, not a new rule.
 2. **A rolled-back transaction has no commit, so the hook never fires.** §5 says "a test where it was not called
-   fails". For rollback that is backwards: the harness treats a call as the failure. The proposal should say so.
+   fails". For rollback that is backwards: the harness treats a call as the failure. The proposal now says so.
    Also, with `cache_spill` ON and a small cache, a transaction that later rolls back **leaves its spilled frames
    in the log file** (251 frames, 1,034,152 bytes here) until the log is restarted. The committed frame count says 0
    but the file is 1 MB. **Space accounting must use the log file's length, not the hook's count.**
@@ -162,7 +163,7 @@ truncated without moving data; a database with free pages in the middle would co
    but a tighter rule would need the reserve.
 7. `PRAGMA cipher_kdf_iter` returned no row in raw-key mode (not investigated); the others in `results/settings.txt`
    are present. The HMAC and KDF algorithms read back as `HMAC_SHA512` and `PBKDF2_HMAC_SHA512`.
-8. **Crypto provider is an open design decision** (see above): LibTomCrypt built here; OpenSSL is untested and needs
+8. **Crypto provider** (see above): LibTomCrypt built here and is what the app uses. OpenSSL is untested and needs
    Perl and `make`.
 
 ## What this does not show
@@ -179,7 +180,7 @@ truncated without moving data; a database with free pages in the middle would co
 
 Run on the existing `yap_test` emulator (`emulator-5556`, Android 9, API 28, ABI `x86_64`, "Android SDK built for x86_64"), by pushing the cross-compiled x86_64 test binary with `adb push` into `/data/local/tmp` and running it there. **An emulator is not a real phone**: it is x86_64 (the arm64-v8a build was not run), uses the host's CPU and disk, and says nothing about real-device timing, flash behaviour or vendor changes.
 
-Results (re-run after the ninth-review fixes): `cargo test`: **9 + 7 = 16 passed, 0 failed**, including the full 56-outcome matrix, the expected-failure test and the report tests (`results/emulator-test-output.txt`); the runner binary (`results/emulator-report-stdout.md`) gave **56 of 56 PASS, exit code 0** (`results/emulator-report-exit.txt`), with the same frame counts and peaks as desktop (e.g. insert 512 KiB: 134 frames; two-row update: 262). The build there reports `TEMP_STORE=3`, `cipher_provider = libtomcrypt`. So the raw-key, HMAC/integrity, WAL, FULL and WAL-hook checks do work on Android x86_64. The harness's work folder is a path baked in at build time (a Windows path) and became an odd relative folder under `/data/local/tmp`; harmless. Storage was the emulator's disk image, not flash.
+Results: `cargo test`: **9 + 7 = 16 passed, 0 failed**, including the full 56-outcome matrix, the expected-failure test and the report tests (`results/emulator-test-output.txt`); the runner binary (`results/emulator-report-stdout.md`) gave **56 of 56 PASS, exit code 0** (`results/emulator-report-exit.txt`), with the same frame counts and peaks as desktop (e.g. insert 512 KiB: 134 frames; two-row update: 262). The build there reports `TEMP_STORE=3`, `cipher_provider = libtomcrypt`. So the raw-key, HMAC/integrity, WAL, FULL and WAL-hook checks do work on Android x86_64. The harness's work folder is a path baked in at build time (a Windows path) and became an odd relative folder under `/data/local/tmp`; harmless. Storage was the emulator's disk image, not flash.
 
 ## Run it
 

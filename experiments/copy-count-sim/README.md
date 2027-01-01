@@ -1,10 +1,10 @@
 # Copy-count simulator
 
 A small Java simulator that compares how many copies nearby messages should start with,
-for one-to-one and group messages, under the rules in
+for one-to-one and group messages (the app uses 96 and 255), under the rules in
 [local mesh v3.1](../../docs/proposals/local-mesh-v3.1-group-envelopes.md). It has no
 radios, no Android and no encryption. It models the routing rules, not Yap's code, so a
-change to `MeshHub` or `core/src/relay.rs` does not change it.
+change to the app's mesh code does not change it.
 
 Read [results/summary.md](results/summary.md) for the output and [FINDINGS.md](FINDINGS.md)
 for what it shows. Every number is a model output under the assumptions below. None of
@@ -42,7 +42,7 @@ can be read on its own:
   that has not been sent one, and keeps its own allocation. Only the recipient (one-to-one) or
   members (group) keep a last copy; members then hold one copy themselves. Everyone
   else drops it, and still takes a split later. No `DELIVERED`.
-- **Ask-mine rules** (the first v3.1 draft, for comparison): a holder with one copy
+- **Ask-mine rules** (an earlier design, kept for comparison): a holder with one copy
   gives it only to a phone that says it is the recipient or a member (for groups,
   keeping its own). For one-to-one, the carrier that delivers deletes its copy
   (`DELIVERED`).
@@ -129,5 +129,5 @@ keys collide), then in re-offering every held message on links that stayed block
 their budget. Link building now skips full phones and existing links before the exact
 distance test, and a blocked link stops scanning once its budget is spent. Both give
 the same results as before: `--quick --only scattered` and `--quick --only campus`
-produced byte-identical `results.csv` files before and after (the final-hop change
-below came after that check).
+produced byte-identical `results.csv` files before and after. That check was made before a later
+change to how a holder with no hops left behaves.
