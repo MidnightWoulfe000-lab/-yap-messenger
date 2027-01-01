@@ -834,7 +834,7 @@ internal fun SecureStorageContent(
         titleContentColor = YapSheetPalette.SheetInk,
         textContentColor = YapSheetPalette.SheetMuted,
         title = { Text("Clear message history?") },
-        text = { Text("This removes the messages shown on this phone. Messages waiting to send will still be sent. Your contacts and keys stay.") },
+        text = { Text("This removes the messages shown on this phone, including group chats. Messages waiting to send will still be sent. Your contacts and keys stay.") },
         confirmButton = {
             TextButton(onClick = { clearHistory(); confirm = false }) {
                 Text("Clear history", color = YapSheetPalette.SheetDanger, fontWeight = FontWeight.SemiBold)

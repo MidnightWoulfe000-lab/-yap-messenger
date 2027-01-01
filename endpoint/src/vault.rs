@@ -674,7 +674,19 @@ impl Vault {
             self.apply_event(event, now);
         }
         let deletes_keys = matches!(op, "retire" | "clear_history");
-        let doomed = if deletes_keys {
+        let doomed = if op == "clear_history" {
+            // Every file goes, named by a message or not, except those of the messages still
+            // shown: after "clear_history" those are only profile files, arrived or not.
+            let kept: Vec<[u8; 16]> = view["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["attachment"]["id"].as_str().and_then(|s| id_of(s).ok()))
+                .collect();
+            let mut doomed = self.doomed(op, args);
+            doomed.retain(|id| !kept.contains(id));
+            doomed
+        } else if deletes_keys {
             self.doomed(op, args)
         } else if op == "group_leave_local" {
             // Leaving a group deletes the files of its attachments.
