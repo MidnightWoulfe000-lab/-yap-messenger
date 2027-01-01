@@ -141,7 +141,7 @@ Two new bytes go into the authenticated part of the header:
 The hop byte stays outside the binding, straight after it (encoded byte 70), and the
 relay key still zeroes it before hashing. The four-byte ciphertext length stays as it
 is today, so it takes bytes 71 to 74 and the new envelope header is **75 bytes**
-(73 today). The Rust decoder, `core::relay::peek_stored()` and the Kotlin offsets all
+(73 under v2). The Rust decoder, `core::relay::peek_stored()` and the Kotlin offsets all
 move with it. Because both new bytes are in the binding,
 they are covered by the relay key, by the effort stamp and by the outer wrapper's
 associated data (rotating address labels §5, group encryption §3.4, both updated to 70
@@ -304,8 +304,8 @@ is its own.
   match the offer entry, and the given number must not exceed the envelope's starting
   copies; otherwise the frame is refused.
   The longest frame is a full 65,536-byte envelope plus offer ID (8), index (1), given
-  (1), stamp (8) and type (1): **65,555 bytes**. Today's `MAX_FRAME` is 65,537, so it
-  rises to 65,555 in this update, and every frame decoder, size check and native bound
+  (1), stamp (8) and type (1): **65,555 bytes**. `MAX_FRAME` was 65,537 under v2, so it
+  rises to 65,555, and every frame decoder, size check and native bound
   that depends on it changes together (even today's smaller prefix leaves a mismatch at
   a full-size envelope). A test sends and receives an envelope of exactly the maximum
   size in an `ENVELOPE` and a `GROUP_ENVELOPE` frame, and refuses one byte more.
@@ -432,8 +432,7 @@ acknowledgements. The sender resends only unacknowledged pieces in a new, smalle
 
 A member that finds its piece in a batch both reads its piece and keeps the whole
 batch as a carrier, under the rules in §1.3. Reading a piece never edits or
-deletes the stored batch. Today the host treats "mine" and "carry" as either-or; for
-class 2 envelopes it does both.
+deletes the stored batch. For class 2 envelopes the host does both, where v2 treated "mine" and "carry" as either-or.
 
 Because a phone now decides after receiving the whole envelope (§1.3), a newcomer no
 longer needs to recognise a label before the batch is sent to it. It still needs a
@@ -854,7 +853,7 @@ What it does not hide:
 
 - **Frame types:** `GROUP_ENVELOPE` 9, `PROBE` 10, `OFFER` 11, `WANT` 12. `ENVELOPE`
   (4) and `ACK` gain the offer fields in §1.4. `DELIVERED` (8) is retired and not
-  reused. Today's parser refuses 9 and above; that changes in this update. Frame types
+  reused. Frame types
   13 and 14, which the direct transfer channel would use, are **not used** in this
   update.
 - **Flood and stamps:** `PROBE`, `OFFER` and `WANT` carry no envelope and need no
