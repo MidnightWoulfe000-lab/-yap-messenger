@@ -10,7 +10,7 @@ import java.util.UUID
 class EndpointIntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val messaging get() = File(context.noBackupFilesDir, "messaging")
-    private fun repo(name: String, keys: DatabaseKeys = KeystoreDatabaseKeys(context)) = EndpointRepository(messaging, keys, name)
+    private fun repo(name: String, keys: DatabaseKeys = KeystoreDatabaseKeys(context), folder: File = messaging) = EndpointRepository(folder, keys, name)
     private fun args(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { put(it.first, it.second) } }
     private fun view(repo: EndpointRepository) = repo.call("view").getJSONObject("view")
     private fun packets(repo: EndpointRepository): List<JSONObject> {
@@ -23,24 +23,30 @@ class EndpointIntegrationTest {
             a.call("ack", args("key" to result.getString("custody")))
         }
     }
-    private fun transferThroughRestartedNativeRelay(a: EndpointRepository, b: EndpointRepository) {
-        val path = File(context.noBackupFilesDir, "messaging/test-relay-${UUID.randomUUID()}.db")
-        fun relay(op: String, values: JSONObject = JSONObject()) = a.relay(op, values.put("path", path.absolutePath))
-        try {
-            packets(a).forEach { packet ->
-                relay("relay_admit", args("peer" to encodeToken(ByteArray(16) { 1 }), "bytes" to packet.getString("bytes")))
-            }
-            relay("relay_close")
-            val forwarded = relay("relay_pending", args("peer" to encodeToken(ByteArray(16) { 2 }))).getJSONArray("packets")
-            assertTrue(forwarded.length() > 0)
-            for (i in 0 until forwarded.length()) {
-                val packet = forwarded.getJSONObject(i)
-                val result = b.call("receive", args("bytes" to packet.getString("bytes"))).getJSONObject("data")
-                relay("relay_ack", args("key" to result.getString("custody")))
-                a.call("ack", args("key" to result.getString("custody")))
-            }
-            assertEquals(0, relay("relay_count").getInt("queued"))
-        } finally { relay("relay_close"); listOf("", "-wal", "-shm").forEach { File(path.path + it).delete() } }
+    /** Hands everything `a` has queued to `b` over one nearby link, with the mesh operations the app uses. */
+    private fun transferOverNearbyMesh(a: EndpointRepository, b: EndpointRepository) {
+        fun link() = args("link" to 1)
+        fun frame(bytes: String) = args("link" to 1, "bytes" to bytes)
+        a.mesh("mesh_link_open", link()); b.mesh("mesh_link_open", link())
+        val queued = packets(a)
+        assertTrue(queued.isNotEmpty())
+        queued.forEach {
+            val key = it.getString("key")
+            a.mesh("mesh_stamp", args("key" to key, "stamp" to encodeToken(EffortStamp.make(decodeToken(key)))))
+        }
+        a.mesh("mesh_tick", link())
+        val offer = a.mesh("mesh_offer", link()).getString("frame")
+        val want = b.mesh("mesh_offered", frame(offer)).getString("frame")
+        val frames = a.mesh("mesh_want", frame(want)).getJSONArray("frames")
+        assertTrue(frames.length() > 0)
+        for (i in 0 until frames.length()) {
+            val sent = frames.getJSONObject(i)
+            val got = b.mesh("mesh_envelope", args("link" to 1, "type" to sent.getInt("type"), "bytes" to sent.getString("bytes"), "mine" to true))
+            a.mesh("mesh_ack", frame(got.getString("ack")))
+            val result = b.call("receive", args("bytes" to got.getString("deliver"))).getJSONObject("data")
+            a.call("ack", args("key" to result.getString("custody")))
+        }
+        assertEquals(0, a.mesh("mesh_count").getInt("own"))
     }
     /** Moves QR v2 pairing frames (PAIR_FIND, PAIR_HANDSHAKE, PAIR_DATA) between two endpoints over one link. */
     private fun pairOverOneLink(a: EndpointRepository, b: EndpointRepository) {
@@ -58,10 +64,13 @@ class EndpointIntegrationTest {
     }
     @Test fun nativePairingEncryptedCommitRestartAndAuthenticatedDelivery() {
         val names = listOf("test-a-${UUID.randomUUID()}", "test-b-${UUID.randomUUID()}")
-        var a = repo(names[0]); var b = repo(names[1])
+        // A folder each, so each phone has its own carrier file.
+        val folders = names.map { File(messaging, "$it-phone") }
+        fun phone(i: Int) = repo(names[i], folder = folders[i])
+        var a = phone(0); var b = phone(1)
         try {
-            a = repo(names[0]).also { it.open() }
-            b = repo(names[1]).also { it.open() }
+            a = phone(0).also { it.open() }
+            b = phone(1).also { it.open() }
             val offerA = view(a).getJSONObject("offer"); val offerB = view(b).getJSONObject("offer")
             a.call("scan", args("qr" to offerB.getString("qr"), "name" to "Bob"))
             b.call("scan", args("qr" to offerA.getString("qr"), "name" to "Alice"))
@@ -72,18 +81,18 @@ class EndpointIntegrationTest {
             a.call("send", args("contact" to contact, "text" to text))
             // Nothing readable in the database or its log, and no plain SQLite header.
             listOf("", "-wal").forEach { suffix ->
-                val saved = File(messaging, "${names[0]}.db$suffix").takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
+                val saved = File(folders[0], "${names[0]}.db$suffix").takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
                 assertFalse(saved.copyOf(minOf(16, saved.size)).toString(Charsets.ISO_8859_1).startsWith("SQLite format"))
                 assertFalse(saved.toString(Charsets.ISO_8859_1).contains(text))
             }
             a.close(); b.close()
-            a = repo(names[0]).also { it.open() }
-            b = repo(names[1]).also { it.open() }
-            transferThroughRestartedNativeRelay(a, b); transfer(b, a)
+            a = phone(0).also { it.open() }
+            b = phone(1).also { it.open() }
+            transferOverNearbyMesh(a, b); transfer(b, a)
             assertEquals("Delivered", view(a).getJSONArray("messages").getJSONObject(0).getString("status"))
             assertEquals(text, view(b).getJSONArray("messages").getJSONObject(0).getString("body"))
             assertEquals(0, view(a).getInt("queued"))
-        } finally { a.close(); b.close(); names.forEach(::clean) }
+        } finally { a.close(); b.close(); names.forEach(::clean); folders.forEach { it.deleteRecursively() } }
     }
     @Test fun damagedDatabaseMissingKeyAndWrongKeyFailClosed() {
         val name = "test-corrupt-${UUID.randomUUID()}"

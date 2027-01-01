@@ -209,11 +209,4 @@ internal class EndpointRepository(
             .put("endpoint_path", database.absolutePath).put("endpoint_key", own))
         return result.optJSONObject("data") ?: JSONObject()
     }
-    /** Carrier (relay) operations. The carrier database has its own key. */
-    fun relay(operation: String, arguments: JSONObject): JSONObject {
-        check(!locked)
-        val key = carrierKey ?: keys.key("relay-v2", create = true).also { carrierKey = it }
-        val result = native(operation, arguments.put("db_key", key))
-        return result.optJSONObject("data") ?: JSONObject()
-    }
 }
