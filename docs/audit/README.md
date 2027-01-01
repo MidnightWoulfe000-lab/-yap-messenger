@@ -27,7 +27,7 @@ The raw notes from every round are kept as written in the [archive](archive/READ
 | Profile backup | [specification](../proposals/profile-backup-spec-v1.md), [plan](../proposals/profile-backup-v1.md) | `endpoint/src/backup/`, `endpoint/src/engine/returns.rs`, `Backup*.kt`, `YapBackupAgent.kt` |
 | Flare | [engine specification](../proposals/flare-engine-spec-v1.md), [plan](../proposals/flare-v1.md) | `flare/`, `endpoint/src/engine/flare/`, `Flare*.kt` |
 
-Some of these specifications carry status lines that lag behind the code ("do not implement" on parts that are built). Check the code.
+Where a specification and the code differ, the specification says so at the top or in its "As built" section where I know about it. Check the code.
 
 ## November security audit
 
