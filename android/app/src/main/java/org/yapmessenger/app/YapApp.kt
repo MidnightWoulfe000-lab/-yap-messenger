@@ -106,7 +106,7 @@ internal interface YapAppHost {
     fun sendGroup(groupId: String)
     fun sendPhoto(targetId: String, jpeg: ByteArray, group: Boolean)
     fun deleteMessage(contactId: String, messageId: Long)
-    fun deleteGroupMessage(groupId: String, gid: String)
+    fun deleteGroupMessage(groupId: String, msgId: String)
     fun markRead(contactId: String)
     fun markGroupRead(groupId: String)
     fun clearChat(contactId: String)
@@ -252,7 +252,7 @@ private fun rememberSecureAppHost(
             override fun sendGroup(groupId: String) = secure.sendGroup(groupId)
             override fun sendPhoto(targetId: String, jpeg: ByteArray, group: Boolean) = secure.sendPhoto(targetId, jpeg, group)
             override fun deleteMessage(contactId: String, messageId: Long) = secure.deleteMessage(contactId, messageId)
-            override fun deleteGroupMessage(groupId: String, gid: String) = secure.deleteGroupMessage(groupId, gid)
+            override fun deleteGroupMessage(groupId: String, msgId: String) = secure.deleteGroupMessage(groupId, msgId)
             override fun markRead(contactId: String) = secure.markRead(contactId)
             override fun markGroupRead(groupId: String) = secure.markGroupRead(groupId)
             override fun clearChat(contactId: String) = secure.clearChat(contactId)
@@ -695,7 +695,7 @@ internal fun YapAppContent(
                     attach = attach,
                     busyNote = preparingNote,
                     overlay = cameraPreview,
-                    onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
+                    onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.msgId?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,
                     openNetwork = { screen = "network" },
@@ -995,7 +995,7 @@ internal fun groupLines(group: SecureGroup?, messages: List<ChatMessage>): List<
     return (messages + lines).sortedBy { it.createdAt }
 }
 
-private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
+internal class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     private val now = 1_760_000_000_000L
     override var onboarded by mutableStateOf(initialOnboarded)
     override var myName by mutableStateOf(if (initialOnboarded) "Alex" else "")
@@ -1157,7 +1157,7 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
         val text = draft.trim()
         if (text.isEmpty()) return
         val ts = System.currentTimeMillis()
-        val list = snapshot.groupChats[groupId].orEmpty() + ChatMessage(true, text, id = nextMessageId++, createdAt = ts, acknowledgedAt = ts, group = true)
+        val list = snapshot.groupChats[groupId].orEmpty() + ChatMessage(true, text, id = nextMessageId++, createdAt = ts, acknowledgedAt = ts, group = true, msgId = "sent-$ts")
         snapshot = snapshot.copy(groupChats = snapshot.groupChats + (groupId to list))
         draft = ""
     }
@@ -1165,8 +1165,8 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun deleteMessage(contactId: String, messageId: Long) {
         snapshot = snapshot.copy(history = snapshot.history.filterNot { it.contact == contactId && it.message.id == messageId })
     }
-    override fun deleteGroupMessage(groupId: String, gid: String) {
-        val list = snapshot.groupChats[groupId].orEmpty().filterNot { it.gid == gid }
+    override fun deleteGroupMessage(groupId: String, msgId: String) {
+        val list = snapshot.groupChats[groupId].orEmpty().filterNot { it.msgId == msgId }
         snapshot = snapshot.copy(groupChats = snapshot.groupChats + (groupId to list))
     }
     override fun markRead(contactId: String) {

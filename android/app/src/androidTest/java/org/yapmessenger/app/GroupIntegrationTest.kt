@@ -93,6 +93,11 @@ class GroupIntegrationTest {
             }
             assertTrue(texts(b).contains("hello from A"))
             assertTrue(texts(a).contains("hello from B"))
+            // Deleting on this phone names the message by the id the view gave it.
+            val chat = groups(a).getJSONObject("chats").getJSONArray(group)
+            val id = (0 until chat.length()).map { chat.getJSONObject(it) }.first { it.getString("text") == "hello from B" }.getString("id")
+            assertTrue(a.call("delete_group_message", args("group" to group, "id" to id)).getJSONObject("data").getBoolean("deleted"))
+            assertFalse(texts(a).contains("hello from B"))
         } finally { a.close(); b.close(); names.forEach { n -> listOf("", "-wal", "-shm").forEach { File(messaging, "$n.db$it").delete() } } }
     }
 }
