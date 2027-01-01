@@ -1,9 +1,11 @@
-# Native screen review
+# Native screen review, 24 November 2026
 
-Actual Jetpack Compose captures from the Android 9 emulator at 1080 × 2280. The original font and weights are retained.
+Screenshots of the app's screens from an Android 9 emulator at 1080 × 2280, kept to compare
+with the design. The screens have changed a lot since; current screenshots are in the
+[main README](../../../README.md).
 
-- [Live Network](network-live.png): no peer observed in the session.
+- [Live Network](network-live.png): no peer seen.
 - [Network preview](network-preview.png): labelled sample devices, with local and internet links.
 - [Settings](settings.png): grouped rows and no corner decoration.
 
-These capture the implemented revision for review. The approved concept remains in [the design specification](../../../docs/design-system.md).
+The approved concept is in [the design system](../../../docs/design-system.md).

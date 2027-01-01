@@ -1,15 +1,14 @@
 # Yap for Android
 
-The dev build has encrypted one-to-one chats, in-person QR pairing, encrypted
-storage, and nearby messaging over Bluetooth and Wi-Fi (same network or hotspot)
-that keeps running in the background. Messages hop through other phones. Link IDs
-rotate so phones can't be tracked, and floods get slowed down. Messages can also go
-over the internet through public relays and Tor.
+The Android app, for anyone building it. It is at 0.9.x, debug builds only, with no
+independent security audit.
 
-What's done and what's left is in the [main README](../README.md). How nearby
-messaging works is in [local mesh v2](../docs/proposals/local-mesh-v2.md).
-Install and pairing steps are in [the debug release guide](../docs/debug-release-0.2.md).
-No independent security audit, iOS support or group chats yet.
+It has one-to-one and group chats, pairing in person, encrypted storage, nearby messaging
+over Bluetooth and Wi-Fi that keeps running in the background, and messages over the
+internet through public relays and Tor. What works and what doesn't is in the
+[main README](../README.md). How nearby messaging works is in
+[local mesh v2](../docs/proposals/local-mesh-v2.md), and installing is covered in
+[debug builds](../docs/debug-release-0.2.md).
 
 ## Build
 
@@ -34,23 +33,17 @@ Use `./gradlew` on Linux/macOS. APK output is
 `app/build/outputs/apk/debug/app-debug.apk`. Pre-build checks reject missing native
 libraries. Native compilation uses locked dependencies and 16 KiB ELF alignment.
 
-Unit tests cover the bounded WebSocket parser, the
-nearby link layer (`MeshHubTest`: rotating IDs, HELLO contents, bad frames,
-duplicate links, Wi-Fi preference) and flood slow mode (`FloodGuardTest`). Android
-device tests cover native pairing, encrypted snapshot/restart, tamper and missing
-key rejection, uncertain disk commits, native relay restart and UI navigation.
-The optional `InternetIntegrationTest` needs the public localhost TLS fixture
-server, `adb reverse tcp:8443 tcp:8443` and
-`-Pandroid.testInstrumentationRunnerArguments.internet_test=true`.
-These tests do not establish physical Bluetooth exchange.
+Unit tests cover the app's rules, including the nearby link layer (`MeshHubTest`) and
+flood slow mode (`FloodGuardTest`). Device tests cover pairing, restarts, missing keys and
+the screens. None of them shows that Bluetooth or Wi-Fi works between real phones; see
+[testing on Android](../docs/testing-android.md).
 
 ## Interface
 
-The app retains the [approved v2 design](../docs/design-system.md). The network
-screen reports actual connections and advertising state. Open Settings → Preview
-the full design for labelled sample conversations and group screens; preview
-cannot send, change discoverability or clear live history.
+The app follows the [approved v2 design](../docs/design-system.md). The Network screen
+shows only real connections. In debug builds, Settings → Preview the full design shows
+labelled sample conversations and groups; the preview cannot send, turn on a radio or clear
+your history.
 
 See [the endpoint contract](../docs/android-endpoint-v1.md) and
-[implementation status](../docs/messaging-implementation.md) for protocol,
-persistence, quotas, licensing and remaining verification.
+[implementation notes](../docs/messaging-implementation.md).
