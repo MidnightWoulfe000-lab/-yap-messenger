@@ -1,6 +1,6 @@
 # Yap's documents
 
-For a first look, read the [main README](../README.md). "As built" below means the document describes the app today. "Plan" means it describes something not built, or only partly built. A proposal can be built and still carry its own history, so the code has the last word.
+For a first look, read the [main README](../README.md). "As built" below means the document describes the app today. "Plan" means it describes something not built, or only partly built.
 
 ## Start here
 
