@@ -165,8 +165,7 @@ whoever holds it holds everything made from it.
 - They cannot work out earlier weeks' secrets once those are deleted, so labels from
   before then stay unlinkable to them.
 - This gives up one thing an earlier draft offered: sending a fresh random secret each
-  week could shut out someone who copied only the pair secret. The review pointed out
-  that a full copy of a phone also includes the libsignal session, which would let a
+  week could shut out someone who copied only the pair secret. However, a full copy of a phone also includes the libsignal session, which would let a
   passive copier read the new secret anyway until the session recovers. In return,
   stepping removes the risk of the two phones disagreeing about which secret is live.
 
@@ -182,9 +181,7 @@ channel, on a direct local link between the two phones. This is enforced in how
 packets are routed, not inferred from what a packet contains: pairing packets go in a
 separate queue bound to the attempt's current authenticated link (the first one, or the
 link of a successful resume handshake, encrypted pairing §3), and never enter the
-outbox, a carrier's store, any other link or the internet relay. Today `SecureModel.pump()` confines only signed
-confirmations (through `linkFor()`) and sends other pending packets, including the
-bootstrap, to every local link and the internet relay; that changes.
+outbox, a carrier's store, any other link or the internet. 
 
 If the pairing link closes before the phone is Confirmed, the attempt is cancelled; from
 Confirmed until the deadline it may resume on another authenticated link, and it is
@@ -239,7 +236,7 @@ checks, and today's check against creation times in the future, still apply.
 
 Every one-to-one libsignal message (chat and receipts) is wrapped once more before it
 goes in the envelope, with the outer layer from group encryption §3.4. **The first
-plaintext byte inside the wrapper is the content type** (sixteenth review A4): `0x01`
+plaintext byte inside the wrapper is the content type**: `0x01`
 for a libsignal message (everything here) and `0x02` for an attachment piece (group
 encryption §5a), and `0x02` is allowed under this contact outer key (kind `0x03`) but
 refused under an inbox key:
