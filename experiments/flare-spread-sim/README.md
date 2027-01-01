@@ -1,8 +1,13 @@
 # Flare spread simulation (stage 1 experiment)
 
-Part of stage 1 of [the Flare plan](../../docs/proposals/flare-v1.md). It touches no app code
-and has no dependencies. **Everything here is a desktop simulation under stated assumptions.
-No real phone, radio, battery, audit or festival result is claimed.**
+A desktop simulation of how [Flare](../../docs/proposals/flare-v1.md) flares would spread through a
+crowd, used to choose the limits on passing them on. It does not touch the app and has no
+dependencies. **Everything here is simulated under the assumptions below. Nothing was measured on a
+real phone or radio, or at a real event.**
+
+In short: small crowds work well, and in very large ones most flares only reach people near the
+poster. The app has since set both limits to 40 a minute, twice what is suggested at the end of this
+page, to be tuned on real phones.
 
 ## Reproduce
 
@@ -16,7 +21,7 @@ Fixed seed (`20261220`), so the output is identical on every run. It takes about
 
 ## What it models
 
-Rules taken from the plan: a flare ID is never accepted or passed on twice; an
+Rules modelled: a flare ID is never accepted or passed on twice; an
 offer/want step means a link never sends a flare the other phone already has (or is already
 receiving from someone else); each phone has a **passing-on budget** (flares a minute,
 newest first, the rest dropped after 60 seconds waiting; a phone's own posts count against
@@ -90,7 +95,7 @@ One rogue phone (500 phones, 10% posting, budget 40, honest flares' median reach
 - **Reach is limited by the budget against the number of flares in the air.** A flare keeps
   spreading only if each phone that gets it passes it on often enough to reach more than one
   more phone. When a phone sees far more flares than its budget, most die out close to the
-  poster. This is the plan's "many nearby, not everyone", confirmed. At 500 phones with 50
+  poster. So Flare can promise "many nearby", not "everyone". At 500 phones with 50
   flares a minute, a budget of 40 is needed for near-complete reach; at 5,000 phones none
   of the tested budgets (up to 80) reached more than a few per cent of the crowd within 5 minutes.
 - **Cost rises with budget.** About 5.6 MB per phone per minute at budget 20 and 9.5 at 40
@@ -99,13 +104,13 @@ One rogue phone (500 phones, 10% posting, budget 40, honest flares' median reach
 - **The per-link cap only helped a little here.** One rogue lowered honest reach from 97%
   to 86%; a cap of 10 to 40 a minute recovered it to 93 to 94%. A cap far below the honest
   budget (5 against 40) throttles honest phones too. So the cap should not be lower than the budget.
-  A rogue can still cost its neighbourhood something, as the plan says.
+  A rogue can still cost its neighbourhood something.
 
-## Recommendation (a starting point, to be checked on real phones)
+## What the model suggests (to be checked on real phones)
 
 - **Budget: 20 flares a minute passed on**, newest first. It halves the load of 40 and
   keeps small and medium crowds working. 40 is the upper value to test on phones if 20
-  proves too stingy and battery allows; do not go above it without measurements.
+  proves too stingy and battery allows; above that needs measurements.
 - **Per-link incoming cap: 20 flares a minute**, equal to the budget, so an honest
   neighbour never hits it and a rogue is limited to what an honest phone could send down
   that link. Never set it below the budget.

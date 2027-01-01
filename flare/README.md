@@ -1,20 +1,19 @@
 # yap-flare: the Flare engine
 
-Pure logic for Flare, Yap's nearby photo and clip sharing. This is stage 1 of the build approved by
-the owner on 20 December 2026 (plan stage 2, "the engine"). It follows
-[the engine specification](../docs/proposals/flare-engine-spec-v1.md) (version 12) and the owner's
-answers in [the Flare plan](../docs/proposals/flare-v1.md).
+This crate is the engine behind [Flare](../docs/proposals/flare-v1.md), Yap's photo and short-clip
+sharing. It holds the logic for flares passed between nearby phones, and follows
+[the engine specification](../docs/proposals/flare-engine-spec-v1.md). It is for anyone working on
+that code.
 
-**Status: debug-only, not cryptographically reviewed.** The throwaway key, the signature over the
-header, the flare ID and the name conversion are proposals, implemented exactly as the specification
-writes them so that the cryptographic review has something concrete to read. No review has taken
-place and none is claimed. Nothing here is an anonymity guarantee, and no test in this crate says
-anything about radios, batteries or real phones.
+**Status: built and used by debug builds of the Android app. Its cryptography has not been reviewed
+by a cryptographer.** That covers the made-up key, the signature over the header, the flare ID and
+the conversion of a key to a name. Flare is not anonymous, and no test in this crate says anything
+about radios, batteries or real phones.
 
 ## What it is
 
 A deterministic state machine with no clock, threads, files or network. The host (Kotlin, through
-the native bridge, built in a later stage) makes every call from one thread. Each call passes the
+the native bridge) makes every call from one thread. Each call passes the
 time (`Clock { mono_ms, wall_ms }`) and one typed `Input`, and gets back typed `Action`s. The random
 source is passed to `Engine::new`.
 
