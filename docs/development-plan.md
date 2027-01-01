@@ -30,6 +30,7 @@ Being built is not the same as being proven. The [main README](../README.md#what
 - Editing, delete for everyone, mentions and disappearing messages ([message extras](proposals/message-extras-v1.md)).
 - Attachments over about 256 KB ([attachments](proposals/attachments-v1.md)).
 - Phones with signal passing nearby messages on to the internet.
+- Bigger files over the internet through public file servers, after upload tests ([Blossom](proposals/blossom-v1.md)).
 - The open group rules ([group mechanics](GROUP_MECHANICS.md)). They need a decision and a written specification before any code.
 - Tuning on the phone. The code stays fixed and each phone adjusts a few numbers from its own experience: which link works best for each friend and time of day, which relays are fastest, when to listen harder or save battery, and how often to scan in familiar places. It would stay on the phone and never be pooled, never touch encryption, checks or trust, only choose between options that are already safe, stay within bounds so that nearby strangers can't steer it, and stay explainable for an audit. It waits until real-world testing shows where fixed rules fall short, and needs a written specification first because it touches routing.
 
