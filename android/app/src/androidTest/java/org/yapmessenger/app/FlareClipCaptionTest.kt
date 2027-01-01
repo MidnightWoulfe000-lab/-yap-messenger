@@ -377,7 +377,8 @@ class FlareClipCaptionTest {
         val draft = FlareDraft.fromCamera(FlareKind.Clip, source, SystemClock.elapsedRealtime())
         var posted: String? = null
         var ready = 0L
-        sheet(draft) { posted = it; ready = FlareOutgoing.file(draft).length() }
+        // The size first: the test thread reads it as soon as it sees [posted].
+        sheet(draft) { ready = FlareOutgoing.file(draft).length(); posted = it }
         typeCaption("مرحبا 😀 " + "x".repeat(100))
         send()
         compose.waitUntil(60_000) { posted != null }
