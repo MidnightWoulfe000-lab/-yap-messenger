@@ -1,17 +1,18 @@
-# Proposal: replies, reactions, forwarding, edits, deleting for everyone, mentions and disappearing messages
+# Replies, reactions, forwarding, edits, deleting for everyone, mentions and disappearing messages
 
-Status: **phase 1 decided, building** (3 December 2026). Phases 2 to 4 still wait for the
-owner's decisions. Phase 1 formats are below; later phases get theirs written here before any
-code is written.
+This is the plan and message formats for the extras on Yap's messages, for anyone working on Yap or checking what it sends.
+
+- **Built:** replies, reactions and forwarding (phase 1), in one-to-one chats and groups. It is in the debug app and not independently audited.
+- **Not built:** edit, delete for everyone, mentions and disappearing messages (phases 2 to 4). Their open questions are listed below, and their formats get written here before any code.
+- **Shortcoming:** a forwarded photo or file does not carry the "Forwarded" label.
 
 ## Why this needs the engine
 
-Polish batch 1 only changes screens. These features are different: they make phones
+Changes that only touch screens are easier. These features are different: they make phones
 send each other new kinds of messages, so they change the encrypted message formats in
 `endpoint/` and the Android files that pass messages through (`SecureModel.kt`,
-`EndpointRepository.kt`, `NativeBridge.kt`). Those are protected, so every phase needs
-the owner's direct approval in the session that builds it, and a two-phone test before
-the next phase starts.
+`EndpointRepository.kt`, `NativeBridge.kt`). Those are protected, so each phase is reviewed
+on its own and tried on two phones before the next one starts.
 
 ## What we already have
 
@@ -54,24 +55,25 @@ and apply it if the message shows up, otherwise drop it.
 | --- | --- | --- |
 | 1 | Reply, reactions, forward | What people use most; all three are small |
 | 2 | Edit, delete for everyone | Both change a message that's already shown, so they share the same checks |
-| 3 | Mentions | Needs mute from polish batch 1, since a mention gets through a muted group |
+| 3 | Mentions | Needs muted chats, since a mention may get through a muted group |
 | 4 | Disappearing messages | A security feature, so it gets its own written spec and a SECURITY.md check |
 
-Each phase is one session: engine first, then screens, then unit, engine and connected
+Each phase is built engine first, then screens, then unit, engine and connected
 tests, then a debug build for the two-phone test.
 
-## Decided for phase 1 (owner, 3 December 2026)
+## Decided for phase 1
 
-- Reply: carries the original's ID plus a short copy of its text, up to 100 characters (1a).
-- Reactions: one per person per message, and a new one replaces it (2a).
-- Reaction notifications: yes for reactions to your own messages, never in a muted chat (3a).
-- Forwarded messages say "Forwarded" (4a).
-- Forwarding a photo or file sends it again under a new file key (5a, planner's call:
-  it is the same as attaching it fresh).
+- Reply: carries the original's ID plus a short copy of its text, up to 100 characters, so
+  the quote still shows if the other phone deleted or never got the original.
+- Reactions: one per person per message, and a new one replaces it.
+- Reaction notifications: yes for reactions to your own messages, never in a muted chat.
+- Forwarded messages say "Forwarded".
+- Forwarding a photo or file sends it again under a new file key, the same as attaching
+  it fresh.
 
 ## Phase 1 formats
 
-Written 3 December 2026, before any code. Nothing here adds cryptography: both new kinds sit
+Nothing here adds cryptography: both new kinds sit
 inside the existing `YEP1` (one-to-one) and `YGM1` (group, sender key) encryption, and the
 `YEP1` metadata binding and the `YGM1` header are unchanged. All integers are big-endian.
 Plain text stays exactly as today (`YEP1` kind `01`, `YGM1` kind 1).
@@ -148,34 +150,11 @@ photo or file does not carry the "Forwarded" label in phase 1. The forwarded tex
 The engine reports each applied reaction to the screen layer, saying whether it is on a message the
 user sent. The notification is raised only for the user's own messages, and never in a muted chat.
 
-## Decisions for the owner
+## Open questions for later phases
 
-These are product and privacy choices, so the planner doesn't make them. The recommended
-option is listed first.
-
-**Reply**
-1. What does the reply carry?
-   - **(a)** The original's ID plus a short copy of its text (up to 100 characters), so
-     the quote still shows if the other phone deleted or never got the original.
-   - (b) The ID only. That's smaller, but the quote is blank when the original is missing.
-
-**Reactions**
-2. How many reactions per person on one message?
-   - **(a)** One, and a new one replaces it (WhatsApp).
-   - (b) Several.
-3. Does a reaction give a notification?
-   - **(a)** Yes for reactions to your own messages, and never in a muted chat.
-   - (b) Never.
-
-**Forward**
-4. Should a forwarded message say "Forwarded"?
-   - **(a)** Yes (WhatsApp).
-   - (b) No, it looks like a fresh message. Then forwarding needs no engine change at all
-     and can move into a screen-only batch.
-5. Forwarding a photo or file:
-   - **(a)** Send it again under a new file key (simple, and the same as attaching it
-     fresh).
-   - (b) Nothing else is planned.
+These are product and privacy choices. The first option listed is the one I lean towards,
+but none of them is decided. Question 9 is about who governs a group, so it has no
+recommended option.
 
 **Edit**
 6. How long after sending can you edit?
@@ -209,7 +188,7 @@ option is listed first.
     - (b) Admins only.
     - (c) Anyone.
 
-**Disappearing messages** (phase 4; you can answer these later)
+**Disappearing messages** (phase 4)
 13. Who can turn it on?
     - **(a)** Either person in a one-to-one chat, and admins (anyone in a collective) in a
       group.
@@ -225,8 +204,8 @@ option is listed first.
 
 ## What stays out
 
-Group 3 (read receipts, typing, last seen, contact sync, online status) is not being
-built: owner decision, 2 December 2026.
+Read receipts, typing, last seen, contact sync and online status are not being
+built.
 
 ## Tests for every phase
 
