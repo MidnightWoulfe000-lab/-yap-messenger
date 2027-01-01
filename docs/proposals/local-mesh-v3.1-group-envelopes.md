@@ -1,86 +1,71 @@
 # Local mesh v3.1: group messages, message routes and friend names
 
-**Status: revised after two reviews, then updated after Codex's fifth to fourteenth and Gemini's fifteenth to seventeenth reviews (28 November
-2026; the seventeenth removed the nearby clock note from Part 3's clock rule; the twenty-second, by Codex (group only), added the `PAIR_DATA` join, attempt-scoped completion and merged-removal cases to the Gate 6 vectors; the twenty-first, by Codex (group only), widened the Gate 6 vectors for the old-generation exception and `YGJ1`; the twentieth, by Codex, recorded the owner's decision to start gates 1, 4 and 5 and aligned the Gate 6 line with the old-generation label rule; the nineteenth, by Codex, added regression lines to the gate checklists; the eighteenth, by Codex, fixed `WANT` and `ACK` framing in §1.4, the starting-week note in §3.4, and the gate checklists (explicit vector assignments, B15, Gate 6 wording); the fifteenth added the gate checklists and the sixteenth extended them; the fourteenth labelled the size table as measured on the old layout; the thirteenth added the own quota and the low-storage switch scope to "What the limits really are" and §3.9; the tenth changed only the gates note, the eleventh nothing, and the twelfth the privacy summaries in §1.3 and §3.9); do not implement yet and it needs another review.** Codex reviewed this
-proposal and [rotating address labels](rotating-address-labels.md) twice on 27 November
-2026: five High and nine Medium findings the first time, nine High and six Medium the
-second. This revision answers the second review and records the owner's decisions of
-the same day; [the first response](../audit/2026-11-27-local-mesh-v3.1-response.md) and
-[the second response](../audit/2026-11-27-local-mesh-v3.1-second-response.md) map each
-finding to its change. It needs another review. Part 3 adds new cryptography
-(recognition tags) and needs a security review before any code. Builds on v3. It
-changes v2's copy rules (§1.3) and retires v2's `DELIVERED` frame (§1.2).
+This is the specification for how nearby phones carry group and one-to-one messages, how a
+message's route is shown, and how a live link to a friend would be named. It is for anyone
+working on the mesh, the endpoint or the carrier store.
 
-Mesh v4 (link topology) is shelved: in simulation it made delivery worse and no fix has
-been found yet (project owner, 27 November 2026). Nothing here depends on it.
+**Status: partly built. Reviewed with AI tools, not independently audited.**
 
-**Audience: the project owner, coding agents and maintainers.** Read with
-[local-mesh-v2.md](local-mesh-v2.md) (store and forward, spray and wait, carrier
-storage, flood slow mode), [local-mesh-v3-proximity-wifi.md](local-mesh-v3-proximity-wifi.md),
-the [group encryption proposal](group-encryption-v1.md) §3.4, §3.7 and §3.9,
-[rotating-address-labels.md](rotating-address-labels.md),
-[encrypted pairing](encrypted-pairing.md) and the
-[endpoint contract](../android-endpoint-v1.md). Every file this touches is protected
-(see `AGENTS.md`).
+| Part | State |
+| --- | --- |
+| 1. Delivering to many (§1) | Running in the app: the 70-byte binding, `GROUP_ENVELOPE`, `OFFER` and `WANT`, 96 and 255 copies, no `DELIVERED`. The rules live in `endpoint/src/mesh.rs`, `offers.rs` and `carrying.rs` |
+| 2. Message routes (§2) | Partly built: received messages record and show their route. Sent messages don't, because the receipt doesn't carry the hop count yet |
+| 3. Friend names (§3) | Not built. It needs a security review before any code |
+| 128 contacts (§3.5) | Not built: the limit is still 64 |
+| "Refuse all messages when storage is nearly full" (§3.9) | The rule exists in Rust; there is no switch in the app |
+
+Shortcomings are listed where they apply, above all in §1.4, §1.6, §2.3 and §3.8. Radio,
+timing and energy behaviour haven't been measured on real phones.
+
+Builds on [local mesh v2](local-mesh-v2.md) and [v3](local-mesh-v3-proximity-wifi.md). It
+changes v2's copy rules (§1.3) and retires v2's `DELIVERED` frame (§1.2). Read it with the
+[group encryption specification](group-encryption-v1.md) §3.4, §3.7 and §3.9,
+[rotating address labels](rotating-address-labels.md), [encrypted pairing](encrypted-pairing.md)
+and the [endpoint contract](../android-endpoint-v1.md). Mesh v4 (link topology) is shelved and
+nothing here depends on it.
 
 ## One update
 
-v3.1 ships in a single update together with rotating address labels (including the
-outer wrapper for one-to-one messages), encrypted pairing, group encryption,
+v3.1 was designed to ship together with rotating address labels (including the outer wrapper
+for one-to-one messages), encrypted pairing, group encryption,
 [local storage](local-storage-v1.md), [small photos, voice notes and files](attachments-v1.md)
-(big attachments, sent directly between two phones, move to a later update; owner, 28
-November 2026), the 128-contact limit, the clean-ups listed under "Also in this update" and the screen
-changes. Every phone is updated and re-paired: there is
-no compatibility with older builds (owner, 27 November 2026; all test phones belong to
-the owner). The envelope format version goes up by one. An older envelope or frame is
-refused, and on upgrade the carrier store and any unsent outbox envelopes in the old
-format are deleted rather than converted.
+(big attachments, sent directly between two phones, are a later step), the 128-contact limit
+and the screen changes. There is no compatibility with older builds: every phone is updated and
+re-paired. The envelope format version goes up by one. An older envelope or frame is refused,
+and on upgrade the carrier store and any unsent outbox envelopes in the old format are deleted
+rather than converted.
 
-The internet relay server is switched off in this update. The app shows it as "Coming
-soon". It gets its own design later (see "Not covered"). Today's code still uses the
-relay if an address was saved: `SecureModel.pump()` reads `relay_url`, reconnects,
-polls, offers outbox packets and carried packets, and `InternetRelay` callbacks receive
-and acknowledge traffic. Every one of those paths is switched off in code, and a saved
-address is ignored. A "Coming soon" screen alone does not turn it off.
+The old internet relay server has been removed. Messages over the internet now go through
+Nostr relays ([internet v2](internet-v2.md)).
 
-### Also in this update (owner, 27 November 2026)
+### Also in this update
 
-- **One device per person, for good.** Multiple devices per identity are no longer
-  planned. A lost or replaced phone starts a new identity and re-pairs. The `AddDevice`
-  and own-device revocation events in `groups/` are removed, with their tests
-  ([GROUP_MECHANICS](../GROUP_MECHANICS.md) §5).
-- **A private signing key.** Today every build is signed with the public
-  `android/app/debug.keystore`, so anyone can make an app Android treats as Yap.
-  Android does support signing-key rotation (APK Signature Scheme v3), but this update
-  moves to a fresh private key instead of a rotation lineage, because everyone
-  reinstalls anyway and a clean start is simpler. This update moves to a private key: the owner creates it, keeps an offline backup and may keep one encrypted cloud copy (see `docs/signing.md`),
-  and stores it as a GitHub Actions secret that CI writes out only while building. The
-  public keystore is deleted from the repository. The debug updater keeps checking
-  that an update carries the same key. Note that `DebugUpdater.checkSignature()` skips
-  its pre-check on Android 8.0 and 8.1 (API 26 and 27); Android's installer still
-  enforces the signature there. Because everyone reinstalls for this update
-  anyway, no one loses data twice. Losing the private key would mean no further
-  updates, so the backup is not optional.
-- **The old unencrypted Bluetooth chat is removed** (`YapBluetooth.kt` and its use in
-  `MainActivity.kt`, its screens and tests). All messaging goes through the encrypted
-  endpoint. `AGENTS.md` and `SECURITY.md` are updated to match.
-- **Nearby messaging survives reboots and battery savers.** A `BOOT_COMPLETED`
-  receiver restarts `MeshService` after the phone restarts, only if the user's saved
-  nearby setting is on, after storage is ready and the permissions allow it, and with
-  the existing foreground notification and a reliable way to stop it (to confirm on
-  Android 12 to 15, which limit what may start from boot). The first
-  time nearby messaging is switched on, the app asks once to be left out of battery
-  optimisation (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), explaining why. If the service
-  is still being killed, Settings shows a short guide for that phone maker.
-- **The clock rule:** a clock that goes backwards no longer locks the app. Yap's
-  working time never goes back (one accepted exception: by up to 1 hour after the carrier store is recreated, local storage §8) and keeps ticking on the phone's stopwatch; a forward
-  jump of more than 2 days waits for the user to confirm before anything is expired or
-  deleted; nearby phones play no part in the clock, and links never send or ask for
-  clock time (seventeenth review; [local storage](local-storage-v1.md) §8).
+- **One device per person, for good.** Multiple devices per identity are not planned. A lost or
+  replaced phone starts a new identity and re-pairs. The `AddDevice` and own-device revocation
+  events in `groups/` are removed ([GROUP_MECHANICS](../GROUP_MECHANICS.md) §5).
+- **A private signing key.** The public `android/app/debug.keystore` has been deleted, and
+  builds are signed with a private key held as a GitHub Actions secret that CI writes out only
+  while building ([signing](../signing.md)). The debug updater checks that an update carries the
+  same key. `DebugUpdater.checkSignature()` skips its pre-check on Android 8.0 and 8.1 (API 26
+  and 27); Android's installer still enforces the signature there. Losing the private key would
+  mean no further updates, so an offline backup is not optional.
+- **The old unencrypted Bluetooth chat is removed.** All messaging goes through the encrypted
+  endpoint.
+- **Nearby messaging survives reboots and battery savers.** A `BOOT_COMPLETED` receiver
+  restarts `MeshService` after the phone restarts, only if the saved nearby setting is on, after
+  storage is ready and the permissions allow it, with the usual notification and a way to stop
+  it. The app asks to be left out of battery optimisation
+  (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). The reboot restart hasn't been run on a real phone.
+- **The clock rule:** a clock that goes backwards does not lock the app. Yap's working time
+  never goes back (one accepted exception: by up to 1 hour after the carrier store is
+  recreated, local storage §8) and keeps ticking on the phone's stopwatch; a forward jump of
+  more than 2 days waits for the user to confirm before anything is expired or deleted; nearby
+  phones play no part in the clock, and links never send or ask for clock time
+  ([local storage](local-storage-v1.md) §8).
 
 | Part | What it adds | Main files |
 | --- | --- | --- |
-| 1. Delivering to many | Group envelopes reach every member; no phone is sent what it already has; nobody can ask a phone whether a message is for it | `MeshHub.kt`, `SecureModel.kt`, `core/src/envelope.rs`, `core/src/relay.rs` |
+| 1. Delivering to many | Group envelopes reach every member; no phone is sent what it already has; nobody can ask a phone whether a message is for it | `MeshHub.kt`, `SecureModel.kt`, `core/src/envelope.rs`, `endpoint/src/mesh.rs`, `offers.rs`, `carrying.rs` |
 | 2. Message routes | Message details shows a reported route | `endpoint/src/engine.rs`, `SecureModel.kt`, `ChatSession.kt` |
 | 3. Friend names | Mesh activity recognises a live link to a paired friend | `endpoint/src/engine.rs`, `MeshHub.kt`, `SecureModel.kt`, native bridge |
 
@@ -93,9 +78,9 @@ trackable.
 
 ### Why
 
-Today every envelope has **one** recipient, and the nearby mesh is built around that:
-- Spray and wait: a carrier holding its last copy offers it only to the recipient.
-- `DELIVERED`: when the recipient has the envelope, carriers delete their copies.
+Under v2 every envelope had **one** recipient, and the nearby mesh was built around that:
+- Spray and wait: a carrier holding its last copy offered it only to the recipient.
+- `DELIVERED`: when the recipient had the envelope, carriers deleted their copies.
 
 A group message has up to 127 recipients, and so does a batch of key hand-overs after
 someone is removed (group encryption §3.9). Under the current rules the first member to
@@ -103,7 +88,7 @@ receive one would send `DELIVERED`, and every carrier would delete it before the
 members got it. Carriers also cannot tell who the members are: group envelopes carry
 hourly labels only members can recognise.
 
-Both of today's ways of finding the recipient also tell others who it is. A carrier
+Both of v2's ways of finding the recipient also told others who it was. A carrier
 with a last copy learns which phone took it, and `DELIVERED` announces "this was for
 me". This part replaces both, for one-to-one and group envelopes alike.
 
@@ -115,9 +100,8 @@ bytes, not database overhead. The native carrier also accepts at most 256 KB per
 connection per minute and 1 MB per minute in total (`native/android/src/lib.rs`).
 **Own-only rows** (a one-to-one last copy kept only because this phone recognises it)
 have their own quota, 1,000 rows and 32 MB, outside these limits, and never cause
-carrier eviction (local storage §5, thirteenth review). If it is full, a new own-only
+carrier eviction (local storage §5). If it is full, a new own-only
 last copy is dropped and `ACK`ed as a stranger would.
-(The internet relay server's limits, 1,024 envelopes and 8 MB, do not apply here.)
 
 *Measured on the layout before the creation-time field (group encryption §5), until
 the encoder is remeasured in gate 1:*
@@ -145,7 +129,7 @@ Two new bytes go into the authenticated part of the header:
 
 | Offset | Bytes | Field |
 | --- | --- | --- |
-| 0 | 4 | magic and version (version goes up by one). **Magic `YAP\x02`**: the planner's reading of "version goes up by one", approved by the owner for the vectors; not stated before |
+| 0 | 4 | magic and version (version goes up by one): **magic `YAP\x02`** |
 | 4 | 1 | routing class |
 | 5 | 1 | starting copies |
 | 6 | 16 | message ID |
@@ -198,10 +182,10 @@ simulation found storage far below the limit at today's load (§1.3).
 
 ### 1.3 Copies
 
-The same rules apply to both classes (owner, 27 November 2026):
+The same rules apply to both classes:
 
 - **Starting copies:** **96** for one-to-one (up from 12) and **255** for group
-  envelopes, the most one byte allows (owner, 27 November 2026). The sender writes
+  envelopes, the most one byte allows. The sender writes
   this into the header (§1.1). Rust `MAX_COPIES` and Kotlin `Spray.MAX_COPIES` become
   limits per class.
 - **Splitting.** A holder with `n` copies, `n` of 2 or more, gives `floor(n / 2)` to a
@@ -235,7 +219,7 @@ The same rules apply to both classes (owner, 27 November 2026):
   by timing, which needs measuring once built.
 - **The recipient behaves like everyone else.** A one-to-one recipient given a split
   allocation carries it like any carrier, so its later behaviour on links does not
-  show that the message was for it. **Two named exceptions** (twelfth review): a group
+  show that the message was for it. **Two named exceptions**: a group
   member that receives a last copy offers it onwards, which discloses group membership
   (§1.4, group encryption §3.11 "Last copies, by class"); and when storage is nearly
   full the phone may keep only envelopes it recognises, unless the separate low-storage
@@ -260,7 +244,7 @@ sample at light load, not a bound: the resource caps (10,000 envelopes, 64 MB, t
 per-minute intake limits) bound storage, and nothing here replaces them. At
 light load every link stayed within its limits; under heavy chat load this traffic
 would fill links sooner. Real phones must confirm that it fits within the link and
-native limits. *For the reviewer:* if it does not, a holder could send a last copy to
+native limits. *Open:* if it does not, a holder could send a last copy to
 at most a fixed number of new phones, at some cost to delivery.
 
 **What the copy limit assumes.** The limits above hold only while phones follow the
@@ -302,7 +286,7 @@ is its own.
   copy, otherwise the number of copies to carry. 3,209 bytes at most.
 - `WANT` (12): the offer ID (8), a status (1: `0` answered, `1` busy) and a 64-bit map
   of the entries wanted (8), **an unsigned big-endian integer in which bit `i` (the value
-  `1 << i`) means entry `i` of the `OFFER`, counting from 0** (eighteenth review A3). Bits
+  `1 << i`) means entry `i` of the `OFFER`, counting from 0**. Bits
   at or above the offer's entry count must be 0, or the frame is refused. The payload is
   exactly 17 bytes (offer ID, status, map); any other length is refused. A busy `WANT` answers nothing: every entry goes back to
   Not offered, to be offered again later (see "Budget"). A `WANT` for an unknown offer
@@ -326,7 +310,7 @@ is its own.
   a full-size envelope). A test sends and receives an envelope of exactly the maximum
   size in an `ENVELOPE` and a `GROUP_ENVELOPE` frame, and refuses one byte more.
 - `ACK` (5): exactly **9 bytes** after the frame type: the offer ID (8) and the entry
-  index (1, counting from 0) (eighteenth review A3). Any other length is refused. An
+  index (1, counting from 0). Any other length is refused. An
   `ACK` whose index is at or above the offer's entry count is refused. A duplicate or
   unknown `ACK` is ignored.
 
@@ -351,7 +335,7 @@ whatever the other phone answers, the data always matches what was offered.
   uncertain is spent, never released: losing a few copies is safe, and releasing them
   could create copies that already exist elsewhere.
 - A last copy (`0`) reserves nothing, since the holder keeps it.
-- Each link has at most one `OFFER` outstanding. There is no cap on the number of links; reservations are capped at **768 in total** (owner decision, 29 November 2026), and a further `OFFER` waits until rows are free.
+- Each link has at most one `OFFER` outstanding. There is no cap on the number of links; reservations are capped at **768 in total**, and a further `OFFER` waits until rows are free.
   Spent reservation records are deleted once the transfer is settled.
 - When available and reserved copies are both zero, the carrier deletes the envelope.
 
@@ -390,12 +374,11 @@ second link delivers the same envelope between `WANT` and the data, the phone `A
 the extra copy and drops it.
 
 **Budget.** A phone answers at most 600 offer entries a minute across all its links,
-counted over a rolling minute. Over that, it sends a busy `WANT`, which settles
-nothing, and the offer is retried later. **Taking turns** (fifth review finding 9;
-this replaces the earlier equal-shares rule): an offer is answered whole or not at all
+
+nothing, and the offer is retried later. **Taking turns:** an offer is answered whole or not at all
 (up to 64 entries; there are no partial answers). A link that gets a busy answer joins
 a **waiting line**, once, and retries every 5 seconds while it is in it. **The line's
-transitions** (sixth review finding 7):
+transitions:**
 - **The front link's turn.** Budget that comes free (entries answered more than a
   minute ago drop out of the count) is held for the front link only, and keeps
   building up until it covers that link's whole offer (at most 64 entries, which the
@@ -495,7 +478,7 @@ Each group envelope needs its own stamp (18 bits, about 0.3 to 1 second on a pho
 Batching keeps this small: a removal costs each member 1 to 5 stamps in the one-event case, not 126, and at least
 six batches (six stamps) in the 16-event new-session case (group encryption §3.9).
 
-*For the reviewer, not decided:* since a sender picks its own starting copies, spam
+*Open, not decided:* since a sender picks its own starting copies, spam
 always takes the maximum. Because starting copies are now in the binding, and so in
 the relay key the stamp covers, the required stamp could grow with them: for example 1
 more bit for each doubling above 12, so a 255-copy envelope needs 4 more bits, 16 times
@@ -513,21 +496,22 @@ one-to-one message you sent, it shows the same, as reported back by the recipien
 
 ### What the code does today
 
-Checked against the code on 27 November 2026 and confirmed by both reviews:
-
 | Fact | Where |
 | --- | --- |
-| The header has one hop byte, outside the 68 bytes of `binding()` (70 after §1.1). The relay key zeroes it before hashing. | `core/src/envelope.rs` |
+| The header has one hop byte, outside the 70 bytes of `binding()` (§1.1). The relay key zeroes it before hashing. | `core/src/envelope.rs` |
 | The sender creates every envelope with `hops: 8`, and its own copy leaves the outbox as stored. | `endpoint/src/engine.rs` `encrypt()` |
-| Every send from a carrier's relay store lowers the byte by one (`forwarded()`), down to 0. A carrier refuses to store an envelope at 0. | `core/src/relay.rs` `pending_for()`, `envelope.rs` |
-| The recipient sees `header.hops` in `receive()` and then drops it. `StoredMessage` has no hop field. | `engine.rs` |
+| A carrier lowers the byte by one when it sends an envelope on (`forwarded()`), down to 0. | `core/src/envelope.rs` |
+| The recipient keeps the value as `hops_left` on the received message, for one-to-one and group messages. | `engine.rs`, `engine/group_keys.rs` |
 | An exact repeat of a received envelope returns the stored result and the stored receipt; it adds nothing to the history. | `engine.rs` `receive()` |
 
 So the number of relays is `MAX_HOPS - hops_left`: 8 on arrival is direct, 7 is one
-relay, and so on down to 0, which is eight relays. With the internet relay off, every
-relay is a phone.
+relay, and so on down to 0, which is eight relays. The internet route does not lower
+the byte, so every relay counted is a phone.
 
 ### 2.1 Changes
+
+Steps 1, 3 and 4 are built (`ChatMessage` now lives in `ChatMessage.kt`). Step 2 is not: the
+receipt is still 16 bytes.
 
 1. **`endpoint/src/engine.rs`, receiving.** Add `#[serde(default)] pub hops_left:
    Option<u8>` to `StoredMessage`. Set it to `Some(header.hops)` where `receive()`
@@ -541,7 +525,7 @@ relay is a phone.
    checks the receipt against the right contact and message, and saves the first
    receipt's exact bytes and the route together. A repeat receipt cannot change the
    saved route. The receipt's own hop byte describes the return path and is ignored.
-   Every phone is re-paired in this update (see "One update"), so there is no 16-byte
+   Every phone is re-paired with this change (see "One update"), so there is no 16-byte
    receipt to accept. The [endpoint contract](../android-endpoint-v1.md) is updated at
    the same time.
 3. **`SecureModel.kt`.** In `publish()`, read `hops_left` (null when missing) and pass
@@ -577,7 +561,8 @@ members would report 127 different routes. Message details shows "Not reported".
 
 ### 2.4 What the UI does with it
 
-One function in `MessageRoute.kt` (on the UI branch) changes:
+The app's `MessageRoute.kt` words this differently today ("Passed on by N phones", and
+"Route not known for messages you send"). The design is one function:
 
 ```kotlin
 internal fun messageRoute(message: ChatMessage, preview: Boolean): MessageRoute = when {
@@ -620,8 +605,8 @@ So:
 - the screen says "recognised", never "here", "nearby" or "connected to Ravi";
 - recognition is never used for routing, permissions, safety decisions or temporary
   groups. In this update it puts a name on a row and nothing more: **it starts no
-  transfer** (big attachments and their direct channel are a later update; owner, 28
-  November 2026, [attachments](attachments-v1.md) §3). A later update that adds direct
+  transfer** (big attachments and their direct channel are a later update,
+  [attachments](attachments-v1.md) §3). A later update that adds direct
   transfers would change traffic after a match and needs its own review. Recognition is
   never taken as evidence of distance.
 
@@ -693,7 +678,7 @@ operation has to be fixed. So:
   hiding forces) uses the new one. Making and checking a probe
   only read this table, so loading contacts, deriving keys and handling missing keys
   never happen while a link is waiting.
-- **No old sending keys after hiding or removing** (fifth review finding 3). The phone
+- **No old sending keys after hiding or removing.** The phone
   keeps a **sending generation** number. Hiding from a friend, turning on "Hide me now"
   or removing a contact raises it in the same store transaction as the change itself,
   before the link-ID change closes the old links. Each sending table records the
@@ -741,7 +726,7 @@ linkKey = HKDF-SHA256(ikm = pairSecret_week, salt = "Yap link key v1", info = ""
 
 The tagger uses the current week of its own working clock. It always holds a secret for
 that week, because a contact's starting week is never later than either phone's current
-week at pairing (rotating address labels §1, eighteenth review A5). The receiver checks the
+week at pairing (rotating address labels §1). The receiver checks the
 previous, current and next week (§3.3), so whichever phone is ahead across a week
 boundary, both recognise each other. Weeks before the contact's pairing week have no
 secret and use throwaway keys. Derived keys live only in the endpoint's in-memory table
@@ -751,7 +736,7 @@ pair secret has every key made from it.
 
 ### 3.5 Contacts and capacity
 
-The endpoint's contact limit goes up from 64 to **128** (owner, 27 November 2026),
+The endpoint's contact limit goes up from 64 to **128**,
 matching the 128 probe slots and the group size limit. A full probe then always
 contains every contact, so recognition never depends on chance. Group members you have
 not paired with are not contacts and never take a probe slot.
@@ -811,7 +796,7 @@ the screen says recognition does not prove someone is nearby.
 
 Recognition means a friend's phone, or whoever has taken it, can tell when you are on
 the other end of a link (§3.8). Someone at a protest may not want that. **Enhanced
-security** lets them stop it (owner, 27 November 2026).
+security** lets them stop it.
 
 - **"Let friends recognise me nearby"**, on by default. Switched off, the phone sends
   no real tags at all.
@@ -883,44 +868,37 @@ What it does not hide:
 
 ## Not covered
 
-- **The internet relay server.** Off in this update and shown as "Coming soon". Its
-  return needs its own design: it stores envelopes by a fixed mailbox, which would link
-  rotating labels, it has no way to deliver to a group, and a fixed mailbox must never
-  reach nearby traffic. Until then nothing in the app sends to or fetches from it.
+- **Internet delivery.** See [internet v2](internet-v2.md). A fixed mailbox value must
+  never reach nearby traffic.
 - **A membership or recipient proof** for carriers (§1.3). Not planned.
-- **Tor.** Not designed.
+- **Tor.** Not part of the nearby mesh; see [internet v2](internet-v2.md).
 - **Measurement.** The copy counts, last-copy traffic, flood limits under a removal
   burst, and carrier storage in a busy crowd all need fuller simulation, then real
   phones.
 - **Proving closeness.** See §3.1.
 
-## Decisions (project owner, 27 November 2026)
+## Decisions
 
-1. Group envelopes are marked as group traffic (§1.1): **accepted**.
-2. ~~Group envelopes start with 32 copies.~~ **Replaced:** one-to-one envelopes start
-   with 96 copies and group envelopes with 255, after the copy-count simulation, and
-   group envelopes follow the same copy rules as one-to-one ones (§1.3): **decided**.
-3. Message routes and friend names are part of v3.1, and everything ships in one update
-   (see "One update"): **decided**.
-4. Friend names use one key per friend and a fixed list of 128 tags (§3.2):
-   **decided**.
-5. The friend-names key is made from the pair secret when needed and not stored
-   (§3.4): **decided**.
+1. Group envelopes are marked as group traffic (§1.1).
+2. One-to-one envelopes start with 96 copies and group envelopes with 255, chosen after the
+   copy-count simulation, and both follow the same copy rules (§1.3).
+3. Message routes and friend names are part of v3.1 (see "One update").
+4. Friend names use one key per friend and a fixed list of 128 tags (§3.2).
+5. The friend-names key is made from the pair secret when needed and not stored (§3.4).
 6. **No phone is sent an envelope it already has, for group and one-to-one envelopes
-   alike** (§1.4): **decided**.
-7. The screen says "recognised", never that a friend is nearby (§3.1): **decided**.
-8. No compatibility with older builds; every phone is re-paired (see "One update"):
-   **decided**.
-9. The contact limit goes up to 128 (§3.5): **decided**.
-10. The internet relay is off in this update and shown as "Coming soon": **decided**.
+   alike** (§1.4).
+7. The screen says "recognised", never that a friend is nearby (§3.1).
+8. No compatibility with older builds; every phone is re-paired (see "One update").
+9. The contact limit goes up to 128 (§3.5).
+10. The old internet relay is gone; internet delivery is designed separately
+    ([internet v2](internet-v2.md)).
 11. Enhanced security can stop friend recognition, for everyone or per friend, with a
-    one-tap "Hide me now" (§3.9): **decided**.
-12. The copy limit is stated as holding only for honest phones, and the sender's
-    starting copies are fixed in the header (§1.1, §1.3): **decided** (after the second
-    review).
+    one-tap "Hide me now" (§3.9).
+12. The copy limit holds only for honest phones, and the sender's starting copies are
+    fixed in the header (§1.1, §1.3).
 13. Nobody answers whether an envelope is theirs: a last copy goes to every phone met,
     only the recipient or members keep it, and `DELIVERED` is retired (§1.2, §1.3,
-    §1.4): **decided** (after the second review).
+    §1.4).
 
 ## Tests required
 
@@ -962,8 +940,8 @@ Part 1:
   traffic, reporting what is recovered and what is lost.
 - Large junk envelopes, lying phones (keeping last copies, inflating counts) and rapid
   link churn in simulation.
-- With a saved internet relay address, nothing connects to, polls, sends to or
-  receives from the relay.
+- The old internet relay client and server are removed, so nothing connects to a saved
+  relay address.
 
 Part 2:
 - `endpoint/tests/endpoint.rs`: messages arriving with hop bytes 8, 7, 1 and 0 show
@@ -1000,53 +978,32 @@ Part 3:
 
 ## Gates before integration
 
-Codex's eighth review (28 November 2026) ordered the first checks. Each is a small
-stand-alone test on the pinned versions, and each must pass before the work that
-depends on it starts. Passing a gate is not a security audit, and it does not approve
-the integrated design. Gates 1, 4 and 5 are being started now as stand-alone experiments
-in `experiments/` (owner, 28 November 2026). Other proposals refer to these numbers.
-
-**Owner decision, 28 November 2026 (twentieth review): building starts now, gate by
-gate.** Gates **1 (storage), 4 (QR pairing) and 5 (small attachments)** go ahead as
-**isolated gate work**, because those areas have no open design blockers. The remaining
-**group blockers** are fixed in the text and **checked in focused group-only reviews
-before any group code is built** (the group parts of gates 2, 3 and 6). **Nothing
-integrated into the app is approved by this decision**, and it is not an audit.
+These checks came before integration. Each is a small stand-alone test on the pinned
+versions, in [`experiments/`](../../experiments/), and each had to pass before the work that
+depends on it started. Passing a gate is not a security audit, and it does not approve the
+integrated design. Other documents refer to these numbers.
 
 | # | What it must show | What waits for it |
 | --- | --- | --- |
-| 1 | Pin `rusqlite`, SQLCipher/SQLite, the crypto provider, page size and settings. On both Android ABIs: raw-key opening, integrity checks, FULL/WAL and the commit hook work. Run the record and whole-operation estimates against the frames and peak space actually written, with cache spill, rollback, WAL reuse, checkpoints, full sessions, group state and retirement. Failed or uncertain commits are handled without pretending a hook error rolled one back. **First output (eighteenth review A1): the typed schema** for every ordinary local table, reviewed before anything relies on it (local storage §2a), and the small-request native API | Storage, carrier and admission code. If the estimate fails, the layout is revised first |
+| 1 | Pin `rusqlite`, SQLCipher/SQLite, the crypto provider, page size and settings. On both Android ABIs: raw-key opening, integrity checks, FULL/WAL and the commit hook work. Run the record and whole-operation estimates against the frames and peak space actually written, with cache spill, rollback, WAL reuse, checkpoints, full sessions, group state and retirement. Failed or uncertain commits are handled without pretending a hook error rolled one back. **First output: the typed schema** for every ordinary local table, reviewed before anything relies on it (local storage §2a), and the small-request native API | Storage, carrier and admission code. If the estimate fails, the layout is revised first |
 | 2 | On libsignal `257105c5…`, show reusable last-resort pre-keys with durable base-key state; exact replay after session loss and restart; provisional and winner selection in both identity orders; repeated discarded set-ups; lost set-up, lost reply and full-list cases; delayed losing traffic; the monthly friend-bootstrap key retention and contact/group session separation | Catch-up and group-friend work. Restart cases need gate 1's store or a clearly bounded test adapter |
-| 3 | Run the catch-up and monthly set-up capture, deletion and later-compromise experiment (initial payloads, hand-overs, ratchets, deleted history and keys, retained pre-keys kept apart). Report exactly what recorded content stays readable, and get the separate cryptographic composition review | Any claim about old messages staying unreadable. A size sample cannot stand in for it. Also measures how long a deleted key can stay in the write-ahead log (eighteenth review A8). **Part 3's own security review (§3) is separate and is not satisfied by this gate** |
+| 3 | Run the catch-up and monthly set-up capture, deletion and later-compromise experiment (initial payloads, hand-overs, ratchets, deleted history and keys, retained pre-keys kept apart). Report exactly what recorded content stays readable, and get the separate cryptographic composition review | Any claim about old messages staying unreadable. A size sample cannot stand in for it. Also measures how long a deleted key can stay in the write-ahead log. **Part 3's own security review (§3) is separate and is not satisfied by this gate** |
 | 4 | Pin and build `snow` 0.10.0 on Android. QR-derived PSK, prologue and confirmation vectors; full original and resume exchanges; Ready-responder loss and restart; bounded dispatch; malformed and maximum-size Noise messages | Encrypted QR pairing, the pairing-link queue and pair-secret installation. Independent of gates 2 and 3 |
 | 5 | Pin the STREAM support built into `chacha20poly1305` 0.10.1 (not `aead-stream`). STREAM boundary, final-flag and size vectors; outer-wrapper vectors for the new header and inbox inputs; manifest checks. Then, on gate 1's store, chunk/range ACK, reset, publication, cleanup crash tests and quota reconciliation | Small-attachment work and display. Needs no direct channel |
 | 6 | With the relevant prerequisite suites passing (the gates each test depends on, not every gate above; gate 6 may need its own integration code written to run): admission epoch and outer-budget tests, retirement and full-store tests, OFFER/WANT/reservation and deterministic waiting-line tests. Keep full group derivation as the reference and compare any shortcut against it before enabling it. Only then measure whole recognition timing, removal bursts, real radios and energy | Relying on those behaviours, or enabling the shortcut. Radio, timing and energy claims need real devices |
 
 
-**First run of gates 1, 4 and 5** (28 November 2026; desktop Windows and the x86_64
-Android 9 emulator; not a real phone; arm64 built but not run). *Gate 1*
-(`experiments/sqlcipher-store/`): raw key, integrity check, WAL, FULL and the hook work;
-56 of 56 estimate runs passed on seven cases. Still needed: history rows, sender-key and
-group state, retirement, full session plus history, WAL reuse, LibTomCrypt speed, real
-flash and power loss. *Gate 4* (`experiments/noise-pairing/`): original and resume
-exchanges, wrong `psk` or prologue, truncated and flipped messages, and the 65,535-byte
-maximum all behave as written. Still needed: signed confirmations, Ready-responder loss
-and restart, bounded dispatch and `PAIR_FIND`. *Gate 5* (`experiments/stream-attachments/`):
-size table, final-flag and manifest checks pass, and the built-in STREAM and `aead-stream`
-give identical bytes. Still needed: outer-wrapper vectors, chunk and range ACK, crash
-tests and quota reconciliation, which need gate 1's store. Gates 2, 3 and 6 have not
-been started. Codex's ninth review (28 November 2026) approved gate work continuing as
-stand-alone code, not the integrated design; the gate 1 harness (which could
-report failure while its command succeeded) and gate 4's message-2 corruption tests
-have since been repaired (the tenth review's finding about a stale passing gate 1 report is repaired too: every run starts with an "INCOMPLETE" marker, the exact 56-tuple matrix is checked before a passing report is written, an early exit leaves the marker or a FAILED report, and an empty result is refused; 16 gate 1 tests pass on desktop and the x86_64 emulator): gate 1 now needs a successful truncating checkpoint and an
-empty log, runs the 56-case matrix inside an asserting test, exits 1 on any failure and
-has an expected-failure test for a too-small estimate (9 tests, 56 of 56, on desktop and
-the x86_64 emulator); gate 4 uses a fresh matching pair and its own waiting initiator
-for each mutation, with an unchanged control (12 tests, same two places). None of this is an audit.
+**First runs of gates 1, 4 and 5** were on desktop Windows and the x86_64 Android 9 emulator,
+not a real phone; arm64 was built but not run. Gate 1 (`experiments/sqlcipher-store/`): raw
+key, integrity check, WAL, FULL and the hook work, and the 56 cases of the storage estimate
+passed. Gate 4 (`experiments/noise-pairing/`): the original and resume exchanges and the
+65,535-byte maximum behave as written. Gate 5 (`experiments/stream-attachments/`): the size
+table, final-flag and manifest checks pass. Later runs are in the other `gate*` folders under
+`experiments/`, each with its own notes on what it did not cover. None of this is an audit, and
+none of it was run on a real phone.
 
-**Gate checklists** (fifteenth review, by Gemini, 28 November 2026; B1 to B14 in
-[the response](../audit/2026-11-28-v3.1-update-fifteenth-response.md)). The table above
-stands; these are what each gate must also cover:
+**Gate checklists** (B1 to B15). The table above stands; these are what each gate must also
+cover:
 - **Gate 1:** encoded maxima and whole-operation page and peak-space costs for every
   record type and operation not yet measured (history, group log, state, sessions,
   pre-keys, keys, inboxes, pending, accepted, received, friend requests, attachments);
@@ -1055,11 +1012,11 @@ stands; these are what each gate must also cover:
   sizes (B3); 512 KB sessions with history, WAL reuse, `wal_autocheckpoint` against the
   hook, cache spill, rollback peak space, uncertain hook errors,
   `cipher_integrity_check` on the pinned Android build, both ABIs, LibTomCrypt speed and
-  real flash and power loss (B4). The eighteenth review adds: **the typed schema** (tables,
+  real flash and power loss (B4). Also **the typed schema** (tables,
   columns, types, keys, schema version; libsignal records as opaque blobs) as the gate's
   **first output**; the byte formats of the wrapped key files and cached records
   (local storage §2a); the small-request native API; and the **`YGK1` size** (1,784
-  bytes) on the pinned encoder. The nineteenth review adds to **B3**: the chosen group
+  bytes) on the pinned encoder. Also for **B3**: the chosen group
   text grammar (`YGM1` kind 1 inherits the `YEP1` text body: 4-byte length, 1 to 4,096
   bytes of valid UTF-8; empty, invalid and trailing bytes refused) and the fresh
   `AcceptOffer` and `Genesis` sizes with maximum heads; and to **B4**: checkpoint
@@ -1070,36 +1027,34 @@ stands; these are what each gate must also cover:
   session separation (B5); every row of the storage §5 completion table, including
   28-day reissues, the 32-day and 2-day boundaries, wrong sender clocks, duplicates with
   no record, the replay list against the 7-day reply record, and restart-durable
-  reply-rate limits (B6). The eighteenth review makes explicit that **`YGK1` validation
+  reply-rate limits (B6). Also **`YGK1` validation
   vectors and the friend request, accept and route-binding vectors belong here**, with
   tests for the re-sent group key rules (group §3.6: exact digest only, full set
-  replacement, a different key for one generation, a lower generation lost, rejoin),
-  and (nineteenth review, **B6**) a fresh reissue of a generation whose keys are
+  replacement, a different key for one generation, a lower generation lost, rejoin), and (**B6**) a fresh reissue of a generation whose keys are
   already erased (matching and differing comparison data), excess hand-over pieces over the
   4-per-hour cap dropped with no acknowledgement and the count surviving a restart, and
   two pieces in reverse generation order; and vectors for `YGM1` kinds 7 and 8 (hop chains of 0, 1 and 64 hops, bad signature,
   65 hops, trailing bytes).
 - **Gate 3:** the capture, deletion and later-compromise experiment and the independent
-  composition review (B7), and the time a deleted key stays in the write-ahead log
-  (eighteenth review A8), and (nineteenth review, **B7**) the erasure-pending marker's
+  composition review (B7), and the time a deleted key stays in the write-ahead log, and (**B7**) the erasure-pending marker's
   restart recovery. Part 3's own security review is a separate requirement.
 - **Gate 4:** signed confirmations, Ready-responder loss and restart, bounded `PAIR_FIND`
   dispatch, queue hand-off across resume links, and arm64 and real-device runs (B8);
   the `PAIR_DATA` phase table, the `Yap pairing confirm v2` signed bytes, and the
   starting-week boundary cases (initiator just after a week boundary, responder just
-  before; a responder more than 5 minutes behind) (eighteenth review A3, A5).
+  before; a responder more than 5 minutes behind).
 - **Gate 5:** outer-wrapper vectors including the content-type byte, negative STREAM
   receiver tests, and the storage-backed range, reset, publication, cleanup and quota
-  tests (B9). The sixteenth review added vectors for the `YAM1` manifest, the `YGK1`
-  bundle and the friend layouts; the eighteenth review makes the assignment explicit:
+  tests (B9). Also vectors for the `YAM1` manifest, the `YGK1`
+  bundle and the friend layouts. The assignment is:
   **`YAM1` and `YEP1` kind `05` vectors are in gate 5; `YGK1` sizes in gate 1;
   `YGK1` validation and the friend vectors in gate 2**, and adds the group label
-  vectors (group §3.4) to gate 5, and (nineteenth review) the group-label, outer-kind and associated-data mapping for `YGM1` kind 7 (B1 to B9 keep their numbers).
+  vectors (group §3.4) to gate 5, and the group-label, outer-kind and associated-data mapping for `YGM1` kind 7 (B1 to B9 keep their numbers).
 - **Gate 6:** the admission cursor and reserved tries (B10); the canary, own-quota,
   promotion, low-storage and 0/1/32-trial controls (B11); offer, want, reservation and
   waiting-line accounting with paging and removal bursts (B12); the group-state shortcut
   against full derivation (B13), including aged-item and scramble-command handling
-  across relays and a stopped and restarted phone; **(nineteenth review, B13)** founder
+  across relays and a stopped and restarted phone; **(B13)** founder
   bootstrap (every founder's material in signed founding events), the kind 7 and kind 8 carriers (group
   label, class 2, group associated data, never batched), the scramble ordering
   (revocation, then command, then new keys) and the removed phone decrypting both under
@@ -1107,22 +1062,20 @@ stands; these are what each gate must also cover:
   the pre-removal generation's labels still indexed and only the removal's own revocation
   (kind 3), its kind 8 command and that command's kind 7 age items accepted under it,
   never from the removed member's own sender key, two removals with distinct forwarding
-  generations, and refusal of an unrelated kind 3 or 7 (twentieth and twenty-first
-  review A1, A2), and that `DeviceKey` equals the
+  generations, and refusal of an unrelated kind 3 or 7, and that `DeviceKey` equals the
   member key as an invariant; vectors for `YGJ1` kinds 1 and 2 (wrong group ID, bad signature,
   trailing bytes, a second kind 2 with another group ID, an ordinary second founder and a
-  sponsor's joiner; twentieth and twenty-first review A1, A4), and **(twenty-first and
-  twenty-second review A2, B6)** the `YGJ1` row: a crash after the session advance and
+  sponsor's joiner), and **(B6)** the `YGJ1` row: a crash after the session advance and
   before the `Propose` or `Genesis`, a different request in one attempt, a fresh encryption
   of the same request, a new attempt and rejoining, an attempt that expires before the job
   publishes (cancelled, never published later), a late copy within the 24-hour evidence,
-  and storage below the floor; **(twenty-second review A1, B8)** the `PAIR_DATA` types `06`
+  and storage below the floor; **(B8)** the `PAIR_DATA` types `06`
   and `07`: after the bootstrap only, resumed links, a `07` before `06`, group content while
   unbound, either role as inviter, a restart keeping the binding, a replacing attempt, and a
-  candidate that is not the paired peer; **(twenty-second review A3)** a voted removal's
+  candidate that is not the paired peer; also a voted removal's
   proposal and carrying votes under the old generation, a missing vote refused and
   retried, and **several removals merged into one key change** (the generation's set of
-  proposals); **(twenty-third review A1, A2, B1 to B3)** encoder and decoder vectors for all
+  proposals); **(B1 to B3)** encoder and decoder vectors for all
   `PAIR_DATA` types (libsignal type byte `2` and `3`, no content-type byte, a length that
   does not cover the message), both inviter and identity orders, Ready-to-group resume by
   either phone and after a restart, two replacing attempts, candidate and peer mismatch,
@@ -1133,28 +1086,24 @@ stands; these are what each gate must also cover:
   distinct removals, 129 removals of recurring identities (oldest dropped, one entry per
   identity, a rejoined identity dropping its entry), missing-parent rollback, evidence
   order, key and label deletion, the carried-vote wipe guard, and ordinary incremental
-  storage of proposals and votes below the threshold; **(twenty-fourth review A1, B1, B3)** the
+  storage of proposals and votes below the threshold; **(B1, B3)** the
   first `06` lost, and a crash before its acceptance, in **both identity orders** (the unbound
   Ready initiator included), then resume and binding by the first accepted `06`; **129
   distinct identities still removed** (real overflow, oldest dropped) against **129 removals
   of one recurring identity** (replacement and rejoin, no overflow); and real-phone radio, timing, battery and route
-  reporting (B14). The eighteenth review adds `WANT` bit-order and `ACK` length vectors
+  reporting (B14). Also `WANT` bit-order and `ACK` length vectors
   here (§1.4), and the low-storage own-only table (local storage §5).
-- **B15 (gates 4, 5 and 6, eighteenth review):** codec and migration integration, end to
+- **B15 (gates 4, 5 and 6):** codec and migration integration, end to
   end: every relay pump, callback and saved-URL path disabled; the old clear and
   file-pairing fallbacks gone; the coordinated frame, offset, receipt and native API
   changes; the staged file lifecycle; and truthful UI, metadata removal and decoder
-  limits. It includes the starting-week activation cases once built, and (nineteenth
-  review) the group text grammar end to end.
+  limits. It includes the starting-week activation cases once built, and the group text grammar end to end.
 
 ## Order of work
 
-All three parts ship in one update. **Owner decision, 28 November 2026 (twentieth
-review): building starts now, gate by gate**, with gates 1, 4 and 5 as isolated gate work
-first; group code waits for the focused group-only reviews described under "Gates before
-integration"; nothing integrated is approved. Within it:
+All three parts were designed to ship in one update, built gate by gate.
 **No work that depends on a gate starts before that gate passes** (see "Gates before
-integration"; ninth review). Gate work itself may go on in parallel as stand-alone code.
+integration"). Gate work itself may go on in parallel as stand-alone code.
 1. Encrypted pairing, then rotating address labels and the one-to-one outer wrapper,
    since Part 3 and in-person contact bootstrap need the pair secret. Group encryption
    does not need it for every piece: member-to-member group pieces use inbox keys
@@ -1165,25 +1114,24 @@ integration"; ninth review). Gate work itself may go on in parallel as stand-alo
 3. Part 2.
 4. Part 3, once its security review is done.
 
-The screen changes (§2.4, §3.7, and "Coming soon" for the internet relay) are made on
-the UI branch once the data exists.
+The screen changes (§2.4, §3.7) follow once the data exists.
 
 
-## Owner-approved answers to the gate 3 and gate 6 questions (29 November 2026)
+## Further rules for gate 3 and gate 6
 
-The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
+These settle details the sections above leave open.
 
-- **Last copy and removal (§1.3, gate 6 B Q1).** Say which event empties an envelope with available and reserved both zero: a last copy dropped by a stranger, or expiry.
-- **Split rule (§1.3, B Q2).** Write the formula down: the holder gives floor(available / 2) and keeps the rest; one copy is a last copy and gives 0.
+- **Last copy and removal (§1.3, gate 6 B Q1).** An envelope with available and reserved both zero is emptied by one of these events: a last copy dropped by a stranger, or expiry.
+- **Split rule (§1.3, B Q2).** The holder gives floor(available / 2) and keeps the rest; one copy is a last copy and gives 0.
 - **"Offered again later" (§1.4, B Q3).** An Uncertain envelope is offered again on new links only, as link state is cleared on close.
 - **Front-link window (§1.4, B Q4, Q5, Q6).** The 10-second window starts the first instant enough budget is held, and restarts if the front link's size changes. A front link that misses its window with the line otherwise empty moves to the back. A busy answer keeps the link's place; a link that closes and reconnects joins at the back.
-- **Settled cap (§1.4, B Q7).** Add one sentence: once a link's list is full, each re-offer pushes out the next 64 oldest, an accepted cost.
-- **Slow mode (§1.7, B Q8 and gate 6 A Q8 note).** Slow mode is defined in §1.7 above and in [local mesh v2](local-mesh-v2.md), "Flood slow mode (FloodGuard)". The removal-burst test line should point to those. Nothing further is invented here.
+- **Settled cap (§1.4, B Q7).** Once a link's list is full, each re-offer pushes out the next 64 oldest, an accepted cost.
+- **Slow mode (§1.7, B Q8 and gate 6 A Q8 note).** Slow mode is defined in §1.7 above and in [local mesh v2](local-mesh-v2.md), "Flood slow mode (FloodGuard)". The removal-burst test line points to those.
 - **Outbox (B Q9).** An own envelope whose copies are all spent is deleted by expiry and receipt only.
-- **12-link limit (B Q10).** Decided (owner decision, 29 November 2026): there is no cap on the number of links; reservations are capped at 768 in total (§1.4).
-- **Rollover order (§3.3, gate 6 A Q3).** Say "service order" explicitly when the window wraps round the key range, not "identity order".
-- **Refused frame (§3.9, A Q5).** Add one line: a frame refused by the carrier switch gets no ACK.
+- **12-link limit (B Q10).** Decided: there is no cap on the number of links; reservations are capped at 768 in total (§1.4).
+- **Rollover order (§3.3, gate 6 A Q3).** When the window wraps round the key range, the order is "service order", not "identity order".
+- **Refused frame (§3.9, A Q5).** A frame refused by the carrier switch gets no ACK.
 - **Below the carrier line (A Q6).** A recognised envelope already held as a transferable row is left as it is, with no conversion.
 - **Seen key comparison (A Q7).** The canary compares the oldest carried envelope; the seen key a stranger keeps for a dropped last copy lives in `seen_last_copies` (storage schema §1.11).
-- **Essential and ordinary admission limits (A, not covered).** Decided (owner decision, 29 November 2026): the bound is derived from existing numbers in local storage §5 (admission order); no new numbers.
-- **Unit for the stores (A Q1).** Decided: 1 KB = 1,000 bytes and 1 MB = 1,000,000 bytes everywhere (owner decision, 29 November 2026). The own quota is 32 MB = 32,000,000 bytes and the carrier quota 64 MB = 64,000,000 bytes.
+- **Essential and ordinary admission limits (A, not covered).** Decided: the bound is derived from existing numbers in local storage §5 (admission order); no new numbers.
+- **Unit for the stores (A Q1).** Decided: 1 KB = 1,000 bytes and 1 MB = 1,000,000 bytes everywhere. The own quota is 32 MB = 32,000,000 bytes and the carrier quota 64 MB = 64,000,000 bytes.
