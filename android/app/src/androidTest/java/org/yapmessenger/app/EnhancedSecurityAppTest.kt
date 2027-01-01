@@ -48,8 +48,10 @@ class EnhancedSecurityAppTest {
 
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        waitFor(hasContentDescription("Flare"))
-        compose.onNodeWithContentDescription("Flare").performClick()
+        waitFor(hasContentDescription("Settings"))
+        compose.onNodeWithContentDescription("Settings").performClick()
+        waitFor(hasText("On or off, and Hide me now"))
+        compose.onNodeWithText("On or off, and Hide me now").performScrollTo().performClick()
         waitFor(hasTestTag("flare-notice-ok"))
         compose.onNodeWithTag("flare-notice-ok").performClick()
         compose.onNodeWithTag("flare-hide-me").performClick()

@@ -1,5 +1,7 @@
 //! Sending one flare to several real friends (6.3.7). The cases that need 64 friends are in the
 //! engine's own tests (`src/engine/flare/limit_tests.rs`), on synthetic state.
+use super::flare::ITEM_LIVE;
+use super::flare_support::open;
 use super::flare_support::*;
 use super::*;
 
@@ -453,4 +455,306 @@ fn removing_a_friend_drops_their_flares_and_their_place_in_every_job_only() {
 
 fn served_own(a: &mut Vault, flare: &str, now: u64) -> bool {
     run(a, "flare_media", json!({"id":flare}), now)["ok"] == true
+}
+
+// ------------------------------------------------------------- chosen friends (`to`)
+
+const UNAVAILABLE: &str = "One of the friends you chose is no longer available. Choose again.";
+const NONE_CHOSEN: &str = "Choose at least one friend.";
+
+fn photo_args(id: u8) -> Value {
+    let data = bytes::encode(&Media::photo(id, 90_000).plain);
+    json!({"kind":1,"mime":"image/webp","data":data})
+}
+
+/// The answer to a post with `to` as given.
+fn post_to(a: &mut Vault, id: u8, to: Value, now: u64) -> Value {
+    let mut args = photo_args(id);
+    args["to"] = to;
+    run(a, "flare_post", args, now)
+}
+
+fn posted_to(a: &mut Vault, id: u8, to: Value, now: u64) -> String {
+    let out = post_to(a, id, to, now);
+    assert_eq!(out["ok"], true, "{out}");
+    out["data"]["flare"].as_str().unwrap().to_owned()
+}
+
+/// The poster's IDs for the world's friends, in the world's order.
+fn ids(w: &mut World) -> Vec<String> {
+    (0..w.friends.len())
+        .map(|i| contact(&mut w.a, &format!("Friend {i}")))
+        .collect()
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+/// Flare rows the poster has queued for this contact.
+fn flare_rows_to(a: &Vault, id: &str) -> usize {
+    snapshot(a)["outbox"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter(|p| p["contact"] == id && (p["kind"] == 9 || p["kind"] == 6))
+        .count()
+}
+
+/// Nothing of the flare ever reached this phone.
+fn never_reached(f: &Vault, flare: &str) {
+    assert!(f.item_row(&id_of(flare).unwrap()).unwrap().is_none());
+    assert_eq!(count(f, "flare_items"), 0);
+    assert_eq!(count(f, "attachments"), 0);
+    assert_eq!(snapshot(f)["flares"]["records"], json!({}));
+}
+
+fn holds(f: &Vault, flare: &str) -> bool {
+    state_of(f, &id_of(flare).unwrap()) == Some(ITEM_LIVE)
+}
+
+#[test]
+fn only_the_chosen_friends_are_ever_sent_a_chosen_flare_even_after_a_restart() {
+    let mut w = world("chosen-two", 3);
+    let all = ids(&mut w);
+    let flare = posted_to(&mut w.a, 1, json!([all[2], all[0]]), T0);
+    let chosen = sorted(vec![all[0].clone(), all[2].clone()]);
+    assert_eq!(contacts(&w.a, &flare), chosen, "in the friends' own order");
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    assert_eq!(flare_rows_to(&w.a, &all[1]), 0);
+    let mut w = reopen_a(w, T0 + 1_000);
+    // Many ticks to past the end of the flare's life, delivering to everyone and restarting.
+    let times = (1..40).map(|n| T0 + n * 30_000).chain([
+        T0 + 7_300_000,
+        T0 + DAY - 1_000,
+        T0 + DAY + 1_000,
+    ]);
+    for (n, now) in times.enumerate() {
+        ok(&mut w.a, "flare_pump", json!({"internet":true}), now);
+        assert_eq!(flare_rows_to(&w.a, &all[1]), 0, "tick {n}");
+        deliver_all(&mut w, now);
+        if n == 0 {
+            assert!(holds(&w.friends[0], &flare) && holds(&w.friends[2], &flare));
+        }
+        never_reached(&w.friends[1], &flare);
+        if n % 10 == 9 {
+            w = reopen_a(w, now);
+        }
+    }
+}
+
+#[test]
+fn a_chosen_friend_not_yet_started_is_still_the_only_one_after_a_restart() {
+    let mut w = world("chosen-restart", 3);
+    let all = ids(&mut w);
+    let flare = posted_to(&mut w.a, 1, json!([all[1]]), T0);
+    let mut w = reopen_a(w, T0 + 1_000);
+    assert_eq!(contacts(&w.a, &flare), [all[1].clone()]);
+    assert_eq!(fans(&w.a, &flare), ["waiting"]);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0 + 1_000);
+    deliver_all(&mut w, T0 + 1_000);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0 + 2_000);
+    assert_eq!(fans(&w.a, &flare), ["done"]);
+    assert!(holds(&w.friends[1], &flare));
+    never_reached(&w.friends[0], &flare);
+    never_reached(&w.friends[2], &flare);
+}
+
+#[test]
+fn no_list_and_null_send_to_every_friend() {
+    let mut w = world("chosen-all", 3);
+    let all = sorted(ids(&mut w));
+    let absent = posted(&mut w.a, 1, T0);
+    let null = posted_to(&mut w.a, 2, Value::Null, T0 + 60_000);
+    assert_eq!(contacts(&w.a, &absent), all);
+    assert_eq!(contacts(&w.a, &null), all);
+    ok(
+        &mut w.a,
+        "flare_pump",
+        json!({"internet":true}),
+        T0 + 60_000,
+    );
+    deliver_all(&mut w, T0 + 60_000);
+    for f in &w.friends {
+        assert!(holds(f, &absent) && holds(f, &null));
+    }
+}
+
+#[test]
+fn repeated_ids_count_once() {
+    let mut w = world("chosen-repeats", 3);
+    let all = ids(&mut w);
+    let twice = json!([all[1], all[1], all[1], all[1], all[1]]);
+    let flare = posted_to(&mut w.a, 1, twice, T0);
+    assert_eq!(contacts(&w.a, &flare), [all[1].clone()]);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    assert_eq!(flare_rows_to(&w.a, &all[1]), 3, "one manifest, two pieces");
+}
+
+#[test]
+fn every_bad_list_is_refused_whole_and_leaves_nothing_behind() {
+    let mut w = world("chosen-refused", 3);
+    let all = ids(&mut w);
+    let (good, unready, hidden) = (all[0].clone(), all[1].clone(), all[2].clone());
+    // A fourth friend is retired; the second is not ready and the third is only a hidden record.
+    let mut late = open(&w.d, "late", T0);
+    ok(&mut late, "init", json!({}), T0);
+    pair(&mut w.a, &mut late, "Gone");
+    let gone = contact(&mut w.a, "Gone");
+    ok(&mut w.a, "retire", json!({"contact":gone}), T0);
+    edit_snapshot(&mut w.a, |s| {
+        s["contacts"][&unready]["ready"] = json!(false);
+        s["contacts"][&hidden]["hidden"] = json!(true);
+    });
+    let too_long = vec![good.clone(); 100_000];
+    let cases = [
+        (json!(good), UNAVAILABLE),
+        (json!({"id": good}), UNAVAILABLE),
+        (json!(true), UNAVAILABLE),
+        (json!(1), UNAVAILABLE),
+        (json!([]), NONE_CHOSEN),
+        (json!([1]), UNAVAILABLE),
+        (json!([null]), UNAVAILABLE),
+        (json!([[good]]), UNAVAILABLE),
+        (json!([good, 7]), UNAVAILABLE),
+        (json!([""]), UNAVAILABLE),
+        (json!(["nobody"]), UNAVAILABLE),
+        (json!([good, "nobody"]), UNAVAILABLE),
+        (json!([format!("secure:{good}")]), UNAVAILABLE),
+        (json!([gone]), UNAVAILABLE),
+        (json!([good, gone]), UNAVAILABLE),
+        (json!([unready]), UNAVAILABLE),
+        (json!([good, hidden]), UNAVAILABLE),
+        (json!(too_long), UNAVAILABLE),
+    ];
+    let before = own_copy(&w);
+    assert_eq!((before.0, before.1, before.2, before.3), (0, 0, 0, 0));
+    w.a.hooks.seen.clear();
+    for (to, why) in cases {
+        let shown: String = to.to_string().chars().take(120).collect();
+        let out = post_to(&mut w.a, 1, to, T0);
+        assert_eq!(out["ok"], false, "{shown}: {out}");
+        assert_eq!(out["error"], why, "{shown}");
+        assert_eq!(snapshot(&w.a)["flares"]["jobs"], json!([]), "{shown}");
+        assert_eq!(snapshot(&w.a)["flares"]["last_post"], 0, "{shown}");
+        assert_eq!(count(&w.a, "flare_items"), 0, "{shown}");
+        assert_eq!(count(&w.a, "outbox_internet"), 0, "{shown}");
+        assert_eq!(own_copy(&w), before, "{shown}");
+    }
+    assert!(
+        !w.a.hooks.seen.iter().any(|p| p == "own_prepared"),
+        "the media was prepared: {:?}",
+        w.a.hooks.seen
+    );
+    // The right post goes through at the same instant.
+    let flare = posted_to(&mut w.a, 1, json!([good]), T0);
+    assert_eq!(contacts(&w.a, &flare), [good]);
+}
+
+#[test]
+fn the_list_is_checked_again_when_the_job_is_made() {
+    let mut w = world("chosen-twice", 2);
+    let flare = posted(&mut w.a, 1, T0);
+    let manifest = w.a.store.manifest(&id_of(&flare).unwrap()).unwrap();
+    for (to, why) in [(json!([]), NONE_CHOSEN), (json!(["nobody"]), UNAVAILABLE)] {
+        let args = json!({"flare":flare,"manifest":bytes::encode(&manifest),"to":to});
+        let err = w.a.step("flare_job_new", &args, T0 + 60_000).unwrap_err();
+        assert_eq!(err.to_string(), why);
+    }
+}
+
+#[test]
+fn a_chosen_friend_retired_before_their_rows_are_queued_is_skipped() {
+    let mut w = world("chosen-retired", 3);
+    let all = ids(&mut w);
+    let flare = posted_to(&mut w.a, 1, json!([all[0], all[1]]), T0);
+    ok(&mut w.a, "retire", json!({"contact":all[0]}), T0);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    assert_eq!(flare_rows_to(&w.a, &all[0]), 0);
+    assert_eq!(flare_rows_to(&w.a, &all[2]), 0, "nobody takes their place");
+    deliver_all(&mut w, T0);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    let mut ended = fans(&w.a, &flare);
+    ended.sort();
+    assert_eq!(ended, ["done", "skipped"]);
+    assert!(holds(&w.friends[1], &flare));
+    never_reached(&w.friends[0], &flare);
+    never_reached(&w.friends[2], &flare);
+}
+
+#[test]
+fn a_chosen_friend_retired_with_rows_queued_loses_them_and_the_job_ends() {
+    let mut w = world("chosen-retired-flying", 2);
+    let all = ids(&mut w);
+    let flare = posted_to(&mut w.a, 1, json!([all[0]]), T0);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    assert_eq!(flare_rows_to(&w.a, &all[0]), 3);
+    ok(&mut w.a, "retire", json!({"contact":all[0]}), T0);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0 + 1_000);
+    assert_eq!(count(&w.a, "outbox_internet"), 0);
+    assert_eq!(flare_rows_to(&w.a, &all[1]), 0);
+    assert_eq!(fans(&w.a, &flare), ["skipped"]);
+}
+
+#[test]
+fn a_friend_added_after_posting_never_receives_it() {
+    for (name, chosen) in [("later-all", false), ("later-chosen", true)] {
+        let mut w = world(name, 2);
+        let all = ids(&mut w);
+        let flare = if chosen {
+            posted_to(&mut w.a, 1, json!([all[0]]), T0)
+        } else {
+            posted(&mut w.a, 1, T0)
+        };
+        let fixed = contacts(&w.a, &flare);
+        let mut late = open(&w.d, "late", T0);
+        ok(&mut late, "init", json!({}), T0);
+        pair(&mut w.a, &mut late, "Late");
+        ok(&mut late, "flare_policy", json!({"allowed":true}), T0);
+        settle(&mut w.a, &mut late, T0);
+        let new = contact(&mut w.a, "Late");
+        for n in 0..5 {
+            let now = T0 + n * 30_000;
+            ok(&mut w.a, "flare_pump", json!({"internet":true}), now);
+            assert_eq!(flare_rows_to(&w.a, &new), 0);
+            deliver_all(&mut w, now);
+            settle(&mut w.a, &mut late, now);
+        }
+        assert_eq!(contacts(&w.a, &flare), fixed);
+        never_reached(&late, &flare);
+    }
+}
+
+#[test]
+fn a_chosen_friend_opens_the_flare_and_replies_as_before() {
+    let mut w = world("chosen-reply", 2);
+    let all = ids(&mut w);
+    let flare = posted_to(&mut w.a, 1, json!([all[1]]), T0);
+    ok(&mut w.a, "flare_pump", json!({"internet":true}), T0);
+    deliver_all(&mut w, T0);
+    let got = ok(&mut w.friends[1], "flare_media", json!({"id":flare}), T0);
+    assert_eq!(
+        bytes::decode(got["data"]["bytes"].as_str().unwrap(), 300_000).unwrap(),
+        Media::photo(1, 90_000).plain
+    );
+    let back = contact(&mut w.friends[1], "Alice");
+    ok(
+        &mut w.friends[1],
+        "send",
+        json!({"contact":back,"text":"seen it"}),
+        T0,
+    );
+    deliver_all(&mut w, T0);
+    let view = ok(&mut w.a, "view", json!({}), T0);
+    assert!(
+        view["view"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["contact"] == all[1].as_str()
+                && m["body"] == "seen it"
+                && m["mine"] == false),
+        "{view}"
+    );
 }

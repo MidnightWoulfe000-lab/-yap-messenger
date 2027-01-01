@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +64,8 @@ internal fun YapBottomSheet(
     label: String,
     onDismiss: () -> Unit,
     resizable: Boolean = true,
+    /** True takes the sheet to its full height, such as while the keyboard is up and the room is short. */
+    full: Boolean = false,
     content: @Composable ColumnScope.(close: (() -> Unit) -> Unit) -> Unit
 ) {
     val motion = yapMotionAllowed()
@@ -79,7 +84,12 @@ internal fun YapBottomSheet(
         }
     }
     BackHandler { close(onDismiss) }
+    LaunchedEffect(full) { if (full) fraction.snapTo(1f) else if (fraction.value == 1f) fraction.snapTo(RestHeight) }
+    // At its full height for the keyboard, the sheet stops below the status bar. A height is used rather than inset padding,
+    // which overflowed the stack when it was added and taken away around the keyboard padding.
+    val statusBar = if (full) with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() } else 0.dp
     BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = label }) {
+        val tallest = maxHeight - statusBar
         val fullPx = with(LocalDensity.current) { maxHeight.toPx() }
         val closePx = with(LocalDensity.current) { 96.dp.toPx() }
         AnimatedVisibility(
@@ -100,7 +110,7 @@ internal fun YapBottomSheet(
         ) {
             Surface(
                 Modifier.fillMaxWidth()
-                    .then(if (resizable) Modifier.height(maxHeight * fraction.value) else Modifier.heightIn(max = maxHeight * 0.92f))
+                    .then(if (resizable) Modifier.height(minOf(maxHeight * fraction.value, tallest)) else Modifier.heightIn(max = maxHeight * 0.92f))
                     .graphicsLayer { translationY = pulled.value }
                     .imePadding(),
                 shape = YapShapes.Sheet, color = YapSheetPalette.SheetWhite, shadowElevation = 16.dp

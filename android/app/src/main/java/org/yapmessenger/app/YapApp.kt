@@ -10,6 +10,7 @@ import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.saveable.rememberSaveable
 import java.io.File
 import androidx.compose.ui.Modifier
@@ -52,8 +53,11 @@ internal interface YapAppHost {
     val searching: Boolean
     val status: String
     val meshEnabled: Boolean
-    /** Sends a flare to every friend over the internet route; [done] gets null when it was queued, or the reason. */
-    fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = done("Flares to friends are not available here.")
+    /**
+     * Sends a flare to friends over the internet route: [to] holds the ids of the chosen friends, and null means all friends.
+     * [done] gets null when it was queued, or the reason.
+     */
+    fun postFriendsFlare(kind: FlareKind, data: ByteArray, to: List<String>?, done: (String?) -> Unit) = done("Flares to friends are not available here.")
     /** Sends a flare to the phones linked now over the mesh. */
     fun postNearbyFlare(kind: FlareKind, data: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) = done(FlareHost.NOT_AVAILABLE)
     /** Nearby messaging is running only for a pairing in progress. */
@@ -192,7 +196,7 @@ private fun rememberSecureAppHost(
             override val searching get() = secure.searching
             override val status get() = secure.status
             override val meshEnabled get() = secure.meshEnabled
-            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, done: (String?) -> Unit) = secure.postFriendsFlare(kind, data, done)
+            override fun postFriendsFlare(kind: FlareKind, data: ByteArray, to: List<String>?, done: (String?) -> Unit) = secure.postFriendsFlare(kind, data, to, done)
             override fun postNearbyFlare(kind: FlareKind, data: ByteArray, capturedAtElapsed: Long, done: (String?) -> Unit) = secure.postNearbyFlare(kind, data, capturedAtElapsed, done)
             override val pairingOnly get() = secure.pairingOnly
             override val localPeers get() = secure.localPeers
@@ -325,6 +329,8 @@ internal fun YapAppContent(
     var connectionsSubBack by rememberSaveable { mutableStateOf("connections") }
     var identityFromSecurity by rememberSaveable { mutableStateOf(false) }
     var securityFromFlare by rememberSaveable { mutableStateOf(false) }
+    // Where Back goes from the Flare page: Chats or Settings, whichever it was opened from.
+    var flareBack by rememberSaveable { mutableStateOf("chats") }
     var pairingBack by rememberSaveable { mutableStateOf("chats") }
     var showOnboardingAvatarSheet by rememberSaveable { mutableStateOf(false) }
     var showProfileAvatarSheet by rememberSaveable { mutableStateOf(false) }
@@ -389,6 +395,7 @@ internal fun YapAppContent(
             "group_edit" -> "group"
             "network" -> "chats"
             "profile" -> "settings"
+            "flare" -> flareBack
             "licences" -> "preference"
             "backup" -> "preference"
             "connections" -> controlsBack
@@ -585,11 +592,23 @@ internal fun YapAppContent(
         InternetOptions(o.wakeUps, o.unifiedPushAvailable, o.direct, o.setWakeUps, { changedByHand(SecurityOption.DirectTor); o.setDirect(it) },
             o.directStatus, o.reachedLastHour, o.builtInViaTor, o.setBuiltInViaTor, o.newBuiltInAddress)
     }
-    if (FlareOpenRequest.requested && flareSession != null) LaunchedEffect(Unit) { FlareOpenRequest.requested = false; screen = "flare" }
+    val flareUi = remember { FlareUi() }
+    val chatsSnackbar = remember { SnackbarHostState() }
+    // A tapped notification about a friend's flare: go to Chats and play what is new, if anything still is.
+    if (FlareOpenRequest.requested && flareSession != null) SideEffect {
+        FlareOpenRequest.requested = false
+        preview = false
+        screen = "chats"
+        flareUi.openFriends = true
+    }
+    fun openFlarePage() { flareBack = screen; screen = "flare" }
     val meshLine = if (host.meshEnabled) (when (host.localPeers) { 0 -> "Looking for mesh peers"; 1 -> "1 phone on mesh"; else -> "${host.localPeers} phones on mesh" })
         else if (host.pairingOnly) "Nearby on for pairing"
         else "Mesh is off"
-    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()) {
+    Box(Modifier.fillMaxSize()) {
+    // While Flare covers the app, a screen reader is kept to what is on top.
+    Column(Modifier.fillMaxSize().background(YapSheetPalette.StageInk).statusBarsPadding().displayCutoutPadding().imePadding()
+        .then(if (flareUi.covering) Modifier.clearAndSetSemantics {} else Modifier)) {
         if (preview) {
             Row(
                 Modifier.fillMaxWidth()
@@ -650,9 +669,8 @@ internal fun YapAppContent(
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar, meshLine = meshLine,
                     meshActive = host.localPeers > 0,
                     openProfile = { settingsScreen() }, openNetwork = { screen = "network" },
-                    flareShown = !preview && !inspecting && FlareAvailability.tabShown,
-                    flareDot = flareSession?.let { it.on && it.unseen() > 0 } == true,
-                    openFlare = { screen = "flare" },
+                    flare = flareSession?.let { flareRow(context, it, flareUi, openPage = { openFlarePage() }) },
+                    snackbar = chatsSnackbar,
                     dismissWaiting = { host.removeWaiting(it) })
                 "conversation" -> {
                     val activePrefs = if (preview) previewPrefs else livePrefs
@@ -695,13 +713,7 @@ internal fun YapAppContent(
                 }
                 "flare" -> flareSession?.let { flare ->
                     FlareScreen(
-                        session = flare, meshEnabled = host.meshEnabled,
-                        // A friend's flare can open that friend's chat only when they are a real contact on this phone.
-                        replyable = { post -> post.source == FlareSource.Friend && snapshot.contacts.any { it.id == post.posterId } },
-                        back = { back() },
-                        openChat = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" },
-                        postToFriends = { kind, data, done -> host.postFriendsFlare(kind, data, done) },
-                        postNearby = { kind, data, captured, done -> host.postNearbyFlare(kind, data, captured, done) },
+                        session = flare, meshEnabled = host.meshEnabled, back = { back() },
                         openSecurity = { securityFromFlare = true; settingsPage = "Enhanced security"; screen = "preference" }
                     )
                 }
@@ -722,7 +734,8 @@ internal fun YapAppContent(
                     inPreview = preview,
                     myName = host.myName, myColour = avatarColour(host.myColour), myPhoto = host.myPhoto, myAvatar = host.myAvatar,
                     openProfile = { screen = "profile" },
-                    addFriend = if (preview) null else ({ pair() })
+                    addFriend = if (preview) null else ({ pair() }),
+                    openFlare = if (!preview && FlareAvailability.tabShown && flareSession != null) ({ openFlarePage() }) else null
                 )
                 "preference" -> when {
                     !preview && settingsPage == "Privacy & identity" -> SecureIdentityContent(snapshot.identity, host.locked, host.status, host::reopen, back = { back() })
@@ -942,6 +955,19 @@ internal fun YapAppContent(
             label = "gesture bar strip"
         )
         Spacer(Modifier.fillMaxWidth().background(strip).windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
+    if (flareSession != null) FlareOverlays(
+        ui = flareUi, session = flareSession, meshEnabled = host.meshEnabled,
+        // A friend's flare can open that friend's chat only when they are a real contact on this phone.
+        friendChat = { id -> realChats.firstOrNull { it.id == "secure:$id" } },
+        reply = { post -> host.draft = livePrefs.draft("secure:${post.posterId}"); selectedChat = "secure:${post.posterId}"; screen = "conversation" },
+        say = { message -> scope.launch { chatsSnackbar.currentSnackbarData?.dismiss(); chatsSnackbar.showSnackbar(message) } },
+        myAvatar = { size -> YapAvatar(host.myName, size = size, tint = avatarColour(host.myColour), photo = host.myPhoto, avatar = host.myAvatar) },
+        friends = flareFriends(snapshot.contacts) { avatarOf(it) },
+        postToFriends = { kind, data, to, done -> host.postFriendsFlare(kind, data, to, done) },
+        postNearby = { kind, data, captured, done -> host.postNearbyFlare(kind, data, captured, done) },
+        mayOpenFromNotification = { screen == "chats" }
+    )
     }
     }
     }

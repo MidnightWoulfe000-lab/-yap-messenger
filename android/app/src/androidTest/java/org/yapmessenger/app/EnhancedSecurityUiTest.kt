@@ -17,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** The Enhanced security page's master switch and Flare row, and "Hide me now" on the Flare tab. Nothing is sent or received. */
+/** The Enhanced security page's master switch and Flare row, and "Hide me now" on the Flare page. Nothing is sent or received. */
 @RunWith(AndroidJUnit4::class)
 class EnhancedSecurityUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -126,7 +126,7 @@ class EnhancedSecurityUiTest {
         FlarePrefs.setNoticeSeen(context)
         var hidden = 0
         val s = session(); s.switchOn(true)
-        compose.setContent { YapTheme { FlareScreen(s, true, { true }, back = {}, openChat = {}, hideMeNow = { hidden++; s.hideMeNow() }) } }
+        compose.setContent { YapTheme { FlareScreen(s, true, back = {}, hideMeNow = { hidden++; s.hideMeNow() }) } }
         compose.onNodeWithTag("flare-hide-me").assertIsDisplayed().performClick()
         compose.onNodeWithTag("flare-hide-me-no").performClick()
         assertEquals(0, hidden)
@@ -139,11 +139,11 @@ class EnhancedSecurityUiTest {
         compose.onNodeWithTag("flare-message").assertIsDisplayed()
     }
 
-    @Test fun theFlareTabLeadsToEnhancedSecurityWhileItHasFlareOff() {
+    @Test fun theFlarePageLeadsToEnhancedSecurityWhileItHasFlareOff() {
         FlarePrefs.setNoticeSeen(context)
         flareOff = true
         var opened = false
-        compose.setContent { YapTheme { FlareScreen(session(), true, { true }, back = {}, openChat = {}, openSecurity = { opened = true }) } }
+        compose.setContent { YapTheme { FlareScreen(session(), true, back = {}, openSecurity = { opened = true }) } }
         compose.onNodeWithTag("flare-switch").assertIsNotEnabled()
         compose.onNodeWithTag("flare-hide-me").assertDoesNotExist()
         compose.onNodeWithTag("flare-open-security").performClick()
@@ -166,10 +166,10 @@ class EnhancedSecurityUiTest {
         picture("enhanced-security-on")
     }
 
-    @Test fun pictureOfTheFlareTab() {
+    @Test fun pictureOfTheFlarePage() {
         FlarePrefs.setNoticeSeen(context)
         val s = session(); s.switchOn(true)
-        compose.setContent { YapTheme { FlareScreen(s, true, { true }, back = {}, openChat = {}, hideMeNow = {}) } }
-        picture("flare-tab")
+        compose.setContent { YapTheme { FlareScreen(s, true, back = {}, hideMeNow = {}) } }
+        picture("flare-page")
     }
 }

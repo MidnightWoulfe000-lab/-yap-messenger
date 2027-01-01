@@ -111,3 +111,15 @@ Owner decision, 3 December 2026: Yap has no GIF or sticker search and contacts n
 - **How the other phone knows.** The attachment format has no field for "sticker", and adding one would mean changing the protected `core/` code, so none was added. The receiving phone decides from the attachment itself: the file kind, a `sticker.` name and a WebP or PNG type (`AttachmentRef.isSticker`). It does not guess from the picture's contents. A person who sends an ordinary file with that name and type will therefore see it drawn as a sticker.
 - **In the chat:** a GIF loops inside a normal bubble. A sticker has no bubble or background and is about 160 dp square, with the time and status small underneath. With system animations off both show their first frame and a tap plays them.
 - **Chat list and notifications** say "GIF" or "Sticker". Forwarding re-sends the same name and type, so a forwarded GIF or sticker keeps its kind.
+
+## Flare
+
+Flare has no tab of its own (31 December 2026). It lives in a row of circles on the dark stage of Chats, above search:
+
+- "Your flare" first. A tap opens the camera, or plays your own live flares with a plus badge for the camera. Press and hold opens the Flare page.
+- One "Nearby" circle with a bolt, a count and a cobalt (`BlueGlow`) ring. Chats never shows a stranger's picture or name.
+- One circle for each friend with a live flare: lime ring while one is unseen, quiet grey when all are seen.
+
+The row is hidden in the archive, while searching and whenever Flare is off. Watching is full screen, with a bar for each flare: tap the right half for the next, the left half for the previous one, and press and hold to pause. With TalkBack on nothing moves on by itself. The Flare page holds only the switch, "Hide me now" and the Enhanced security notice, and is also reached from Settings.
+
+The camera has one button: tap for a photo, hold for a clip, with a lime ring running round it over the 15 seconds and the seconds written above. The preview is fitted with rounded corners, never cropped, so what is shown is what is saved; a clip's picture is a different shape from a photo's, so the preview changes shape as recording starts. The picture to be posted fills the screen, the caption is typed and dragged on it, and one lime send button opens a sheet like Forward's: Public flare, Your friends and each friend by name, all unticked to begin with; the flare goes to exactly the friends ticked.

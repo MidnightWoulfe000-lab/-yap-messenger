@@ -7,7 +7,7 @@ import androidx.compose.runtime.setValue
 import java.io.File
 
 /*
- * Flare: the rules and the in-memory state behind the Flare tab. Nothing here sends or receives anything. Flares from people nearby
+ * Flare: the rules and the in-memory state behind Flare. Nothing here sends or receives anything. Flares from people nearby
  * come from FlareHost (the engine and the mesh), friends' flares from the endpoint. Nothing is written to the message store: a
  * flare's media lives in a cache folder that is emptied when the app starts.
  *
@@ -36,13 +36,23 @@ internal class FlarePost(
     val arrivedAt: Long,
     val file: File?,
     /** Set when this phone hid the flare or its poster. */
-    var doNotPassOn: Boolean = false
+    var doNotPassOn: Boolean = false,
+    /** This phone's own post, kept to be watched again. It is never sent from this copy and never passed on. */
+    val own: Boolean = false
 ) {
+    /** When Yap deletes its copy. */
+    var expiresAt: Long = arrivedAt + FlareRules.life(source)
     /** Set for a flare from someone nearby. */
     var guard: FlareMediaGuard? = null
     /** The platform could not decode it. */
     var unplayable by mutableStateOf(false)
 }
+
+/**
+ * Taken when a post is made, and needed to keep a copy of it once a route has accepted it. A ticket from before Flare was stopped
+ * or switched off keeps nothing: what was deleted then does not come back.
+ */
+internal data class OwnTicket(val era: Int, val postedAt: Long)
 
 /** Why a post was not made. */
 internal enum class PostResult { Posted, FlareOff, NothingChosen, TooOld, TooFast, ClipNotSupported, CaptionTooLong }
@@ -111,7 +121,7 @@ internal fun chooseClipEncoder(encoders: List<EncoderCandidate>): ClipVideo? = w
 }
 
 /**
- * Everything the Flare tab shows and decides. The clock is injected (milliseconds) so the rules can be tested.
+ * Everything Flare shows and decides. The clock is injected (milliseconds) so the rules can be tested.
  * [now] is one clock for arrival, expiry and switch-off; capture age uses [FlareDraft.capturedAtElapsed] against [elapsed].
  */
 internal class FlareSession(
@@ -128,11 +138,15 @@ internal class FlareSession(
     private val saveFriendsHeld: (Long) -> Unit = {}
 ) {
     private val all = ArrayList<FlarePost>()
+    /** Your own posts, watched from "Your flare". In memory only, like the rest. */
+    private val mine = ArrayList<FlarePost>()
+    /** The ids of flares that have been on screen. In memory only, and forgotten when the flare goes. */
+    private val seen = HashSet<String>()
+    private var era = 0
     private val hiddenPosters = HashMap<String, Long>()
     private val limiter = PostLimiter()
     private var revision by mutableIntStateOf(0)
     private var onSince: Long? = null
-    private var seenCount = 0
     private var wanted = wantedInitially
     private var friendsHeldUntil = friendsHeldInitially
     /** When this phone's own nearby post will have expired. The engine holds it; it is not in the feed. */
@@ -165,7 +179,7 @@ internal class FlareSession(
      * The person turned the Flare switch off: the choice is saved as off and Flare stops. Flares already received are hidden, not
      * deleted, and show again if Flare is switched back on before they expire (owner decision, 20 December 2026). Hidden names stay hidden.
      */
-    @Synchronized fun switchOff() { choose(false); onSince = null; ownNearbyUntil = 0; limiter.clear(); seenCount = 0; bump() }
+    @Synchronized fun switchOff() { choose(false); onSince = null; ownNearbyUntil = 0; limiter.clear(); deleteOwn(); bump() }
 
     /** "Hide me now" (flare spec 1.9): every flare and hidden name goes, and the choice is saved as off until the person turns Flare on. */
     @Synchronized fun hideMeNow() { choose(false); stop(); holdFriendsUntil(0) }
@@ -177,20 +191,33 @@ internal class FlareSession(
      * Whether turning Flare off for Enhanced security would delete anything. Friends flares hidden by an earlier switch-off are
      * still stored by the endpoint, so they are counted until they would have expired.
      */
-    @Synchronized fun holdsFlares(): Boolean { val t = now(); return all.isNotEmpty() || t < friendsHeldUntil || t < ownNearbyUntil }
+    @Synchronized fun holdsFlares(): Boolean { val t = now(); return all.isNotEmpty() || mine.isNotEmpty() || t < friendsHeldUntil || t < ownNearbyUntil }
 
     private fun holdFriendsUntil(until: Long) { if (until != friendsHeldUntil) { friendsHeldUntil = until; saveFriendsHeld(until) } }
 
     private fun choose(want: Boolean) { if (wanted != want) { wanted = want; saveChoice(want) }; bump() }
-    private fun start() { if (onSince == null) { onSince = now(); seenCount = 0; bump() } }
+    private fun start() { if (onSince == null) { onSince = now(); bump() } }
+
+    private fun deleteOwn() {
+        era++
+        mine.forEach { it.file?.let(delete) }
+        mine.clear()
+    }
+
+    /** Deletes [gone] from the feed, its copies from the cache, and forgets that they were seen. */
+    private fun remove(gone: List<FlarePost>) {
+        gone.forEach { it.file?.let(delete); seen.remove(it.id) }
+        all.removeAll(gone.toSet())
+        bump()
+    }
 
     /** Ends Flare and clears every copy and hidden name. The saved choice is not touched. */
     private fun stop() {
         onSince = null
         ownNearbyUntil = 0
-        all.forEach { it.file?.let(delete) }
-        all.clear(); hiddenPosters.clear(); limiter.clear(); seenCount = 0
-        bump()
+        deleteOwn()
+        hiddenPosters.clear(); limiter.clear()
+        remove(all.toList())
     }
 
     /**
@@ -201,10 +228,12 @@ internal class FlareSession(
      * time are deleted (also while hidden by the switch being off), and old hidden names forgotten.
      */
     @Synchronized fun tick(nearbyMessagingOn: Boolean) {
-        if (enhancedSecurity.isOn()) { if (onSince != null || all.isNotEmpty() || hiddenPosters.isNotEmpty()) stop(); holdFriendsUntil(0); return }
+        if (enhancedSecurity.isOn()) { if (onSince != null || all.isNotEmpty() || mine.isNotEmpty() || hiddenPosters.isNotEmpty()) stop(); holdFriendsUntil(0); return }
         val t = now()
-        val gone = all.filter { t - it.arrivedAt >= FlareRules.life(it.source) }
-        if (gone.isNotEmpty()) { gone.forEach { it.file?.let(delete) }; all.removeAll(gone.toSet()); bump() }
+        val gone = all.filter { t >= it.expiresAt }
+        if (gone.isNotEmpty()) remove(gone)
+        val spent = mine.filter { t >= it.expiresAt }
+        if (spent.isNotEmpty()) { spent.forEach { it.file?.let(delete) }; mine.removeAll(spent.toSet()); bump() }
         if (hiddenPosters.values.removeAll { t - it >= FlareRules.NAME_LIFE_MS }) bump()
         if (onSince == null) { if (wanted && nearbyMessagingOn) start(); return }
         if (!nearbyMessagingOn) stop()
@@ -224,21 +253,13 @@ internal class FlareSession(
     /** The endpoint no longer holds or shows these friends' flares (expired, deleted or hidden): their copies go from the feed and the cache. */
     @Synchronized fun drop(ids: Set<String>) {
         val gone = all.filter { it.source == FlareSource.Friend && it.id in ids }
-        if (gone.isEmpty()) return
-        gone.forEach { it.file?.let(delete) }
-        all.removeAll(gone.toSet())
-        seenCount = seenCount.coerceAtMost(visible().size)
-        bump()
+        if (gone.isNotEmpty()) remove(gone)
     }
 
     /** Nearby flares the engine has deleted (expired, hidden or cleared): their copies go from the feed and the cache. */
     @Synchronized fun dropNearby(ids: Set<String>) {
         val gone = all.filter { it.source == FlareSource.Nearby && it.id in ids }
-        if (gone.isEmpty()) return
-        gone.forEach { it.file?.let(delete) }
-        all.removeAll(gone.toSet())
-        seenCount = seenCount.coerceAtMost(visible().size)
-        bump()
+        if (gone.isNotEmpty()) remove(gone)
     }
 
     /** What the feed shows, newest first: expired flares and hidden posters left out. */
@@ -246,13 +267,51 @@ internal class FlareSession(
         revision
         if (onSince == null) return emptyList()
         val t = now()
-        return all.filter { t - it.arrivedAt < FlareRules.life(it.source) && !(it.source == FlareSource.Nearby && it.posterId in hiddenPosters) }
+        return all.filter { t < it.expiresAt && !(it.source == FlareSource.Nearby && it.posterId in hiddenPosters) }
             .sortedByDescending { it.arrivedAt }
     }
 
-    /** Flares not looked at yet: the tab dot. */
-    @Synchronized fun unseen(): Int { revision; return (visible().size - seenCount).coerceAtLeast(0) }
-    @Synchronized fun markSeen() { seenCount = visible().size; bump() }
+    /** Your own flares that can still be watched, oldest first. */
+    @Synchronized fun ownPosts(): List<FlarePost> {
+        revision
+        if (onSince == null) return emptyList()
+        val t = now()
+        return mine.filter { t < it.expiresAt }
+    }
+
+    /** The circles for the top of Chats. */
+    @Synchronized fun stories(): FlareStories = flareStories(visible(), ownPosts()) { it in seen }
+
+    @Synchronized fun isSeen(id: String): Boolean { revision; return id in seen }
+
+    /** The flare has been on screen. Only a flare that is held can be marked, so that no id outlives its flare. */
+    @Synchronized fun markSeen(id: String) { if (all.any { it.id == id } && seen.add(id)) bump() }
+
+    /** How long this phone will go on holding [post], in milliseconds. */
+    fun remaining(post: FlarePost): Long = (post.expiresAt - now()).coerceAtLeast(0)
+
+    /** A ticket for a post just made; see [keepOwn]. */
+    @Synchronized fun ownTicket() = OwnTicket(era, now())
+
+    /**
+     * A route ([route]: the phones nearby, or friends) has accepted your post [id]. Keeps a copy to watch until it would expire on
+     * that route, or until the later of the two when both accept it. [copy] writes the file, the first time only. Keeps nothing,
+     * and returns false, when Flare has been switched off or stopped since [ticket] was taken. This says nothing about whether
+     * anyone has received it.
+     */
+    @Synchronized fun keepOwn(ticket: OwnTicket, id: String, kind: FlareKind, route: FlareSource, copy: () -> File?): Boolean {
+        if (onSince == null || enhancedSecurity.isOn() || ticket.era != era) return false
+        val until = ticket.postedAt + FlareRules.life(route)
+        if (now() >= until) return false
+        val held = mine.firstOrNull { it.id == id }
+        if (held != null) held.expiresAt = maxOf(held.expiresAt, until)
+        else {
+            val file = copy() ?: return false
+            mine += FlarePost(id, kind, route, "Your flare", "", ticket.postedAt, file, own = true).apply { expiresAt = until }
+        }
+        bump()
+        return true
+    }
 
     /** The flare itself, hidden and marked not to be passed on. */
     @Synchronized fun hideFlare(id: String) { all.firstOrNull { it.id == id }?.let { it.doNotPassOn = true; it.guard?.hideFlare(it) }; bump() }
@@ -263,7 +322,6 @@ internal class FlareSession(
         val theirs = all.filter { it.source == FlareSource.Nearby && it.posterId == posterId }
         theirs.forEach { it.doNotPassOn = true }
         theirs.firstNotNullOfOrNull { it.guard }?.hidePoster(posterId)
-        seenCount = seenCount.coerceAtMost(visible().size)
         bump()
     }
 
