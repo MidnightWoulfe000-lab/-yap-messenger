@@ -2,9 +2,19 @@
 
 Yap is a free, open-source, offline-first messenger. Keep the code practical and the writing natural. Use plain British English in documentation and commit messages.
 
+## Writing docs
+
+Every doc is for people reading the project on GitHub, written as if I wrote it myself.
+
+- Say "I" where a person is needed. Never write "the owner", "owner decision" or "the project owner", and never mention planners, agents or sessions.
+- State the result, not how it was reached: what it is, what's decided, what's built, what's next and what the shortcomings are. Leave out who said what, when it was approved, and review rounds.
+- Keep it current. Change the text that is now wrong instead of adding a dated note underneath. Git keeps the history.
+- Say plainly what hasn't been tested, and never call a review independent when it wasn't.
+- In a specification, never change a rule, number, format or section number while tidying the wording. Code and tests refer to them.
+
 ## Project decisions and security guardrails
 
-Before making architectural, messaging, identity, encryption, routing or group changes, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md), plus [docs/GROUP_MECHANICS.md](docs/GROUP_MECHANICS.md) for any group-related work. These preserve agreed direction but explicitly mark unresolved details. Never invent cryptographic or group-governance policy. Propose a written specification and obtain review before implementing it. The old unencrypted Bluetooth chat has been removed (owner, 27 November 2026); all messaging goes through the encrypted endpoint.
+Before making architectural, messaging, identity, encryption, routing or group changes, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md), plus [docs/GROUP_MECHANICS.md](docs/GROUP_MECHANICS.md) for any group-related work. These preserve agreed direction but explicitly mark unresolved details. Never invent cryptographic or group-governance policy. Propose a written specification and obtain review before implementing it. The old unencrypted Bluetooth chat has been removed; all messaging goes through the encrypted endpoint.
 
 Security audit findings, status and rules for follow-up work are in [docs/audit/2026-11-25-security-audit.md](docs/audit/2026-11-25-security-audit.md). Read it before changing the endpoint, native bridge, relay or Bluetooth mesh code. Nearby messaging (Bluetooth and Wi-Fi) is described in [docs/proposals/local-mesh-v2.md](docs/proposals/local-mesh-v2.md): nothing sent to nearby strangers may be permanent or trackable, and users should only ever see one "nearby messaging" switch.
 
@@ -63,4 +73,4 @@ Before writing, read the task and the code it touches. List every place the chan
 - New logic that is not trivial leaves a small test.
 - Mark a shortcut with a known limit: `shortcut: <the limit>, <when to upgrade>`.
 
-Never cut validation of anything from outside, error handling that prevents data loss, security, accessibility, or anything the owner asked for.
+Never cut validation of anything from outside, error handling that prevents data loss, security, accessibility, or anything I asked for.
