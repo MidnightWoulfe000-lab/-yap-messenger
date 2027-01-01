@@ -55,6 +55,7 @@ For a first look, read the [main README](../README.md). "As built" below means t
 | [Internet v2](proposals/internet-v2.md) | The overall design | Partly built |
 | [Stage 1](proposals/internet-v2-stage1.md) | Relays through Tor | As built |
 | [Stage 2](proposals/internet-v2-stage2.md) | Wake-ups, routes and direct through Tor | As built |
+| [Blossom](proposals/blossom-v1.md) | Bigger encrypted files through public file servers | Plan, nothing built |
 
 ## Groups
 
