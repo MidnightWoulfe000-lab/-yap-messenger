@@ -805,22 +805,23 @@ internal fun OnboardingContent(
                 }
             }
         }
-    }
-    if (showAvatarSheet) {
-        AvatarPickerSheet(
-            reduceMotion = reduceMotion,
-            photo = photo,
-            photoSaving = photoSaving,
-            photoError = photoError,
-            name = name,
-            colour = colour,
-            avatar = avatar,
-            onAvatarMade = { avatarCode = it.encode(); colour = it.accent },
-            onUseInitials = { avatarCode = ""; colour = it },
-            onPickPhoto = onPickPhoto,
-            onRemovePhoto = onRemovePhoto,
-            onDismiss = { onShowAvatarSheet(false) }
-        )
+        // Inside the Box: YapApp puts this page in a Column, where anything after a full-size sibling gets no height.
+        if (showAvatarSheet) {
+            AvatarPickerSheet(
+                reduceMotion = reduceMotion,
+                photo = photo,
+                photoSaving = photoSaving,
+                photoError = photoError,
+                name = name,
+                colour = colour,
+                avatar = avatar,
+                onAvatarMade = { avatarCode = it.encode(); colour = it.accent },
+                onUseInitials = { avatarCode = ""; colour = it },
+                onPickPhoto = onPickPhoto,
+                onRemovePhoto = onRemovePhoto,
+                onDismiss = { onShowAvatarSheet(false) }
+            )
+        }
     }
 }
 

@@ -86,3 +86,59 @@ fn erasure_marker_is_cleared_only_after_a_truncating_checkpoint() {
         .unwrap_or(0);
     assert!(wal < 8192);
 }
+
+/// Names of everything in the schema, and the auto-vacuum mode.
+fn shape(c: &rusqlite::Connection) -> (Vec<String>, i64) {
+    let names = c
+        .prepare("SELECT name FROM sqlite_master ORDER BY name")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let vacuum = c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)).unwrap();
+    (names, vacuum)
+}
+
+#[test]
+fn an_empty_file_left_behind_gets_its_tables() {
+    let d = dir("emptyfile");
+    let whole = shape(&open(&d.join("whole.db"), &KEY, ENDPOINT_SQL).unwrap());
+    assert_eq!(whole.1, 2);
+    let path = d.join("e.db");
+    std::fs::write(&path, b"").unwrap();
+    assert_eq!(shape(&open(&path, &KEY, ENDPOINT_SQL).unwrap()), whole);
+}
+
+#[test]
+fn a_creation_cut_short_leaves_no_tables_and_is_finished_next_time() {
+    let d = dir("cutshort");
+    // The carrier schema holds a trigger, which has a BEGIN ... END of its own.
+    for (name, schema) in [("e", ENDPOINT_SQL), ("c", CARRIER_SQL)] {
+        let whole = shape(&open(&d.join(format!("{name}-whole.db")), &KEY, schema).unwrap());
+        let path = d.join(format!("{name}.db"));
+        assert!(open(&path, &KEY, &format!("{schema}\nNOT SQL;")).is_err());
+        assert!(shape(&open(&path, &KEY, "").unwrap()).0.is_empty());
+        assert_eq!(shape(&open(&path, &KEY, schema).unwrap()), whole);
+    }
+}
+
+#[test]
+fn an_existing_database_is_left_alone_and_a_wrong_key_changes_nothing() {
+    let d = dir("untouched");
+    let path = d.join("e.db");
+    let c = open(&path, &KEY, ENDPOINT_SQL).unwrap();
+    c.execute("INSERT INTO meta(key, ival) VALUES ('k', 1)", [])
+        .unwrap();
+    let before = shape(&c);
+    drop(c);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(open(&path, &[8u8; 32], ENDPOINT_SQL).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let c = open(&path, &KEY, "CREATE TABLE extra(x);").unwrap();
+    assert_eq!(shape(&c), before);
+    let v: i64 = c
+        .query_row("SELECT ival FROM meta WHERE key='k'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 1);
+}

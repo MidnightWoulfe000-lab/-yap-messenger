@@ -30,7 +30,7 @@ internal fun actionableJoinRequests(groups: List<SecureGroup>): Int =
 /** A generic alert for a join request waiting for this phone. It never names the group or the person. */
 internal object JoinRequestAlert {
     private const val CHANNEL = "group_requests"
-    private const val ID = 3
+    private const val ID = 6
     fun show(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Group join requests", NotificationManager.IMPORTANCE_DEFAULT).apply {

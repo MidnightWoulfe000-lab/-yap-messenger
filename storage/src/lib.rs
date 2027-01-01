@@ -24,10 +24,10 @@ fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Opens the database at `path`, creating it with `schema_sql` when it does not exist yet.
+/// Opens the database at `path`, creating it with `schema_sql` when it has no tables yet (a new
+/// file, or one whose creation was cut short). The schema is committed whole or not at all.
 /// A wrong key, a damaged file or a file that is not a Yap database all fail here, never later.
 pub fn open(path: &Path, key: &Key, schema_sql: &str) -> rusqlite::Result<Connection> {
-    let existed = path.exists();
     let conn = Connection::open(path)?;
     conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex(key)))?;
     // After the key, before the first read or write of the file.
@@ -36,10 +36,10 @@ pub fn open(path: &Path, key: &Key, schema_sql: &str) -> rusqlite::Result<Connec
     // SQLCipher logs every failed decrypt to stderr, including with a wrong key.
     let _ = conn.query_row("PRAGMA cipher_log_level = NONE", [], |_| Ok(()));
     // The first read proves the key; with a wrong key this is "file is not a database".
-    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+    let fresh = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
         r.get::<_, i64>(0)
-    })?;
-    if !existed {
+    })? == 0;
+    if fresh {
         // auto_vacuum only takes effect on a database that has no tables yet.
         conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
     }
@@ -50,8 +50,11 @@ pub fn open(path: &Path, key: &Key, schema_sql: &str) -> rusqlite::Result<Connec
         ));
     }
     conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;")?;
-    if !existed {
-        conn.execute_batch(schema_sql)?;
+    if fresh {
+        // Rolled back when dropped, so a failure part way leaves no tables behind.
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(schema_sql)?;
+        tx.commit()?;
     }
     Ok(conn)
 }

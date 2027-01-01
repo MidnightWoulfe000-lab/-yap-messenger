@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -106,7 +108,7 @@ internal interface YapAppHost {
     fun sendGroup(groupId: String)
     fun sendPhoto(targetId: String, jpeg: ByteArray, group: Boolean)
     fun deleteMessage(contactId: String, messageId: Long)
-    fun deleteGroupMessage(groupId: String, gid: String)
+    fun deleteGroupMessage(groupId: String, msgId: String)
     fun markRead(contactId: String)
     fun markGroupRead(groupId: String)
     fun clearChat(contactId: String)
@@ -252,7 +254,7 @@ private fun rememberSecureAppHost(
             override fun sendGroup(groupId: String) = secure.sendGroup(groupId)
             override fun sendPhoto(targetId: String, jpeg: ByteArray, group: Boolean) = secure.sendPhoto(targetId, jpeg, group)
             override fun deleteMessage(contactId: String, messageId: Long) = secure.deleteMessage(contactId, messageId)
-            override fun deleteGroupMessage(groupId: String, gid: String) = secure.deleteGroupMessage(groupId, gid)
+            override fun deleteGroupMessage(groupId: String, msgId: String) = secure.deleteGroupMessage(groupId, msgId)
             override fun markRead(contactId: String) = secure.markRead(contactId)
             override fun markGroupRead(groupId: String) = secure.markGroupRead(groupId)
             override fun clearChat(contactId: String) = secure.clearChat(contactId)
@@ -423,14 +425,10 @@ internal fun YapAppContent(
         val sendAs = secureId == null
         deliverChosenPicture(context, uri, attachmentActions, preparing = { preparingNote = if (it) PreparingGifMessage else null }) { jpeg -> host.sendPhoto(target, jpeg, group = sendAs) }
     }
-    // A caption goes as an ordinary message after the pictures. The attachment format has no caption field, and the typed draft is left as it was.
-    fun sendCaption(text: String) {
+    // A caption goes as an ordinary message after the pictures. [reply] is the reply that was pending when it was written.
+    fun sendCaption(text: String, reply: ReplyTarget?) {
         val id = secureId ?: groupId ?: return
-        if (text.isBlank()) return
-        val typed = host.draft
-        host.draft = text
-        if (secureId != null) host.send(id) else host.sendGroup(id)
-        host.draft = typed
+        if (text.isNotBlank()) sendWhenFree(host, id, group = secureId == null, text, reply)
     }
     val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && (secureId != null || groupId != null)) scope.launch { sendChosenNow(uri) }
@@ -448,6 +446,7 @@ internal fun YapAppContent(
     // Photos and videos chosen in the attach sheet, then the caption. A video is sent as a file, so a big one is refused in plain words.
     fun sendPicked(uris: List<android.net.Uri>, caption: String) {
         if (secureId == null && groupId == null) return
+        val reply = host.replyTo
         scope.launch {
             for (uri in uris) {
                 if (context.contentResolver.getType(uri).orEmpty().startsWith("video/")) {
@@ -459,7 +458,7 @@ internal fun YapAppContent(
                     }
                 } else sendChosenNow(uri)
             }
-            sendCaption(caption)
+            sendCaption(caption, reply)
         }
     }
     // The camera button: the phone's own camera app writes the photo to a private cache file, and it is shown with a caption field before it is sent.
@@ -498,10 +497,11 @@ internal fun YapAppContent(
                 file,
                 onSend = { caption ->
                     previewPath = null
+                    val reply = host.replyTo
                     scope.launch {
                         val jpeg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { preparePhoto(context, android.net.Uri.fromFile(file)) }
                         val target = secureId ?: groupId
-                        if (jpeg != null && target != null) { host.sendPhoto(target, jpeg, group = secureId == null); sendCaption(caption) }
+                        if (jpeg != null && target != null) { host.sendPhoto(target, jpeg, group = secureId == null); sendCaption(caption, reply) }
                         else attachmentActions?.setNotice(PictureNotReadMessage)
                         file.delete()
                     }
@@ -695,7 +695,7 @@ internal fun YapAppContent(
                     attach = attach,
                     busyNote = preparingNote,
                     overlay = cameraPreview,
-                    onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.gid?.let { host.deleteGroupMessage(groupId, it) } }) else null,
+                    onDelete = if (secureId != null) ({ m -> host.deleteMessage(secureId, m.id) }) else if (groupId != null) ({ m -> m.msgId?.let { host.deleteGroupMessage(groupId, it) } }) else null,
                     muted = activeId.isNotEmpty() && activePrefs.isMuted(activeId),
                     onToggleMute = if (activeId.isNotEmpty()) ({ activePrefs.setMuted(listOf(activeId), if (activePrefs.isMuted(activeId)) null else MuteFor.Always) }) else null,
                     openNetwork = { screen = "network" },
@@ -975,6 +975,26 @@ internal fun YapAppContent(
     }
 }
 
+/** For captions waiting their turn. It outlives the screen, so leaving the chat or locking the app drops none. */
+private val captionScope by lazy { MainScope() }
+
+/**
+ * Sends [text] to one chat as an ordinary message once no other is being saved ([YapAppHost.send] does nothing while one is),
+ * leaving the typed draft and any newer pending reply as they were. SecureModel.sendReply need not wait, but it drops the quote.
+ */
+private fun sendWhenFree(host: YapAppHost, id: String, group: Boolean, text: String, reply: ReplyTarget?) {
+    captionScope.launch {
+        snapshotFlow { host.busy }.first { !it }
+        val typed = host.draft
+        val pending = host.replyTo
+        host.draft = text
+        host.replyTo = reply
+        if (group) host.sendGroup(id) else host.send(id)
+        host.draft = typed
+        host.replyTo = pending.takeIf { it != reply }
+    }
+}
+
 /**
  * The messages of a group with a line wherever its name, description or picture was changed
  * ("Sam changed the group name to ..."), placed by when this phone first saw the change. The
@@ -995,7 +1015,7 @@ internal fun groupLines(group: SecureGroup?, messages: List<ChatMessage>): List<
     return (messages + lines).sortedBy { it.createdAt }
 }
 
-private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
+internal class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     private val now = 1_760_000_000_000L
     override var onboarded by mutableStateOf(initialOnboarded)
     override var myName by mutableStateOf(if (initialOnboarded) "Alex" else "")
@@ -1088,7 +1108,9 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override var replyTo by mutableStateOf<ReplyTarget?>(null)
     override fun react(chat: String, msgId: String, emoji: String) {}
     override fun forward(items: List<ChatMessage>, targets: List<String>) {}
-    override val busy = false
+    override var busy by mutableStateOf(false)
+    /** The chats a picture was sent to, for the tests. */
+    val photoTargets = mutableListOf<String>()
     override val locked = false
     override val searching = false
     override val status = "Identity ready"
@@ -1146,27 +1168,29 @@ private class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun endPairingFlows() {}
     override fun send(contactId: String) {
         val text = draft.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() || busy) return
         val ts = System.currentTimeMillis()
         snapshot = snapshot.copy(
-            history = snapshot.history + SecureHistory(contactId, ChatMessage(true, text, id = nextMessageId++, createdAt = ts, acknowledgedAt = ts, secure = true))
+            history = snapshot.history + SecureHistory(contactId, ChatMessage(true, text, id = nextMessageId++, createdAt = ts, acknowledgedAt = ts, secure = true,
+                replyTo = replyTo?.msgId, replyQuote = replyTo?.quote))
         )
         draft = ""
+        replyTo = null
     }
     override fun sendGroup(groupId: String) {
         val text = draft.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() || busy) return
         val ts = System.currentTimeMillis()
-        val list = snapshot.groupChats[groupId].orEmpty() + ChatMessage(true, text, id = nextMessageId++, createdAt = ts, acknowledgedAt = ts, group = true)
+        val list = snapshot.groupChats[groupId].orEmpty() + ChatMessage(true, text, id = nextMessageId++, createdAt = ts, acknowledgedAt = ts, group = true, msgId = "sent-$ts")
         snapshot = snapshot.copy(groupChats = snapshot.groupChats + (groupId to list))
         draft = ""
     }
-    override fun sendPhoto(targetId: String, jpeg: ByteArray, group: Boolean) {}
+    override fun sendPhoto(targetId: String, jpeg: ByteArray, group: Boolean) { photoTargets += targetId }
     override fun deleteMessage(contactId: String, messageId: Long) {
         snapshot = snapshot.copy(history = snapshot.history.filterNot { it.contact == contactId && it.message.id == messageId })
     }
-    override fun deleteGroupMessage(groupId: String, gid: String) {
-        val list = snapshot.groupChats[groupId].orEmpty().filterNot { it.gid == gid }
+    override fun deleteGroupMessage(groupId: String, msgId: String) {
+        val list = snapshot.groupChats[groupId].orEmpty().filterNot { it.msgId == msgId }
         snapshot = snapshot.copy(groupChats = snapshot.groupChats + (groupId to list))
     }
     override fun markRead(contactId: String) {

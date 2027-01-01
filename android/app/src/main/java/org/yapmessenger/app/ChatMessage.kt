@@ -25,9 +25,7 @@ internal data class ChatMessage(
     val hopsLeft: Int? = null,
     /** How it is known to have travelled: "nearby", "internet" (received: one route; sent: each that confirmed it). */
     val via: List<String> = emptyList(),
-    /** In a group, the message's id in the endpoint (needed to delete it on this phone). */
-    val gid: String? = null,
-    /** The message's id in the endpoint, the same on every phone. Replies and reactions name a message by it. */
+    /** The message's id in the endpoint, the same on every phone. Replies, reactions and deleting a group message name it by this. */
     val msgId: String? = null,
     /** The id of the message this one answers and the sender's copy of what it said (up to 100 characters). */
     val replyTo: String? = null,
