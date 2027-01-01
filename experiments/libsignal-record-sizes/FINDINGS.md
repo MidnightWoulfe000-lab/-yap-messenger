@@ -1,9 +1,10 @@
 # Why libsignal session records outgrow 512 KiB, and the options
 
-Gate 1 follow-up, Part A (28 November 2026). Pinned libsignal `257105c55a7389ca6b1e85185e2769465e6729f1`
+For anyone checking Yap's storage limits. Measured on 28 November 2026. The app took option A below: it refuses to
+store a session record over 512 KiB (`endpoint/src/store.rs`). Pinned libsignal `257105c55a7389ca6b1e85185e2769465e6729f1`
 (v0.104.0, source at `../.tools/libsignal-v0.104.0/rust/protocol/src`). Measurements are from
 `results/record-sizes.md` (desktop, one run, largest seen). Nothing here changes libsignal, and
-nothing was written that edits a record. **This reports options; it does not choose.**
+nothing was written that edits a record.
 
 ## 1. Can the app limit or drop archived states without patching libsignal?
 
@@ -72,7 +73,7 @@ bytes = **389,790 bytes**, under 512 KiB, however large a jump the sender makes 
 ## 4. Options and what each costs
 
 Page costs: 133 pages measured for a 512 KiB session update; 1,692 for 6.18 MB and 4,954 for 19.1 MB (measured,
-`results/schema-measurements.md`). Class allowances: essential 320, ordinary 1,024.
+`../sqlcipher-store/results/schema-measurements.md`). Class allowances: essential 320, ordinary 1,024.
 
 | Option | Resulting maximum record | Page cost of one update | What is lost or risked |
 | --- | --- | --- | --- |
@@ -84,7 +85,7 @@ Page costs: 133 pages measured for a 512 KiB session update; 1,692 for 6.18 MB a
 | **E. Delete and re-create the session when over the limit** (`SessionRecord::new_fresh()`) | 512 KiB | small | **All of that session is lost**: current chains, skipped keys, in-flight messages in both directions, anything not yet acknowledged. A contact session cannot be re-made without pairing again (storage §3, pairing). A group-member session can be re-made by the catch-up path (group §3.11) without a person |
 | **F. Raise the ceiling and the budget to the measured worst case** | 19.1 MB per session | 4,954, so the essential allowance (320) would have to be about 5,000 pages and the ordinary one the same | Not workable inside the 2 GB budget: 128 contacts at the ceiling is 2.4 GB, plus group sessions. Raising only to the 6.2 MB figure is not a bound: 19.1 MB was reached |
 
-Notes for the choice:
+Notes on the options:
 - **B alone** gives a true 512 KiB bound with the least loss; the loss (in-flight messages under a replaced session) is
   the same loss libsignal already accepts when it pops the 41st archived state.
 - **A is the only option that needs no format knowledge**, but it can stall a conversation.

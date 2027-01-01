@@ -4,7 +4,8 @@ Runs the incoming-attachment states of [local storage §7a](../../docs/proposals
 admission rules of [attachments §4](../../docs/proposals/attachments-v1.md) on gate 1's typed schema
 (`attachments`, `file_delete_intents`, `meta`), using `experiments/sqlcipher-store` as a read-only path dependency
 (its `open`, `reopen` and `ENDPOINT_SQL`; it links the static SQLCipher archive built there). Real files in
-`target/work/`. **Not linked into the app, not reviewed, not an audit.**
+`target/work/`. It is for anyone checking the attachment design. **This code is not linked into the app, not reviewed, not
+an audit.** The app's own store is `endpoint/src/attachments.rs`.
 
 Covered (`cargo test`, desktop Windows, **11 passed, 0 failed**): admission refusals reserve nothing; 8 per chat and
 64 per phone; range merge, overlap with equal and different bytes, out-of-file ranges, the 257th separate range

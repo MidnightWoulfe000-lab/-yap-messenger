@@ -1,26 +1,26 @@
 # Findings: how many copies, and what the private last-copy rule costs
 
-From the run of 28 November 2026 (fourth run, after the simulator was corrected for the
-fourth Codex review), 5 seeds per scenario. Full tables are in
+From the run of 28 November 2026, 5 seeds per scenario. The app uses 96 copies for one-to-one
+messages and 255 for groups. Full tables are in
 [results/summary.md](results/summary.md) and the raw rows in
 [results/results.csv](results/results.csv). These are model outputs under the assumptions
 in the [README](README.md), not measurements on phones. They compare rules against each
 other on the same movement; they do not predict real delivery rates.
 
-This run changed one modelling rule (Codex finding 11): with no hops left, a holder
+One modelling rule matters here. With no hops left, a holder
 cannot tell a recipient from a stranger, so a **split allocation with no hops left is
 sent as a last copy**. The holder sends it to any phone that has not been sent a last
 copy, keeps its own allocation (nothing is debited), the recipient or member keeps it
-and a stranger drops it. Before, a holder with two or more copies skipped the send at
-zero hops unless the target was a recipient or member, which used knowledge the wire does
-not give it. The change moved the figures only a little: for example `crowd` one-to-one
+and a stranger drops it. Skipping that send unless the target was a recipient or member
+would use knowledge the wire does
+not give a holder, and changes the figures only a little: for example `crowd` one-to-one
 sends went from 849 to 850 a message, `district` group-of-30 sends from 559 to 558, and
 the highest v3.1 carrier peak in `crowd` from 225 to 232 envelopes.
 
 ## 1. The private rule delivers about as well as asking "is this yours?"
 
 The v3.1 rule (a last copy goes to every phone met, only the recipient or members keep
-it) and the earlier ask-mine rule (a last copy goes only to a phone that says it is the
+it) and an earlier ask-mine rule (a last copy goes only to a phone that says it is the
 recipient or a member) gave **similar** results in these six invented worlds, not
 identical ones. Averages over 5 seeds:
 

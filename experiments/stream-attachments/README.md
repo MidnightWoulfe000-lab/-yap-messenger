@@ -1,8 +1,8 @@
 # Attachment streaming check (gate 5, first part)
 
-Feasibility check for the segmenting in [attachments-v1 §1](../../docs/proposals/attachments-v1.md),
-the first item of gate 5 in the [eighth review](../../docs/audit/2026-11-28-v3.1-update-eighth-review.md).
-**Not linked into the app, not reviewed, not an audit.**
+A check of how [attachments-v1 §1](../../docs/proposals/attachments-v1.md) splits a file into encrypted segments
+(the STREAM construction). It is for anyone checking that design. **This code is not linked into the app, not
+reviewed, not an audit.**
 
 ## What was run, and on what
 
@@ -27,12 +27,12 @@ The proposal says `aead-stream` is "pinned in the same crate family as the outer
 `chacha20poly1305`". The outer layer pins `chacha20poly1305 =0.10.1`, which sits on `aead` 0.5. There is
 **no** `aead-stream` for `aead` 0.5: STREAM lives inside `aead` 0.5 (`aead::stream`, behind the
 `chacha20poly1305` feature `stream`). The standalone `aead-stream` crate only exists as 0.6.0, which needs
-`aead` 0.6 and so `chacha20poly1305` 0.11.0. The design has to pick one:
+`aead` 0.6 and so `chacha20poly1305` 0.11.0. The choice was between:
 
 1. keep the outer layer on 0.10.1 and use its built-in `stream` module (no `aead-stream` crate), or
-2. move the outer layer to 0.11.0 and re-check `experiments/outer-layer-vectors/vectors.txt`.
+2. move the outer layer to 0.11.0 and re-check `experiments/outer-layer-vectors/vectors.txt` (now `vectors-v3.1.txt`).
 
-Whichever is chosen, **the bytes are the same**: the test `both_crate_families_agree` shows the two
+The app took the first (`core/Cargo.toml`). Either way, **the bytes are the same**: the test `both_crate_families_agree` shows the two
 families produce identical ciphertext for 0, 1, 65,536, 65,537 and 262,080 bytes, so the choice does not
 change stored files. (Having both in one build, as here, pulls in two `aead` versions; the app would use
 only one.)
@@ -52,7 +52,7 @@ plaintext segments, an empty file as one empty last segment, exact multiples wit
 | 262,080 | 4 | 262,144 | yes (exactly) |
 | 262,081 | 4 | 262,145 | **no** |
 
-These match the review's table, and now also match **real encryption output lengths** (not only arithmetic):
+These match the table worked out from the formula, and also match **real encryption output lengths** (not only arithmetic):
 `size_table` encrypts each size and compares the length.
 
 | Check | Result |
@@ -79,8 +79,7 @@ matches across both crate families, so it is a regression pin, **not** an indepe
 
 - No third-party STREAM test vector was available offline, so nothing here checks interoperability with
   another implementation. The nonce-layout test above is the nearest independent check.
-- The rest of gate 5 was **not run**: outer-wrapper vectors for the new header/inbox inputs; chunk/range
-  ACK, reset/publication/cleanup crash tests and quota reconciliation (these need gate 1's store).
+- Outer-wrapper vectors and the storage-backed tests are separate (see the end of this file).
 - The `n ≤ 262,080` rule is right only because 262,080 = 4 × 65,520 and four tags fit exactly; a change
   to the segment size or small limit needs the table redone.
 - STREAM here uses empty associated data. Nothing binds a segment to the attachment ID; the manifest
@@ -100,13 +99,12 @@ cargo run                          # prints the size table
 powershell -File build-android.ps1 # builds both Android ABIs (needs the NDK)
 ```
 
-## Added: wire layouts and vectors (gate 5, B9; second run, 28 November 2026)
+## Wire layouts and vectors (28 November 2026)
 
 `src/wire.rs` and `tests/wire.rs` add the `YAM1` manifest codec (attachments-v1 section 1; also the `YEP1` kind `05`
 body and `YGM1` kind 2 payload, which are the same bytes), the `0x02` attachment piece with its content-type byte and
 where-allowed rule (group section 5a), and the group label (group section 3.4). Vectors are in `vectors/`
 (rewrite with `YAP_WRITE_VECTORS=1 cargo test --test wire`). `cargo test`: **20 passed, 0 failed** on desktop
 (15 earlier + 5 new). Not run on Android or an emulator. The group label vector is a regression pin, not an independent
-known answer. **Not done:** outer-wrapper vectors (the proposal's outer kinds `0x01`/`0x02`/`0x03` do not match
-`experiments/outer-layer-vectors`, which uses `0x01`/`0x02` only; a decision is needed first), and the storage-backed
-range, reset, publication, cleanup and quota tests (need gate 1's store). Open questions are in the planner's notes.
+known answer. **Not covered here:** outer-wrapper vectors, which are in `experiments/outer-layer-vectors`, and the storage-backed
+range, reset, publication, cleanup and quota tests, which are in `experiments/attachment-store`.

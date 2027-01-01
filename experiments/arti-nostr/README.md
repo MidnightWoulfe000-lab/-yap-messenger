@@ -1,6 +1,6 @@
 # arti-nostr
 
-Step 2 of "Needed before building" in [Internet v2](../../docs/proposals/internet-v2.md): a measurement, not the feature. It is a standalone crate and is not linked into the Yap app.
+A measurement of Tor and public Nostr relays (servers that hold small messages for collection), taken before building [Internet v2](../../docs/proposals/internet-v2.md). It is for anyone working on the internet route. This is a standalone crate, not linked into the app. The app now has its own Tor transport in `internet/`, and its built-in relay list (`internet/src/relays.rs`) is the 16 relays that passed the survey below.
 
 ## What it does
 
@@ -186,7 +186,7 @@ Counting the 135 failed attempts out of 180 (all 60 relays, including the 2 of 3
 
 ### Onion relays
 
-Not tested. `arti-client` 0.49 has an `onion-service-client` feature, but I did not build with it or try it, and I know of no `.onion` relay address I can vouch for, so I did not guess one.
+Not tested here. `arti-client` 0.49 has an `onion-service-client` feature, but this experiment was not built with it, and I had no `.onion` relay address I could vouch for. The app has since added the one onion address a listed relay publishes (`internet/src/relays.rs`).
 
 ### Caveats
 
@@ -202,9 +202,9 @@ One day, one home connection, one location. Tor exits are chosen at random, so a
 - More than one relay at the 60 KB size, and collecting several labels (open question 2 in the proposal).
 - The in-app size, with Arti inside `libyap_android.so`.
 
-## Caveats
+## Caveats on the first run
 
 - Single runs. Times varied a lot between runs (see primal.net's connect time) and the emulator numbers share the desktop's network.
 - Relay policies change; all failures above were observed on 5 December 2026 only.
-- The emulator used was `yap-ui28` (x86_64), started with default settings because `.tools/android/restart-ui28.ps1` was not present in this checkout.
+- The emulator used was `yap-ui28` (x86_64), started with default settings.
 - Tor exits are chosen at random each time, so a relay that failed here may work from another exit.
