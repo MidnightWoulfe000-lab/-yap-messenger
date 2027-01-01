@@ -932,7 +932,6 @@ impl State {
                 // allowance already charged above.
                 if is_setup
                     && !self.backup.is_returning(group)
-                    && !self.groups.keys.suppress_hint
                     && *sender != me
                     && self.active_member_of(group, sender)?
                 {

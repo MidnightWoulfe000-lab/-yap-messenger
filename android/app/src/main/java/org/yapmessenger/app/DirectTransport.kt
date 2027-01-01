@@ -69,9 +69,6 @@ internal class DirectPresence {
             DirectReach(c, connectedUntil.containsKey(c), reachedAt[c]?.let { ((now - it) / 60_000L).toInt() })
         }.sortedWith(compareByDescending<DirectReach> { it.connectedNow }.thenBy { it.minutesAgo ?: Int.MAX_VALUE }.thenBy { it.contact })
     }
-
-    /** Friends handed an envelope successfully in the last hour. */
-    @Synchronized fun reachedLastHour(now: Long): Int = reachedAt.values.count { now - it < REACH_WINDOW_MS }
 }
 
 /**

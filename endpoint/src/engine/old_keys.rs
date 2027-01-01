@@ -320,11 +320,6 @@ impl State {
     }
 
     #[doc(hidden)]
-    pub fn debug_suppress_hint(&mut self, on: bool) {
-        self.groups.keys.suppress_hint = on;
-    }
-
-    #[doc(hidden)]
     pub fn debug_rotation_names_nothing(&mut self, on: bool) {
         self.groups.keys.rotation_names_nothing = on;
     }

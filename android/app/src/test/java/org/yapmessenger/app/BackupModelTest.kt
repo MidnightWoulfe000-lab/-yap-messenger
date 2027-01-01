@@ -20,15 +20,15 @@ class BackupModelTest {
         val files = BackupFiles(folder.newFolder())
         files.writeStrict(ByteArray(40) { 7 })
         files.writeEasy(ByteArray(40) { 9 })
-        assertTrue(files.strictExists() && files.easyExists())
+        assertTrue(files.strictExists() && files.easy.exists())
         files.deleteEasy()                       // Strict turned on removes the Easy file ...
-        assertTrue(files.strictExists() && !files.easyExists())
+        assertTrue(files.strictExists() && !files.easy.exists())
         files.writeEasy(ByteArray(8))
         files.deleteStrict()                     // ... and the reverse
-        assertTrue(files.easyExists() && !files.strictExists())
+        assertTrue(files.easy.exists() && !files.strictExists())
         files.writeStrict(ByteArray(8))
         files.deleteBoth()                       // Off
-        assertFalse(files.strictExists() || files.easyExists())
+        assertFalse(files.strictExists() || files.easy.exists())
     }
 
     @Test fun theFilesHaveTheNamesTheRulesInclude() {
@@ -51,7 +51,7 @@ class BackupModelTest {
         assertFalse(files.sweep())
         files.writeEasy(ByteArray(100) { 1 })
         assertTrue(files.sweep())
-        assertFalse(files.easyExists())
+        assertFalse(files.easy.exists())
         files.writeStrict(ByteArray(10))
         files.sweep()
         assertTrue("the sealed file is not touched by the sweep", files.strictExists())

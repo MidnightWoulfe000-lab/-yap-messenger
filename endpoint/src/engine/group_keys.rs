@@ -222,9 +222,6 @@ pub struct KeyStore {
     /// When this phone's own return joined its log (working time), read by the seven-day control.
     #[serde(skip)]
     pub(super) returned_at: u64,
-    /// Test hook, never saved: a set-up the phone cannot read is not treated as a hint.
-    #[serde(skip)]
-    pub(super) suppress_hint: bool,
     /// Test hook, never saved: the phone's own key change after a return names nothing (stage 3's
     /// behaviour before the answered list was stored with the generation).
     #[serde(skip)]

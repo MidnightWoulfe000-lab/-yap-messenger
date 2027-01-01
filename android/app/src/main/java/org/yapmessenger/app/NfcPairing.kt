@@ -147,9 +147,6 @@ internal fun readPairingResult(transceive: (ByteArray) -> ByteArray): NfcRead {
     }
 }
 
-/** The same read, for callers that only want the text. */
-internal fun readPairingPayload(transceive: (ByteArray) -> ByteArray): String? = (readPairingResult(transceive) as? NfcRead.Got)?.text
-
 private const val MAX_PAYLOAD = 8 * 1024
 private fun endsOk(reply: ByteArray) = reply.size >= 2 && reply[reply.size - 2] == 0x90.toByte() && reply[reply.size - 1] == 0.toByte()
 

@@ -30,9 +30,7 @@ import android.os.PowerManager
 class MeshService : Service() {
     companion object {
         private const val RUNNING_CHANNEL = "nearby"
-        private const val MESSAGE_CHANNEL = "messages"
         private const val RUNNING_ID = 1
-        private const val MESSAGE_ID = 2
         private const val ACTION_PAUSE = "org.yapmessenger.app.PAUSE_NEARBY"
         private const val WAKE_RENEW_MS = 10 * 60_000L
 
@@ -42,33 +40,14 @@ class MeshService : Service() {
         }
         fun stop(context: Context) { runCatching { context.stopService(Intent(context, MeshService::class.java)) } }
 
-        fun notifyNewMessage(context: Context) {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            channels(manager)
-            val notification = Notification.Builder(context, MESSAGE_CHANNEL)
-                .setSmallIcon(R.drawable.ic_yap_foreground)
-                .setContentTitle("New message")
-                .setContentText("Open Yap to read it")
-                .setVisibility(Notification.VISIBILITY_SECRET)
-                .setContentIntent(openApp(context))
-                .setAutoCancel(true)
-                .build()
-            runCatching { manager.notify(MESSAGE_ID, notification) } // denied notification permission: skip quietly
-        }
-        fun clearNewMessage(context: Context) {
-            context.getSystemService(NotificationManager::class.java)?.cancel(MESSAGE_ID)
-        }
-
         private fun channels(manager: NotificationManager) {
             manager.createNotificationChannel(NotificationChannel(RUNNING_CHANNEL, "Nearby messaging", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Shown while Yap passes messages to nearby phones"
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
                 setShowBadge(false)
             })
-            manager.createNotificationChannel(NotificationChannel(MESSAGE_CHANNEL, "New messages", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "A generic alert; never shows who sent it or what it says"
-                lockscreenVisibility = Notification.VISIBILITY_SECRET
-            })
+            // Android keeps a channel once made: remove the old "New messages" one, which nothing posts to now.
+            manager.deleteNotificationChannel("messages")
         }
         private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

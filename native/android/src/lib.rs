@@ -129,10 +129,6 @@ fn mesh_call(input: &str, now: u64) -> Result<Value> {
             guard
         }
     };
-    if op == "mesh_close" {
-        meshes.remove(path);
-        return Ok(json!({"ok":true}));
-    }
     if !meshes.contains_key(path) {
         ensure!(meshes.len() < 4, "too many nearby carriers");
         let endpoint_path = args["endpoint_path"]

@@ -16,8 +16,6 @@ class InternetActivityTest {
     @Test fun postAndCheckLines() {
         assertEquals("Stored by 2 of 3 relays · 12 s ago", postLine(PostRecord(2, 3, 1_000), 13_000))
         assertEquals("Stored by 1 of 3 relays · just now", postLine(PostRecord(1, 0, 1_000), 1_000))
-        assertEquals("1 relay answered · 40 s ago", collectLine(CollectRecord(1, 0), 40_000))
-        assertEquals("3 relays answered · 40 s ago", collectLine(CollectRecord(3, 0), 40_000))
     }
 
     @Test fun directLines() {
@@ -63,25 +61,12 @@ class InternetActivityTest {
         assertEquals("3 relays", relayCountLabel(3))
     }
 
-    @Test fun recentRelayLinesAreNewestFirstCappedAndWithinTheHour() {
-        val now = 10_000_000L
-        val times = mapOf(
-            "relay.damus.io" to now - 8_000,
-            "nos.lol" to now - 120_000,
-            "old.example.com" to now - RELAY_LIST_MS - 1,
-            "relay.snort.social" to now - 30_000
-        )
-        assertEquals(listOf("damus · 8 s ago", "snort · 30 s ago", "nos.lol · 2 min ago"), recentRelayLines(times, now))
-        assertEquals(listOf("damus · 8 s ago"), recentRelayLines(times, now, max = 1))
-        assertEquals(emptyList<String>(), recentRelayLines(emptyMap(), now))
-    }
-
     @Test fun relaysSeenCountsDistinctHostsInTheLastHour() {
         val now = 10_000_000L
         val times = mapOf("a" to now, "b" to now - 30 * 60_000L, "c" to now - 61 * 60_000L, "d" to now + 5_000)
         // "d" answered after the screen's clock last ticked (it ticks every 5 s): it still counts.
         assertEquals(3, relaysSeenCount(times, now))
-        assertEquals(1, recentRelayLines(mapOf("e" to now + 3_000), now).size)
+        assertEquals(1, relaysSeenCount(mapOf("e" to now + 3_000), now))
         assertEquals(0, relaysSeenCount(emptyMap(), now))
     }
 

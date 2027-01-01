@@ -203,10 +203,9 @@ class DirectTransportTest {
         assertEquals(listOf("a", "b"), later.map { it.contact })
         assertFalse(later[0].connectedNow)
         assertEquals("Reached directly 5 min ago", later[0].label)
-        assertEquals(2, p.reachedLastHour(25_000 + 5 * 60_000))
+        assertEquals(2, later.count { it.minutesAgo != null })
         val gone = p.snapshot(3_600_000 + 5_000)
         assertTrue("hidden after an hour", gone.isEmpty())
-        assertEquals(0, p.reachedLastHour(3_600_000 + 5_000))
     }
 
     @Test fun statusLinesArePlainWords() {

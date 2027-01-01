@@ -159,9 +159,6 @@ receipts are unchanged; only the way they travel is new.
   clamped to the window `receive` accepts (25 hours back, 1 hour ahead). It lists each visible
   contact's incoming label and each held group key's label for every hour in range. Group
   pieces (attachments and catch-up) and the pairing route are not listed yet.
-- `internet_post {path, bytes}` (native, no endpoint lock): posts one sealed envelope to the
-  first three relays of its label's ranking that accept it. Returns `{stored, tried, failures}`.
-  The host calls `ack` with the relay key when `stored` is at least 2.
 - `internet_collect {path, labels:[{label, since}]}` (native, no endpoint lock): asks the first
   five relays of each label's ranking, one Tor circuit per label. Returns `{results:[{label,
   answered, count}], envelopes:[bytes]}`. The host passes each envelope to `receive`.
