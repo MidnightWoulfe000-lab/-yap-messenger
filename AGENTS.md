@@ -42,3 +42,25 @@ For UI changes, check hierarchy, contrast, text scaling, touch targets, reduced 
 ## Engineering
 
 Before changing paired Android messaging, read [the endpoint contract](docs/android-endpoint-v1.md) and [release boundaries](docs/debug-release-0.2.md). Never infer an independent audit, physical multi-hop validation or production readiness from emulator tests.
+
+## Lean code
+
+These rules are adapted from [Ponytail](https://github.com/DietrichGebert/ponytail) (MIT, [licence](docs/licences/ponytail-MIT.txt)). **Everything above comes first**: where a rule here disagrees with the project decisions, the protected code or the security guardrails, follow those. Lean code is never a reason to change protected code, cryptography or a written specification without the approval they need.
+
+Before writing, read the task and the code it touches. List every place the change must reach: callers, tests, fixtures, config and exports. Check what it could break for users. Then take the first option that fully works:
+
+1. Does it need to exist? Skip features, options and flexibility nobody asked for, and say so in one line.
+2. Is it already in this codebase? Use it the way the surrounding code does.
+3. Does the standard library or Android do it? Use that, unless Yap has its own component.
+4. Does an installed dependency do it? Use it. Never add a dependency for a few lines.
+5. Otherwise, write the minimum code that works and reads at a glance.
+
+- Finish every part the task needs, including the callers, tests and fixtures the change breaks.
+- Add no abstraction, wrapper, option or "for later" code nobody asked for. Deleting beats adding. Keep the existing layers and conventions.
+- Comment only on the why that the code cannot show.
+- For a bug, check every caller of the function first, then fix the cause once in the shared code.
+- Code that is moved or merged keeps its error handling and validation.
+- New logic that is not trivial leaves a small test.
+- Mark a shortcut with a known limit: `shortcut: <the limit>, <when to upgrade>`.
+
+Never cut validation of anything from outside, error handling that prevents data loss, security, accessibility, or anything the owner asked for.
