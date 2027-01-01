@@ -1,18 +1,20 @@
 # Internet v2, stage 1: held-for-later messages through Tor
 
-**Status: built; confirmed working between two phones by the owner (6 December 2026). Not independently reviewed.**
-This is the first piece of [Internet v2](internet-v2.md). It adds no cryptography: messages
-are the same sealed envelopes the mesh carries, and the new parts are transport only
-(Tor through Arti, and public Nostr relays).
+This describes how a message reaches a friend who isn't nearby, through public Nostr relays. It
+is for anyone working on `internet/` or `NostrTransport.kt`. It is the first piece of
+[Internet v2](internet-v2.md).
+
+**Status: built and running in the app. I confirmed it between two of my phones. Reviewed with
+AI tools, not independently audited.** It adds no cryptography: messages are the same sealed
+envelopes the mesh carries, and the new parts are transport only (Tor through Arti, and public
+Nostr relays).
 
 ## What it does
 
 When a friend is not nearby, a message also goes to public Nostr relays through Tor. The
-friend's Yap collects it from there when it is online. This works without either phone
-being online at the same time, and without the owner running a server.
+friend's Yap collects it from there when it is online. This works without both phones being online at the same time, and without me running a server.
 
-Not in stage 1: the direct route (onion addresses), Google push and UnifiedPush, mesh
-phones passing strangers' messages on, and the old relay's removal.
+Not in stage 1: the direct route and wake-ups (both in [stage 2](internet-v2-stage2.md)), and mesh phones passing strangers' messages on.
 
 ## How it fits the existing code
 
@@ -22,8 +24,7 @@ phones passing strangers' messages on, and the old relay's removal.
 - Incoming envelopes go to the endpoint's existing `receive` operation, which already drops
   duplicates and anything it cannot open. Delivery receipts are envelopes, so they travel
   the same way.
-- When a post is stored by at least two relays, the host calls the existing `ack` with the
-  relay key, as the old relay did.
+- When a post is stored by at least two relays, the host calls the existing `ack` with the relay key.
 
 ## Posting
 
@@ -45,7 +46,7 @@ phones passing strangers' messages on, and the old relay's removal.
 - A new read-only endpoint operation, `expected_labels {since, until}`, returns the labels
   this phone should collect: each contact's incoming label and each group's label, for each
   hour in the range (at most 25 hours back and 1 hour ahead, as `receive` already accepts).
-- **Linking (open question 2 in Internet v2), decided for stage 1:** one Tor circuit per
+- **Linking (open question 2 in Internet v2):** one Tor circuit per
   label, and one label per request. A relay then sees separate, unlinked requests rather
   than one list of a person's labels. Timing can still hint that requests are related; that
   is stated, not solved.
@@ -63,12 +64,10 @@ phones passing strangers' messages on, and the old relay's removal.
 
 ## Settings
 
-- One switch, **Messages over the internet**, on by default, in Network & connections. With
-  it off, nothing touches the internet. All security levels allow it (it always goes through
-  Tor).
-- No relay addresses to type. The old "relay" settings stay hidden until stage 2 removes them.
+- One switch, **Messages over the internet**, on by default, in Network & connections. With it off, nothing touches the internet. All security levels allow it (it always goes through Tor).
+- No relay addresses to type.
 
-## Limits stated honestly
+## Limits
 
 - Large envelopes (attachment pieces, about 80 KB as base64) may be refused by some relays;
   stage 1 records refusals and falls back down the relay order.
@@ -83,4 +82,4 @@ phones passing strangers' messages on, and the old relay's removal.
 - A Rust integration test that posts and collects through a local fake relay (no network).
 - One manual test against the real relays through Tor (the experiment already does this).
 - On two emulators: a message sent with the mesh off arrives through the internet route.
-- The owner's real-phone test before anything is called working.
+- A test on two real phones, done.
