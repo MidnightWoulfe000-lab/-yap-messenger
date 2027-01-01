@@ -431,13 +431,13 @@ The rules are in [`groups/`](../groups/README.md), and the app uses them through
 - Member names, hiding your real name, and adding a friend from a group.
 - Rejoining groups after restoring a profile backup (§5, debug builds).
 - Encrypted group messages, with attachments, replies and reactions.
-- Toolkit settings and admin controls on the group details screen, in a "Group settings" section that shows each person only what they may use. The SuperAdmin changes the settings; a collective votes on them. Turning on rejection review needs at least 2 members, and asks for confirmation first. The objection window choices are 1, 5, 15, 30 and 60 minutes. The app offers a collective two votes, turning group scramble on or off and going back to a normal group, though the crate allows a vote on any settings change.
+- Toolkit settings and admin controls on the group details screen, in a "Group settings" section that shows each person only what they may use. The SuperAdmin changes the settings; a collective votes on them. Turning on rejection review needs at least 2 members, and asks for confirmation first. The objection window choices are 1, 5, 15, 30 and 60 minutes. The app offers a collective one vote, going back to a normal group, though the crate allows a vote on any settings change. In a collective a newcomer is let in by the person who brought them, once the window is over and a member has approved.
 
 **Decided but not in the app**
-- Rejecting a newcomer and overriding a rejection. The settings screen describes them, but there is no button or engine operation.
+- Rejecting a newcomer and overriding a rejection. There is no button or engine operation.
 - Electing a SuperAdmin.
 - An admin removing a member without a vote.
-- Scramble: the group scramble setting can be switched on in a collective, but no command is sent and nothing is wiped. The owner-triggered scramble is not there either.
+- Scramble: no command is sent and nothing is wiped, so the group scramble setting is hidden in the app until it is built. The owner-triggered scramble is not there either.
 - A screen for the "members can't back up this group" switch (§5).
 - Temporary groups for cut-off members (§9).
 - Confiscation reporting (§7).

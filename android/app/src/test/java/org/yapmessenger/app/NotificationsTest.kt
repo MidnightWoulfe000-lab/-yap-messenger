@@ -6,7 +6,7 @@ import org.junit.Test
 class NotificationsTest {
     /** Two notifications with one number replace each other. Chat alerts number from 1000 up. */
     @Test fun theFixedNotificationIdsAreAllDifferent() {
-        val ids = listOf("MeshService.RUNNING_ID", "MeshService.MESSAGE_ID", "WakeService.ID", "ChatAlerts.SUMMARY_ID", "FlareAlerts.ID", "JoinRequestAlert.ID").map {
+        val ids = listOf("MeshService.RUNNING_ID", "WakeService.ID", "ChatAlerts.SUMMARY_ID", "FlareAlerts.ID", "JoinRequestAlert.ID").map {
             val (type, field) = it.split('.')
             Class.forName("org.yapmessenger.app.$type").getDeclaredField(field).apply { isAccessible = true }.getInt(null)
         }

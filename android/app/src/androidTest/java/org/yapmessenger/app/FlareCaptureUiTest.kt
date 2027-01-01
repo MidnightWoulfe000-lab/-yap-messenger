@@ -15,8 +15,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,13 +78,28 @@ class FlareCaptureUiTest {
 
     private val device = FakeDevice { now }
     private val permissions = FakePermissions()
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private var posting by mutableStateOf<FlareDraft?>(null)
 
-    private fun show(video: ClipVideo? = ClipVideo.Avc, scale: Float = 1f) = compose.setContent {
-        val base = LocalDensity.current
-        CompositionLocalProvider(LocalDensity provides Density(base.density, scale)) {
-            YapTheme { FlareCaptureScreen(video, { taken = it }, { cancelled = true }, permissions, device) { now } }
+    @Before fun noFlaresTakenYet() = FlarePrefs.setFlaresTaken(context, 0)
+
+    /** The camera, or the post screen once [posting] is set, on the real screen or one of a forced [size]. */
+    private fun show(video: ClipVideo? = ClipVideo.Avc, scale: Float = 1f, size: DpSize? = null) = compose.setContent {
+        val screen = @Composable {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, scale)) {
+                YapTheme {
+                    val draft = posting
+                    if (draft == null) FlareCaptureScreen(video, { taken = it }, { cancelled = true }, permissions, device) { now }
+                    else FlarePostScreen(draft, { _, _, _, _ -> }, {}, elapsed = { 0L })
+                }
+            }
         }
+        if (size == null) screen() else DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) { screen() }
     }
+
+    private val tall = DpSize(360.dp, 900.dp)
+    private val sixteenByNine = DpSize(360.dp, 640.dp)
 
     private val shutter get() = compose.onNodeWithTag("flare-shutter")
     private fun holdDown() { shutter.performTouchInput { down(center) }; compose.mainClock.advanceTimeBy(1_000); compose.waitForIdle() }
@@ -274,26 +293,101 @@ class FlareCaptureUiTest {
         if (picture.width < screen.width - 2) assertTrue(bounds("flare-capture-hint").top - picture.bottom < picture.height * 0.05f)
     }
 
-    @Test fun onASmallScreenWithLargeTextTheButtonsStayWhollyOnThePicture() {
-        compose.setContent {
-            val width = compose.activity.resources.displayMetrics.widthPixels
-            CompositionLocalProvider(LocalDensity provides Density(width / 320f, 2f)) {
-                YapTheme { FlareCaptureScreen(ClipVideo.Avc, {}, {}, permissions, device) { now } }
-            }
-        }
+    private fun assertWhollyOnThePicture(vararg tags: String) {
         val picture = bounds("fake-preview")
-        for (tag in listOf("flare-shutter", "flare-switch-camera")) {
+        for (tag in tags) {
             val button = bounds(tag)
             assertTrue("$tag $button on $picture", button.left >= picture.left && button.right <= picture.right && button.top >= picture.top && button.bottom <= picture.bottom)
             compose.onNodeWithTag(tag).assertIsDisplayed()
         }
+    }
+
+    @Test fun onATallScreenTheControlsAreUnderTheFullWidthPicture() {
+        show(size = tall)
+        val picture = bounds("fake-preview")
+        assertEquals(bounds("flare-capture").width, picture.width, 2f)
+        assertTrue(bounds("flare-shutter").top >= picture.bottom)
+        assertTrue(bounds("flare-switch-camera").top >= picture.bottom)
+        assertTrue(bounds("flare-capture-hint").top >= bounds("flare-shutter").bottom)
+        assertEquals(bounds("flare-capture").center.x, bounds("flare-shutter").center.x, 2f)
+        shutter.assertIsDisplayed()
         compose.onNodeWithTag("flare-capture-hint").assertIsDisplayed()
     }
 
-    @Test fun theControlsFitAtTwiceTheTextSize() {
-        show(scale = 2f)
-        shutter.assertIsDisplayed()
-        compose.onNodeWithContentDescription("Close the camera").assertIsDisplayed()
+    @Test fun onASixteenByNineScreenTheControlsAreWhollyOnThePicture() {
+        show(size = sixteenByNine)
+        assertWhollyOnThePicture("flare-shutter", "flare-switch-camera")
         compose.onNodeWithTag("flare-capture-hint").assertIsDisplayed()
+    }
+
+    private fun nothingMovesWhileRecording(size: DpSize) {
+        show(size = size)
+        val shutterAt = bounds("flare-shutter")
+        val pictureAt = bounds("fake-preview")
+        holdDown()
+        record(3_000)
+        assertEquals(shutterAt, bounds("flare-shutter"))
+        assertEquals(pictureAt, bounds("fake-preview"))
+        lift()
+    }
+
+    @Test fun nothingMovesWhileRecordingOnATallScreen() = nothingMovesWhileRecording(tall)
+
+    @Test fun nothingMovesWhileRecordingOnASixteenByNineScreen() = nothingMovesWhileRecording(sixteenByNine)
+
+    private fun theHintStopsAfterTwoFlares(size: DpSize) {
+        show(size = size)
+        val shutterAt = bounds("flare-shutter")
+        val pictureAt = bounds("fake-preview")
+        shutter.performClick()
+        compose.onNodeWithTag("flare-capture-hint").assertIsDisplayed()
+        holdDown()
+        record(3_000)
+        lift()
+        compose.onNodeWithTag("flare-capture-hint").assertDoesNotExist()
+        assertEquals(shutterAt, bounds("flare-shutter"))
+        assertEquals(pictureAt, bounds("fake-preview"))
+        assertEquals("remembered on this phone", FlareHintTakes, FlarePrefs.flaresTaken(context))
+        shutter.assertContentDescriptionEquals("Take a photo, or hold to record a clip")
+    }
+
+    @Test fun theHintStopsAfterTwoFlaresAndNothingMovesOnATallScreen() = theHintStopsAfterTwoFlares(tall)
+
+    @Test fun theHintStopsAfterTwoFlaresAndNothingMovesOnASixteenByNineScreen() = theHintStopsAfterTwoFlares(sixteenByNine)
+
+    private fun thePostScreenKeepsThePicture(size: DpSize, strip: Boolean) {
+        val file = FlareFiles.newFile(context, "webp").also { it.writeBytes(FlareFakeFeed.art(2)) }
+        show(size = size)
+        val shutterAt = bounds("flare-shutter").center
+        val pictureAt = bounds("fake-preview")
+        compose.runOnUiThread { posting = FlareDraft.fromCamera(FlareKind.Photo, file, 0) }
+        compose.waitForIdle()
+        val posted = bounds("flare-preview")
+        assertEquals(pictureAt.left, posted.left, 2f)
+        assertEquals(pictureAt.top, posted.top, 2f)
+        assertEquals(pictureAt.width, posted.width, 2f)
+        if (strip) {
+            assertEquals(shutterAt.x, bounds("flare-send").center.x, 2f)
+            assertEquals(shutterAt.y, bounds("flare-send").center.y, 2f)
+        }
+    }
+
+    @Test fun thePostScreenPutsSendWhereTheShutterWas() = thePostScreenKeepsThePicture(tall, strip = true)
+
+    @Test fun thePostScreenKeepsThePictureOnASixteenByNineScreen() = thePostScreenKeepsThePicture(sixteenByNine, strip = false)
+
+    @Test fun onASmallScreenWithLargeTextTheButtonsStayWhollyOnThePicture() {
+        show(scale = 2f, size = DpSize(320.dp, 640.dp))
+        assertWhollyOnThePicture("flare-shutter", "flare-switch-camera")
+        compose.onNodeWithTag("flare-capture-hint").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close the camera").assertIsDisplayed()
+    }
+
+    @Test fun whereTheHintDoesNotFitTheStripItIsLeftOutAndTheControlsStay() {
+        show(scale = 2f, size = DpSize(320.dp, 760.dp))
+        assertTrue(bounds("flare-shutter").top >= bounds("fake-preview").bottom)
+        shutter.assertIsDisplayed()
+        compose.onNodeWithTag("flare-switch-camera").assertIsDisplayed()
+        compose.onNodeWithTag("flare-capture-hint").assertIsNotDisplayed()
     }
 }

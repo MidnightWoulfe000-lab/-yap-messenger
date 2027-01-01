@@ -32,7 +32,9 @@ class OnboardingAvatarAppTest {
 
     private val newPerson = object : ExternalResource() {
         override fun before() {
-            prefs.edit().clear().putBoolean("reduce_motion", true).commit()
+            // Finishing the welcome screens stores a picture drawn from the avatar, and it stays in the database between tests.
+            // Without this flag the next test would take it for a photo the new person had chosen.
+            prefs.edit().clear().putBoolean("reduce_motion", true).putBoolean("photo_from_style", true).commit()
         }
         override fun after() {
             prefs.edit().clear().commit()
