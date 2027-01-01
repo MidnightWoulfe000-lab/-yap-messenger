@@ -73,7 +73,7 @@ class DetailsUiTest {
                 SecureContactContent(
                     contact = SecureContact("c1", "Ravi", ready = true, phase = phase,
                         fingerprint = "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF", route = ""),
-                    share = {}, retireContact = { retired += it }, clearChat = { cleared += it }, back = {}
+                    retireContact = { retired += it }, clearChat = { cleared += it }, back = {}
                 )
             }
         }

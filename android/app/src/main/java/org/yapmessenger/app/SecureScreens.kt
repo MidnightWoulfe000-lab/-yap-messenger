@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -178,10 +177,8 @@ internal fun PairingScreen(
     code: PairingCode,
     locked: Boolean,
     searching: Boolean,
-    identity: String,
     status: String,
     scan: () -> Unit,
-    importPairing: (String, String) -> Unit,
     tapRead: (String) -> Unit,
     back: () -> Unit,
     openChat: (String) -> Unit = {}
@@ -209,10 +206,8 @@ internal fun PairingScreen(
         code = code,
         locked = locked,
         searching = looking,
-        identity = identity,
         status = status,
         scan = scan,
-        importPairing = importPairing,
         onRestart = if (stuck) ({ got = false; restarted = true; code.newCode() }) else null,
         back = back,
         tapped = got || (code.heldHere && !restarted),
@@ -228,10 +223,8 @@ internal fun PairingContent(
     code: PairingCode,
     locked: Boolean,
     searching: Boolean,
-    identity: String,
     status: String,
     scan: () -> Unit,
-    importPairing: (String, String) -> Unit,
     onRestart: (() -> Unit)? = null,
     back: () -> Unit,
     tapped: Boolean = false,
@@ -429,72 +422,6 @@ internal fun StatusNoteText(status: String, locked: Boolean, onlyProblems: Boole
     else YapSheetInfoBanner(status, danger = locked)
 }
 
-@Composable
-private fun SecureField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    placeholder: String = "",
-    singleLine: Boolean = true,
-    maxLines: Int = 1,
-    password: Boolean = false
-) {
-    val colors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = YapSheetPalette.SheetInk,
-        unfocusedTextColor = YapSheetPalette.SheetInk,
-        focusedContainerColor = YapSheetPalette.SheetSurface,
-        unfocusedContainerColor = YapSheetPalette.SheetSurface,
-        focusedBorderColor = YapSheetPalette.PillActiveText,
-        unfocusedBorderColor = YapSheetPalette.SheetBorder,
-        cursorColor = YapSheetPalette.PillActiveText
-    )
-    if (password) {
-        OutlinedTextField(
-            value,
-            onValueChange,
-            label = { Text(label, color = YapSheetPalette.SheetMuted) },
-            singleLine = singleLine,
-            shape = YapShapes.Medium,
-            colors = colors,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-    } else {
-        OutlinedTextField(
-            value,
-            onValueChange,
-            label = { Text(label, color = YapSheetPalette.SheetMuted) },
-            placeholder = if (placeholder.isNotEmpty()) ({ Text(placeholder, color = YapSheetPalette.SheetMuted.copy(alpha = 0.7f)) }) else null,
-            singleLine = singleLine,
-            maxLines = maxLines,
-            shape = YapShapes.Medium,
-            colors = colors,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-internal fun SecureConnectionsScreen(model: SecureModel, enableMesh: () -> Unit, back: () -> Unit) {
-    SecureConnectionsContent(
-        localLinks = model.localLinks,
-        localPeers = model.localPeers,
-        meshEnabled = model.meshEnabled,
-        pairingOnly = model.pairingOnly,
-        locked = model.locked,
-        identity = model.snapshot.identity,
-        route = model.snapshot.route,
-        status = model.status,
-        enableMesh = enableMesh,
-        reopen = model::reopen,
-        disableMesh = model::disableMesh,
-        internetMessages = model.internetMessages,
-        setInternetMessages = model::switchInternetMessages,
-        internetOptions = model.internetOptions,
-        back = back
-    )
-}
-
 /** Under Built-in: connect directly or through Tor, and a fresh address. Battery use is not measured yet. */
 @Composable
 internal fun BuiltInChoices(options: InternetOptions, locked: Boolean) {
@@ -534,7 +461,6 @@ internal fun SecureConnectionsContent(
     meshEnabled: Boolean,
     locked: Boolean,
     identity: String,
-    route: String,
     status: String,
     enableMesh: () -> Unit,
     reopen: () -> Unit,
@@ -654,17 +580,6 @@ internal fun SecureConnectionsContent(
 }
 
 @Composable
-internal fun SecureIdentityScreen(model: SecureModel, back: () -> Unit) {
-    SecureIdentityContent(
-        identity = model.snapshot.identity,
-        locked = model.locked,
-        status = model.status,
-        reopen = model::reopen,
-        back = back
-    )
-}
-
-@Composable
 internal fun SecureIdentityContent(
     identity: String,
     locked: Boolean,
@@ -727,24 +642,6 @@ internal fun SecureIdentityContent(
             }
         }
     }
-}
-
-@Composable
-internal fun SecureStorageScreen(model: SecureModel, back: () -> Unit) {
-    SecureStorageContent(
-        historyCount = model.snapshot.history.size,
-        queuedCount = model.snapshot.queued,
-        relayQueuedCount = model.relayQueued,
-        locked = model.locked,
-        status = model.status,
-        retry = model::retry,
-        clearHistory = model::clearHistory,
-        back = back,
-        attachmentLimit = model.snapshot.attachmentLimit,
-        attachmentUsed = model.snapshot.attachmentUsed,
-        attachmentRefused = model.snapshot.attachmentRefused,
-        setAttachmentLimit = model::setAttachmentLimit
-    )
 }
 
 @Composable
@@ -847,22 +744,8 @@ internal fun SecureStorageContent(
 }
 
 @Composable
-internal fun SecureContactScreen(contact: SecureContact?, model: SecureModel, share: (String) -> Unit, back: () -> Unit) {
-    SecureContactContent(
-        contact = contact,
-        share = share,
-        retireContact = model::retire,
-        clearChat = model::clearChat,
-        media = contact?.let { c -> model.snapshot.history.filter { it.contact == c.id }.map { it.message } }.orEmpty(),
-        images = model.images,
-        back = back
-    )
-}
-
-@Composable
 internal fun SecureContactContent(
     contact: SecureContact?,
-    share: (String) -> Unit,
     retireContact: (String) -> Unit,
     clearChat: (String) -> Unit = {},
     media: List<ChatMessage> = emptyList(),
@@ -1123,7 +1006,6 @@ fun SecureConnectionsScreenPreview() {
             meshEnabled = true,
             locked = false,
             identity = "A1B2C3D4E5F60718293A4B5C6D7E8F90",
-            route = "preview-mailbox-token",
             status = "Identity ready",
             enableMesh = {},
             reopen = {},
@@ -1172,10 +1054,8 @@ fun PairingScreenPreview() {
             code = PairingCode(PairOffer(qr = "yap://pair/preview-sample-offer-token", expires = 60_000L, reserved = false), 42_000L, emptyList()),
             locked = false,
             searching = false,
-            identity = "A1B2C3D4E5F60718293A4B5C6D7E8F90",
             status = "Identity ready",
             scan = {},
-            importPairing = { _, _ -> },
             back = {}
         )
     }
@@ -1195,7 +1075,6 @@ fun SecureContactScreenPreview() {
                 fingerprint = "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF",
                 route = "ravi-route"
             ),
-            share = {},
             retireContact = {},
             back = {}
         )

@@ -40,7 +40,6 @@ internal class BackupFiles(filesDir: File) {
         easy.outputStream().use { it.write(bytes); it.fd.sync() }
     }
 
-    fun easyExists() = easy.exists()
     fun strictExists() = strict.exists()
     fun strictBytes(): ByteArray? = strict.takeIf { it.isFile && it.length() in 1..STRICT_LIMIT }?.readBytes()
 

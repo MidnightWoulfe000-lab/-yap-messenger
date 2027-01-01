@@ -361,7 +361,6 @@ internal class NostrTransport(
             id = native("internet_live_start", JSONObject().put("path", path).put("labels", list)).getLong("id")
             liveId = id
             log("live: subscribed to ${labels.size} labels")
-            var best = 0
             while (generation == liveGeneration.get() && enabled()) {
                 val data = try { native("internet_live_poll", JSONObject().put("path", path).put("id", id).put("wait_ms", LIVE_POLL_MS)) }
                 catch (error: Exception) {
@@ -371,7 +370,7 @@ internal class NostrTransport(
                 failures = 0
                 val hosts = LinkedHashSet<String>()
                 data.optJSONArray("results")?.let { rs -> for (i in 0 until rs.length()) hosts.addAll(hostsOf(rs.getJSONObject(i).optJSONArray("answered_hosts"))) }
-                if (hosts.isNotEmpty()) { InternetActivity.noteRelayHosts(hosts, wall()); if (hosts.size != best) { best = hosts.size; InternetActivity.noteCollect(hosts.size, wall()) } }
+                if (hosts.isNotEmpty()) InternetActivity.noteRelayHosts(hosts, wall())
                 val envelopes = data.optJSONArray("envelopes") ?: JSONArray()
                 var delivered = 0
                 for (i in 0 until envelopes.length().coerceAtMost(500)) {
@@ -401,8 +400,6 @@ internal class NostrTransport(
         val delivered = AtomicInteger()
         val errors = AtomicInteger()
         val started = elapsed()
-        val bestAnswered = AtomicInteger()
-        val returned = AtomicInteger()
         fun chunk(items: List<LabelAsk>) {
             if (!enabled()) return
             try {
@@ -410,9 +407,7 @@ internal class NostrTransport(
                 val labels = JSONArray().also { list -> items.forEach { list.put(JSONObject().put("label", it.label).put("since", it.since)) } }
                 val data = native("internet_collect", JSONObject().put("path", directory.absolutePath).put("labels", labels))
                 val envelopes = data.optJSONArray("envelopes") ?: JSONArray()
-                returned.incrementAndGet()
                 data.optJSONArray("results")?.let { rs -> for (i in 0 until rs.length()) {
-                    bestAnswered.accumulateAndGet(rs.getJSONObject(i).optInt("answered"), ::maxOf)
                     InternetActivity.noteRelayHosts(hostsOf(rs.getJSONObject(i).optJSONArray("answered_hosts")), wall())
                 } }
                 var queued = true
@@ -443,7 +438,6 @@ internal class NostrTransport(
         if (hot.isNotEmpty()) log("hot labels (${hot.size}) done in ${elapsed() - started} ms" + if (wokenAt >= 0) ", ${elapsed() - wokenAt} ms after the wake-up" else "")
         round(asks.filter { !it.hot }.chunked(6))
         refreshHealth()
-        if (returned.get() > 0) InternetActivity.noteCollect(bestAnswered.get(), wall())
         collectFailures = if (answered.get() > 0) 0 else collectFailures + 1
         save()
         log("collected: ${answered.get()} of ${asks.size} labels answered, ${delivered.get()} envelopes, ${elapsed() - started} ms" + if (wokenAt >= 0) "; woken to round finished: ${elapsed() - wokenAt} ms" else "")

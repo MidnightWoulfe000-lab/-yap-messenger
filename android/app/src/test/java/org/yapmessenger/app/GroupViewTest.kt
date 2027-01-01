@@ -32,9 +32,4 @@ class GroupViewTest {
     @Test fun noListIsNoGroups() {
         assertTrue(parseGroups(null).isEmpty())
     }
-
-    @Test fun aMemberIsShownByAShortKeyAndYouByName() {
-        assertEquals("You", memberLabel("aa", "aa"))
-        assertEquals("Member 0123abcd", memberLabel("0123abcdef", "aa"))
-    }
 }

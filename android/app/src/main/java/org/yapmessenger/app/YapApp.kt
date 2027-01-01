@@ -99,7 +99,6 @@ internal interface YapAppHost {
     fun scan()
     /** A code read by tapping phones: handled exactly like a scanned QR code. */
     fun tapRead(text: String)
-    fun share(text: String)
     fun beginPairing()
     fun beginGroupInvite(group: String)
     fun beginGroupJoin()
@@ -121,7 +120,6 @@ internal interface YapAppHost {
     fun clearHistory()
     fun setAttachmentLimit(limit: Long)
     fun retire(contactId: String)
-    fun importPairing(qr: String, name: String)
     fun createGroup(collective: Boolean, name: String, description: String, photo: ByteArray?, myName: String)
     fun sendJoinRequest(attempt: String)
     fun approveJoin(groupId: String, proposal: String)
@@ -146,7 +144,6 @@ private fun rememberSecureAppHost(
     secure: SecureModel,
     discoverMesh: () -> Unit,
     scan: () -> Unit,
-    share: (String) -> Unit,
     profile: ProfileStore,
     appLock: AppLock?
 ): YapAppHost {
@@ -165,7 +162,7 @@ private fun rememberSecureAppHost(
             secure.restoredProfile = null
         }
     }
-    return remember(secure, profile, appLock, discoverMesh, scan, share) {
+    return remember(secure, profile, appLock, discoverMesh, scan) {
         object : YapAppHost {
             override val onboarded get() = profile.onboarded
             override val myName get() = profile.name
@@ -245,7 +242,6 @@ private fun rememberSecureAppHost(
             override fun discoverMesh() = discoverMesh.invoke()
             override fun scan() = scan.invoke()
             override fun tapRead(text: String) { secure.scannedQr = text }
-            override fun share(text: String) = share.invoke(text)
             override fun beginPairing() { secure.scannedQr = ""; secure.endGroupInvite(); secure.joinGroupScan = false }
             override fun beginGroupInvite(group: String) { secure.scannedQr = ""; secure.joinGroupScan = false; secure.inviteGroup = group }
             override fun beginGroupJoin() { secure.scannedQr = ""; secure.inviteGroup = null; secure.joinGroupScan = true }
@@ -267,7 +263,6 @@ private fun rememberSecureAppHost(
             override fun clearHistory() = secure.clearHistory()
             override fun setAttachmentLimit(limit: Long) = secure.setAttachmentLimit(limit)
             override fun retire(contactId: String) = secure.retire(contactId)
-            override fun importPairing(qr: String, name: String) = secure.importPairing(qr, name)
             override fun createGroup(collective: Boolean, name: String, description: String, photo: ByteArray?, myName: String) =
                 secure.createGroup(collective, name, description, photo, myName)
             override fun sendJoinRequest(attempt: String) = secure.sendJoinRequest(attempt)
@@ -293,8 +288,8 @@ private fun rememberSecureAppHost(
 
 @Composable
 internal fun YapApp(
-    secure: SecureModel, discoverMesh: () -> Unit, scan: () -> Unit, share: (String) -> Unit, profile: ProfileStore, appLock: AppLock? = null) {
-    val host = rememberSecureAppHost(secure, discoverMesh, scan, share, profile, appLock)
+    secure: SecureModel, discoverMesh: () -> Unit, scan: () -> Unit, profile: ProfileStore, appLock: AppLock? = null) {
+    val host = rememberSecureAppHost(secure, discoverMesh, scan, profile, appLock)
     val offer = secure.restoreOffer
     val dark = host.darkModeOverride ?: isSystemInDarkTheme()
     when {
@@ -686,7 +681,6 @@ internal fun YapAppContent(
                     sendEnabled = if (inGroup) !host.locked else secureId == null || secureContact?.ready == true && !host.locked,
                     secure = secureId != null || inGroup, images = host.images,
                     groupMembers = if (inGroup) snapshot.groups.firstOrNull { it.id == groupId }?.members else null,
-                    onPhoto = if (secureId != null || inGroup) ({ if (!inspecting) pickPhoto.launch("image/*") }) else null,
                     // The keyboard's permission to read a picture ends when this returns, so the bytes are read now.
                     onPicture = if (secureId != null || inGroup) ({ uri, types ->
                         // Read now: the keyboard's permission to read it ends when this returns. If it offers the GIF in other forms, the smallest that plays is sent.
@@ -749,7 +743,7 @@ internal fun YapAppContent(
                     !preview && settingsPage == "Network & connections" -> SecureConnectionsContent(
                         localLinks = host.localLinks, localPeers = host.localPeers,
                         meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
-                                                route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
+                                                status = host.status, enableMesh = host::discoverMesh,
                         reopen = host::reopen, disableMesh = host::disableMesh, 
                         internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = connectionOptions(), openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                     )
@@ -773,14 +767,13 @@ internal fun YapAppContent(
                         hideNames = snapshot.hideNames, onHideNames = { changedByHand(SecurityOption.HideNames); host.setHideNames(it) },
                         messageAlerts = host.messageAlerts, onMessageAlerts = { host.messageAlerts = it },
                         joinAlerts = host.joinAlerts, onJoinAlerts = { host.joinAlerts = it },
-                        showText = host.showText, onShowText = { changedByHand(SecurityOption.HideText); host.showText = it },
                         darkMode = darkTheme, onDarkMode = host::updateDarkMode)
                 }
                 "backup" -> BackupPage(host.backup, back = { back() })
                 "connections" -> SecureConnectionsContent(
                     localLinks = host.localLinks, localPeers = host.localPeers,
                     meshEnabled = host.meshEnabled, pairingOnly = host.pairingOnly, locked = host.locked, identity = snapshot.identity,
-                                        route = snapshot.route, status = host.status, enableMesh = host::discoverMesh,
+                                        status = host.status, enableMesh = host::discoverMesh,
                     reopen = host::reopen, disableMesh = host::disableMesh, 
                     internetMessages = host.internetMessages, setInternetMessages = host::switchInternetMessages, internetOptions = connectionOptions(), openWakeUps = { connectionsSub("wakeups") }, openAdvanced = { connectionsSub("advanced_connections") }, back = { back() }
                 )
@@ -829,10 +822,8 @@ internal fun YapAppContent(
                         code = code,
                         locked = host.locked,
                         searching = host.searching,
-                        identity = snapshot.identity,
                         status = host.status,
                         scan = host::scan,
-                        importPairing = host::importPairing,
                         tapRead = host::tapRead,
                         back = { back() },
                         openChat = { id ->
@@ -865,7 +856,6 @@ internal fun YapAppContent(
                 "contact_identity" -> CompositionLocalProvider(LocalAttachmentActions provides attachmentActions) {
                     SecureContactContent(
                         contact = secureContact,
-                        share = host::share,
                         retireContact = host::retire,
                         clearChat = host::clearChat,
                         media = secureContact?.let { c -> snapshot.history.filter { it.contact == c.id }.map { it.message } }.orEmpty(),
@@ -932,9 +922,6 @@ internal fun YapAppContent(
                         friendRequests = snapshot.friendRequests,
                         onAddFriend = { key -> group?.let { host.requestFriend(it.id, key) } },
                         onAcceptFriend = host::acceptFriend,
-                        onChangeSettings = { obj -> group?.let { host.changeSettings(it.id, obj) } },
-                        onProposeSettings = { obj -> group?.let { host.proposeSettings(it.id, obj) } },
-                        onVoteSettings = { proposal -> group?.let { host.voteSettings(it.id, proposal) } },
                         onSetGroupName = { name -> group?.let { host.setGroupName(it.id, name) } },
                         onClearGroupChat = { group?.let { host.clearGroupChat(it.id) } },
                         onLeaveGroup = { group?.let { host.leaveGroup(it.id) } },
@@ -1161,7 +1148,6 @@ internal class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
     override fun discoverMesh() { meshEnabled = true; meshDiscoverable = true }
     override fun scan() {}
     override fun tapRead(text: String) {}
-    override fun share(text: String) {}
     override fun beginPairing() {}
     override fun beginGroupInvite(group: String) {}
     override fun beginGroupJoin() {}
@@ -1218,7 +1204,6 @@ internal class PreviewAppHost(initialOnboarded: Boolean) : YapAppHost {
         snapshot = snapshot.copy(contacts = snapshot.contacts.filterNot { it.id == contactId })
         clearChat(contactId)
     }
-    override fun importPairing(qr: String, name: String) {}
     override fun createGroup(collective: Boolean, name: String, description: String, photo: ByteArray?, myName: String) {
         val id = "group-${snapshot.groups.size + 1}"
         val group = SecureGroup(

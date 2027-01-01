@@ -1945,30 +1945,6 @@ pub async fn transact(
     Ok((state, data))
 }
 
-pub fn execute(input: &str, now: u64) -> String {
-    #[derive(Deserialize)]
-    struct Request {
-        state: Option<State>,
-        op: String,
-        #[serde(default)]
-        args: Value,
-    }
-    let result = (|| -> Result<Value> {
-        ensure!(
-            input.len() <= 12 * 1024 * 1024,
-            "native request exceeds limit"
-        );
-        let request: Request = serde_json::from_str(input)?;
-        let (state, data) =
-            futures::executor::block_on(transact(request.state, &request.op, &request.args, now))?;
-        Ok(json!({"ok":true,"view":state.view()?,"state":state,"data":data}))
-    })();
-    match result {
-        Ok(value) => value.to_string(),
-        Err(error) => json!({"ok":false,"error":error.to_string()}).to_string(),
-    }
-}
-
 fn attachment_label(m: &Yam1) -> String {
     match m.kind {
         yap_core::attachment::KIND_PHOTO => "Photo".into(),

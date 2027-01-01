@@ -40,17 +40,6 @@ message is delivered. A transport write acknowledgement means only that the next
 link accepted bytes. The message and receipt keep their identity across transport
 changes; retrying must reuse the stored ciphertext rather than encrypt again.
 
-The experimental [framing module](../core/src/framing.rs) implements a four-byte
-big-endian length followed by opaque payload bytes. It splits a record into writes
-of a caller-supplied maximum size. It requires an ordered, reliable session with
-one record at a time. The decoder bounds accepted payload and fragment sizes,
-rejects trailing bytes, and clears partial state on error. Its caller must reset
-on disconnect/timeout and close a session on framing errors. This framing carries
-no authentication, fragment recovery, version negotiation or delivery guarantee.
-It is not connected to Android and is not a stable wire format. A future BLE
-adapter must explicitly negotiate the new protocol; never auto-detect it from
-legacy chat text or silently reinterpret old peers' messages.
-
 Prototype LE L2CAP connection-oriented channels before selecting the new BLE
 adapter. Android's [L2CAP socket API] starts at API 29; the current app also supports
 older Android versions. Keep legacy GATT chat on those versions while evaluating

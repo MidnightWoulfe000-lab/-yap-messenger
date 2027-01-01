@@ -804,7 +804,7 @@ internal class SecureModel(private val application: Application) {
             foreground = value
             // Nearby messaging that is on only for a pairing never keeps running unseen.
             if (!value) endPairingNearby()
-            if (value) { MeshService.clearNewMessage(application); JoinRequestAlert.clear(application) }
+            if (value) JoinRequestAlert.clear(application)
             // With nearby messaging on, MeshService keeps everything running.
             if (!value && !background) { stopTransports(); return }
         }
@@ -902,7 +902,6 @@ internal class SecureModel(private val application: Application) {
     }
     // Offers are no longer broadcast to every nearby phone: a bundle contains the
     // permanent identity key. It is only sent to a phone that proves it scanned our QR.
-    fun makeOffer() { submit { pairCall("offer", JSONObject()); say("Fresh pairing code created. Both people must scan and confirm.") } }
     /** Swap the on-screen code for a fresh one. Never replaces a code a friend has already scanned. */
     fun rotateOffer() { submit(silent = true) {
         val offer = publicState.offer

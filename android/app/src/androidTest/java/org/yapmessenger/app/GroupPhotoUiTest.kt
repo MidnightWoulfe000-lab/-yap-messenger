@@ -13,7 +13,6 @@ import org.junit.runner.RunWith
 /** The group details screen shows a picture once this phone holds it, and a plain placeholder until then. */
 @RunWith(AndroidJUnit4::class)
 class GroupPhotoUiTest {
-    private val secure by lazy { SecureModel(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application) }
     @get:Rule val compose = createComposeRule()
 
     private fun group(have: Boolean) = SecureGroup("g1", 3, true, info = GroupInfoView(name = "Walkers", photoHash = "hash1", photoSize = 100, photoHave = have))
@@ -21,11 +20,17 @@ class GroupPhotoUiTest {
     @Test fun thePlaceholderShowsUntilThePictureArrivesThenThePictureShows() {
         val picture = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
         var have by androidx.compose.runtime.mutableStateOf(false)
-        compose.setContent { YapTheme { RealGroupDetailsScreen(group(have), secure, back = {}, message = {}, invite = {}) } }
+        var held by androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        compose.setContent {
+            YapTheme {
+                RealGroupDetailsContent(group(have), held, hideNames = false, messages = emptyList(), images = emptyMap(),
+                    back = {}, message = {}, invite = {})
+            }
+        }
         compose.onNodeWithText("Walkers").assertExists()
         compose.onNodeWithTag("avatar-photo").assertDoesNotExist()
         // The picture arrives from another member: the engine reports it held and the phone decodes it.
-        compose.runOnUiThread { secure.groupImages["hash1"] = picture; have = true }
+        compose.runOnUiThread { held = picture; have = true }
         compose.onNodeWithTag("avatar-photo").assertExists()
     }
 }

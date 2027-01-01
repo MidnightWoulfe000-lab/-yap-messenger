@@ -60,17 +60,17 @@ class NfcPairingTest {
     @Test fun theReaderGetsBackTheSameTextInSlices() {
         val text = "yap-pair-" + "0123456789abcdef".repeat(60)   // longer than several slices
         val card = PairingApdu { text.toByteArray() }
-        assertEquals(text, readPairingPayload { card.respond(it) })
+        assertEquals(NfcRead.Got(text), readPairingResult { card.respond(it) })
     }
 
     @Test fun aPayloadThatIsExactlyOneSliceStillEnds() {
         val text = "x".repeat(PairingApdu.MAX_SLICE)
         val card = PairingApdu { text.toByteArray() }
-        assertEquals(text, readPairingPayload { card.respond(it) })
+        assertEquals(NfcRead.Got(text), readPairingResult { card.respond(it) })
     }
 
     @Test fun theReaderGivesUpOnAnotherCard() {
-        assertNull(readPairingPayload { PairingApdu.SW_NOT_FOUND })
+        assertEquals(NfcRead.WrongPhone, readPairingResult { PairingApdu.SW_NOT_FOUND })
     }
 
     @Test fun theAidIsInTheProprietaryRange() {

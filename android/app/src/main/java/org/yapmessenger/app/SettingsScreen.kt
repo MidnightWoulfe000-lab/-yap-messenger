@@ -210,8 +210,6 @@ internal fun PreferenceScreen(
     onMessageAlerts: (Boolean) -> Unit = {},
     joinAlerts: Boolean = true,
     onJoinAlerts: (Boolean) -> Unit = {},
-    showText: Boolean = false,
-    onShowText: (Boolean) -> Unit = {},
     darkMode: Boolean = isSystemInDarkTheme(),
     onDarkMode: (Boolean) -> Unit = {}
 ) {

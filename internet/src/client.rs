@@ -1,7 +1,7 @@
 //! Posting and collecting over any [`Connector`]. Tor is one connector; the tests use a plain
 //! local socket.
 
-use crate::event::{self, parse_hex_label};
+use crate::event;
 use crate::health::{Failure, Health, Kind, now_ms};
 use crate::relays::{self, Address, COLLECT_FROM, POST_TO, PostWalk};
 use futures_util::{
@@ -1248,9 +1248,4 @@ async fn next_json(ws: &mut Ws) -> Result<Value, Failure> {
 /// The relay's host for failure notes.
 fn short(url: &str) -> String {
     Address::parse(url).map(|a| a.host).unwrap_or_default()
-}
-
-/// Parses `[label_hex, ...]` for hosts that hand labels over as text.
-pub fn labels_from_hex<'a>(items: impl Iterator<Item = &'a str>) -> Vec<[u8; 16]> {
-    items.filter_map(parse_hex_label).collect()
 }

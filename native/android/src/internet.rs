@@ -3,9 +3,6 @@
 //! and take none of its locks, so a slow network cannot hold up a message being written. The
 //! host calls them from a background thread, never the main thread.
 //!
-//! * `internet_post {path, bytes}` gives `{stored, tried, failures, stored_hosts, refused}`;
-//!   `refused` is `[{host, kind}]`, kind being `rate-limited`, `too-large`, `blocked`, `invalid` or
-//!   `other`.
 //! * `internet_collect {path, labels:[{label, since}]}` gives `{results:[{label, answered,
 //!   answered_hosts, count}], envelopes:[bytes]}`; `label` is 32 hex characters and `since` is in seconds.
 //!
@@ -36,8 +33,7 @@
 //! * `internet_post_start {path, bytes}` posts in the background and gives `{id}`;
 //!   `internet_post_wait {path, id, target, wait_ms}` waits until `target` relays have stored it (or
 //!   the post is over) and gives `{stored, tried, finished, error, stored_hosts, ready_ms, first_ms, second_ms}`.
-//!   `stored_hosts` names the relays (hosts only, no label or content). `internet_post` is the
-//!   same in one blocking call.
+//!   `stored_hosts` names the relays (hosts only, no label or content).
 //!
 //! Live subscriptions (docs/proposals/internet-v2-stage2.md, "Speed"): relay requests that stay
 //! open after the stored envelopes, so new ones arrive at once. Each label keeps its own circuit
@@ -54,7 +50,8 @@
 //! * `internet_relay_health {path}` gives `{relays:[{host, ok, refused, timeouts, connect_failed,
 //!   last_reason, unhealthy_until_ms}]}` for every relay this phone has used since Yap started;
 //!   `unhealthy_until_ms` is unix milliseconds, 0 when the relay is not backed off. Also in
-//!   `internet_post_wait`: `refused:[{host, kind}]`.
+//!   `internet_post_wait`: `refused:[{host, kind}]`, kind being `rate-limited`, `too-large`,
+//!   `blocked`, `invalid` or `other`.
 //! * `internet_onion_probe {path}` gives `{probed:[{host, scheme}]}`: it tries `ws://` then
 //!   `wss://` on the onion address of each relay that lists one and is due (at most once per
 //!   back-off period), and `scheme` is `"ws"`, `"wss"` or null. Only a completed probe makes the
@@ -191,32 +188,6 @@ pub fn call(op: &str, args: &Value, now: u64, check_path: fn(&str) -> Result<()>
     let runtime = runtime()?;
     let client = client(path)?;
     let data = match op {
-        "internet_post" => {
-            let raw = bytes::decode(
-                args["bytes"]
-                    .as_str()
-                    .ok_or_else(|| anyhow::anyhow!("envelope missing"))?,
-                65_536,
-            )?;
-            let header = Envelope::decode(&raw)
-                .map_err(|e| anyhow::anyhow!("not an envelope: {e:?}"))?
-                .header();
-            ensure!(header.expires_ms > now, "envelope has expired");
-            let report = runtime.block_on(async {
-                tokio::time::timeout(
-                    POST_LIMIT,
-                    client.post(&raw, &header.destination, header.expires_ms),
-                )
-                .await
-            });
-            let report = match report {
-                Ok(report) => report.map_err(|e| anyhow::anyhow!(e))?,
-                Err(_) => anyhow::bail!("posting timed out"),
-            };
-            json!({"stored":report.stored,"tried":report.tried,"failures":report.failures,
-                "stored_hosts":report.stored_hosts,"refused":refused_json(&report.refused),
-                "ready_ms":report.ready_ms,"first_ms":report.first_ms,"second_ms":report.second_ms})
-        }
         "internet_ready" => {
             // Starts Tor (or confirms it is running) so a later post never waits for it.
             let started = Instant::now();

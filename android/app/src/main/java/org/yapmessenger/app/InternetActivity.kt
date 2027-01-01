@@ -10,9 +10,6 @@ internal enum class TorState { Idle, Starting, Ready }
 /** The last post to the relays: how many stored it, how many were tried (0 if unknown), and when (wall clock milliseconds). */
 internal data class PostRecord(val stored: Int, val tried: Int, val atMs: Long)
 
-/** The last collection from the relays: the most relays that answered for any one label, and when. */
-internal data class CollectRecord(val answered: Int, val atMs: Long)
-
 /**
  * What the internet route has really done, in memory only, for the Network screen. Written by
  * [NostrTransport] from its own threads when something actually happens; nothing is estimated.
@@ -20,7 +17,6 @@ internal data class CollectRecord(val answered: Int, val atMs: Long)
 internal object InternetActivity {
     var tor by mutableStateOf(TorState.Idle); private set
     var lastPost by mutableStateOf<PostRecord?>(null); private set
-    var lastCollect by mutableStateOf<CollectRecord?>(null); private set
 
     /**
      * Relay host to the wall-clock time it last stored a post or answered a check. Only real answers go in.
@@ -37,7 +33,6 @@ internal object InternetActivity {
 
     fun noteTor(state: TorState) { if (tor != state) tor = state }
     fun notePost(stored: Int, tried: Int, atMs: Long) { lastPost = PostRecord(stored, tried, atMs) }
-    fun noteCollect(answered: Int, atMs: Long) { lastCollect = CollectRecord(answered, atMs) }
 
     /** Relays that stored a post or answered a check just now. Times only move forward; an empty list changes nothing. */
     fun noteRelayHosts(hosts: Collection<String>, atMs: Long) {
@@ -150,12 +145,6 @@ internal fun postLine(record: PostRecord, nowMs: Long): String {
     return "Stored by ${record.stored} of $of relays · ${agoLabel(nowMs - record.atMs)}"
 }
 
-/** "3 relays answered · 40 s ago". */
-internal fun collectLine(record: CollectRecord, nowMs: Long): String {
-    val noun = if (record.answered == 1) "relay" else "relays"
-    return "${record.answered} $noun answered · ${agoLabel(nowMs - record.atMs)}"
-}
-
 /** The Direct through Tor row: off, connected to a named friend, the last hand-over, or ready. Null while starting or failed with nothing to say. */
 internal fun directLine(phase: DirectPhase, reached: List<Pair<String, DirectReach>>): String? {
     if (phase == DirectPhase.Off) return "Off"
@@ -208,11 +197,3 @@ internal const val RELAY_LIST_MS = 60 * 60_000L
 
 /** "1 relay", "3 relays". */
 internal fun relayCountLabel(count: Int): String = if (count == 1) "1 relay" else "$count relays"
-
-/** "damus · 8 s ago" lines, newest first, at most [max], only relays seen within [RELAY_LIST_MS]. */
-internal fun recentRelayLines(times: Map<String, Long>, nowMs: Long, max: Int = 5): List<String> =
-    times.entries
-        .filter { nowMs - it.value <= RELAY_LIST_MS }
-        .sortedByDescending { it.value }
-        .take(max)
-        .map { "${relayShortName(it.key)} · ${agoLabel(nowMs - it.value)}" }
