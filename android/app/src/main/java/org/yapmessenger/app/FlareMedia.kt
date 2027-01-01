@@ -68,15 +68,16 @@ internal object FlareImage {
     fun encode(source: Bitmap): ByteArray = photo(source) ?: error("The picture does not fit a flare")
 
     /**
-     * The one encode of a flare photo: [source] (upright) is shrunk, made opaque, has the caption drawn on it and is compressed.
+     * The one encode of a flare photo: [source] (upright) is shrunk, made opaque, has [items] and then the caption drawn on it and is compressed.
      * Quality goes from 80 down to 40 as WebP, then 80 down to 50 as JPEG, and each result must pass the same structural check
      * receivers apply. A very detailed picture can still be too big at full size; rather than refuse it, the same steps are then
      * tried at smaller sizes (the specification's 1,280 is a ceiling). Returns null when nothing gets it under the limit.
      */
-    fun photo(source: Bitmap, caption: String = "", position: Float = 0f, profile: FlareProfile = FlareProfile.Standard): ByteArray? {
+    fun photo(source: Bitmap, caption: String = "", position: Float = 0f, profile: FlareProfile = FlareProfile.Standard, items: List<FlareItem> = emptyList()): ByteArray? {
         fun attempt(format: Bitmap.CompressFormat, qualities: IntArray, fits: (ByteArray) -> ByteArray?): ByteArray? {
             for (sixteenths in SIZE_STEPS) {
                 val flat = flatten(source, profile.photoLongEdge * sixteenths / 16)
+                FlareItems.paint(Canvas(flat), flat.width, flat.height, items)
                 if (FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.paint(Canvas(flat), flat.width, flat.height, caption, position)
                 for (quality in qualities) fits(ByteArrayOutputStream().also { flat.compress(format, quality, it) }.toByteArray())?.let { return it }
             }

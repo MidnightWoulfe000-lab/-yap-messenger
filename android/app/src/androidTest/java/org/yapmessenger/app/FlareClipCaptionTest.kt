@@ -49,7 +49,7 @@ class FlareClipCaptionTest {
      * A clip as the camera would leave it: H.264 at [fps] with AAC sound and a rotation. The picture is one colour; with [marker] the
      * stored frame's left quarter is blue, so that the way up can be told.
      */
-    private fun master(width: Int = 640, height: Int = 480, seconds: Int = 2, rotation: Int = 0, fps: Int = 30, marker: Boolean = false, noisy: Boolean = false): File {
+    internal fun master(width: Int = 640, height: Int = 480, seconds: Int = 2, rotation: Int = 0, fps: Int = 30, marker: Boolean = false, noisy: Boolean = false): File {
         val file = FlareFiles.newFile(context, "mp4")
         val muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         muxer.setOrientationHint(rotation)

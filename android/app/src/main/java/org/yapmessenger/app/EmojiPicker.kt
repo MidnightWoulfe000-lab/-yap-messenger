@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,7 +33,6 @@ internal fun availableEmoji(canDraw: (String) -> Boolean): List<String> = EmojiR
 /** Any emoji for a reaction: a grid of the ones this phone can draw, and a box to type or paste one (skin tones, families and so on). */
 @Composable
 internal fun EmojiPickerDialog(dismiss: () -> Unit, pick: (String) -> Unit) {
-    val all = remember { val paint = android.graphics.Paint(); availableEmoji { paint.hasGlyph(it) } }
     var typed by remember { mutableStateOf("") }
     val valid = isSingleEmoji(typed.trim())
     AlertDialog(
@@ -53,14 +53,7 @@ internal fun EmojiPickerDialog(dismiss: () -> Unit, pick: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.heightIn(max = 300.dp)) {
-                    items(all, key = { it }) { emoji ->
-                        Box(
-                            Modifier.size(48.dp).clickable(role = Role.Button) { pick(emoji) }.semantics { contentDescription = "React $emoji" },
-                            contentAlignment = Alignment.Center
-                        ) { Text(emoji, fontSize = YapType.Emoji) }
-                    }
-                }
+                EmojiGrid("React", Modifier.heightIn(max = 300.dp), pick = pick)
             }
         },
         confirmButton = {
@@ -68,4 +61,18 @@ internal fun EmojiPickerDialog(dismiss: () -> Unit, pick: (String) -> Unit) {
         },
         dismissButton = { TextButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel", color = YapSheetPalette.SheetMuted) } }
     )
+}
+
+/** Every emoji this phone can draw, 48dp each. [verb] starts what a screen reader says for one. */
+@Composable
+internal fun EmojiGrid(verb: String, modifier: Modifier, colour: Color = Color.Unspecified, padding: PaddingValues = PaddingValues(), pick: (String) -> Unit) {
+    val all = remember { val paint = android.graphics.Paint(); availableEmoji { paint.hasGlyph(it) } }
+    LazyVerticalGrid(GridCells.Adaptive(48.dp), modifier, contentPadding = padding) {
+        items(all, key = { it }) { emoji ->
+            Box(
+                Modifier.size(48.dp).clickable(role = Role.Button) { pick(emoji) }.semantics { contentDescription = "$verb $emoji" },
+                contentAlignment = Alignment.Center
+            ) { Text(emoji, fontSize = YapType.Emoji, color = colour) }
+        }
+    }
 }

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,7 +66,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** The count appears once a caption is within this many characters of the limit. */
@@ -102,6 +107,15 @@ internal fun FlarePostScreen(
     var editing by remember(draft) { mutableStateOf(false) }
     var choosing by remember(draft) { mutableStateOf(false) }
     var sound by remember(draft) { mutableStateOf(false) }
+    // Emoji and stickers live only as long as the draft: nothing but the finished file ever holds them.
+    var items by remember(draft) { mutableStateOf(emptyList<FlareItem>()) }
+    var picking by remember(draft) { mutableStateOf(false) }
+    var held by remember(draft) { mutableStateOf<Int?>(null) }
+    var overBin by remember(draft) { mutableStateOf(false) }
+    var notice by remember(draft) { mutableStateOf("") }
+    var saidStill by remember(draft) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(notice) { if (notice.isNotEmpty()) { delay(4000); notice = "" } }
     val focus = LocalFocusManager.current
     val prepare = rememberFlarePrepare(draft, codecs)
     val still = rememberFlarePreview(draft)
@@ -117,13 +131,23 @@ internal fun FlarePostScreen(
     LaunchedEffect(editing, keyboard > 0) {
         if (!editing) keyboardSeen = false else if (keyboard > 0) keyboardSeen = true else if (keyboardSeen) stopEditing()
     }
+    fun sticker(picture: PictureToSend?) {
+        scope.launch {
+            val made = picture?.takeIf { it.totalBytes <= GifReadMax }?.let { withContext(Dispatchers.Default) { FlareItems.decode(it.bytes) } }
+            if (made == null) notice = "That sticker couldn't be used."
+            else {
+                items = FlareItems.add(items, sticker = made)
+                if (!saidStill && FlareItems.animated(picture!!.bytes)) { saidStill = true; notice = "Added as a still picture" }
+            }
+        }
+    }
     LaunchedEffect(friends) { audience = audience.keeping(friends) }
     BackHandler { if (editing) stopEditing() else if (!sending) onDiscard() }
 
     Box(Modifier.fillMaxSize().background(Ink).pointerInput(Unit) { detectTapGestures { } }.testTag("flare-post-sheet")) {
         // Nothing here makes room for the keyboard: the picture stays put and only the caption moves out of its way.
         Box(Modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding().navigationBarsPadding()
-            .then(if (choosing) Modifier.clearAndSetSemantics {} else Modifier)) {
+            .then(if (choosing || picking) Modifier.clearAndSetSemantics {} else Modifier)) {
             // The frame is there before the picture has loaded, so that nothing moves when it arrives. A camera held upright gives 9:16.
             val shape = still?.let { it.width.toFloat() / it.height } ?: (9f / 16f)
             FlareFrame(
@@ -131,7 +155,7 @@ internal fun FlarePostScreen(
                 hint = { FlareHint(clips = true, shown = false) },
                 over = { strip ->
                     // Where there is a strip under the picture, the button is centred where the camera's shutter was.
-                    if (!editing) Box(
+                    if (!editing && held == null) Box(
                         Modifier.align(Alignment.BottomCenter)
                             .then(if (strip != null) Modifier.height(strip).padding(top = flareShutterTop(strip) + 8.dp) else Modifier.padding(bottom = 16.dp))
                     ) {
@@ -164,6 +188,11 @@ internal fun FlarePostScreen(
                     if (still != null) Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     // The clip plays over its first frame. It stops while the finished file is made, so as not to compete for the decoder.
                     if (draft.kind == FlareKind.Clip && still != null && !prepare.busy) ClipLoop(draft, sound, shape, clipPlayer)
+                    // Drawn by the same code that burns them in, under the caption so that its words stay readable.
+                    if (items.isNotEmpty()) Canvas(Modifier.fillMaxSize().testTag("flare-items")) {
+                        drawIntoCanvas { FlareItems.paint(it.nativeCanvas, picture.width, picture.height, items) }
+                    }
+                    FlareItemNodes(items, picture) { items = it }
                     // Drawn by the same code that burns the caption in, so that it lands and wraps as shown.
                     if (editing || written) Canvas(Modifier.fillMaxSize()) {
                         drawIntoCanvas {
@@ -200,9 +229,24 @@ internal fun FlarePostScreen(
                                     else stopEditing()
                                 }
                             }
+                            // Last, so that it takes a touch on an item before the two above. The caption's band lies over the items.
+                            .pointerInput(draft) {
+                                flareItemGestures({ items }, { items = it }, ignored = { at ->
+                                    val (y, height) = FlareCaptions.band(size.width, size.height, field.text, position)
+                                    editing || (FlareCaptions.check(field.text) == CaptionCheck.Ok && at.y in y..y + height)
+                                }) { id, over -> held = id; overBin = over }
+                            }
                     )
+                    if (held != null) Box(
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = FlareItems.BIN_BOTTOM_DP.dp).size(FlareItems.BIN_DP.dp)
+                            .clip(CircleShape).background(if (overBin) Coral else Ink.copy(alpha = 0.75f)).testTag("flare-bin")
+                            .semantics { contentDescription = "Bin"; if (overBin) stateDescription = "Over the bin" },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Outlined.Delete, null, tint = if (overBin) Ink else Color.White) }
                 }
             }
+            // While an item is dragged the controls make way for the bin.
+            if (held == null) Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OverPicture({ if (!sending) onDiscard() }, "Throw it away", "flare-discard") { Icon(Icons.Default.Close, null, tint = Color.White) }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -213,11 +257,25 @@ internal fun FlarePostScreen(
                 if (draft.kind == FlareKind.Clip) OverPicture({ sound = !sound }, if (sound) "Turn sound off" else "Turn sound on", "flare-sound") {
                     Icon(if (sound) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, null, tint = Color.White)
                 }
+                val full = items.size >= FlareItems.MAX
+                OverPicture(
+                    { if (full) notice = "A flare holds ${FlareItems.MAX} emoji and stickers." else { stopEditing(); picking = true } },
+                    "Add an emoji or sticker", "flare-add", state = if (full) "Full, ${FlareItems.MAX} added" else null
+                ) { Icon(Icons.Outlined.EmojiEmotions, null, tint = Color.White.copy(alpha = if (full) 0.4f else 1f)) }
                 OverPicture({ if (editing) stopEditing() else edit() }, "Write a caption", "flare-aa") {
                     Text("Aa", color = Color.White, style = MaterialTheme.typography.titleLarge)
                 }
             }
+            if (notice.isNotEmpty()) Box(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                Pill(notice, "flare-item-notice")
+            }
+            }
         }
+        if (picking) FlareItemSheet(
+            dismiss = { picking = false },
+            emoji = { items = FlareItems.add(items, emoji = it) },
+            picture = ::sticker
+        )
         if (choosing) FlareAudienceSheet(
             friends = friends, audience = audience, onAudience = { audience = it }, publicUnavailable = publicUnavailable,
             kind = draft.kind, prepare = prepare, problem = prepare.error.ifEmpty { message }, sending = sending,
@@ -226,7 +284,7 @@ internal fun FlarePostScreen(
             post = {
                 val to = audience.recipients(friends)
                 val modes = audience.modes(friends).let { if (publicUnavailable != null) it.copy(nearby = false) else it }
-                prepare.run(caption, position) { onPost(modes, caption, position, to) }
+                prepare.run(caption, position, items) { onPost(modes, caption, position, to) }
             }
         )
     }
@@ -234,10 +292,11 @@ internal fun FlarePostScreen(
 
 /** A round control that stays readable over any picture. */
 @Composable
-private fun OverPicture(onClick: () -> Unit, label: String, tag: String, content: @Composable () -> Unit) {
+private fun OverPicture(onClick: () -> Unit, label: String, tag: String, state: String? = null, content: @Composable () -> Unit) {
     Box(
         Modifier.padding(4.dp).defaultMinSize(48.dp, 48.dp).clip(CircleShape).background(FlareControlFill)
-            .clickable(role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = label },
+            .clickable(role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = label; if (state != null) stateDescription = state }
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) { content() }
 }

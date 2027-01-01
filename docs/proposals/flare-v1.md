@@ -28,6 +28,9 @@ The exact rules are in [the engine specification](flare-engine-spec-v1.md).
   will be saved.
 - **Captions** of up to 80 characters, typed straight onto the picture and dragged up or down. The words become part of the
   picture, so they are not sent as separate text.
+- **Emoji and stickers**, up to ten, placed, sized and turned by hand. Stickers come from your own
+  keyboard; Yap contacts no sticker service. Like captions they become part of the picture, and
+  anything animated is added still.
 - **One send button.** It opens a sheet with "Public flare", "Your friends" and each friend by name,
   with search. Nothing is ticked to start with, and the last choice is not remembered, so you never
   post to more people than you meant to.
