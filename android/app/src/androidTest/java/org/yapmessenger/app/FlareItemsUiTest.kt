@@ -84,7 +84,8 @@ class FlareItemsUiTest {
     }
 
     private fun act(id: Int, action: String) {
-        compose.runOnUiThread { node("flare-item-$id").config[SemanticsActions.CustomActions].first { it.label == action }.action() }
+        val found = node("flare-item-$id").config[SemanticsActions.CustomActions].first { it.label == action }
+        compose.runOnUiThread { found.action() }
         compose.waitForIdle()
     }
 
@@ -279,7 +280,7 @@ class FlareItemsUiTest {
 
     /** Red shows where the sticker was put, in a picture the size of the saved one. */
     private fun assertStickerAt(picture: Bitmap, x: Float, y: Float) {
-        fun red(px: Int, py: Int) = picture.getPixel(px, py).let { Color.red(it) > 150 && Color.blue(it) < 120 }
+        fun red(px: Int, py: Int) = picture.getPixel(px, py).let { Color.red(it) > 150 && Color.green(it) < 100 && Color.blue(it) < 120 }
         assertTrue("the sticker is where it was shown", red((picture.width * x).toInt(), (picture.height * y).toInt()))
         assertFalse("and nowhere else", red(picture.width / 2, (picture.height * 0.85f).toInt()))
     }

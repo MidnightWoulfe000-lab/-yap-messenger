@@ -295,7 +295,8 @@ internal fun FlarePostScreen(
 private fun OverPicture(onClick: () -> Unit, label: String, tag: String, state: String? = null, content: @Composable () -> Unit) {
     Box(
         Modifier.padding(4.dp).defaultMinSize(48.dp, 48.dp).clip(CircleShape).background(FlareControlFill)
-            .clickable(role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = label; if (state != null) stateDescription = state },
+            .clickable(role = Role.Button, onClick = onClick).testTag(tag).semantics { contentDescription = label; if (state != null) stateDescription = state }
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) { content() }
 }
