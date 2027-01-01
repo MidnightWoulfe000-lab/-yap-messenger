@@ -69,7 +69,7 @@ The same audit noted that the build workflows use action versions that can be mo
 **Open or unproven:**
 
 - Groups are built and in the debug app, but the built code has had far less review than the design.
-- **Group scramble** (wiping the group from a removed member's phone) can be switched on by vote and is described in the app, but the command that would do the wiping is not built.
+- **Group scramble** (wiping the group from a removed member's phone) is hidden in the app until it is built: the command that would do the wiping does not exist yet.
 - Forwarding, the evidence needed for removals by an admin or of the top admin, and parts of catch-up (piece acknowledgements and some key recovery) are not built.
 - By design, a removed member keeps whatever they had already read, and can still read the messages that justify their removal. A copied phone can read along until keys are replaced. Timing, sizes and other traffic details are visible.
 - The wider rules for governing groups still have open questions in [group mechanics](../GROUP_MECHANICS.md).

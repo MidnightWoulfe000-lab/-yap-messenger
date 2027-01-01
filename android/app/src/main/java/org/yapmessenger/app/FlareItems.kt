@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /*
@@ -79,9 +78,12 @@ internal object FlareItems {
         abs(across) <= maxOf(w, touch) / 2 && abs(down) <= maxOf(h, touch) / 2
     }
 
-    /** Whether a finger at [x], [y] is on the bin at the bottom middle of the picture; [density] turns its dp sizes into pixels. */
+    /**
+     * Whether a finger at [x], [y] is on the bin at the bottom middle of the picture, or has gone on down past it, perhaps into the
+     * strip under the picture. [density] turns the dp sizes into pixels.
+     */
     fun overBin(x: Float, y: Float, width: Float, height: Float, density: Float) =
-        hypot(x - width / 2, y - (height - (BIN_BOTTOM_DP + BIN_DP / 2f) * density)) <= BIN_REACH_DP * density
+        abs(x - width / 2) <= BIN_REACH_DP * density && y >= height - (BIN_BOTTOM_DP + BIN_DP / 2f + BIN_REACH_DP) * density
 
     const val BIN_DP = 56
     const val BIN_BOTTOM_DP = 16

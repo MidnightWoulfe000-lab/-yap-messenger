@@ -18,8 +18,7 @@ internal val WindowChoices = listOf(1, 5, 15, 30, 60)
 /** What each toolkit setting does, in one plain sentence. */
 internal const val IndependentApprovalText = "In bigger groups (5 or more), the person who brought someone in cannot be the only one to approve them."
 internal const val GroupRevokingText = "Members can vote to remove someone. With this off, nobody can be removed by a vote, even a lost or taken phone."
-internal const val ScrambleText = "Group scramble: a member removed by a vote has this group wiped from their phone when it reaches them. Best effort only. Only a collective can have it, and the members vote on it."
-internal const val CollectiveText = "No admins. Newcomers can be turned away with a reason, and members vote on removals and changes."
+internal const val CollectiveText = "No admins. A newcomer gets in only after the waiting time and once a member has approved, and members vote on removals and changes."
 internal const val WindowText = "How long members have to answer a newcomer once the group is a collective."
 
 /** A time to answer in few words: "5 min", "1 hour". */
@@ -40,14 +39,15 @@ internal fun settingLines(s: GroupSettings): List<String> = listOf(
     "Removing people by vote: " + if (s.groupRevoking) "on" else "off",
     "Independent approval: " + if (s.independentApproval) "on" else "off",
     "Time to answer a newcomer: ${s.minutes} minute" + if (s.minutes == 1) "" else "s",
-) + if (s.rejectionReview) listOf("Group scramble: " + if (s.groupScramble) "on" else "off") else emptyList()
+)
 
 /** What an open vote would change, in words. */
 internal fun describeChange(now: GroupSettings, vote: GroupSettings): String {
     val parts = buildList {
         if (vote.rejectionReview != now.rejectionReview) add(if (vote.rejectionReview) "turn rejection review on" else "go back to a normal group with admins")
         if (vote.groupRevoking != now.groupRevoking) add(if (vote.groupRevoking) "turn removing by vote on" else "turn removing by vote off")
-        if (vote.groupScramble != now.groupScramble) add(if (vote.groupScramble) "turn group scramble on" else "turn group scramble off")
+        // Not offered in the app until it works, but a vote started by an older version still shows.
+        if (vote.groupScramble != now.groupScramble) add("turn group scramble ${if (vote.groupScramble) "on" else "off"} (it has no effect yet)")
         if (vote.independentApproval != now.independentApproval) add(if (vote.independentApproval) "turn independent approval on" else "turn independent approval off")
         if (vote.minutes != now.minutes) add("set the time to answer a newcomer to ${vote.minutes} minutes")
     }
@@ -101,7 +101,7 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
                 ) { i -> if (choices[i] != s.minutes) change(JSONObject().put("minutes", choices[i])) }
             }
             if (group.canTurnOnCollective) {
-                SettingSwitch("Collective (rejection review)", CollectiveText, false) { if (it) confirmCollective = true }
+                SettingSwitch("Collective", CollectiveText, false) { if (it) confirmCollective = true }
             }
         } else {
             settingLines(s).forEach {
@@ -117,16 +117,6 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
                                 Text("Vote yes", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                    }
-                }
-                if (s.rejectionReview && group.settingsVotes.none { it.settings.groupScramble != s.groupScramble }) {
-                    Text(ScrambleText, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
-                    TextButton({ propose(JSONObject().put("group_scramble", !s.groupScramble)) }, Modifier.heightIn(min = 48.dp)) {
-                        Text(
-                            if (s.groupScramble) "Start a vote to turn group scramble off" else "Start a vote to turn group scramble on",
-                            color = YapSheetPalette.PillActiveText,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
                 if (s.rejectionReview && group.settingsVotes.none { !it.settings.rejectionReview }) {
@@ -147,7 +137,7 @@ internal fun GroupSettingsSection(group: SecureGroup, change: (JSONObject) -> Un
         titleContentColor = YapSheetPalette.SheetInk,
         textContentColor = YapSheetPalette.SheetMuted,
         title = { Text("Make this a collective?") },
-        text = { Text("Every admin role ends, and there is no SuperAdmin. Newcomers go through rejection review, and any later change to these settings needs a vote of the members. You cannot undo this by yourself.") },
+        text = { Text("Every admin role ends, and there is no SuperAdmin. A newcomer gets in only after the waiting time and once a member has approved, and any later change to these settings needs a vote of the members. You cannot undo this by yourself.") },
         confirmButton = {
             TextButton({ confirmCollective = false; change(JSONObject().put("rejection_review", true)) }) {
                 Text("Make collective", color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)

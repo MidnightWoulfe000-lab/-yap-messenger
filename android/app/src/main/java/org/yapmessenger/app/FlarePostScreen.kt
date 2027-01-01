@@ -150,7 +150,24 @@ internal fun FlarePostScreen(
             .then(if (choosing || picking) Modifier.clearAndSetSemantics {} else Modifier)) {
             // The frame is there before the picture has loaded, so that nothing moves when it arrives. A camera held upright gives 9:16.
             val shape = still?.let { it.width.toFloat() / it.height } ?: (9f / 16f)
-            FlareFrame(shape, hint = { FlareHint(clips = true, shown = false) }) {
+            FlareFrame(
+                shape,
+                hint = { FlareHint(clips = true, shown = false) },
+                over = { strip ->
+                    // Where there is a strip under the picture, the button is centred where the camera's shutter was.
+                    if (!editing && held == null) Box(
+                        Modifier.align(Alignment.BottomCenter)
+                            .then(if (strip != null) Modifier.height(strip).padding(top = flareShutterTop(strip) + 8.dp) else Modifier.padding(bottom = 16.dp))
+                    ) {
+                        Box(
+                            Modifier.size(72.dp).clip(CircleShape).background(Lime)
+                                .clickable(role = Role.Button) { choosing = true }
+                                .testTag("flare-send").semantics { contentDescription = "Choose who gets it" },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Ink, modifier = Modifier.size(30.dp)) }
+                    }
+                }
+            ) {
                 var picture by remember { mutableStateOf(IntSize.Zero) }
                 var pictureTop by remember { mutableFloatStateOf(0f) }
                 val written = FlareCaptions.check(caption) == CaptionCheck.Ok
@@ -253,12 +270,6 @@ internal fun FlarePostScreen(
                 Pill(notice, "flare-item-notice")
             }
             }
-            if (!editing && held == null) Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).size(72.dp).clip(CircleShape).background(Lime)
-                    .clickable(role = Role.Button) { choosing = true }
-                    .testTag("flare-send").semantics { contentDescription = "Choose who gets it" },
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Ink, modifier = Modifier.size(30.dp)) }
         }
         if (picking) FlareItemSheet(
             dismiss = { picking = false },

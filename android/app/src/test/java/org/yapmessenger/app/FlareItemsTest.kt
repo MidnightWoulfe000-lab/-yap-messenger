@@ -56,6 +56,7 @@ class FlareItemsTest {
     @Test fun theBinIsAtTheBottomMiddle() {
         assertTrue(FlareItems.overBin(180f, 640f - 44f, 360f, 640f, 1f))
         assertTrue(FlareItems.overBin(360f, 1192f, 720f, 1280f, 2f))
+        assertTrue("on down into the strip", FlareItems.overBin(180f, 700f, 360f, 640f, 1f))
         assertFalse(FlareItems.overBin(180f, 520f, 360f, 640f, 1f))
         assertFalse(FlareItems.overBin(40f, 600f, 360f, 640f, 1f))
     }

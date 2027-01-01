@@ -97,6 +97,7 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
     var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var overLimit by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     val recent = remember(chats, archived) { forwardRecent(chats, archived) }
     val sections = remember(chats, archived, query) { forwardSections(chats, archived, query) }
     val byId = remember(chats) { chats.associateBy { it.id } }
@@ -105,7 +106,8 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
         else if (chosen.size >= MaxForwardTargets) overLimit = true
         else chosen = chosen + id
     }
-    YapBottomSheet("Forward", back) { close ->
+    // The keyboard leaves no room for the results at the resting height.
+    YapBottomSheet("Forward", back, full = searching) { close ->
                     Text(
                         "Forward to…", color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(horizontal = 22.dp).semantics { heading() }
@@ -114,7 +116,7 @@ internal fun ForwardScreen(chats: List<ChatSummary>, archived: Set<String>, coun
                         if (count == 1) "1 message" else "$count messages", color = YapSheetPalette.SheetMuted,
                         style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 22.dp)
                     )
-                    SheetSearchBox(query, { query = it }, "Search chats")
+                    SheetSearchBox(query, { query = it; searching = true }, "Search chats")
                     if (sections.isEmpty()) Text(
                         if (query.isBlank()) "There are no other chats to forward to yet." else "No chats found",
                         color = YapSheetPalette.SheetMuted, modifier = Modifier.padding(24.dp)

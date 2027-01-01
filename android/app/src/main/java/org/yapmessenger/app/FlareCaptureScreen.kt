@@ -36,11 +36,15 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -52,6 +56,22 @@ private const val RingFrameMs = 33L
 private val ShutterGap = 16.dp
 /** Solid, so that a round control reads as a whole circle over a picture, the dark around it or both. */
 internal val FlareControlFill = Color.White.copy(alpha = 0.14f).compositeOver(Ink)
+
+private val ShutterSize = 88.dp
+/** The least space under a full-width picture that takes the shutter. */
+private val StripRoom = ShutterSize + 16.dp
+private val HintRoom = 24.dp
+/** The hint has done its job once this many flares have been taken on this phone. */
+internal const val FlareHintTakes = 2
+
+/** How far down the strip the shutter starts, leaving room for the hint under it where there is any to spare. */
+internal fun flareShutterTop(strip: Dp): Dp = ((strip - ShutterSize - HintRoom) / 2).coerceAtLeast(8.dp)
+
+/** A child that does not fit whole is left out rather than cut off. */
+private fun Modifier.wholeOrNothing() = layout { measurable, constraints ->
+    val child = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    if (child.height <= constraints.maxHeight) layout(child.width, child.height) { child.place(0, 0) } else layout(0, 0) {}
+}
 
 /**
  * Yap's own camera for Flare, with one button: tap it for a photo, hold it for a clip of up to 15 seconds where the phone has a
@@ -71,6 +91,12 @@ internal fun FlareCaptureScreen(
     var message by remember { mutableStateOf("") }
     var recordedMs by remember { mutableLongStateOf(0L) }
     val view = LocalView.current
+    val context = LocalContext.current
+    var takes by remember { mutableIntStateOf(FlarePrefs.flaresTaken(context)) }
+    fun keep(draft: FlareDraft) {
+        if (takes < FlareHintTakes) FlarePrefs.setFlaresTaken(context, ++takes)
+        onTaken(draft)
+    }
     val motion = yapMotionAllowed()
     val phase = control.phase
     val recording = phase == CapturePhase.Starting || phase == CapturePhase.Recording
@@ -78,7 +104,7 @@ internal fun FlareCaptureScreen(
     fun perform(step: CaptureStep) {
         when (step) {
             CaptureStep.Nothing -> {}
-            CaptureStep.TakePhoto -> { message = ""; device.takePhoto { draft, problem -> control.photoDone(); if (draft != null) onTaken(draft) else message = problem.orEmpty() } }
+            CaptureStep.TakePhoto -> { message = ""; device.takePhoto { draft, problem -> control.photoDone(); if (draft != null) keep(draft) else message = problem.orEmpty() } }
             CaptureStep.StartRecording -> {
                 message = ""; recordedMs = 0
                 device.startClip(
@@ -92,7 +118,7 @@ internal fun FlareCaptureScreen(
             CaptureStep.KeepClip -> {
                 view.announceForAccessibility("Recording stopped")
                 val draft = device.stopClip()
-                if (draft != null) onTaken(draft) else message = "That clip didn't record."
+                if (draft != null) keep(draft) else message = "That clip didn't record."
             }
             is CaptureStep.DropClip -> {
                 device.dropClip()
@@ -133,11 +159,42 @@ internal fun FlareCaptureScreen(
                     Icon(Icons.Default.Close, "Close the camera", tint = Color.White)
                 }
             }
+            val controls = @Composable { onPicture: Boolean ->
+                Row(Modifier.testTag("flare-capture-controls"), verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.size(56.dp))
+                    Spacer(Modifier.width(ShutterGap))
+                    // The dark behind the ring is for reading it over a picture.
+                    Box(if (onPicture) Modifier.background(Ink.copy(alpha = 0.45f), CircleShape) else Modifier) {
+                        Shutter(
+                            phase = phase, enabled = device.ready && phase != CapturePhase.TakingPhoto, motion = motion,
+                            ring = FlareCaptureControl.ring(recordedMs, motion), canRecord = video != null,
+                            tap = ::tap, hold = ::hold,
+                            release = { held -> latest(control.release(held)) }, cancel = { latest(control.cancel()) }
+                        )
+                    }
+                    Spacer(Modifier.width(ShutterGap))
+                    if (device.canSwitch && !recording) IconButton(
+                        onClick = { message = ""; device.switch() },
+                        Modifier.size(56.dp).clip(CircleShape).background(FlareControlFill).testTag("flare-switch-camera")
+                    ) { Icon(Icons.Outlined.Cameraswitch, "Switch camera", tint = Color.White) }
+                    else Spacer(Modifier.size(56.dp))
+                }
+            }
+            // The hint keeps its room when it cannot be seen, so that nothing moves under the finger.
+            val hint = @Composable { modifier: Modifier -> FlareHint(video != null, shown = !recording && takes < FlareHintTakes, modifier) }
             if (permissions.camera) FlareFrame(
                 device.aspect,
-                // Kept in place while recording, so that the button does not move under the finger.
-                hint = { FlareHint(video != null, shown = !recording) }
-            ) {
+                hint = { hint(Modifier.padding(vertical = 12.dp)) },
+                over = { strip ->
+                    if (strip != null) Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(strip).padding(top = flareShutterTop(strip)),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        controls(false)
+                        hint(Modifier.wholeOrNothing().padding(top = 4.dp))
+                    }
+                }
+            ) { strip ->
                 device.Preview(Modifier.fillMaxSize().clip(YapShapes.Large))
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -154,24 +211,7 @@ internal fun FlareCaptureScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink), shape = YapShapes.Medium,
                         modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("flare-camera-retry")
                     ) { Text("Try again") }
-                    Row(Modifier.padding(top = 8.dp).testTag("flare-capture-controls"), verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.size(56.dp))
-                        Spacer(Modifier.width(ShutterGap))
-                        Box(Modifier.background(Ink.copy(alpha = 0.45f), CircleShape)) {
-                            Shutter(
-                                phase = phase, enabled = device.ready && phase != CapturePhase.TakingPhoto, motion = motion,
-                                ring = FlareCaptureControl.ring(recordedMs, motion), canRecord = video != null,
-                                tap = ::tap, hold = ::hold,
-                                release = { held -> latest(control.release(held)) }, cancel = { latest(control.cancel()) }
-                            )
-                        }
-                        Spacer(Modifier.width(ShutterGap))
-                        if (device.canSwitch && !recording) IconButton(
-                            onClick = { message = ""; device.switch() },
-                            Modifier.size(56.dp).clip(CircleShape).background(FlareControlFill).testTag("flare-switch-camera")
-                        ) { Icon(Icons.Outlined.Cameraswitch, "Switch camera", tint = Color.White) }
-                        else Spacer(Modifier.size(56.dp))
-                    }
+                    if (strip == null) Box(Modifier.padding(top = 8.dp)) { controls(true) }
                 }
             } else NoCamera(permissions)
             close()
@@ -181,25 +221,36 @@ internal fun FlareCaptureScreen(
 
 /**
  * Where the picture goes, on the camera and on the post screen alike, so that a photo does not move once taken: as wide as the screen
- * from the top, or fitted by height on a short screen, with [hint] at the bottom and any spare room between them.
+ * from the top, or fitted by height on a short screen. Where that leaves a strip under the picture tall enough for the shutter, [over]
+ * gets its height, for the controls to go in. Otherwise it gets null, as [picture] does, the controls go on the picture and [hint]
+ * goes at the bottom.
  */
 @Composable
-internal fun FlareFrame(aspect: Float, hint: @Composable () -> Unit, picture: @Composable BoxScope.() -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = maxWidth / maxHeight > aspect), content = picture)
+internal fun FlareFrame(
+    aspect: Float,
+    hint: @Composable () -> Unit,
+    over: @Composable BoxScope.(strip: Dp?) -> Unit,
+    picture: @Composable BoxScope.(strip: Dp?) -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val strip = (maxHeight - maxWidth / aspect).takeIf { it >= StripRoom }
+        Column(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = maxWidth / maxHeight > aspect)) { picture(strip) }
+            }
+            if (strip == null) hint()
         }
-        hint()
+        over(strip)
     }
 }
 
 /** The camera's hint. The post screen keeps the same room for it, unseen. */
 @Composable
-internal fun FlareHint(clips: Boolean, shown: Boolean) {
+internal fun FlareHint(clips: Boolean, shown: Boolean, modifier: Modifier = Modifier.padding(vertical = 12.dp)) {
     Text(
         if (clips) "Tap for a photo, hold for a clip" else "Tap for a photo",
         color = if (shown) Color.White else Color.Transparent, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)
             .then(if (shown) Modifier.testTag("flare-capture-hint") else Modifier.clearAndSetSemantics {})
     )
 }
@@ -225,7 +276,7 @@ private fun Shutter(
     // A press from a screen reader or keyboard: there is no finger to lift, so a press while recording stops the clip.
     fun press() { if (recording) onRelease(false) else onTap() }
     Box(
-        Modifier.size(88.dp)
+        Modifier.size(ShutterSize)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
