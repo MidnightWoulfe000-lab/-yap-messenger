@@ -135,9 +135,10 @@ internal fun FlareCaptureScreen(
             }
             if (permissions.camera) Column(Modifier.fillMaxSize()) {
                 close()
-                // The picture has the space between the close button and the hint; the other controls float over its foot.
+                // The picture has the space between the close button and the hint and sits at the bottom of it, so that the controls
+                // are always wholly on the picture, however much taller than it the screen is.
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                         val byHeight = maxWidth / maxHeight > device.aspect
                         device.Preview(Modifier.aspectRatio(device.aspect, matchHeightConstraintsFirst = byHeight).clip(YapShapes.Large))
                     }
