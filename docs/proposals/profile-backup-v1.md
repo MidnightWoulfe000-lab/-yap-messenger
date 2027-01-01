@@ -1,196 +1,95 @@
-# Proposal: backing up your profile, friends and groups
+# Backing up your profile, friends and groups
 
-Status: **owner decisions made; specification next** (3 December 2026). No cryptography, byte formats or group rules
-are fixed here. Each point marked *open* needs a written specification and review before
-anyone builds it, as [SECURITY.md](../SECURITY.md) asks. Backup strategy is already listed
-there as an open question.
+If you lose or replace your phone, you should not have to start from nothing. This is the plan for getting your profile,
+friends and groups back. The byte formats and rules are in the [specification](profile-backup-spec-v1.md).
 
-## The goal
+**Where it stands**
 
-If someone loses or replaces their phone, they should not have to start from nothing. They
-should be able to get back:
+- **Decided:** four backup settings, plus a separate phone-to-phone move. Messages are never in a backup.
+- **Built:** Off, Easy and Strict, including the restore screen and rejoining groups. Debug builds only, Android only.
+- **Left:** "a place you choose", phone to phone, and testing on real phones. No real-phone test has been completed.
+- **Rough edges** are listed [below](#known-shortcomings).
 
-- their profile (name and photo);
-- their friends list;
-- the groups they belong to.
-
-Old messages are **not** part of version 1.
-
-Yap's users differ a lot. Someone using it for nights out wants their friends back with no
-fuss. Someone using it at a protest may want nothing stored anywhere. So backup is a choice
-of several settings, not one fixed behaviour. Some people also avoid Google altogether (for
-example on GrapheneOS), so Google must never be the only way.
+The design was reviewed with AI tools, not independently audited.
 
 ## The settings
 
-| Setting | Who it suits | What happens |
-| --- | --- | --- |
-| **Off** | People who want nothing to leave the phone | No backup. A new phone means pairing again. |
-| **Easy** | Most people | Automatic backup, locked with the phone's screen lock (PIN, pattern or password). On a new phone: sign in to the same Google account and enter the old phone's screen lock. |
-| **Strict** | People who don't trust their Google account or screen lock to stay private | Like Easy, but the backup is locked with a recovery code that only the person holds. Losing the code means losing the backup. |
-| **A place you choose** | People without Google, or who prefer another cloud | The person picks any cloud app or folder once (Dropbox, OneDrive, Proton Drive, Nextcloud, Samsung's cloud, a USB stick and so on). Yap keeps one encrypted file there up to date. It's always locked with a recovery code, because Yap can't know how private that place is. |
+Yap's users differ. Someone using it for nights out wants their friends back with no fuss. Someone using it at a protest
+may want nothing stored anywhere. So backup is a choice. Some people also avoid Google altogether (for example on
+GrapheneOS), so Google must never be the only way.
 
-**Phone to phone** is separate from these settings and works whatever the backup setting is.
-With both phones together, the new phone shows a QR code, the old phone scans it, and
-everything moves across nearby with no cloud involved. It only works while the person still
-has the old phone.
+| Setting | Who it suits | What happens | Built? |
+| --- | --- | --- | --- |
+| **Off** | You want nothing to leave the phone | No backup. A new phone means adding friends again. | Yes |
+| **Easy** | Most people | Android's own encrypted backup, locked by your screen lock (PIN, pattern or password). Needs Android 12 or later. | Yes |
+| **Strict** | You don't trust your Google account or screen lock to stay private | Like Easy, but sealed with a recovery code that only you hold. Lose the code and you lose the backup. | Yes |
+| **A place you choose** | You have no Google account, or prefer another cloud | You pick a folder once, in any cloud app or on a USB stick. Yap keeps an encrypted backup there, always sealed with a recovery code. | No |
 
-The person chooses during setup ("Back up your profile?" with the choices and one line on
-each, plus "Moving from another phone? Scan to move across"). They can change it later in Settings. Turning a backup off deletes the copy that
-was stored, and the screen says plainly that Yap can't promise Google has erased every copy.
+The recovery code is 64 characters in groups of four. Yap shows it once and does not keep it. It does keep a key made
+from it, so that it can write later backups.
 
-## Rules that hold in every setting
+You can change the setting at any time under Settings, Data & storage, Backup. Turning backup off deletes Yap's file and
+key from the phone. Yap cannot delete copies that Android or Google may already hold, and the screen says so.
 
-1. **Always encrypted on the phone before it leaves.** Even in Easy mode, Google must not be
-   able to read the backup. A group list shows who is in which group, so a readable backup
-   from one careless member could expose everyone in a protest group.
-2. **Only long-term identity, never chat keys.** The keys that change as people chat (the
-   ratchet and session state) are never backed up. Restoring an old copy of them could reuse
-   message keys. That is the same danger as finding 4 in the
-   [security audit](../audit/2026-11-25-security-audit.md). After a restore, every chat
-   starts a fresh session.
-3. **The engine's own store stays out of the system backup.** `endpoint-v1.bin` and the relay
-   database stay in `noBackupFilesDir`. The backup is a separate, small file made for the
-   purpose.
-4. **Honest wording.** The app never says a backup is "safe forever" or "deleted
-   everywhere". It says what Yap did and what it can't check.
+**Phone to phone** (not built) works whatever the setting, as long as you still have the old phone. The new phone shows a
+QR code, the old phone scans it, you confirm, and everything moves across directly with no cloud. An NFC tap can be used
+in place of a scan.
 
-## What a backup holds (version 1)
+## What is in a backup
 
-- Profile: display name and photo.
-- Long-term identity: what lets friends recognise that it's still the same person. *Open:*
-  exactly which keys, and whether a new device key is signed by a restored identity key or
-  the identity key itself is restored.
-- Friends: each friend's identity, the name you gave them, and whether you verified them.
-- Groups: each group's ID, its current info, and your membership details. *Open:* what is
-  needed to rejoin (see below).
-- Small settings: chat tabs, pins, mutes and archive. These live in `ChatPrefs` and are not
-  secret.
+- Your name and photo.
+- Your identity key, which is what lets friends recognise that it is still you.
+- Your friends: their identity, the name you gave them, whether you verified them, and the shared secret used to reach them.
+- A short record of each group you are in: enough to ask a few members to let you back in, not the whole history.
+- Small settings: pins, mutes, archived chats and chat tabs.
 
-Not included: messages, attachments, voice notes, drafts, and anything from the mesh or relay
-stores.
+Messages, attachments, voice notes and drafts are not included. Neither are the keys that change as you chat. Restoring
+an old copy of those could reuse message keys (finding 4 in the [security audit](../audit/2026-11-25-security-audit.md)),
+so every chat starts fresh.
 
 ## Coming back on a new phone
 
-1. During setup, Yap finds a backup and asks for the screen lock (Easy) or the recovery code
-   (Strict).
-2. It restores the profile, friends, groups and settings, then makes fresh chat sessions.
-3. Friends see a short note, such as "Ravi set up Yap on a new phone". *Open:* how a friend's
-   phone checks this note is genuine before trusting the new device.
-4. In each group, other members' phones hand the group keys to the returning member, as they
-   do now for someone who joins late. *Open:* how members tell a returning member from a
-   stranger. This follows the rules in [GROUP_MECHANICS.md](../GROUP_MECHANICS.md) and needs
-   the owner's decision.
-5. *Open:* what happens to the **old** phone if it still exists (for example it was stolen,
-   not lost). Should it stop working for this person, and how do friends learn which device
-   is current?
+1. Yap finds the backup before it makes anything, and asks for your recovery code if you used Strict.
+2. It restores your profile, friends, groups and settings, and makes all new chat keys.
+3. It tells your friends, signed with your identity key. Their phones start new chats with the new one.
+4. In each group, members who receive your return hand you their current keys. You cannot read what was sent while you
+   were away.
+5. Your old phone locks itself when it hears about the new one.
 
-## Where the backup is kept (choices for review)
+A restore only ever moves you. It does not add a second device, and it cannot be used to add anyone who was not already
+your friend. Friends are added in person or from a shared group.
 
-Both choices keep Yap from running any backup server.
+A group can be set so that members can't back it up. Admins set this, or anyone in a collective. Honest copies of Yap
+leave the group out of their next backup. It cannot erase older backups or stop a modified app.
 
-- **(a) Android's own backup, with client-side encryption.** Android 9 and later encrypt app
-  backups with the phone's screen lock, and Android 12 and later let an app put a file in the
-  backup only when that encryption is on. That gives Easy mode with no Google sign-in screen
-  and no app registration with Google. The limit is that Android decides when to back up
-  (roughly daily) and restores only while a new phone is being set up.
-- **(b) Google Block Store for the backup key, plus a Google Drive app folder for the backup
-  itself.** Yap controls when backups happen and can restore at any time, but it needs Google
-  sign-in and registering the app with Google.
+## Rules for every setting
 
-Strict mode works with either choice: the backup is wrapped with the recovery code before
-being handed over.
+- The backup is encrypted before it leaves the phone. A group record shows who is in a group, so one careless member's
+  readable backup could expose others.
+- Yap's main encrypted store never goes into Android's backup. The backup is a separate small file.
+- Yap never says a backup is safe or deleted everywhere. It says what it did and what it can't check.
 
-**A place you choose** uses Android's own file picker (the Storage Access Framework), so any
-cloud app on the phone that offers storage works, and Yap needs no code for each provider and
-no new permission. Yap keeps permission to that one file and rewrites it after changes, at
-most about once a day and only when the phone is idle. If the place stops working (the app is
-removed or the person signs out), Settings shows "Backup hasn't worked since …" and never
-says it's fine. Restoring: on the new phone, choose the file and enter the recovery code.
-*Open:* the same encryption specification as Strict.
+## Known shortcomings
 
-**Phone to phone:**
-1. The new phone, during setup, shows a QR code holding a one-time key and how to reach it.
-2. The old phone scans it, confirms on screen ("Move dev's Yap to this new phone?"), and sends
-   the same contents a backup would hold, encrypted to that one-time key.
-3. The old phone then stops working as this person, as decided under "the old phone".
-
-*Open:* the transfer protocol, including how the QR key is used and how the two phones
-connect (nearby Wi-Fi or Bluetooth). The nearby messaging code is protected, so a transfer
-that reuses it needs its own approval. A simpler first version could use a direct local Wi-Fi
-connection that the transfer opens itself. *Open:* the key-derivation and encryption details, which must be specified
-and reviewed and must not be improvised.
-
-Planner's suggestion: start with (a). It's simpler, needs no sign-in, and fits "Easy" best.
-
-## Decided (owner, 3 December 2026)
-
-- What new users start on: Yap asks during setup, with nothing chosen in advance.
-- Groups can say "members can't back up this group". Following the existing pattern, admins
-  set it, and in a collective anyone can. (The owner answered "yes"; who sets it is the
-  planner's reading, to be confirmed in the specification review.)
-- Restoring on a new phone makes the old phone stop working for that person.
-- Easy mode uses Android's own encrypted backup, choice (a).
-- Recovery code: 64 characters in groups of four; Yap never stores it.
-- Build order: Off, Easy and Strict first, then "a place you choose", then phone to phone
-  (the planner's call, as recommended).
-
-## Decisions as they were asked
-
-1. **The setting new users start on.** Recommended: ask during setup, with nothing chosen in
-   advance.
-2. **A group setting.** Can a group say "members can't back up this group", which leaves the
-   group out of their backup? This is a governance question, so it has no default:
-   - (a) No such setting.
-   - (b) Admins can set it (and in a collective, anyone).
-   - (c) Something else.
-3. **The old phone.** When someone restores on a new phone, should the old phone stop
-   working for them? Recommended: yes. Friends' and groups' phones stop sending to the old
-   device once they hear about the new one.
-4. **Where it's kept.** (a) or (b) above. Recommended: (a).
-5. **Which ways to build first.** Recommended: Off, Easy and Strict first; then "a place
-   you choose" (small once Strict exists, since it's the same file); then phone to phone (it
-   needs its own transfer protocol).
-6. **Recovery code format.** Recommended: 64 characters shown in groups of four, with the
-   choice to save it as a file or write it down. Yap never stores it.
-
-## What it touches
-
-This is mostly protected code, so each part needs the owner's direct approval in the session
-that builds it:
-
-- `endpoint/` (export and import of identity, friends and groups, plus starting fresh
-  sessions);
-- `groups/` (rejoining as a returning member);
-- `SecureModel.kt` and `EndpointRepository.kt`;
-- `AndroidManifest.xml` and the backup rules XML;
-- for phone to phone, the nearby messaging code if the transfer reuses it.
-
-The screens (setup question, Settings entry and restore screen) are open to UI work.
+- No real-phone result. The Android side has only been tried on emulators
+  ([notes](../audit/2026-12-16-backup-android-b3.md)).
+- There is no screen yet for the group "members can't back up" switch, for the note that a friend has a new phone, for
+  rejecting such a notice ("This wasn't them"), or for the warning that one identity is being used on two phones.
+- Android decides when and whether Easy and Strict backups run.
+- With Easy, a readable copy of the backup is on the phone while Android runs a backup. If Yap is stopped part way
+  through, it stays until Yap next starts.
+- Friends added after your last backup have to be added again.
+- A group may not let you back in automatically, for example from an old backup. Then a member has to add you in person.
+- Someone with your backup and its code or screen lock can become you. Someone hostile holding your old phone can't be
+  reliably locked out. In either case, leave your groups and start a new identity.
+- Other rough edges will be sorted out later.
 
 ## Order of work
 
-1. Answer the decisions above.
-2. Write the specification: exact contents, encryption and key derivation for Strict, the
-   "new phone" announcement, rejoining groups, and what happens to the old phone. It goes
-   through review like the group encryption documents.
-3. Engine: export, import and fresh sessions, with tests, including a restore that must not
-   reuse any message key.
-4. Android: Off, Easy and Strict, the setup question, the restore screen and backup rules.
-5. "A place you choose": file picker, scheduled rewrite, and the "hasn't worked since" warning.
-6. Phone to phone: its own short specification and review, then the QR code and transfer.
-7. Two-phone test (old phone, then a reset or different phone), plus a group test with three
-   members where one comes back.
-
-## Tests that must exist
-
-- A backup never contains ratchet or session state (checked by decoding it).
-- Restoring twice, or restoring an older backup, never makes a message key repeat.
-- Strict mode can't be opened without the recovery code, and a wrong code is refused cleanly.
-- Off mode leaves nothing in the backup rules' output.
-- "A place you choose" can't be opened without the recovery code, and a missing or removed
-  place shows the warning rather than claiming success.
-- Phone to phone refuses a QR code that has already been used or has expired, and moves
-  nothing until the old phone confirms.
-- A returning group member gets the current group keys. A stranger with a copied group ID
-  does not.
+1. Specification. Done.
+2. Engine: export, import, notices and fresh chats. Done.
+3. Rejoining groups. Done.
+4. Android: Off, Easy and Strict. Done in debug builds.
+5. A place you choose.
+6. Phone to phone.
+7. Tests on real phones, including a three-person group where one comes back.
