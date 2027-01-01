@@ -164,10 +164,10 @@ whoever holds it holds everything made from it.
   only way to shut them out.
 - They cannot work out earlier weeks' secrets once those are deleted, so labels from
   before then stay unlinkable to them.
-- This gives up one thing an earlier draft offered: sending a fresh random secret each
-  week could shut out someone who copied only the pair secret. However, a full copy of a phone also includes the libsignal session, which would let a
-  passive copier read the new secret anyway until the session recovers. In return,
-  stepping removes the risk of the two phones disagreeing about which secret is live.
+- Sending a fresh random secret each week could shut out someone who copied only the pair
+  secret. But a full copy of a phone also includes the libsignal session, which would let a
+  passive copier read the new secret anyway until the session recovers. Stepping instead
+  removes the risk of the two phones disagreeing about which secret is live.
 
 *Why not derive it from the identity keys:* an X25519 result of the two identity keys
 never changes, so anyone who ever gets either identity private key can recompute it,
