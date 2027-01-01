@@ -82,7 +82,7 @@ internal object FlareOutgoing {
      */
     fun make(
         draft: FlareDraft, caption: String, position: Float, codecs: List<ClipVideo>,
-        cancelled: () -> Boolean = { false }, progress: (Float) -> Unit = {}
+        cancelled: () -> Boolean = { false }, items: List<FlareItem> = emptyList(), progress: (Float) -> Unit = {}
     ): String? {
         val out = file(draft)
         out.delete()
@@ -92,10 +92,10 @@ internal object FlareOutgoing {
         // A temporary name, so that a half-written file is never mistaken for a finished one.
         val temporary = File(out.parentFile, "part-${System.nanoTime()}")
         try {
-            if (clip) FlareClipEncoder.encode(draft.file, temporary, caption, position, codecs, cancelled = cancelled, progress = progress)
+            if (clip) FlareClipEncoder.encode(draft.file, temporary, caption, position, codecs, cancelled = cancelled, items = items, progress = progress)
             else {
                 val original = FlareImage.upright(draft.file.readBytes())?.let(FlareImage::crop) ?: return PHOTO_FAILED
-                temporary.writeBytes(FlareImage.photo(original, caption, position) ?: return PHOTO_TOO_BIG)
+                temporary.writeBytes(FlareImage.photo(original, caption, position, items = items) ?: return PHOTO_TOO_BIG)
             }
             if (cancelled()) throw CancellationException("The person cancelled")
             return if (temporary.renameTo(out)) null else if (clip) CLIP_FAILED else PHOTO_FAILED
@@ -133,7 +133,7 @@ internal class FlarePrepare(private val scope: CoroutineScope, private val draft
     private var job: Job? = null
 
     /** Makes the finished file, then calls [post]. A second tap while working does nothing. */
-    fun run(caption: String, position: Float, post: () -> Unit) {
+    fun run(caption: String, position: Float, items: List<FlareItem> = emptyList(), post: () -> Unit) {
         if (busy) return
         error = ""
         // Too old to post: nothing is encoded, and posting gives the usual answer.
@@ -141,7 +141,7 @@ internal class FlarePrepare(private val scope: CoroutineScope, private val draft
         busy = true; progress = 0f
         job = scope.launch {
             val problem = withContext(Dispatchers.Default) {
-                FlareOutgoing.make(draft, caption, position, codecs(), { !isActive }) { progress = it }.also { ensureActive() }
+                FlareOutgoing.make(draft, caption, position, codecs(), { !isActive }, items) { progress = it }.also { ensureActive() }
             }
             busy = false
             if (problem == null) post() else error = problem

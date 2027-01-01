@@ -117,6 +117,7 @@ Everything here is in the debug build.
 
 **Flare** (debug builds only): photos and clips of up to 15 seconds.
 - A full-width, 9:16 camera with one button: tap for a photo, hold for a clip. You type the caption on the picture and can drag it up or down.
+- Put emoji and your keyboard's stickers on a photo or clip: drag, pinch and turn them. Yap contacts no sticker service.
 - Flares show as a row of circles at the top of Chats.
 - Post to everyone nearby, to your friends, or to friends you choose.
 - Flares to friends travel over the internet only and last 24 hours. Flares to everyone nearby pass from phone to phone.

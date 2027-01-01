@@ -114,7 +114,7 @@ internal object FlareClipEncoder {
      */
     fun encode(
         master: File, out: File, caption: String, position: Float, codecs: List<ClipVideo>, profile: FlareProfile = FlareProfile.Standard,
-        cancelled: () -> Boolean = { false }, progress: (Float) -> Unit = {}
+        cancelled: () -> Boolean = { false }, items: List<FlareItem> = emptyList(), progress: (Float) -> Unit = {}
     ): FlareClipResult {
         var done = false
         try {
@@ -131,7 +131,7 @@ internal object FlareClipEncoder {
                     for (attempt in 1..2) {
                         out.delete()
                         // The bar covers the first go in full; a second go, rarely needed, starts it again.
-                        val size = run(master, out, source, caption, position, codec, bitrate, scale, profile, cancelled, progress)
+                        val size = run(master, out, source, caption, position, items, codec, bitrate, scale, profile, cancelled, progress)
                         if (out.length() in 1..profile.clipMaxBytes.toLong()) {
                             done = true
                             return FlareClipResult(size.first, size.second, source.rotation, out.length(), bitrate, codec, attempt)
@@ -235,7 +235,7 @@ internal object FlareClipEncoder {
 
     /** One pass. Returns the width and height of the coded picture. */
     private fun run(
-        master: File, out: File, source: Source, caption: String, position: Float, codec: ClipVideo, bitrate: Int, scale: Double, profile: FlareProfile,
+        master: File, out: File, source: Source, caption: String, position: Float, items: List<FlareItem>, codec: ClipVideo, bitrate: Int, scale: Double, profile: FlareProfile,
         cancelled: () -> Boolean, progress: (Float) -> Unit
     ): Pair<Int, Int> {
         // A shrunk second go uses whole blocks of 16, which every encoder handles.
@@ -258,7 +258,7 @@ internal object FlareClipEncoder {
             input = enc.createInputSurface()
             enc.start()
             val screen = Gl(input, width, height, keptWidth.toFloat() / source.width, keptHeight.toFloat() / source.height).also { gl = it }
-            if (FlareCaptions.check(caption) == CaptionCheck.Ok) screen.caption(overlay(width, height, source.rotation, caption, position))
+            if (items.isNotEmpty() || FlareCaptions.check(caption) == CaptionCheck.Ok) screen.caption(overlay(width, height, source.rotation, caption, position, items))
             // The rotation is written into the new file instead, so the decoder must hand frames over as they were stored.
             coded.setInteger("rotation-degrees", 0)
             val dec = MediaCodec.createDecoderByType(coded.getString(MediaFormat.KEY_MIME)!!).also { decoder = it }
@@ -348,11 +348,12 @@ internal object FlareClipEncoder {
         }
     }
 
-    /** The caption as a see-through picture of the coded frame: drawn upright for the person, then turned back to how frames are stored. */
-    private fun overlay(width: Int, height: Int, rotation: Int, caption: String, position: Float): Bitmap {
+    /** The items and caption as a see-through picture of the coded frame: drawn upright for the person, then turned back to how frames are stored. */
+    private fun overlay(width: Int, height: Int, rotation: Int, caption: String, position: Float, items: List<FlareItem>): Bitmap {
         val sideways = rotation % 180 != 0
         val upright = Bitmap.createBitmap(if (sideways) height else width, if (sideways) width else height, Bitmap.Config.ARGB_8888)
-        FlareCaptions.paint(Canvas(upright), upright.width, upright.height, caption, position)
+        FlareItems.paint(Canvas(upright), upright.width, upright.height, items)
+        if (FlareCaptions.check(caption) == CaptionCheck.Ok) FlareCaptions.paint(Canvas(upright), upright.width, upright.height, caption, position)
         return if (rotation == 0) upright else Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, Matrix().apply { postRotate(360f - rotation) }, true)
     }
 
