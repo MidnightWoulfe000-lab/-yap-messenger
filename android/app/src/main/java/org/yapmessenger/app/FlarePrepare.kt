@@ -94,7 +94,7 @@ internal object FlareOutgoing {
         try {
             if (clip) FlareClipEncoder.encode(draft.file, temporary, caption, position, codecs, cancelled = cancelled, progress = progress)
             else {
-                val original = FlareImage.upright(draft.file.readBytes()) ?: return PHOTO_FAILED
+                val original = FlareImage.upright(draft.file.readBytes())?.let(FlareImage::crop) ?: return PHOTO_FAILED
                 temporary.writeBytes(FlareImage.photo(original, caption, position) ?: return PHOTO_TOO_BIG)
             }
             if (cancelled()) throw CancellationException("The person cancelled")
@@ -115,12 +115,12 @@ internal object FlareOutgoing {
     /** The encoders to try, best first: the phone's hardware HEVC or H.264 as the camera chooses, with H.264 to fall back on. */
     fun codecs(): List<ClipVideo> = listOfNotNull(FlareEncoders.choose(), ClipVideo.Avc).distinct()
 
-    /** What the post screen shows: the photo as it will be encoded, or the clip's first frame, both upright. */
+    /** What the post screen shows: the photo as it will be encoded, or the clip's first frame, both upright and trimmed. */
     fun preview(draft: FlareDraft): Bitmap? = runCatching {
-        if (draft.kind == FlareKind.Photo) FlareImage.upright(draft.file.readBytes())?.let { FlareImage.flatten(it) }
+        if (draft.kind == FlareKind.Photo) FlareImage.upright(draft.file.readBytes())?.let { FlareImage.flatten(FlareImage.crop(it)) }
         else {
             val retriever = MediaMetadataRetriever()
-            try { retriever.setDataSource(draft.file.absolutePath); retriever.getFrameAtTime(0) } finally { retriever.release() }
+            try { retriever.setDataSource(draft.file.absolutePath); retriever.getFrameAtTime(0)?.let(FlareImage::crop) } finally { retriever.release() }
         }
     }.getOrNull()
 }

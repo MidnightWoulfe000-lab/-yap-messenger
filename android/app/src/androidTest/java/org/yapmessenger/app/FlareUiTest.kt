@@ -5,7 +5,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -654,7 +659,7 @@ class FlareUiTest {
         compose.onNodeWithText("Fake shutter").performClick()
         tap("flare-aa")
         compose.onNodeWithTag("flare-caption").performTextInput("At the gate")
-        tap("flare-caption-done")
+        compose.onNodeWithTag("flare-caption").performImeAction()
         tap("flare-send")
         tap("flare-pick-public")
         tap("flare-pick-maya")
@@ -720,21 +725,139 @@ class FlareUiTest {
         assertEquals("Choose who gets it", summary())
     }
 
-    @Test fun theCaptionIsTypedOnThePictureMovedAndKeptToEightyCharacters() {
-        postScreen()
-        compose.onNodeWithTag("flare-caption").assertDoesNotExist()
+    private fun node(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode()
+    private fun keyboardHeight() = compose.runOnUiThread {
+        ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+    }
+    /** As MainActivity is set up, so that the keyboard arrives as an inset and does not pan or resize the window. */
+    private fun asTheApp() = compose.runOnUiThread {
+        compose.activity.enableEdgeToEdge()
+        compose.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
+    private fun type(text: String) {
         tap("flare-aa")
-        compose.onNodeWithTag("flare-caption").performTextInput("x".repeat(100))
+        compose.onNodeWithTag("flare-caption").performTextInput(text)
+    }
+    private fun done() = compose.onNodeWithTag("flare-caption").performImeAction()
+    private fun move(label: String) {
+        val action = node("flare-caption-band").config[SemanticsActions.CustomActions].single { it.label == label }
+        compose.runOnUiThread { action.action() }
+        compose.waitForIdle()
+    }
+
+    @Test fun thePictureStaysPutWhenTheKeyboardOpensAndTheCaptionStandsClearOfIt() {
+        asTheApp()
+        postScreen()
+        frames { shows("flare-preview") }
+        val before = node("flare-preview").boundsInRoot
+        tap("flare-aa")
+        compose.waitUntil(15_000) { keyboardHeight() > 0 }
+        compose.waitForIdle()
+        compose.onNodeWithTag("flare-caption").performTextInput("Over here")
+        compose.waitForIdle()
+        assertEquals(before, node("flare-preview").boundsInRoot)
+        val window = compose.activity.window.decorView.height
+        val typing = node("flare-caption")
+        assertTrue("the caption is above the keyboard", typing.positionInWindow.y + typing.size.height <= window - keyboardHeight() + 1)
+        compose.onNodeWithTag("flare-send").assertDoesNotExist()
+        done()
+        compose.waitUntil(15_000) { keyboardHeight() == 0 }
+        compose.waitForIdle()
+        assertEquals(before, node("flare-preview").boundsInRoot)
+        compose.onNodeWithTag("flare-caption").assertDoesNotExist()
+        compose.onNodeWithTag("flare-send").assertIsDisplayed()
+    }
+
+    @Test fun whatIsTypedAppearsInTheCaptionBandOnThePicture() {
+        postScreen()
+        frames { shows("flare-preview") }
+        Thread.sleep(1_000) // The picture is decoded off the test's clock.
+        compose.waitForIdle()
+        val plain = compose.onNodeWithTag("flare-preview").captureToImage().toPixelMap()
+        type("Hello there")
+        done()
+        compose.waitForIdle()
+        val picture = node("flare-preview").boundsInRoot
+        val band = node("flare-caption-band").boundsInRoot
+        assertEquals(listOf("Caption: Hello there"), node("flare-caption-band").config[SemanticsProperties.ContentDescription])
+        assertEquals(picture.width, band.width, 1f)
+        assertEquals("where the finished caption goes", FlareCaptions.top(picture.height, band.height, 0.85f), band.top - picture.top, 2f)
+        val drawn = compose.onNodeWithTag("flare-preview").captureToImage().toPixelMap()
+        val top = (band.top - picture.top).toInt()
+        val rows = top + 1 until minOf(top + band.height.toInt() - 1, drawn.height)
+        fun light(x: Int, y: Int) = drawn[x, y].let { it.red + it.green + it.blue }
+        assertTrue("the band darkens the picture", light(4, rows.first) < plain[4, rows.first].let { it.red + it.green + it.blue } + 0.01f)
+        assertTrue("white writing in the band", rows.any { y -> (0 until drawn.width).any { x -> light(x, y) > 2.7f } })
+    }
+
+    @Test fun aScreenReaderMovesTheCaptionUpAndDown() {
+        postScreen()
+        type("x".repeat(100))
         compose.onNodeWithTag("flare-caption-count").assertTextEquals("80 of 80")
-        tap("flare-caption-up")
-        tap("flare-caption-done")
-        val actions = compose.onNodeWithTag("flare-preview").fetchSemanticsNode().config[SemanticsActions.CustomActions]
-        compose.runOnUiThread { actions.single { it.label == "Move the caption up" }.action() }
+        done()
+        compose.waitForIdle()
+        assertEquals(listOf("Move up", "Move down"), node("flare-caption-band").config[SemanticsActions.CustomActions].map { it.label })
+        val start = node("flare-caption-band").boundsInRoot.top
+        move("Move up")
+        move("Move up")
+        move("Move down")
+        assertTrue(node("flare-caption-band").boundsInRoot.top < start)
         tap("flare-send")
         tap("flare-pick-all")
         postedNow()
         assertEquals(FlareCaptions.MAX_CHARS, sent!!.caption.length)
-        assertEquals(0.65f, sent!!.position, 0.001f)
+        assertEquals(0.75f, sent!!.position, 0.001f)
+    }
+
+    @Test fun aTapOnThePictureStartsTypingATapElsewhereEndsItAndAnEmptyCaptionGoes() {
+        postScreen()
+        tap("flare-preview")
+        compose.onNodeWithTag("flare-caption").assertExists()
+        // On the caption's own band, which only places the cursor.
+        compose.onNodeWithTag("flare-preview").performTouchInput { click(androidx.compose.ui.geometry.Offset(width / 2f, height * 0.83f)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("flare-caption").assertExists()
+        compose.onNodeWithTag("flare-preview").performTouchInput { click(androidx.compose.ui.geometry.Offset(width / 2f, height * 0.3f)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("flare-caption").assertDoesNotExist()
+        compose.onNodeWithTag("flare-caption-band").assertDoesNotExist()
+    }
+
+    @Test fun oneTickMarksEachChosenRowAndNoNameMoves() {
+        postScreen()
+        tap("flare-send")
+        fun ticks() = listOf("public", "all", "maya", "ravi", "sam").filter { shows("flare-pick-$it-tick") }
+        fun name() = compose.onNode(hasText("Maya") and hasAnyAncestor(hasTestTag("flare-pick-maya")), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val before = name()
+        assertEquals(emptyList<String>(), ticks())
+        tap("flare-pick-maya")
+        assertEquals(listOf("maya"), ticks())
+        assertEquals("1 of 3 chosen", node("flare-pick-all").config[SemanticsProperties.StateDescription])
+        assertEquals(before, name())
+        tap("flare-pick-all")
+        tap("flare-pick-public")
+        assertEquals(listOf("public", "all", "maya", "ravi", "sam"), ticks())
+        val tick = compose.onNodeWithTag("flare-pick-maya-tick", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("at the row's right-hand end", tick.left > node("flare-pick-maya").boundsInRoot.center.x && tick.left >= name().right)
+    }
+
+    @Test fun aLongNameStaysClearOfTheTickOnASmallScreenWithLargeText() {
+        val long = "Bartholomew Featherstonehaugh the Third"
+        people = listOf(FlareFriend("long", long))
+        val file = FlareFiles.newFile(context, "webp").also { it.writeBytes(FlareFakeFeed.art(2)) }
+        val draft = FlareDraft.fromCamera(FlareKind.Photo, file, 0)
+        compose.setContent {
+            val width = compose.activity.resources.displayMetrics.widthPixels
+            CompositionLocalProvider(LocalDensity provides Density(width / 320f, 2f)) {
+                YapTheme { FlarePostScreen(draft, { _, _, _, _ -> }, {}, friends = people, elapsed = { 0L }) }
+            }
+        }
+        tap("flare-send")
+        compose.onNodeWithTag("flare-audience").performScrollToNode(hasTestTag("flare-pick-long"))
+        tap("flare-pick-long")
+        val name = compose.onNode(hasText(long) and hasAnyAncestor(hasTestTag("flare-pick-long")), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val tick = compose.onNodeWithTag("flare-pick-long-tick", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("$name and $tick", name.right <= tick.left && tick.right <= node("flare-pick-long").boundsInRoot.right)
     }
 
     @Test fun theTimeLeftShowsOnlyAtTheEnd() {

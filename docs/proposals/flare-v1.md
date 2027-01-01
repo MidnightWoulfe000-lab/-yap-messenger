@@ -149,6 +149,8 @@ nearly everyone, or slow, hot software encoding.
   play this clip here" rather than failing.
 - **Question 10 now reads:** every phone with a hardware H.264 or HEVC encoder posts clips;
   others post photos only and still receive everything.
+- **Shape:** photos and clips are 9:16 upright (16:9 if the phone is held sideways). The camera's picture is
+  trimmed equally at both sides, and the preview shows the part that is saved. The size limits are unchanged.
 - **Metadata** (location, camera, time) is stripped by re-encoding.
 - The sizes are rough; the real-phone codec checklist is in the codec notes, section 5.
 
