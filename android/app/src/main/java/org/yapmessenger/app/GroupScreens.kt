@@ -37,9 +37,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.outlined.QrCode2
 
-/** A member is shown by a short form of its key: a group's records hold no names. */
-internal fun memberLabel(key: String, me: String) = if (key == me) "You" else "Member ${key.take(8)}"
-
 /** The group's name as its log says; until the first info arrives it is "New group". */
 internal fun groupName(group: SecureGroup) = group.info.name ?: "New group"
 
@@ -123,20 +120,6 @@ private fun InfoFields(
  * Making a group. Only choices the engine really has. A normal group has no group scramble, and the
  * collective option is not offered here: it is a switch on a group that exists (owner, 2 December 2026).
  */
-@Composable
-internal fun GroupCreateScreen(model: SecureModel, back: () -> Unit, invite: (String) -> Unit) {
-    GroupCreateContent(
-        hideNames = model.snapshot.hideNames,
-        locked = model.locked,
-        createdGroup = model.createdGroup,
-        onClearCreatedGroup = { model.createdGroup = null },
-        status = model.status,
-        onCreateGroup = { name, description, photo, myName -> model.createGroup(false, name, description, photo, myName) },
-        back = back,
-        invite = invite
-    )
-}
-
 @Composable
 internal fun GroupCreateContent(
     hideNames: Boolean,
@@ -564,39 +547,6 @@ private fun QrLink(open: Boolean, toggle: () -> Unit) {
  * engine's own lists. Nothing is invented: no pictures, no counts the log does not give.
  */
 @Composable
-internal fun RealGroupDetailsScreen(
-    group: SecureGroup?, model: SecureModel, back: () -> Unit, message: () -> Unit, invite: (String) -> Unit, edit: () -> Unit = {}, openSettings: () -> Unit = {}
-) {
-    RealGroupDetailsContent(
-        group = group,
-        groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
-        hideNames = model.snapshot.hideNames,
-        messages = group?.let { model.snapshot.groupChats[it.id].orEmpty() }.orEmpty(),
-        images = model.images,
-        back = back,
-        message = message,
-        invite = invite,
-        edit = edit,
-        openSettings = openSettings,
-        onApproveJoin = { proposal -> group?.let { model.approveJoin(it.id, proposal) } },
-        onAdmitJoin = { proposal -> group?.let { model.admitJoin(it.id, proposal) } },
-        onVoteRemoval = { proposal -> group?.let { model.voteRemoval(it.id, proposal) } },
-        onProposeRemoval = { key -> group?.let { model.proposeRemoval(it.id, key) } },
-        onSetAdmin = { key, admin -> group?.let { model.setAdmin(it.id, key, admin) } },
-        friendRequests = model.snapshot.friendRequests,
-        onAddFriend = { key -> group?.let { model.requestFriend(it.id, key) } },
-        onAcceptFriend = model::acceptFriend,
-        onChangeSettings = { obj -> group?.let { model.changeSettings(it.id, obj) } },
-        onProposeSettings = { obj -> group?.let { model.proposeSettings(it.id, obj) } },
-        onVoteSettings = { proposal -> group?.let { model.voteSettings(it.id, proposal) } },
-        onSetGroupName = { name -> group?.let { model.setGroupName(it.id, name) } },
-        onClearGroupChat = { group?.let { model.clearGroupChat(it.id) } },
-        onLeaveGroup = { group?.let { model.leaveGroup(it.id) } },
-        onLeaveGroupHere = { group?.let { model.leaveGroupHere(it.id) } }
-    )
-}
-
-@Composable
 internal fun RealGroupDetailsContent(
     group: SecureGroup?,
     groupPhoto: ImageBitmap?,
@@ -616,9 +566,6 @@ internal fun RealGroupDetailsContent(
     friendRequests: List<FriendRequestView> = emptyList(),
     onAddFriend: (String) -> Unit = {},
     onAcceptFriend: (String) -> Unit = {},
-    onChangeSettings: (org.json.JSONObject) -> Unit = {},
-    onProposeSettings: (org.json.JSONObject) -> Unit = {},
-    onVoteSettings: (String) -> Unit = {},
     onSetGroupName: (String) -> Unit = {},
     onClearGroupChat: () -> Unit = {},
     onLeaveGroup: () -> Unit = {},
@@ -855,19 +802,6 @@ internal fun GroupSettingsScreenContent(
 }
 
 /** Editing the name, description and picture. Only shown to those who may (the engine checks too). */
-@Composable
-internal fun EditGroupScreen(group: SecureGroup?, model: SecureModel, back: () -> Unit) {
-    EditGroupContent(
-        group = group,
-        groupPhoto = group?.info?.photoHash?.let { model.groupImages[it] },
-        locked = model.locked,
-        onSave = { name, description, newPhoto, removed ->
-            if (group != null) model.setGroupInfo(group.id, name, description, newPhoto, removed)
-        },
-        back = back
-    )
-}
-
 @Composable
 internal fun EditGroupContent(
     group: SecureGroup?,

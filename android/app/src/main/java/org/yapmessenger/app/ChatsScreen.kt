@@ -864,23 +864,6 @@ private fun TabEditor(existing: ChatTab?, chats: List<ChatSummary>, onSave: (Str
     }
 }
 
-@Composable
-private fun ChooserRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(YapShapes.Medium).clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(44.dp).background(YapSheetPalette.PillActiveBg, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(22.dp))
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = YapSheetPalette.SheetInk)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = YapSheetPalette.SheetMuted)
-        }
-    }
-}
-
 @Preview(showBackground = true, backgroundColor = 0xFF06080E)
 @Preview(showBackground = true, backgroundColor = 0xFF06080E, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable

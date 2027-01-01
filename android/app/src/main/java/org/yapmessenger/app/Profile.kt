@@ -79,7 +79,6 @@ import kotlinx.coroutines.withContext
 
 /** Accent colours people can pick for their avatar. Index 0 is the default. */
 internal val AvatarColours = listOf(Lime, Blue, Coral, Color(0xFF7CE0D3), Color(0xFFB794FF), Color(0xFFFFD166))
-private val AvatarColourNames = listOf("Lime", "Blue", "Coral", "Teal", "Violet", "Amber")
 internal const val MaxProfileName = 30
 
 internal fun avatarColour(index: Int): Color = AvatarColours[index.coerceIn(0, AvatarColours.lastIndex)]
@@ -367,11 +366,6 @@ private fun NameField(name: String, onName: (String) -> Unit, placeholder: Strin
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Your name" }
         )
     }
-}
-
-@Composable
-internal fun ArrowButton(label: String, onClick: () -> Unit, enabled: Boolean = true, icon: ImageVector = Icons.Default.ArrowForward) {
-    YapSheetPrimaryButton(label = label, onClick = onClick, enabled = enabled, icon = icon)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1101,19 +1095,6 @@ internal fun ProfileContent(
                 ) { Text("Cancel") }
             }
         )
-    }
-}
-
-/** Plain status line shown beside the Chats filters. [label] reflects only what the transport layer reports. */
-@Composable
-internal fun ConnectionStatus(label: String, active: Boolean, onClick: () -> Unit) {
-    Column(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Connections", role = Role.Button, onClick = onClick), verticalArrangement = Arrangement.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).background(if (active) Lime else Soft, CircleShape))
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = if (active) Lime else Soft, maxLines = 1)
-        }
-        Spacer(Modifier.height(8.dp))
     }
 }
 

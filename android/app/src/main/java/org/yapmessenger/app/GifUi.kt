@@ -121,7 +121,6 @@ internal fun shrinkSticker(bytes: ByteArray): ByteArray? = try {
 /** The plain-words refusal for a GIF that could not be made small enough, with the size it had. */
 internal fun gifTooBigMessage(totalBytes: Long) =
     "That GIF (${formatBytes(totalBytes)}) is too big to send, even after shrinking it. A GIF can be up to about 250 KB."
-internal const val GifTooBigMessage = "That GIF is too big to send. A GIF can be up to about 250 KB."
 internal const val PreparingGifMessage = "Preparing GIF…"
 /** The most of a GIF that is read to shrink it. Anything bigger is refused. */
 internal const val GifReadMax = 10 * 1024 * 1024

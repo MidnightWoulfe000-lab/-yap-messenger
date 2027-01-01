@@ -72,7 +72,6 @@ internal data class YapSheetColors(
     val sheetCobalt: Color,
     val pillActiveBg: Color,
     val pillActiveText: Color,
-    val onPillActive: Color,
     val pillIdleBg: Color,
     val pillIdleText: Color,
     val outgoingText: Color,
@@ -99,7 +98,6 @@ private val LightYapSheetColors = YapSheetColors(
     sheetCobalt = Color(0xFF243BE0),
     pillActiveBg = Color(0xFFD8FAD0),
     pillActiveText = Color(0xFF10491B),
-    onPillActive = White,
     pillIdleBg = Color(0xFFF0F2F5),
     pillIdleText = Color(0xFF5A606B),
     outgoingText = Ink,
@@ -126,7 +124,6 @@ private val DarkYapSheetColors = YapSheetColors(
     sheetCobalt = NetLink,
     pillActiveBg = Color(0xFF1D3012),
     pillActiveText = Lime,
-    onPillActive = Ink,
     pillIdleBg = Color(0xFF1A2030),
     pillIdleText = Soft,
     outgoingText = Ink,
@@ -158,7 +155,6 @@ internal object YapSheetPalette {
 
     val PillActiveBg: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.pillActiveBg
     val PillActiveText: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.pillActiveText
-    val OnPillActive: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.onPillActive
     val PillIdleBg: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.pillIdleBg
     val PillIdleText: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.pillIdleText
 
@@ -166,12 +162,6 @@ internal object YapSheetPalette {
     val OutgoingBorder: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.outgoingBorder
     val CobaltSoft: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.cobaltSoft
     val FileBorder: Color @Composable @ReadOnlyComposable get() = LocalYapSheetColors.current.fileBorder
-}
-
-internal object YapSpacing {
-    val gutter = 24.dp
-    val gap = 12.dp
-    val touchTarget = 48.dp
 }
 
 /** Outfit (SIL OFL, docs/licences/outfit-OFL.txt): one variable font, so every weight below comes from a single file. */

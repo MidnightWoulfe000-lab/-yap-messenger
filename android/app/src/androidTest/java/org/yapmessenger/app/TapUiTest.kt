@@ -90,7 +90,7 @@ class TapUiTest {
 
     @Test fun eachProblemIsSaidInPlainWords() {
         var shown by androidx.compose.runtime.mutableStateOf(TapProblem.entries.first())
-        compose.setContent { YapTheme { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { TapGuide(friendStepText(), emptyList(), shown, false, {}, null, null) } } }
+        compose.setContent { YapTheme { androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { TapProblemCard(shown, {}) } } }
         TapProblem.entries.forEach { p ->
             compose.runOnUiThread { shown = p }
             compose.onNodeWithText(p.what).performScrollTo().assertIsDisplayed()
@@ -100,22 +100,16 @@ class TapUiTest {
 
     @Test fun nfcOffOffersAButtonToTurnItOn() {
         var opened = 0
-        compose.setContent { YapTheme { TapGuide(friendStepText(), emptyList(), TapProblem.NfcOff, false, { opened++ }, null, null) } }
+        compose.setContent { YapTheme { TapProblemCard(TapProblem.NfcOff) { opened++ } } }
         compose.onNodeWithText("Turn on NFC").performClick()
         assertEquals(1, opened)
-    }
-
-    @Test fun friendsGetOneClearStep() {
-        compose.setContent { YapTheme { TapGuide(friendStepText(), emptyList(), null, false, {}, null, null) } }
-        compose.onNodeWithText("One step").assertIsDisplayed()
-        compose.onNodeWithText("Hold your phone against the back of your friend's phone.").assertIsDisplayed()
     }
 
     private fun friend(nfc: NfcState, problem: TapProblem? = null) {
         compose.setContent {
             YapTheme {
-                PairingContent(nfc = nfc, tapProblem = problem, code = code, locked = false, searching = false, identity = "", status = "",
-                    scan = {}, importPairing = { _, _ -> }, back = {})
+                PairingContent(nfc = nfc, tapProblem = problem, code = code, locked = false, searching = false, status = "",
+                    scan = {}, back = {})
             }
         }
     }
@@ -136,8 +130,8 @@ class TapUiTest {
         var restarts = 0
         compose.setContent {
             YapTheme {
-                PairingContent(nfc = NfcState.On, code = code, locked = false, searching = true, identity = "", status = "",
-                    scan = {}, importPairing = { _, _ -> }, onRestart = { restarts++ }, back = {})
+                PairingContent(nfc = NfcState.On, code = code, locked = false, searching = true, status = "",
+                    scan = {}, onRestart = { restarts++ }, back = {})
             }
         }
         compose.onNodeWithText("Start again").performScrollTo().performClick()
@@ -175,8 +169,8 @@ class TapUiTest {
     @Test fun afterATapTheScreenSaysItIsLinkingUp() {
         compose.setContent {
             YapTheme {
-                PairingContent(nfc = NfcState.On, code = code, locked = false, searching = false, identity = "", status = "",
-                    scan = {}, importPairing = { _, _ -> }, back = {}, tapped = true)
+                PairingContent(nfc = NfcState.On, code = code, locked = false, searching = false, status = "",
+                    scan = {}, back = {}, tapped = true)
             }
         }
         compose.onNodeWithText("Linking up…").assertIsDisplayed()
@@ -189,8 +183,8 @@ class TapUiTest {
         var opened = ""
         compose.setContent {
             YapTheme {
-                PairingContent(nfc = NfcState.On, code = PairingCode(PairOffer("yap:v2:test", 0L, false), 30_000L, listOf(friend)), locked = false, searching = false, identity = "", status = "",
-                    scan = {}, importPairing = { _, _ -> }, back = {}, openChat = { opened = it })
+                PairingContent(nfc = NfcState.On, code = PairingCode(PairOffer("yap:v2:test", 0L, false), 30_000L, listOf(friend)), locked = false, searching = false, status = "",
+                    scan = {}, back = {}, openChat = { opened = it })
             }
         }
         compose.onNodeWithText("You and Ravi", substring = true).assertIsDisplayed()

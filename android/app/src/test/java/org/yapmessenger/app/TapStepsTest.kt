@@ -46,18 +46,4 @@ class TapStepsTest {
         assertEquals("Hold them together a little longer.", TapProblem.PulledApart.fix)
         assertEquals("Use the QR code instead.", TapProblem.NoNfc.fix)
     }
-
-    @Test fun groupJoinIsOneHoldOnBothPhones() {
-        // One hold (owner decision, 4 December 2026): each side has a single step that mirrors the other.
-        assertEquals("Hold your phone against the back of the newcomer's phone.", inviteStepText().title)
-        assertEquals("Hold your phone against the back of the inviter's phone.", joinStepText().title)
-        assertEquals(1 to 1, inviteStepText().number to inviteStepText().of)
-        assertEquals(1 to 1, joinStepText().number to joinStepText().of)
-    }
-
-    @Test fun aMissingNameIsSomeone() {
-        assertEquals("Someone", tapName(null))
-        assertEquals("Someone", tapName("  "))
-        assertEquals("Ravi", tapName(" Ravi "))
-    }
 }

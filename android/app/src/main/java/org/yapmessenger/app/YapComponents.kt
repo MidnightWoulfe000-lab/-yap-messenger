@@ -3,12 +3,9 @@ package org.yapmessenger.app
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -55,13 +52,6 @@ import java.util.Locale
 
 internal fun messageTime(value: Long, zone: ZoneId = ZoneId.systemDefault()): String = if (value == 0L) "" else
     DateTimeFormatter.ofPattern("h:mm a", Locale.UK).withZone(zone).format(Instant.ofEpochMilli(value))
-
-/** Raised, softly lit surface used for cards and bubbles. */
-internal fun Modifier.yapSurface(shape: Shape): Modifier = this.clip(shape)
-    .background(Brush.verticalGradient(listOf(SurfaceRaised, SurfaceMid)), shape)
-    .border(1.dp, Surface2, shape)
-
-internal fun Modifier.yapCard(shape: Shape = YapShapes.Medium): Modifier = yapSurface(shape)
 
 internal val LimeBrush = Brush.linearGradient(listOf(LimeBright, LimeEdge))
 
@@ -139,155 +129,6 @@ internal fun YapAvatar(
 @Composable
 internal fun AvatarPicture(avatar: AvatarSpec, modifier: Modifier = Modifier) {
     Canvas(modifier) { drawAvatar(avatar) }
-}
-
-@Composable
-internal fun PageHeader(title: String, back: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 24.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = White) }
-        Spacer(Modifier.width(8.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = White)
-    }
-}
-
-@Composable
-internal fun InfoNote(text: String, modifier: Modifier = Modifier, accent: Color = Soft) {
-    Row(modifier.fillMaxWidth().yapCard(YapShapes.Small).padding(14.dp), verticalAlignment = Alignment.Top) {
-        Icon(Icons.Default.Info, null, tint = accent, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = Soft)
-    }
-}
-
-@Composable
-internal fun DetailRow(title: String, subtitle: String, icon: ImageVector, onClick: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().yapCard(YapShapes.Medium)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = White, modifier = Modifier.size(25.dp))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = White)
-            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Soft)
-        }
-        if (onClick != null) { Spacer(Modifier.width(8.dp)); Icon(Icons.Default.ChevronRight, null, tint = Soft) }
-    }
-}
-
-@Composable
-internal fun LimeAction(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(YapShapes.Medium).background(LimeBrush).clickable(role = Role.Button, onClick = onClick).padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(56.dp).background(Ink, YapShapes.Small), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Lime, modifier = Modifier.size(30.dp))
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Ink)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Ink.copy(alpha = .8f))
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = Ink)
-    }
-}
-
-@Composable
-internal fun YapNavigation(screen: String, navigate: (String) -> Unit) {
-    Column {
-        HorizontalDivider(color = Surface2)
-        Row(Modifier.fillMaxWidth().background(SurfaceDeep)) {
-            listOf(Triple("chats", "Chats", Icons.Outlined.ChatBubbleOutline), Triple("network", "Network", Icons.Outlined.DeviceHub),
-                Triple("settings", "Settings", Icons.Outlined.Settings)).forEach { (key, title, icon) ->
-                val selected = key == screen
-                Column(Modifier.weight(1f).heightIn(min = 64.dp).selectable(selected, role = Role.Tab, onClick = { navigate(key) }),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.width(36.dp).height(3.dp).background(if (selected) Lime else Color.Transparent, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
-                    Spacer(Modifier.height(8.dp))
-                    Icon(icon, null, tint = if (selected) Lime else Soft, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.height(3.dp))
-                    Text(title, style = MaterialTheme.typography.labelMedium, color = if (selected) Lime else Soft)
-                }
-            }
-        }
-    }
-}
-
-/** A lime circle holding an icon: the marker used on settings and permission rows. */
-@Composable
-internal fun IconBadge(icon: ImageVector, size: Dp = 48.dp) {
-    Box(Modifier.size(size).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = Ink, modifier = Modifier.size(size * .54f))
-    }
-}
-
-/** A card row with a lime icon, a title and a line of detail. Tappable when [onClick] is given. */
-@Composable
-internal fun ActionRow(title: String, subtitle: String, icon: ImageVector, onClick: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().yapCard(YapShapes.Medium)
-        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-        .heightIn(min = 72.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(icon)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = White)
-            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Soft)
-        }
-        if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
-        else if (onClick != null) { Spacer(Modifier.width(8.dp)); Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp)) }
-    }
-}
-
-/** A quiet text-only row in a card, for secondary actions such as "Advanced". */
-@Composable
-internal fun ToggleRow(label: String, onClick: () -> Unit, open: Boolean) {
-    Row(Modifier.fillMaxWidth().yapCard(YapShapes.Medium).clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ChevronRight, null, tint = Soft)
-    }
-}
-
-/** Open, box-free row matching ProfileScreen and ChatsScreen. */
-@Composable
-internal fun OpenRow(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    onClick: (() -> Unit)? = null,
-    iconTint: Color = Lime,
-    titleColor: Color = White,
-    trailing: @Composable (() -> Unit)? = null
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clip(YapShapes.Small).clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .heightIn(min = 72.dp)
-            .padding(vertical = 18.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, null, tint = iconTint, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(18.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = titleColor)
-            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Soft)
-        }
-        if (trailing != null) {
-            Spacer(Modifier.width(12.dp))
-            trailing()
-        } else if (onClick != null) {
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Default.ChevronRight, null, tint = Soft, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-/** Open inline callout without card chrome. */
-@Composable
-internal fun InlineNote(text: String, modifier: Modifier = Modifier, accent: Color = Soft) {
-    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
-        Icon(Icons.Outlined.Info, null, tint = accent, modifier = Modifier.padding(top = 2.dp).size(18.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = if (accent == Coral) White.copy(alpha = 0.9f) else Soft)
-    }
 }
 
 @Composable

@@ -100,7 +100,6 @@ internal val HairDisplayOrder: List<Int> = listOf(10, 15, 16, 23, 11, 12, 19, 18
 
 // Named option numbers the rules and the drawing refer to.
 internal const val HairBald = 14
-internal const val HairColourAccent = 6
 internal const val BeardNone = 0
 internal const val BeardStubble = 1
 internal const val BeardShort = 2

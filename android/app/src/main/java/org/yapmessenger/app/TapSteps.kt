@@ -4,31 +4,17 @@ import android.os.Build
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Nfc
-import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,13 +25,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -106,79 +89,11 @@ internal fun StepBuzz(step: Int) {
     }
 }
 
-/** The words for one step. */
-internal data class TapStepText(val number: Int, val of: Int, val title: String, val detail: String, val still: String)
-
 /** Inviting someone into a group: one hold, then their request arrives (owner decision, 4 December 2026). */
 internal enum class InvitePhase { Tap, Connecting, Received }
 
-internal fun inviteStepText(): TapStepText = TapStepText(
-    1, 1, "Hold your phone against the back of the newcomer's phone.",
-    "Their phone should be on Join a group.",
-    "Both phones read each other. Keep them together until you feel a buzz."
-)
-
 /** Joining a group: one hold, then the request goes by itself. */
 internal enum class JoinPhase { Tap, Connecting, Sent }
-
-internal fun joinStepText(): TapStepText = TapStepText(
-    1, 1, "Hold your phone against the back of the inviter's phone.",
-    "Their phone should be on Invite to Group.",
-    "Both phones read each other. Keep them together until you feel a buzz."
-)
-
-internal fun friendStepText(): TapStepText = TapStepText(
-    1, 1, "Hold your phone against the back of your friend's phone.",
-    "Both of you need Yap open on this screen.",
-    "Both phones are waiting for the other. Keep them still until you feel a buzz and see your friend's name."
-)
-
-/** "Ravi", or "Someone" while we do not yet have a name. */
-internal fun tapName(name: String?): String = name?.trim().orEmpty().ifEmpty { "Someone" }
-
-/** The steps already done, the step now, what is going wrong, and the way out. */
-@Composable
-internal fun TapGuide(
-    text: TapStepText,
-    done: List<String>,
-    problem: TapProblem?,
-    otherMoves: Boolean,
-    openNfcSettings: () -> Unit,
-    qrLabel: String?,
-    onQr: (() -> Unit)?,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(YapShapes.Medium)
-            .background(YapSheetPalette.SheetSurface)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        done.forEach { line ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CheckCircle, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(line, color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.titleSmall)
-            }
-        }
-        Text(
-            if (text.of > 1) "Step ${text.number} of ${text.of}" else "One step",
-            color = YapSheetPalette.PillActiveText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
-        )
-        Text(text.title, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.titleMedium)
-        Text(text.detail, color = YapSheetPalette.SheetMuted, style = MaterialTheme.typography.bodyMedium)
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TapPhones(otherMoves) }
-        Text(text.still, color = YapSheetPalette.SheetInk, style = MaterialTheme.typography.bodyMedium)
-        if (problem != null) TapProblemCard(problem, openNfcSettings)
-        if (qrLabel != null && onQr != null) TextButton(onClick = onQr, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Icon(Icons.Outlined.QrCode2, null, tint = YapSheetPalette.PillActiveText, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(qrLabel, color = YapSheetPalette.PillActiveText, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
 
 /** What went wrong, how to fix it, and a way to turn NFC on when that is the problem. */
 @Composable
@@ -196,45 +111,3 @@ internal fun TapProblemCard(problem: TapProblem, openNfcSettings: () -> Unit) {
         }
     }
 }
-
-/**
- * Two phones back to back. The one that has to move is highlighted and nudges toward the other
- * (this phone is on the left). Still when the system's animations are off.
- */
-@Composable
-internal fun TapPhones(otherMoves: Boolean, modifier: Modifier = Modifier) {
-    val nudge = if (!yapMotionAllowed()) 0f else {
-        val t = rememberInfiniteTransition(label = "tap nudge")
-        val v by t.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = YapMotion.Ambient), RepeatMode.Reverse), label = "nudge")
-        v
-    }
-    Row(
-        modifier.semantics { contentDescription = if (otherMoves) "Their phone moves to the back of yours" else "Your phone moves to the back of theirs" },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Phone("You", moving = !otherMoves, shift = if (!otherMoves) (-6 * nudge).dp else 0.dp)
-        Phone("Them", moving = otherMoves, shift = if (otherMoves) (6 * nudge).dp else 0.dp)
-    }
-}
-
-@Composable
-private fun Phone(label: String, moving: Boolean, shift: androidx.compose.ui.unit.Dp) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier
-                .offset(x = shift)
-                .size(width = 46.dp, height = 78.dp)
-                .clip(YapShapes.XSmall)
-                .background(if (moving) YapSheetPalette.PillActiveBg else YapSheetPalette.SheetWhite)
-                .border(2.dp, if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetHandle, YapShapes.XSmall),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(Modifier.size(14.dp).clip(CircleShape).background(if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetHandle))
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(label, color = if (moving) YapSheetPalette.PillActiveText else YapSheetPalette.SheetMuted, style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (moving) FontWeight.Bold else FontWeight.Normal)
-    }
-}
-
