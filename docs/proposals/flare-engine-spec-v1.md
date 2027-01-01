@@ -1,101 +1,46 @@
-# Flare engine specification, version 12 (stage 2 design)
+# Flare engine specification
 
-**Status: proposal, not reviewed; do not implement.** Version 12, 20 December 2026. It revises
-version 11 after the outside check in
-[the review of version 11](../audit/2026-12-20-flare-engine-spec-v11-check.md) (no blockers; 1 should fix,
-verdict "not ready") and applies the owner's answers in
-[the Flare plan](flare-v1.md) ("Owner answers to the engine spec questions", "Further owner
-answers ... after the v3 review", the answers on switching Flare back on, on the reboot rule for hidden posters and
-on the test-only rename fault, all 20 December 2026), which are binding. The file keeps its old name so
-links still work. **Source baseline:** the code at `afa3ef8` (items A and B merged; B's change is `7413afc`).
+This is the exact rulebook for Flare, Yap's photo and short-clip sharing: wire formats, limits,
+state machines, storage and tests. It is for people working on the code or reviewing it.
+[The Flare plan](flare-v1.md) says what Flare does and why, in plain words.
 
-**Audience: the owner and the reviewer.** This is the written specification that
-[the Flare plan](flare-v1.md) asks for before any code. It is a document only. It follows
-the owner's answers in that plan and the stage 1 results
-([codec notes](flare-codec-notes.md), [spread simulation](../../experiments/flare-spread-sim/README.md)).
+**Status: built, in debug builds only. The cryptography has not been reviewed by a cryptographer.**
+The design was checked with AI tools, not independently audited, and those checks did not assess
+the cryptography. The file name keeps `v1` so that links still work.
+
+- **Decided:** what is in the plan. The cryptographic choices are still proposals.
+- **Built:** the engine (`flare/`), friends' flares, the mesh wiring and the screens, and the two
+  attachment fixes and the upkeep job they sit on (5.3, items A, B and B2).
+- **Left:** the cryptographic review, and testing on real phones. Nothing here is measured on a
+  phone.
+- **Shortcomings:** nearby flares have been tried on emulators only. A friend's flare is uploaded
+  once per friend. Captions on clips cost an extra encoding pass (section 7).
 
 Marks used:
 
-- **Owner decision**: decided in the plan; repeated here for the reader.
-- **Proposal, needs review**: mine, not decided. Every cryptographic choice carries this mark.
-- **Starting value**: a number taken from the simulation, the owner's worst-case rule or a guess, to
-  be tuned on real phones. Nothing here is measured on a phone.
-- **Open owner questions**: section 7 lists the one that remains (clip captions). **No build rule rests on
-  it.** Where a rule is needed before an answer, the text says which existing owner rule it follows.
+- **Proposal, needs review:** not settled. Every cryptographic choice carries this mark. Per
+  [SECURITY.md](../SECURITY.md), none of it is policy until it has been reviewed.
+- **Starting value:** a number taken from the [spread simulation](../../experiments/flare-spread-sim/README.md),
+  a worst-case estimate or a guess, to be tuned on real phones.
 
-No cryptographic or governance policy in this document is settled. Per `AGENTS.md` and
-[SECURITY.md](../SECURITY.md), it needs its own review before stage 2 code. The outside reviews
-covered functions, lengths and integration only; **they did not assess any cryptography, and no
-cryptographic review has happened.** Stage 4 and the friends work item touch protected files and
-need the owner's approval on top (section 5).
+"Stage 2" to "stage 5" name parts of the work: the engine (2), capture and screens (3), mesh wiring
+(4) and the real-phone trial (5). Friends' flares are a separate work item.
 
-## Changes in v12
+## 0. What the design builds on
 
-The one finding in [the v11 review](../audit/2026-12-20-flare-engine-spec-v11-check.md) is accepted; nothing is
-rejected. It was checked against the merged code, read only: `endpoint/src/attachments.rs` (`delete`, `finish_delete`,
-`retry_row`, `retry_deleting`, `retry_all`, `recover`) and `endpoint/tests/attachment_store.rs`. What the check
-confirmed:
-
-- `Store::delete` marks both names, tries both and counts only not-found as removed. On an unlink failure it returns
-  `Err::Io` and **keeps** the `Deleting` row, both marks and the whole charge. Only success removes the row, the marks
-  and the charge, in one transaction. A repeated call on a `Deleting` row is safe (the merged tests make it).
-- `Store::recover` runs `retry_all` first and tolerates its failures. Its orphan walk treats the names in every
-  attachment row, and every surviving mark, as named. `Store::retry_deleting` retries 16 rows a call and has **no
-  caller** yet, so B2 stays separate.
-- A row leaves the store only once both files are gone, so **an absent attachment row means both files are removed**.
-- **A consequence the review did not spell out:** v11's hold folder is now wrong, not only out of date. A name the
-  vault moved into `flare-hold/` reads as not-found to the store's retry, which counts that as removed, drops the marks
-  and releases the charge while the file still exists.
-
-### The finding in the v11 review
-
-| # | Finding | How version 12 addresses it |
-| --- | --- | --- |
-| 1 | Reconcile Flare cleanup with merged item B (should fix) | The baseline is `afa3ef8` and item B is marked done (5.3). **Option (a) is chosen: the flare row stays `deleting` while the store owns the outstanding deletion.** (b), where the vault carries on with its own removal after the error while the store keeps its row and marks, puts two owners on one file: a name removed or moved by the vault is read by the store as already removed, and its charge goes early. (a) has one owner for the files and the charge, so the `cleanup` state, the saved filenames (`file_a`, `file_b`) and `flare-hold/` are removed. 4.4 now reads: save the charge as `cleanup_bytes`, mark the flare row `deleting`, call `Store::delete` after the fallible owner check; `Ok` removes the flare row; `Err::Io` leaves it `deleting` with nothing removed, moved or released; `NoSuchAttachment` is re-checked; database errors keep everything; an absent row means the store finished. The pre-recovery pass saves the charge and sets the attachment row `Deleting`, so open no longer fails on an obstructed Flare file. **Counting:** the flare share counts a flare once, from `flare_items` (`cleanup_bytes` once `deleting`); the store's own charge is the larger counter that the share is part of, and the two are never added; the store releases its charge when it removes its row, the vault releases `cleanup_bytes` only after seeing that. Tests 6.3.4, 6.3.13, 6.3.16 (including (c)) and 6.3.17 (a) to (c) now follow the store contract; the absent-row resumption case uses a genuinely successful deletion. 4.4 (cleanup, resuming, counting, start-up order, deletion paths, sweeps), 5.3 (baseline, vault and `attachments.rs` rows, items B, B2, C), 6.3 |
-
-### Item C
-
-**Retired.** It proposed that the orphan walk skip an obstructed orphan. With B merged the walk already treats every name
-in any row and every surviving mark as named, and the pass keeps every Flare file named by its row until both files are
-gone, so Flare creates no orphan. What remains is an unmarked file in `files/` that no row names and that cannot be
-unlinked, which neither Flare nor B produces. That is an ordinary-store matter with no Flare dependency, so this
-specification no longer tracks it.
-
-### Contradictions found in the final consistency pass, and fixed
-
-1. 4.4 said `Store::delete` ignores unlink errors and that the store's counter understates disk use "until item B
-   lands"; 5.3 said B was being built. Both now describe merged B.
-2. Several places named the `cleanup` state, saved filenames or `flare-hold/` (4.4 cleanup, start-up order and sweeps; the
-   5.3 vault row; tests 6.3.4, 6.3.16, 6.3.17). All now use the `deleting` state and the store's row.
-3. Tests said "none of these needs B or C", and test 13 said an ordinary test "records the weakness until B lands".
-   They now run against merged B.
-4. Section numbers, test numbers (6.3.1 to 6.3.17), cross-references and the limits are unchanged and agree.
-
-**Findings I think are wrong:** none. One precision: the review's option (b) cannot be taken as written, because the
-hold-and-move step would release the store's charge early (above); (a) is the option that keeps the charge until both
-files are gone.
-
-**New owner question:** none. The clip-caption question (section 7) stays open. The vault changes are in protected
-`vault.rs` and need the friends work item's approval (5.3) like the rest; B2 still needs approval; nothing in Flare's
-contract rests on it. Every cryptographic item stays marked "Proposal, needs review". No cryptographic review has
-happened and none is claimed.
-
-## 0. What is already in the code (read-only check)
-
-**Frame types in use** (`MeshFrames` in `MeshHub.kt`; `endpoint/src/mesh.rs` has the same
+**Frame types in use by messaging** (`MeshFrames` in `MeshHub.kt`; `endpoint/src/mesh.rs` has the same
 numbers): 1 `HELLO`, 4 `ENVELOPE`, 5 `ACK`, 6 `KEEPALIVE`, 7 `PAIR_FIND`, 8 retired
 `DELIVERED` (never reused), 9 `GROUP_ENVELOPE`, 11 `OFFER`, 12 `WANT`, 17 `PAIR_HANDSHAKE`,
 18 `PAIR_DATA`. The v3.1 proposal uses 10 for `PROBE` (not yet in the code's allowed list)
 and the attachments proposal reserves 13 and 14 for direct transfer. 2, 3, 15, 16 and 19
 upwards are unused.
 
-**Facts that shape the design:**
+**Facts that shape the design** (the mesh code as it was before Flare was added):
 
 1. **An unknown frame type closes the link.** After `HELLO`, `readLoop` checks the type
    against a whitelist; any other type fails `check` and the link closes. A phone running
-   today's code would drop every link that carried a Flare frame. Owner-only, unreleased
-   testing means no compatibility work (memory: "unreleased, keep it simple"). The capability
-   rule is in section 1.4.
+   code from before Flare would drop every link that carried a Flare frame. Yap is unreleased, so
+   there is no compatibility work. The capability rule is in section 1.4.
 2. **The message gate would close links under flare traffic.** Each link has
    `AdmissionGate(240 frames, 1 MiB)` per 60 seconds and `check(frameBudget.allow(size))` runs
    before the type is read. A flare is up to about 256 KB on the wire, so five a minute
@@ -109,12 +54,12 @@ upwards are unused.
    every new engine outbox row into the `outbox` table; `endpoint/src/mesh.rs` offers from that
    table (`own.next_offer(&mut self.outbox, ...)`); `SecureModel.pump()` makes an effort stamp for
    every pending packet when any link is open, and an entry without a stamp is skipped when sent
-   but still listed in offers. So the attachment path is **not** internet-only today (section 4.2).
-5. **Attachments are built** (debug app, 4 December 2026): `core/src/attachment.rs`
+   but still listed in offers. So the attachment path is **not** internet-only (section 4.2).
+5. **Attachments are built** (debug app): `core/src/attachment.rs`
    (`Yam1`, `Piece`, kinds 1 to 3, `PIECE_MAX_BYTES` 61,440, `SMALL_MAX_ENCRYPTED` 262,144),
    `endpoint/src/attachments.rs` (file lifecycle, quota, crash recovery) and
    `endpoint/src/engine.rs::send_attachment` (manifest as one-to-one kind 5, pieces as kind 6,
-   each friend's own session). Section 4.1. **Items A and B are merged** (`db24d6a` and `7413afc`, 5.3). A: a piece is only written into an
+   each friend's own session). Section 4.1. **Items A and B (5.3) are in.** A: a piece is only written into an
    attachment of the chat it came from, and early pieces are kept per chat. B: deletion tries both file names and keeps a
    retryable `Deleting` row until both are gone.
 
@@ -128,7 +73,7 @@ signatures, SHA-256, and (friends mode) the existing attachment encryption. Noth
 
 ## 1. Nearby mode: the engine
 
-All of section 1 is **Proposal, needs review**, built on the owner's rules in the plan.
+All of section 1 is **Proposal, needs review**, built on the rules in the plan.
 
 ### 1.1 Throwaway name and key
 
@@ -148,13 +93,13 @@ All of section 1 is **Proposal, needs review**, built on the owner's rules in th
   gains a new version). The name is only a label for people. **All rules use the full public key.** Two
   different keys can share a name (about 1 in 6.5 million pairs, 256 × 256 × 100 = 6,553,600), which
   has no effect on safety, and no rule or test may assume names are unique.
-- **When the key changes (owner decisions):**
+- **When the key changes:**
   1. a new pair is generated each time nearby mode becomes active (section 1.9: Flare allowed and the nearby switch on);
   2. the pair is replaced **6 hours** after it was made (a timer in the engine, on the monotonic clock);
   3. the pair is discarded when nearby mode stops being active for any reason, on "Hide me now",
      on Enhanced security and at app start.
   The old private key is zeroised in memory and was never written to storage.
-- **Never stored, with one owner-approved exception.** The key pair lives in memory only, so an app
+- **Never stored, with one exception.** The key pair lives in memory only, so an app
   restart starts a new name. Nothing about it is put in the encrypted database, backups or logs. The
   exception is the **hidden-poster list** (1.8): other people's throwaway public keys and times only,
   kept across restarts for the 6 hours and then deleted.
@@ -170,7 +115,7 @@ used, retired or reserved above:
 | 33 | `FLARE_WANT` | receiver to sender | says which of them the receiver wants now |
 | 34 | `FLARE_HEAD` | sender to receiver | signed header for one wanted flare |
 | 35 | `FLARE_CHUNK` | sender to receiver | one piece of the media |
-| 36 | `FLARE_STOP` | receiver to sender | refuses one wanted entry; the sender stops (owner decision Q6) |
+| 36 | `FLARE_STOP` | receiver to sender | refuses one wanted entry; the sender stops |
 
 Types 15, 16 and 19 to 31 stay free for the messaging side. Types 37 to 47 are held for
 later Flare use. All integers are big-endian. Every frame starts with the type byte, as
@@ -226,7 +171,7 @@ The chunk count is derived, never sent.
 **`FLARE_STOP` (36).** Offer ID (8), entry index (1), reason (1: `0` refused, `1` busy, `2` already
 have, `3` hidden poster). The sender stops sending that entry and drops it from the link's
 queue. A `FLARE_STOP` for an unknown or finished entry is ignored. The reason is advisory; the
-sender acts the same for all of them. Owner-accepted (Q6); a new wire element that still needs the
+sender acts the same for all of them. It is a wire element that needs the
 same review as the other frames.
 
 ### 1.3 The flare header, the flare ID and the signature
@@ -237,7 +182,7 @@ same review as the other frames.
 | --- | --- | --- |
 | format version | 1 | `1`; anything else refused |
 | kind | 1 | `1` photo, `2` clip; other refused |
-| container | 1 | `1` WebP photo, `2` MP4 clip, `3` JPEG photo (the owner's fallback, section 3); must match kind (photo needs 1 or 3, clip needs 2) |
+| container | 1 | `1` WebP photo, `2` MP4 clip, `3` JPEG photo (the fallback, section 3); must match kind (photo needs 1 or 3, clip needs 2) |
 | throwaway public key | 33 | libsignal serialised public key, type byte first; must parse |
 | posted at | 4 | seconds since 1970, poster's clock |
 | captured at | 4 | seconds since 1970; must be at or before posted at, and posted at minus captured at must be 120 or less |
@@ -249,17 +194,17 @@ same review as the other frames.
 
 (1 + 1 + 1 + 33 + 4 + 4 + 4 + 32 + 2 + 2 + 2 = 86.) For a clip the orientation rule is stricter than
 the per-field limits: the longer side is at most 854 and the shorter at most 480, whichever
-way round (v1's header allowed 854 by 854, which the media table did not). A photo's longer
+way round. A photo's longer
 side is at most 1,280.
 
-There is no caption, text, location, device field or free-form field. A caption (owner decision Q9) is
+There is no caption, text, location, device field or free-form field. A caption is
 drawn into the picture before the hash is made, so it needs no field and the header does not change.
 Fewer fields means less to forge, less to moderate and less to leak.
 
 **Signature (64 bytes):** a libsignal XEdDSA signature, by the throwaway private key, over
 `"Yap flare sig v1\0" || header (86 bytes)`. Because the header holds the media hash, the
 signature covers the whole flare: any changed byte of media, kind, key or time fails the
-hash or the signature. This is the owner's "sign it" (question 3). **Proposal, needs review**:
+hash or the signature. **Proposal, needs review**:
 the domain-separation prefix and the choice of the libsignal signature (the only signature
 scheme in Yap's dependencies).
 
@@ -286,12 +231,11 @@ age check (1.6) refuses it. This is accepted.
   flare to offer sends a `FLARE_OFFER` on a link once its `HELLO` has been accepted. It sends
   nothing at all while nearby mode is inactive. A phone that holds no flare sends no offer, so two
   phones with empty feeds exchange nothing; the first phone to hold a flare starts the
-  conversation. There is no "first frame from them" requirement (v1 had one, which could not
-  work). A Flare frame arriving from the other side also tells us it speaks Flare.
+  conversation. There is no "first frame from them" requirement. A Flare frame arriving from the other side also tells us it speaks Flare.
 - A phone whose nearby mode is **inactive** (Flare off, Enhanced security on, or the nearby switch off)
   that receives types 32 to 36 **drops them without closing the
-  link and without any answer**, after charging them to the flare gate (1.10). This is new
-  behaviour in stage 4 (today's whitelist closes the link).
+  link and without any answer**, after charging them to the flare gate (1.10). This differs
+  from any other unknown type, which closes the link.
 - At most one `FLARE_OFFER` is outstanding per link. If no `FLARE_WANT` comes in 10 seconds, the
   link is marked "no Flare" and one probe offer is sent again 60 seconds later, then every 60
   seconds, for as long as there is something to offer; receiving any Flare frame clears the
@@ -471,22 +415,22 @@ Moving the filter into the offer would need a poster field in the offer entries,
 has not been reviewed and is not proposed.
 
 At posting time the phone refuses media whose capture time is more than **2 minutes** before
-`posted at` (owner decision), and checks it again from its own clock. The 2-minute test
+`posted at`, and checks it again from its own clock. The 2-minute test
 is a good-faith rule that a modified app could skip; receivers refuse a header that
-breaks it, which stops only unmodified senders. The clock rule (owner decision Q8: 5 minutes ahead, 20
+breaks it, which stops only unmodified senders. The clock rule (5 minutes ahead, 20
 behind) needs phones to have roughly right clocks; a phone with a clock more than 5 minutes out sees
 nothing and its flares are seen by nobody. Mesh v3.1 already relies on clocks within about 5 minutes
 for envelopes (`mesh.rs`).
 
 ### 1.7 Spreading budgets and the forwarding snapshot
 
-Numbers in this section follow the owner's rule to **prepare for the worst** (Q11): each is the highest
-the owner expects to be needed. They are Starting values to be tuned, from the simulation (seed
+Numbers in this section **prepare for the worst**: each is the highest
+expected to be needed. They are Starting values to be tuned, from the simulation (seed
 20261220) where it covers them and otherwise from the arithmetic shown. The simulation assumed free,
 instant offers, clips of about 190 KB, links that do not move, and its own message demand; it did not
 model the head and chunk transfer or real messaging.
 
-- **The forwarding snapshot (owner decision: "passed on at once to the phones it is linked
+- **The forwarding snapshot ("passed on at once to the phones it is linked
   to").** When a flare enters the forwarding queue (after it is received and inspected, or for
   an own post, when it is made), the engine records the set of links that are open **at that
   moment**, minus the link it came from. That set never grows. A link opened later is not in the
@@ -494,22 +438,22 @@ model the head and chunk transfer or real messaging.
   the set that closes is dropped from it. Link handles given by the host are never reused, so a
   link that closes and reopens to the same phone is a new link and gets nothing. (Link ID rotation,
   which closes and recreates every link every 10 to 20 minutes, therefore ends pending forwards. That is
-  the owner's rule working as written, not a defect.)
+  the rule working as written, not a defect.)
 - **Viewing and forwarding are separate.** A flare is held for **viewing** for 20 minutes
   after receipt. It is eligible for **forwarding** only until the first of: every link in its
   snapshot has been offered it, answered busy three times, or closed; or 60 seconds in the
   queue without being offered (it is then dropped from the queue, but stays for viewing).
-- **Passing-on budget: 40 flares a minute per phone** (owner), counted once per flare when it enters
+- **Passing-on budget: 40 flares a minute per phone**, counted once per flare when it enters
   the forwarding queue (not once per link), **including the phone's own posts**. **Newest first**
   by *local receipt time*, not by `posted at` (a rogue could set `posted at` to look newest).
-- **Per-link cap: 40 flares a minute accepted per link** (owner), counted at each wanted bit (1.5);
+- **Per-link cap: 40 flares a minute accepted per link**, counted at each wanted bit (1.5);
   over that, answer busy.
-- **Phone-wide new-ID quota: 120 a minute** (mine, derived, Starting value): three links each at the
+- **Phone-wide new-ID quota: 120 a minute** (derived, Starting value): three links each at the
   cap. It is what bounds the dedupe table (1.8) and the gates (1.10) however many links come and go.
-- **30% of each link reserved for messages** (owner), as a pacing rule: after sending a flare chunk that
+- **30% of each link reserved for messages**, as a pacing rule: after sending a flare chunk that
   took `t` milliseconds to write, the link sends no further flare frame for `0.43 × t` milliseconds
   (so flares use at most 70% of its measured send time). The message-first rule is in 1.11.
-- **Own posts:** nearby 2 a minute (owner), friends 1 a minute (owner, Q1), at most 2 captures a minute
+- **Own posts:** nearby 2 a minute, friends 1 a minute, at most 2 captures a minute
   in all; nearby posts count against the budget.
 - **Arithmetic for the worst case.** A maximum flare costs 256,404 bytes on the wire (1.2). 40 of them is
   10,256,160 bytes a minute, 9.78 MiB, an average 171 KB/s on one link. At an assumed 40 KB/s
@@ -519,7 +463,7 @@ model the head and chunk transfer or real messaging.
 - **What the simulation showed (its assumptions above).** 50 phones at 10% posting reached everyone at
   a budget of 10 to 20. At 500 phones and 10% posting, a budget of 20 gave a median reach of 43%; 80 gave
   98% (so 40 lies between). At 5,000 phones nearly every flare died near where it began at any budget
-  up to 80. That is the plan's "many nearby, not everyone". Data per phone was about 5 to 9 MB a minute
+  up to 80. That is the plan's "many people nearby", not "everyone". Data per phone was about 5 to 9 MB a minute
   at 20 to 40. One rogue phone inventing 200 flares a minute lowered honest median reach from 97% to
   93 to 94% at caps of 10 to 40, and a cap of 5 collapsed it to 1%. So the cap protects the radio and
   **does not leave honest reach unchanged**. Real figures need phones. Do not claim more.
@@ -554,14 +498,14 @@ model the head and chunk transfer or real messaging.
   flare only if A fails within about 35 seconds; otherwise a later offer is needed. This is stated as the
   honest limit, not a promise.
 - **The store is in memory.** A complete flare's media is held in RAM, in a map keyed by flare ID,
-  for viewing and forwarding. **Size: the worst case of the owner's numbers is 40 flares a minute for 20
+  for viewing and forwarding. **Size: the worst case of these numbers is 40 flares a minute for 20
   minutes, 800 flares, 204,800,000 bytes (195 MiB) at 256,000 bytes each.** The cap is the lower of
   195 MiB and a quarter of the app's heap limit (`ActivityManager.getMemoryClass()`, so a 256 MiB class
-  holds 64 MiB), counted in bytes (owner answer: a quarter of the heap, oldest deleted first). The count
+  holds 64 MiB), counted in bytes (a quarter of the heap, oldest deleted first). The count
   includes any cache-folder copy and any copy held by a wedged inspector call (section 3). If full, the
   oldest flare not currently being sent is deleted first, which shortens its viewing time; never a flare
   mid-transfer. So on most phones **a flare can disappear before its 20 minutes** in a very busy crowd; the
-  screen says nothing invented about it, and the plan's "many nearby, not everyone" already covers it.
+  screen says nothing invented about it, and the plan's "many people nearby, not everyone" already covers it.
 - **Large clips and the player.** Android's players need a file or a data source. The host
   hands the player a read-only view over a copy of the media (5.2 on ownership). If a phone's
   player cannot use that, the app may write the clip to a **cache folder**
@@ -575,25 +519,24 @@ model the head and chunk transfer or real messaging.
   - the engine's `Delete` action removes the file; files are also deleted at 20 minutes after
     receipt, when nearby mode stops being active, on "Hide me now", on Enhanced security, and
     **the whole folder is emptied at app start** (so a crash or kill leaves nothing for more than one restart).
-- **Deletion at 20 minutes** is Yap's copy only: a screenshot or a "Save to my phone" (owner
-  decision, question 1) is out of Yap's hands. Saving writes through the system's normal save
+- **Deletion at 20 minutes** is Yap's copy only: a screenshot or a "Save to my phone" is out of Yap's hands. Saving writes through the system's normal save
   path only when the user taps the button; Yap never saves on its own.
 - **Hidden flares are never passed on** and are not offered. Hiding a flare deletes its media
   and keeps its dedupe entry as *hidden*, so it is not accepted again. Hiding a poster deletes that
   poster's held flares and refuses further ones at the head (1.6). **It lasts 6 hours from the moment of
-  hiding** (owner decision Q5); a throwaway key lives at most 6 hours from creation and the receiver
+  hiding**; a throwaway key lives at most 6 hours from creation and the receiver
   cannot know when it was created, so six hours from hiding covers the rest of that key's life.
-  **The hidden-poster list survives app restarts for those full 6 hours** (owner, after the v3 review). It holds
+  **The hidden-poster list survives app restarts for those full 6 hours.** It holds
   **at most 256 entries**, each only the 33-byte throwaway public key and the wall-clock time the hide ends
-  (about 10 KB in all). When it is full the entry **hidden longest ago is dropped** to make room; the owner
-  approved this eviction, so it is not a defect. Rules:
+  (about 10 KB in all). When it is full the entry **hidden longest ago is dropped** to make room; this
+  eviction is intended, not a defect. Rules:
   - The engine sends `HiddenSave(list)` after every change (a whole, replace-in-full write, at most 256
     entries); the host stores it in the app's private storage, **excluded from backup**, and sends
     `HiddenLoad(list)` at start (5.2). Nothing else about a stranger is ever stored.
   - Entries are deleted at their 6 hours: the engine drops expired entries on load, on every `Tick` and before
     each check, and saves the shorter list. The stored copy therefore holds no key past its 6 hours except
     while the app is not running; the next start drops it first.
-  - **Time contract (new 7).** In a running process every hide ends on a **monotonic** deadline
+  - **Time contract.** In a running process every hide ends on a **monotonic** deadline
     (`mono_ms`), so a wall-clock change cannot move it. Each save also records the boot count
     (`Settings.Global.BOOT_COUNT`), the monotonic time of the save and, for each entry, its **remaining
     monotonic time** at the save, besides the wall-clock end. At load: if the boot count is the same and the
@@ -603,23 +546,23 @@ model the head and chunk transfer or real messaging.
     wall-clock end, clamped to at most `now + 6 hours` (a bound, not a promise of exactness). The stated limits
     of that fallback: a clock moved back before the reboot makes a hide run longer than 6 hours from the hide
     (never beyond 6 hours from the restart), and a clock moved forward ends it early. The clamp is **not** claimed
-    to stop extension. **Owner decision (20 December 2026): accepted.** After a reboot the saved end time is used,
+    to stop extension. **This is accepted.** After a reboot the saved end time is used,
     limited to 6 hours from loading, and a changed clock can end a hide a little early or late.
   - The list is **kept when Flare or nearby mode is switched off and on again**, so switching off and on does
     not bring a hidden poster back. It is cleared, **including the stored copy**, by "Hide me now" and
-    Enhanced security (they clear everything, Q3).
-- **There is no automatic switch-off.** (The 4-hour timer of earlier versions was removed by the owner, Q4.)
+    Enhanced security (they clear everything).
+- **There is no automatic switch-off.**
 
 ### 1.9 Switches, "Hide me now", Enhanced security and app start
 
-**Inputs (owner decisions).** Four things decide what Flare does, and they are independent:
+**Inputs.** Four things decide what Flare does, and they are independent:
 
 - `flare_on`: the user's Flare on/off choice. **Stored, default on, kept across restarts until the user
-  changes it** (Q4). The first-use notice shows the first time the Flare tab is opened.
-- `enhanced`: Enhanced security. While it is on, Flare is off in both modes (Q4, Q2). It **overrides** the
+  changes it**. The first-use notice shows the first time the Flare page is opened or a flare is posted.
+- `enhanced`: Enhanced security. While it is on, Flare is off in both modes. In the app this is the "Turn Flare off" setting on the Enhanced security page. It **overrides** the
   stored `flare_on` without changing it, and when it is switched off Flare **returns to the stored choice**
-  (on if it was on before). This is the owner's answer after the v3 review, not an interpretation.
-- `nearby_on`: the existing "nearby messaging" switch. It ends nearby mode only (Q2).
+  (on if it was on before).
+- `nearby_on`: the existing "nearby messaging" switch. It ends nearby mode only.
 - `internet_on`: the existing "messages over the internet" setting. Friends mode needs it.
 
 **Derived:** `allowed = flare_on and not enhanced`. **Nearby mode is active** when `allowed and nearby_on`.
@@ -630,7 +573,7 @@ Flare on/off; friends mode adds no switch.
 | --- | --- | --- |
 | App start | `flare_on`, `enhanced` and the hidden-poster list read from storage (entries past 6 hours dropped, 1.8). Key, store, queue and dedupe gone (never persisted); cache folder emptied. Active if allowed and `nearby_on` | crash reconciliation and the expiry sweep run before anything is shown (4.4); held flares kept to expiry; flares with `off_hidden` stay hidden while Flare is off and are shown if it is on; active if allowed and `internet_on` |
 | Flare switched off by the user | stops being active: key, store, forwarding queue and cache cleared; the hidden-poster list and dedupe kept | stops being active: no posting, **pending sends cancelled**, no incoming accepted (kind 9 refused as in 4.5); flares still being received are deleted; held flares, **received and own**, get `off_hidden` **at once, host copies dropped (4.4)**, and stay in storage until they expire |
-| Flare switched on | active if `nearby_on` and not `enhanced`; new key | active if `internet_on` and not `enhanced`; flares hidden by an earlier switch-off (`off_hidden`), received **and own**, that have not expired are **shown again** (owner answer; own copies by the vault, 4.4); sends that were cancelled are not restarted; flares individually hidden, deleted or refused stay so |
+| Flare switched on | active if `nearby_on` and not `enhanced`; new key | active if `internet_on` and not `enhanced`; flares hidden by an earlier switch-off (`off_hidden`), received **and own**, that have not expired are **shown again** (own copies by the vault, 4.4); sends that were cancelled are not restarted; flares individually hidden, deleted or refused stay so |
 | "Hide me now" | as the previous row, and `flare_on` is set to off and stored; **everything cleared**, including the hidden-poster list (stored copy too) and dedupe | everything cleared: held and own friends flares deleted, pending sends cancelled, incoming dropped; stays off until the user switches Flare on |
 | Enhanced security on | as "Hide me now" except `flare_on` is left as the user set it (overridden, not changed); cannot post | as "Hide me now" except `flare_on` is left as it was; posting disabled, incoming kind 9 refused |
 | Enhanced security off | **Flare returns to the stored `flare_on`**: active if it is on and `nearby_on`; new key; nothing deleted is restored. After "Hide me now" the stored value is off, so Flare stays off | active if the stored `flare_on` is on and `internet_on`; nothing deleted is restored (Enhanced security on deleted every held friends flare, so no `off_hidden` flare is left to show) |
@@ -639,12 +582,12 @@ Flare on/off; friends mode adds no switch.
 | Internet messages setting off | unaffected | no posting; nothing newly queued; held flares stay to their expiry |
 | 6 hours after the key was made | key replaced; store kept; own old posts remain for their 20 minutes | n/a |
 
-The Flare switch is shown disabled while `enhanced` is on, as today's settings pattern does. That the
-Flare tab, the Flare switch and "Hide me now" are all in the one tab is a UI matter (stage 3).
+The Flare switch is shown disabled while `enhanced` is on, as other settings are. The Flare switch
+and "Hide me now" are on the Flare page; flares are watched from a row of circles at the top of Chats.
 
 ### 1.10 Receive order, admission and the callback queue
 
-This is the exact order in `MeshHub.Peer.readLoop` for stage 4. It does not change what existing
+This is the exact order in `MeshHub.Peer.readLoop` for stage 4. It does not change what other
 frames are checked for; it reads the type earlier.
 
 1. Read the four-byte size. `check(size in 1..MAX_FRAME)` as now.
@@ -664,12 +607,12 @@ frames are checked for; it reads the type earlier.
    frame to the flare callback queue. If the verdict is `ok` and nearby mode is **not** active, read and
    discard in 4 KiB pieces (no allocation) and continue; the link stays open and the frame still
    costs gate allowance, so an inactive phone is bounded exactly as an active one.
-4. **Any other type:** `check(frameBudget.allow(size))` as today, then the existing path
+4. **Any other type:** `check(frameBudget.allow(size))`, then the existing path
    unchanged. Envelopes, offers and acknowledgements on the same link are therefore never touched by
    a `sharedOver` verdict.
 
-**The flare gate (a new class in a new file, not `FloodGuard.kt`).** Starting values, from the owner's
-worst case (Q11), per 60-second window:
+**The flare gate (a new class in a new file, not `FloodGuard.kt`).** Starting values, from the
+worst case, per 60-second window:
 
 | Gate | Per link | Phone-wide, all links |
 | --- | --- | --- |
@@ -685,7 +628,7 @@ Arithmetic. *Per link:* 40 maximum flares a minute is 40 × 17 (1 head + 16 chun
 (29.6 MiB); the limits give about 2% and 8% margin. A phone-wide rate this high is a ceiling, not an
 expectation (it is 517 KB/s). The message gate (240 frames, 1 MiB) is separate and untouched, and
 `FloodGuard.kt` is untouched, so message admission never draws on flare allowance. Flare adds no
-effort stamp (owner decision: effort proof only if floods get through).
+effort stamp (proof of effort only if floods get through).
 
 **The callback queue.** Accepted flare frames go to one queue in front of the flare thread, bounded
 at **64 frames and 4 MiB**. If a frame does not fit, it is dropped and the host reports `Overload` for
@@ -695,12 +638,12 @@ messages on that link are not delayed. Existing envelope handling (`SecureModel`
 
 ### 1.11 Message priority and flare writing
 
-**What is wrong today and what stays.** `MeshHub` writes messages through
+**The problem and what stays.** `MeshHub` writes messages through
 `ThreadPoolExecutor(2, 2, ArrayBlockingQueue(128))`, and each `Peer.write` holds `synchronized(output)`.
 Adding flare writes that take the same lock on the same pool would let two stalled flare writes (peers A
 and B) occupy both message workers, so a message to a healthy peer C would wait. The design below
 removes every wait on a lock that a flare write can hold. A stalled **message** write can still hold one
-worker until the 20-second watchdog closes the link; that is today's behaviour and is left unchanged.
+worker until the 20-second watchdog closes the link; that behaviour is left unchanged.
 
 **Design: one write token per peer, which messages try and never wait for.**
 
@@ -708,13 +651,13 @@ worker until the 20-second watchdog closes the link; that is today's behaviour a
    `synchronized(output)`. Whoever holds it is the peer's only writer; nothing else touches `output`
    (the `HELLO` is written by the reader thread before the peer is listed, and nothing else can write to
    it until then).
-2. **Messages, bounded.** `Peer.send()` first does the in-flight key check and mark (as today, but at
+2. **Messages, bounded.** `Peer.send()` first does the in-flight key check and mark (at
    queueing instead of at writing), then puts the message in a per-peer queue and submits a drain task to the
    existing `writes` pool. The queues are **bounded by frames and bytes: 32 frames and 1 MiB per peer, and
-   128 frames and 8 MiB across all peers**, which is today's 128 pool tasks at the 65,555-byte maximum. A
+   128 frames and 8 MiB across all peers**, which is the pool's 128 tasks at the 65,555-byte maximum. A
    message that does not fit, or whose drain task is rejected (`RejectedExecutionException`), is **taken out of
    the queue again, its in-flight mark undone, and dropped**: the outbox keeps the ciphertext and retries, as
-   today. Nothing refused is kept for a later drain, and a repeat of a key already marked within 10 seconds is
+   for any dropped message. Nothing refused is kept for a later drain, and a repeat of a key already marked within 10 seconds is
    dropped before it is queued, so retries cannot pile up copies. The drain task loops: `tryAcquire`; if it
    fails, **return at once** (the holder will drain the queue); if it succeeds, write every queued message,
    then release and recheck (rule 3). A message worker therefore **never blocks on a flare write**.
@@ -797,7 +740,7 @@ sends the same bytes the poster did.
   sessions, but flares within one key's life are linkable by that key. A new session does not erase
   copies other phones already hold, nor recognisable media.
 - **Posting both ways.** In "your friends" plus "nearby" mode, a friend who sees both learns
-  which throwaway name is yours (owner decision, 5 December; no extra warning).
+  which throwaway name is yours (no extra warning).
 
 **How linking to the phone or its messages is limited (by design, stated as intent, not proof):**
 
@@ -812,20 +755,20 @@ sends the same bytes the poster did.
 5. The existing link ID rotation (10 to 20 minutes) is untouched.
 6. Nothing sent to strangers is permanent (the rule in `local-mesh-v2.md`): a flare is held 20
    minutes by Yap and never written to the stores that persist. The one thing kept about strangers is the
-   hidden-poster list (1.8): throwaway public keys and times, at most 256, each deleted at 6 hours (owner-approved).
+   hidden-poster list (1.8): throwaway public keys and times, at most 256, each deleted at 6 hours.
 7. "Your friends" mode uses a different route (section 4), so friends-only media is not sent
    over nearby links, on the route policy in 4.2.
 
-This is **not anonymity** (as the plan says and `SECURITY.md` requires). This review made no
-assessment of the key, signature or ID cryptography.
+This is **not anonymity** (as the plan says and `SECURITY.md` requires). The key, signature and ID
+cryptography has not been assessed.
 
 ## 3. Media container rules and checks before forwarding
 
-Owner decision: the phone's built-in encoders and decoders; no codec library.
+The phone's built-in encoders and decoders are used; there is no codec library.
 
-**Photo: WebP lossy, with a JPEG fallback (owner decision Q7).** Reasons for WebP first: the engine's
+**Photo: WebP lossy, with a JPEG fallback.** Reasons for WebP first: the engine's
 scarce resource is radio capacity, and WebP lossy files are usually smaller than JPEG at the same
-visual quality (recalled from upstream reports, **not measured here**; the stage 1 note
+visual quality (recalled from upstream reports, **not measured**; the [codec notes](flare-codec-notes.md)
 measured only AVIF against a JPEG, not WebP); `BitmapFactory` decodes it on every supported Android
 version, and re-encoding strips EXIF and location. **The three-phone check of WebP encode size and
 time has not been done; it is pending.** Receivers accept container `1` (WebP) and container `3` (JPEG)
@@ -862,7 +805,7 @@ API 29 a quality of 100 gives **lossless** output, which this wire contract refu
 | Clip rule | Value |
 | --- | --- |
 | Container | MP4 (ISO base media), written by `MediaMuxer` |
-| Video | exactly one track, H.264 (`video/avc`) or HEVC (`video/hevc`); HEVC where the phone has a hardware HEVC encoder, else H.264 (owner plan) |
+| Video | exactly one track, H.264 (`video/avc`) or HEVC (`video/hevc`); HEVC where the phone has a hardware HEVC encoder, else H.264 |
 | Audio | at most one track, AAC-LC (`audio/mp4a-latm`), mono or stereo, 16 to 24 kbit/s |
 | Size | longer side at most 854, shorter at most 480 (either orientation), at most 15 frames a second |
 | Length | at most 15 seconds (`duration` field at most 15,000 ms) |
@@ -874,7 +817,7 @@ API 29 a quality of 100 gives **lossless** output, which this wire contract refu
 used desktop Opus figures. This design chooses AAC (the built-in encoder). **An AAC-on-phone size is
 pending measurement**; the 256,000 ceiling is the rule either way.
 
-**Captions (owner decision Q9).** The poster may add a caption in both modes. It is **drawn onto the photo
+**Captions.** The poster may add a caption in both modes. It is **drawn onto the photo
 or clip during the re-encode, not sent as a field**, so the frame format, the header and the manifest do
 not change, and the signed media hash covers the picture as drawn.
 
@@ -888,7 +831,7 @@ not change, and the signed media hash covers the picture as drawn.
   draws the frame and the caption texture (rendered once with `Canvas`), to the encoder's input
   `Surface`, then `MediaMuxer`. A clip with no caption does not need this pass. **The extra heat and
   time of the pass are unmeasured**; they are a named item of the real-phone codec check. If the pass
-  proves too slow, see open question 1.
+  proves too slow, see the open question in section 7.
 - Nothing about the caption is checked by receivers, because it is pixels. Text drawn into a picture is
   not moderated by Yap, as with any other content in a flare (section 2).
 
@@ -972,32 +915,31 @@ snapshot, 1.7), and appear in the feed.
 **Decoder failure at view time.** When a viewer or thumbnail asks the platform to decode and it fails
 (a codec the phone lacks, bad data, a timeout of 5 seconds for a thumbnail):
 
-- the tile shows "Can't play this clip here" (owner plan wording);
+- the tile shows "Can't play this clip here" (the wording in the plan);
 - the host sends `Reject(session, flare)`: the engine deletes the media, purges the cache file and the
   playback copy (the engine's `Delete` action, 5.2), keeps the ID as *hidden*, and removes the flare from
   the forwarding queue if it was still there;
 - nothing crashes: decoding runs only off the main thread and only after signature, hash,
   structural and inspection checks pass, and a failure is caught as an ordinary error.
 
-Thumbnails are made lazily when the tile scrolls into view (the owner chose against hiding content
+Thumbnails are made lazily when the tile scrolls into view (content is not hidden
 until tapped).
 
 A flare that is hostile at the decoder level is a real risk of any app that plays
 strangers' media. Mitigations: platform decoders only (Android runs media extractors and codecs in
 restricted processes, recalled, to be confirmed in stage 3), the checks above, size and length caps,
-no auto-play with sound. This is a risk the owner accepts by adding the feature, and it should be in the review.
+no auto-play with sound. This is a risk accepted by adding the feature, and it should be in the review.
 
 ## 4. "Your friends" mode
 
-**Owner decisions:** only over the existing internet route, never the mesh; media encrypted
-once and each friend sent the key over their existing end-to-end session, reusing the
-attachment design (question 16, A, after its own review); **uploaded once per friend for v1, one friends
-flare a minute** (Q1); lasts 24 hours (question 14, B); all friends or chosen friends
-(question 13, B; see below); **replies only on friends' flares** (Q9); notifications like messages (question 6). Posting limit: nearby 2 a minute,
-friends 1 a minute, 2 captures a minute in all.
+Friends' flares go only over the existing internet route, never the mesh. The media is encrypted
+once and each friend gets the key over their existing end-to-end session, reusing the attachment
+design (this needs its own review). It is **uploaded once per friend, one friends flare a minute**,
+lasts 24 hours, goes to all friends or chosen friends (see below), allows **replies only on friends'
+flares** and notifies like a message. Posting limit: nearby 2 a minute, friends 1 a minute, 2
+captures a minute in all.
 
-**Chosen friends (31 December 2026).** The owner chose option B of question 13, chosen friends, on
-31 December 2026. This replaces "A to start". Where this document says a flare goes to "every friend",
+**Chosen friends.** Where this document says a flare goes to "every friend",
 read "every friend it was posted to". The rules:
 
 - `flare_post` takes an optional `to`: a list of contact IDs as the engine's view gives them
@@ -1017,11 +959,11 @@ read "every friend it was posted to". The rules:
   recipients. The relay sees the same pattern as in 4.6, for fewer friends.
 
 This section is for the **friends work item**, a separate piece of work from the mesh stages and
-from the real-phone trial (plan stage 5). It needs the owner's approval for protected files (5.3).
+from the real-phone trial (stage 5). It changes protected files (5.3).
 
 ### 4.1 What the attachment code does today, and what changes
 
-**Today (checked in the code).**
+**The attachment code that friends flares build on.**
 
 - `core/src/attachment.rs`: `Yam1` manifest with kind `1` photo, `2` voice, `3` file
   (`decode` accepts only 1 to 3 and refuses leftover bytes, which is what makes a one-to-one
@@ -1059,28 +1001,27 @@ no existing decoder**, so the three vault decode sites keep working on the store
 2. **`YEP1` kind `9` (next free; check again when built):** the body is **`posted at` (4 bytes, seconds since
    1970, big-endian `u32`) followed by the manifest exactly as `Yam1::encode` writes it.** Parse: require at
    least 5 bytes, read the prefix, pass the rest to the unchanged `Yam1::decode` (which still refuses
-   leftover bytes), then `check_flare_manifest`. Pieces use the existing kind 6. (Version 2 put eight bytes
-   after the manifest and a separate prefix decoder; both are gone. The second timestamp is carried by the
+   leftover bytes), then `check_flare_manifest`. Pieces use the existing kind 6. (The second timestamp is carried by the
    envelope header, 4.4.)
 3. **Receive dispatch (`engine.rs`).** The kind match gains `9` beside `5`: it runs the checks of 4.4 and 4.5,
    emits the existing `manifest` event with an extra field `"flare":{"posted":<seconds>,"expires":<ms>}`,
    writes **no `StoredMessage`** (so a flood of flares cannot use up the 512 history rows or the
    `messages.len()` check), and records the flare in the `flares` record list in `State` (4.4). Receipts, the
    `texts` dedupe record and the cached-receipt path are the same as kind 5. `is_data` gains 9.
-   **History check (v11, new 1).** Today the receive path refuses a kind 5 or kind 6 envelope when
+   **History check.** The receive path refuses an ordinary kind 5 or kind 6 envelope when
    `messages.len() >= 512`. A kind 9, and a kind 6 piece of a known flare (class 1, 4.4), **do not apply that check**:
    they add no history row, so a full history neither refuses nor delays them. They keep every other check (the
    `texts` budget of 4.3, `control_count() < 32` and the flare limits). A kind 6 piece of an unknown attachment
-   (class 2) and every ordinary attachment keep today's checks unchanged, history check included, so ordinary
+   (class 2) and every ordinary attachment keep their own checks unchanged, history check included, so ordinary
    attachment policy does not change; a refused early piece is retried by its sender.
 4. **Send (`engine.rs`, `vault.rs`).** `send_flare` mirrors `send_attachment` for one friend (same
-   checks **except `messages.len() < 512`**, which it does not apply because it adds no history row (v11, new 1); it
+   checks **except `messages.len() < 512`**, which it does not apply because it adds no history row; it
    checks the outbox limits only, 4.3; manifest as kind 9, pieces as kind 6) with a route and an expiry (4.2, 4.4), and creates
    **no `StoredMessage`**. In the vault, a new op `prepare_flare` calls the existing `prepare_attachment`
    **once** for the whole flare (with `keep_on_failure`, 4.4 "Deletion paths"), under a chat ID that no real contact can have (`flare.own`), so the
    file is encrypted once, stored once as the poster's own copy, and is the single prepared media object
    that the fan-out job (4.3) reads. Its quota charge is the poster's own copy and is released with it. **One owner
-(v9, new 2):** the own copy belongs to its own `flare_items` row (chat `flare.own`); a fan-out job and each
+:** the own copy belongs to its own `flare_items` row (chat `flare.own`); a fan-out job and each
 `send_flare` call only **read** it, and none of them can delete it (4.3 "Failure of one friend", 4.4).
 5. **Playback.** `attachment_get` (`open_attachment`) works on a flare unchanged, because the stored manifest
    is a plain `Yam1`; it additionally refuses a flare whose expiry has passed (4.4).
@@ -1090,7 +1031,7 @@ no existing decoder**, so the three vault decode sites keep working on the store
 
 ### 4.2 Route policy: friends flares never reach the mesh
 
-"Reuse the attachment path" is not enough, because that path **is** offered to the mesh today
+"Reuse the attachment path" is not enough, because that path **is** offered to the mesh
 (section 0, fact 4): `sync_outbox` copies every engine row into `outbox`, which `mesh.rs` offers from.
 
 **Rule: every envelope that belongs to a friends flare is `internet`-routed.** That means the kind 9
@@ -1133,7 +1074,7 @@ receipt of an opaque envelope ID and carries no media or key. This is the one ca
 the receipt is made and is not changed by a later reclassification; **capacity is a separate matter**: a class 2
 receipt is charged to the same 32-control share as a flare receipt (4.3, 4.4). The alternative of
 sending pieces only after the manifest's receipt was rejected: it would need the poster's phone to be
-online for the second step, and today's design lets relays hold everything up front.
+online for the second step, and the design lets relays hold everything up front.
 
 **Test (6.3):** with internet **and** nearby messaging both on, post a friends flare to a contact
 who is also a nearby link. Over the whole send, retry, restart and receipt-regeneration cycle, the fake
@@ -1147,7 +1088,7 @@ attachment must still appear on the mesh as before (no regression).
 
 ### 4.3 Sending to many friends: fan-out, back-pressure and cost
 
-**Posting and rate.** One friends flare a minute (owner, Q1), at most 2 captures a minute in all. At most
+**Posting and rate.** One friends flare a minute, at most 2 captures a minute in all. At most
 **4 fan-out jobs** may be unfinished at once; a fifth post is refused with "wait for your last flare to
 finish sending".
 
@@ -1159,13 +1100,13 @@ encrypted piece bytes, **before** session and envelope overhead, event encoding,
 retries, none of which has been measured. Over Tor to public relays this is slow and the attachments
 proposal notes relays may refuse envelopes near 80 KB. These are estimates, not measurements, and the
 friends work item must measure them before release. A shared download (one upload, many keys) is for later
-if real use shows the cost (owner, Q1).
+if real use shows the cost.
 
 **Limits that decide the design.** `State::check()` allows **at most 64 contacts**, so 64 is the real
 maximum number of friends. The outbox holds 512 rows, of which data rows are limited to 448
 (`text_count() < 448`) and control rows (receipts) to 64. A friend costs `1 + pieces` data rows (up to 6).
 Because flares create no message rows (4.1), they do not touch the 512-message history limit, and **that limit is not
-a Flare capacity limit** (v11, new 1): `messages.len() < 512` counts history, not outbox rows, and receipts cannot
+a Flare capacity limit**: `messages.len() < 512` counts history, not outbox rows, and receipts cannot
 free it. Flare capacity is only the 512 outbox rows, the 448 data rows and the 224-row Flare allowance, all of which
 receipts and sent messages do free. With 512 delivered ordinary messages and an empty outbox, a flare queues and
 completes, and no ordinary history is deleted.
@@ -1209,13 +1150,13 @@ send attempt), *done* (receipt for the manifest and all pieces), *unconfirmed*, 
   begins, counting only time with the internet setting on. A friend still not started **2 hours** after
   its job was posted becomes *unconfirmed* ("not sent") and is never sent: the delivery is best effort, and the
   envelope's own 24-hour expiry would end it anyway. One failing friend does not stop the others.
-- **Failure of one friend, and who owns the shared source (v9, new 2).** The poster's own copy is one object with
+- **Failure of one friend, and who owns the shared source.** The poster's own copy is one object with
   one owner, its `flare_items` row; the job borrows it. `send_flare` returns one of two typed
   failures (an additive result type; `send_attachment` keeps its plain error). **A permanent failure** (an
   encryption error, a friend who is not ready or no longer a contact, a read of the file that fails after the file
   has gone, a friend reached at or after the flare's expiry) is handled for that friend only: the engine drops that
   friend's staged rows, so nothing of theirs is left half queued, marks them *skipped* and carries on. **A capacity
-  failure (v10, new 2)** (the 224-row allowance, the 448 data rows or the 512 outbox rows is met while queuing,
+  failure** (the 224-row allowance, the 448 data rows or the 512 outbox rows is met while queuing,
   for example because ordinary messages took the room between `flare_next` and the call; the 512-message history
   check is **not** one of these, 4.1) is **not** a failure of
   that friend: the engine drops the friend's staged rows, leaves them *waiting*, keeps the shared source and the
@@ -1278,7 +1219,7 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    gives the ID before `Store::admit` runs); `live` is set in the same transaction as the snapshot. For
    the poster's own copy the marker is the dedicated chat `flare.own` that `prepare_flare` uses (4.1), so
    an own flare file can always be told from any other attachment even before it has a row.
-   **The ownership lookup (v7, new 1).** The vault gets one new function, `attachment_owner(id) ->
+   **The ownership lookup.** The vault gets one new function, `attachment_owner(id) ->
    Result<Option<Owner>>`, where `Owner` is the stored chat and the SHA-256 of the stored manifest bytes. It runs
    `SELECT chat_id, manifest FROM attachments WHERE attachment_id=?` through the store's existing connection
    (`Store::conn` is public) and uses `.optional()`, so **a database error is an `Err` and only a successful query
@@ -1295,7 +1236,7 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    The intent row stores the chat (the contact) and the SHA-256 of the manifest bytes. A file is only ever
    deleted for a row whose stored attachment has the same chat **and** the same manifest hash, so recovery can
    never delete an attachment this flare did not create.
-   **Failure after the commit (v7, new 1 and new 2).** `Store::admit` commits the attachment row and the quota
+   **Failure after the commit.** `Store::admit` commits the attachment row and the quota
    counter and only then creates and syncs the staging file (`attachments.rs`), so an error does not prove that
    nothing was created. The vault never removes the intent row on the strength of an error. After **any** `admit`
    result other than `Ok` (including `Duplicate`), it calls `attachment_owner(id)` again, still inside the serial
@@ -1310,13 +1251,13 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    - **`Ok(Some(owner))` with a different chat or hash**: it is not this flare's (it cannot be, because the
      precheck found none, but the check is made rather than assumed). The vault removes the intent row only,
      touches nothing else and returns `Collision` (stored chat is the sender's) or `Refused` (another chat), as above.
-   **Cleanup through the merged store deletion (v7 new 2, rewritten in v12 new 1).** Item B is merged (`7413afc`).
+   **Cleanup through the store's deletion.** Item B (5.3) is in place.
    `Store::delete(id)` marks both the staging and the final name, tries **both**, counts only not-found as removed and,
    when both are gone, removes the attachment row, the marks and the one quota charge in a single transaction and
    returns `Ok`. If either removal fails it returns `Err::Io` and **keeps** the row as `Deleting`, both marks and the
    whole charge; a repeated call on that row is safe. `Store::recover` retries every `Deleting` row at open (a failure
    never stops start-up, and its orphan walk never removes a file that a row or a mark still names), and
-   `Store::retry_deleting` retries 16 rows a call for a later periodic caller (item B2, not built). **A row therefore
+   `Store::retry_deleting` retries 16 rows a call for a later periodic caller (item B2, 5.3). **A row therefore
    leaves the store only after both files are gone, and an absent attachment row means both are already removed.**
    The vault does no file work of its own for a flare. A name it removed or moved would read as not-found to the
    store, which counts that as removed and would release the charge while a file still existed. The store owns the
@@ -1344,7 +1285,7 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    not-found to the store's next retry, which then drops its marks and releases its charge while a file may still
    exist; and a vault removal racing the store's retry has no safe order. (a) has one owner, needs no hold folder, no
    `cleanup` state and no saved filenames, and cannot stop open, because the store's orphan walk skips named files.
-   **Resuming (v8 new 2, v12 new 1).** A crash right after `Store::delete` returned `Ok` leaves a `deleting` flare row
+   **Resuming.** A crash right after `Store::delete` returned `Ok` leaves a `deleting` flare row
    and no attachment row. A repeat always begins with `attachment_owner(id)`:
    - `Ok(None)`: the attachment row is gone, so the store finished and both files are removed. Skip `Store::delete`;
      delete the flare row and release `cleanup_bytes` in one transaction. The vault does no file work;
@@ -1352,7 +1293,7 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    - `Ok(Some)` with a different chat or hash: never call `Store::delete` for it. The flare row alone is removed and
      its `cleanup_bytes` released, because nothing of Flare's remains;
    - `Err`: keep everything, change nothing, retry at the next sweep or open.
-   **How the share counts it (v12 new 1).** The flare byte share (4.3) is computed from `flare_items` alone and counts
+   **How the share counts it.** The flare byte share (4.3) is computed from `flare_items` alone and counts
    each flare row once: its stored size while it is live, its `cleanup_bytes` once it is `deleting`. The store's
    per-chat charge for the same attachment belongs to the store's own counter of everything in use, of which the flare
    share is the part that belongs to flares. The two are **never added**, so the bytes are counted once in each, as
@@ -1372,22 +1313,22 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    attachment" below; `Admitted` changes nothing. For `Failed` (a lookup or storage error that left a decision
    or cleanup unfinished) the step returns the error without acknowledging, so the sender retries and the sweep
    finishes whatever was left.
-   **The early-piece drain (v7 new 3, v8 new 3).** After a successful `admit` and `owned`, and still inside the serial
+   **The early-piece drain.** After a successful `admit` and `owned`, and still inside the serial
    step, `admit_flare` does what item A's `drain_early(chat, id, hex)` does but without deleting (`read_early`, below), with `chat` the authenticated contact string of the
    envelope (the same value the engine puts in the event's `contact` field) and the ID from the plain manifest. It
    does this **before** the outcome is returned, before the snapshot is stored and before the view is built, and the
    intent row stays in force throughout. Only that chat's early rows are read; another chat's rows with the same ID
    are untouched.
-   **The drain copies, it does not consume (v8, new 3).** The early rows were acknowledged to the sender in earlier
+   **The drain copies, it does not consume.** The early rows were acknowledged to the sender in earlier
    committed steps, and an exact replay is answered from `cached_response` without a piece event, so they are the
    only copy. For a flare the drain therefore **reads the rows and leaves them in place**, writes them through the
    fallible helper below, and deletes them in **the same transaction that sets the row `live` and stores the
-   snapshot**, and not before. (Item A's `drain_early`, now merged, keeps its deleting behaviour for ordinary attachments; the flare
+   snapshot**, and not before. (Item A's `drain_early` keeps its deleting behaviour for ordinary attachments; the flare
    path uses a read-only variant of the same query, `read_early(chat, id)`, in the same file.) Until that commit, a
    failure, a crash or a failed snapshot can be rolled back by the cleanup above without losing any acknowledged
    piece: the retried manifest finds the same rows and drains them again. The one-hour keep of early rows and the 40-row
    limit are unchanged, so a retry after an hour has the pre-existing limit of 4.4 and nothing more.
-   **A fallible helper (v8, new 3).** The flare path does not use `write_piece`, which returns `()` and hides every
+   **A fallible helper.** The flare path does not use `write_piece`, which returns `()` and hides every
    error. A new `write_flare_piece(chat, id, offset, total, piece) -> Result<PieceResult>` does the same checks
    (stored chat equals `chat`, total equals the manifest's encrypted size) and returns `Written`, `Complete` (the
    file is published), `Dropped` (a failed check, nothing written), `WholeFileFailed` or `Err` (any storage error).
@@ -1406,7 +1347,7 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
      again; a crash anywhere before the commit is the same, finished by the open sweep;
    - **publication succeeds but the snapshot commit fails**, or the process dies before it: the same, because the
      early rows go only in the snapshot's transaction;
-   - **a later piece fails during publication (v10, new 1):** when `write_flare_piece` on a later piece returns `Err`
+   - **a later piece fails during publication:** when `write_flare_piece` on a later piece returns `Err`
      from `finish` or `publish` (the attachment may now be `Publishing` with its final name recorded), the vault runs the
      tracked cleanup **in the same step**, without waiting for the next open: the charge is saved, the
      `flare_items` row becomes `deleting`, the ID is returned in `flare_gone`, and the engine record becomes `deleted`
@@ -1423,7 +1364,7 @@ The poster's own copy uses `E = posted_ms + 86,400,000` from their own clock.
    (item 1) and a fan-out job, and its cost is bounded by the flare byte share in 4.3.
 3. The attachment store's own rows and files (`Store::admit`, `publish`, `delete`).
 
-**Deletion paths (v8, new 4).** The shared helpers delete in places the vault does not see, so the cleanup above
+**Deletion paths.** The shared helpers delete in places the vault does not see, so the cleanup above
 could start after the last reference to the filenames was gone. The paths reachable for a flare, from received-piece
 completion and from own preparation, are these (read from `attachments.rs` and `vault.rs`):
 
@@ -1432,9 +1373,9 @@ completion and from own preparation, are these (read from `attachments.rs` and `
 | `Store::finish`, second failed whole-file check, calls `delete` (`attachments.rs`) | the last piece of a received flare, from the drain or a later piece | `write_flare_piece` runs the check first (above); `finish` is called only when it will pass |
 | `Store::finish`, first failed check, calls `reset` | same | same; never reached |
 | `prepare_attachment`, failed write or finish, calls `delete` (`vault.rs`) | own preparation, `prepare_flare` | `prepare_attachment` takes a `keep_on_failure` argument (true only for `prepare_flare`): on failure it returns the error and **leaves the row and both files**, and `prepare_flare` then reads the charge with a fallible query and runs the tracked cleanup |
-| `Vault::execute`, failed `send_attachment` or `group_send_attachment` | ordinary sends only | unchanged; `send_flare` is not in that list. **A failed `send_flare` for one friend never runs cleanup (v9, new 2):** it rolls back that friend's staged rows and, for a **permanent** failure only, marks the friend *skipped*; a **capacity** failure leaves the friend *waiting* (4.3); either way the shared own copy stays. The tracked cleanup runs for the own copy only for an abandoned creation (a row that never became `live`) or under the own-copy deletion policy, which cancels the job first |
+| `Vault::execute`, failed `send_attachment` or `group_send_attachment` | ordinary sends only | unchanged; `send_flare` is not in that list. **A failed `send_flare` for one friend never runs cleanup:** it rolls back that friend's staged rows and, for a **permanent** failure only, marks the friend *skipped*; a **capacity** failure leaves the friend *waiting* (4.3); either way the shared own copy stays. The tracked cleanup runs for the own copy only for an abandoned creation (a row that never became `live`) or under the own-copy deletion policy, which cancels the job first |
 | `doomed`, `removed_attachments` and the other `Store::delete` calls in `vault.rs` (message delete, clear chat, retire, group send failure) | message-linked attachments; a flare has no message row, so these should never name one | every such call goes through one vault wrapper, `delete_attachment(id)`: if `flare_items` has a row for the ID (or the stored chat is `flare.own`) it runs the tracked cleanup, otherwise it calls `Store::delete` as now; a `flare_items` read error keeps the attachment and logs nothing else |
-| `Store::recover`, `Publishing` branch: if the final name is absent and the staging file exists, `fs::rename(&staging, &final_path)?` (`attachments.rs`; an existing final name only marks the row `Published`) | every open, for an attachment whose `publish` committed its final name and did not finish (`PublishRowCommitted`, or a rename that failed) | **runs before the orphan walk and returns an error that fails open.** The pre-recovery pass (below) therefore sets the attachment row of **every flare-owned attachment in `Publishing`** (selector (d): a pending admission, an own preparation, **and a `live` received flare completing on a later piece**) to `Deleting`, and recovery then meets only a `Deleting` row, which `retry_all` handles (item B: both names tried, the row, marks and charge kept if either removal fails, and open not stopped); it never renames (v9 new 1, v10 new 1, v12 new 1) |
+| `Store::recover`, `Publishing` branch: if the final name is absent and the staging file exists, `fs::rename(&staging, &final_path)?` (`attachments.rs`; an existing final name only marks the row `Published`) | every open, for an attachment whose `publish` committed its final name and did not finish (`PublishRowCommitted`, or a rename that failed) | **runs before the orphan walk and returns an error that fails open.** The pre-recovery pass (below) therefore sets the attachment row of **every flare-owned attachment in `Publishing`** (selector (d): a pending admission, an own preparation, **and a `live` received flare completing on a later piece**) to `Deleting`, and recovery then meets only a `Deleting` row, which `retry_all` handles (item B: both names tried, the row, marks and charge kept if either removal fails, and open not stopped); it never renames |
 | `Store::recover` (other branches, delete marks, orphan walk) | every open | ordered before the flare sweep and fed by the pre-recovery pass (below) |
 | `Store::publish` rename failure | publication in either path | `publish` commits the **new final name** to the row before it renames, so the row holds both the staging name and the new final name when the rename fails; no helper deletes the row, and `Store::delete` (B) tries both names |
 
@@ -1442,13 +1383,13 @@ completion and from own preparation, are these (read from `attachments.rs` and `
 check that can fail, `prepare_attachment`'s failure path) is ever called except by the vault's tracked cleanup, which
 records the charge in `flare_items` first. The attachment row is the record of the names until the store removes it,
 including the newly assigned publication name, so no separate "capture on every rename" and no saved filenames are
-needed. Item B is merged and the vault relies on it (4.4): the vault never removes or moves a Flare file itself. If a
+needed. The vault relies on item B (4.4): the vault never removes or moves a Flare file itself. If a
 future change adds a new caller of `Store::delete`, it must go through `delete_attachment`.
 
-**Start-up order and who owns what (v8 new 1, v9 new 1, v10 new 1).** `Store::recover()` first handles every attachment row by
+**Start-up order and who owns what.** `Store::recover()` first handles every attachment row by
 state, and its `Publishing` branch calls `fs::rename(&staging, &final_path)?` when the final name is absent and the
 staging file exists; it then removes every file in `files/` that no `attachments` row and no delete mark names and
-returns an error if one cannot be unlinked. `Vault::open` turns either error into a failed open. With item B merged, a
+returns an error if one cannot be unlinked. `Vault::open` turns either error into a failed open. With item B, a
 file named by a `Deleting` row or a surviving mark is neither removed as an orphan nor a reason to fail open, but a
 flare whose publication was interrupted is still exactly such a `Publishing` row, so recovery must not meet one. The
 order at open is fixed:
@@ -1460,7 +1401,7 @@ order at open is fixed:
      `Receiving`, `Publishing` with the final name recorded but not renamed, or `Publishing` with a rename that failed);
    - (c) every attachment whose stored chat is `flare.own` and which has no `live` row (an own preparation
      interrupted before its row was `live`: it has no `flare_items` row yet, so the pass inserts one as `deleting`);
-   - (d) **(v10, new 1)** every attachment owned by Flare whose row is in state `Publishing`, **whatever its
+   - (d) every attachment owned by Flare whose row is in state `Publishing`, **whatever its
      `flare_items` state**: a `live` received flare (admitted on its manifest, completed by a later piece, so neither
      pending nor an own preparation), or any other flare row in that state. Found by a fallible query joining the
      `attachments` rows in `Publishing` to `flare_items` (or chat `flare.own`). Healthy `live` flares (`Receiving` or
@@ -1539,7 +1480,7 @@ published and before the row is `live`, then reopens after `E` and checks files,
 3. unsent and unacknowledged outgoing rows: manifest and piece envelopes in the engine outbox (found by
    `Pending.flare`) and in `outbox_internet`, so retries stop; the fan-out job and its friend list;
 4. the flare's live state in the `flares` list: the record itself **stays as `deleted` until its wire expiry** (below);
-5. **host plaintext, at once** (new 13): the step result carries `flare_gone`, the list of attachment IDs deleted,
+5. **host plaintext, at once**: the step result carries `flare_gone`, the list of attachment IDs deleted,
    hidden or expired. `SecureModel` handles it **before the view is handed to the screen**, in the same
    call: it raises a per-attachment generation number, closes any open viewer of the flare, drops decoded
    images and held byte arrays, deletes temporary and cache files it made for it, and **discards the result
@@ -1565,7 +1506,7 @@ survives a restart) instead of deleting; the row and files go at `E`. The flag i
 (an individual or poster hide, which is never undone by switching on). On switch-on the engine clears
 `off_hidden` for every received record that is still `live` and not `hidden`, returns the IDs as `flare_shown`, and the
 vault clears the flag in the same step before the view is built; an expired flare was already swept and is not
-shown. **Own copies (new 6):** an own post has no engine record, so its visibility lives only in its `flare_items`
+shown. **Own copies:** an own post has no engine record, so its visibility lives only in its `flare_items`
 row (chat `flare.own`). At switch-off the vault sets `off_hidden` on every `live` own row in the same step and
 drops host copies; the fan-out jobs are cancelled (4.5) but the own copy is kept to its expiry `E`. At switch-on,
 **after the expiry sweep and subject to individual hiding or deletion**, the vault clears `off_hidden` on every own
@@ -1576,14 +1517,14 @@ copies (1.9), so nothing is restored after them. Flares still being received at 
 `deleted`. Hiding by Enhanced security or "Hide me now" is deletion, not `off_hidden`.
 
 **When the sweep runs.** `prune()` gains `prune_flares(now)` and runs periodically (Flare's own sweep, in its own
-`flare_pump`; it asks `Store::delete` again only for Flare's own `deleting` rows; the store's `retry_deleting` has a separate caller, B2, not built). The same sweep **also
+`flare_pump`; it asks `Store::delete` again only for Flare's own `deleting` rows; the store's `retry_deleting` has a separate caller, B2). The same sweep **also
 runs when the vault opens, after `Store::recover()` and before the first view is built**, so an app that was
 stopped past `E` deletes everything on its next launch and never displays an expired flare. **A transfer
 being received or published at `E`** is cancelled and deleted by the same sweep, under the same lock the
 receive path uses.
 
-**Flare records: suppression that cannot be evicted while it is live** (replaces version 3's tombstones;
-new 3 and 4). The engine's `flares` list keeps **one record for every flare manifest it has acknowledged**:
+**Flare records: suppression that cannot be evicted while it is live** (there are no separate
+tombstones). The engine's `flares` list keeps **one record for every flare manifest it has acknowledged**:
 attachment ID (16), contact (the record's key is the pair contact and attachment ID, so one contact's record
 never classifies another contact's attachment), `state` (`live`, `deleted` or `refused`), a `hidden` flag, an
 `off_hidden` flag, local `E`, and the
@@ -1592,7 +1533,7 @@ A record is removed **only at its wire expiry**, never for room, and a hidden or
 The engine consults it:
 
 - **a manifest** (kind 5 or 9) whose (contact, attachment ID) already has a `flares` record is refused and
-  acknowledged, so a fresh manifest envelope for a deleted flare cannot reopen it. **Precedence (v7, new 4): the
+  acknowledged, so a fresh manifest envelope for a deleted flare cannot reopen it. **Precedence: the
   first manifest for a (contact, ID) fixes its class.** An existing class 0 index entry (an ordinary kind 5
   manifest) is never overridden by a later kind 9, and an existing `flares` record is never overridden by a later
   kind 5; the same order is used for the index, the suppression lookup and the restart, because the index and the
@@ -1605,9 +1546,9 @@ The engine consults it:
 - **`cached_response`**, which takes the route from the stored acceptance record, so a regenerated receipt is
   internet-only, also after deletion and a restart.
 
-The record lives in the engine snapshot, so the vault's `tomb.*` rows of version 3 are not used.
+The record lives in the engine snapshot, so the vault needs no `tomb.*` rows.
 
-**ID collision with an ordinary attachment (v7, new 4).** A kind 9 whose attachment ID is already held by an
+**ID collision with an ordinary attachment.** A kind 9 whose attachment ID is already held by an
 ordinary attachment **of the same contact** (the vault's lookup finds a row whose chat is the sender's, or the
 engine's index already has a class 0 entry for that contact and ID) is **not** a refused new flare. The vault
 returns `Collision` and the engine:
@@ -1627,7 +1568,7 @@ A genuinely refused new flare (policy off, store full, cap, share) is still `Ref
 record, so its late pieces are dropped as before. The precedence rule above makes the order of arrival irrelevant:
 a kind 5 manifest that follows a kind 9 for the same (contact, ID) is refused as a duplicate of the flare record.
 
-**Space is reserved, so nothing has to be evicted (new 2).** Every acknowledged envelope leaves a `texts`
+**Space is reserved, so nothing has to be evicted.** Every acknowledged envelope leaves a `texts`
 acceptance record until its wire expiry, whatever happens to the media. `Accepted` gains `attachment` (16
 bytes, for kind 5, 6 and 9) and `class`: `0` ordinary, `1` flare, `2` **unclassified piece**, all
 `#[serde(default)]`. The engine keeps an index from (contact, attachment ID) to the class named by that
@@ -1640,13 +1581,13 @@ or **2 if the index has none yet**.
   Past either limit, or past the shared budget, the piece is **refused without acknowledgement and without a
   record**; the sender retries until space returns or the envelope expires. This is the same behaviour as the
   existing "incoming text storage is full" refusal: an **unacknowledged** piece is retried by its sender, so the new
-  engine limits do not lose an ordinary piece. **The limit of that claim (new 7):** a piece that was acknowledged
+  engine limits do not lose an ordinary piece. **The limit of that claim:** a piece that was acknowledged
   and then arrives while the vault already holds 40 early rows is dropped quietly by `apply_event`, and an exact
   replay is answered from `cached_response` without replaying the piece event. That is a pre-existing limit of
   the ordinary early store. Flare adds pressure to the same 40 rows (an early flare piece is held there too) and
   reserves no space in it, so this spec promises nothing about ordinary early pieces surviving a flood of early
   pieces. Test 6.3.5 exercises the overflow and asserts the drop, not a guarantee.
-- **Control share (new 3):** the receipt of a class 1 or class 2 acceptance, first made or regenerated, is
+- **Control share:** the receipt of a class 1 or class 2 acceptance, first made or regenerated, is
   allowed only while `control_count() < 32`, whatever its route. Class 1 and class 2 receipt rows together can
   therefore never exceed 32 of the 64 control rows, and ordinary receipts keep at least 32. Past 32 the envelope is
   refused without acknowledgement and without a record (back-pressure; the sender retries). A receipt row already
@@ -1678,28 +1619,27 @@ exception). The piece is bounded as above, cannot be viewed, ages out of the ear
 purged at once if its manifest arrives refused.
 
 **Scope of deletion.** This deletes Yap's local copies and stops Yap sending. It cannot recall relay
-copies (encrypted events remain until the relay drops them) or a user's save or screenshot (owner
-decision 1).
+copies (encrypted events remain until the relay drops them) or a user's save or screenshot.
 
 ### 4.5 Other rules, including Enhanced security
 
-- **Lasts 24 hours**, as 4.4. Saving works as for nearby (owner decision, question 1).
+- **Lasts 24 hours**, as 4.4. Saving works as for nearby.
 - **Capture rule:** the same in-app camera, 2-minute rule, caption and re-encoding as nearby; the media
   passes the same two checks (section 3) before it is queued.
 - **Posting in both modes** creates two independent flares: a signed one for the mesh and a
-  `YEP1` kind `9` set for the friends, with the same media (owner decision).
-- **Replies exist only on friends' flares** (owner, Q9). The viewer of a friend's flare has a Reply
+  `YEP1` kind `9` set for the friends, with the same media.
+- **Replies exist only on friends' flares.** The viewer of a friend's flare has a Reply
   action that opens the ordinary chat with that friend, with nothing pre-filled that names the flare
-  (owner decision, question 15). A reply is an ordinary message on the ordinary route. A nearby flare has
+  A reply is an ordinary message on the ordinary route. A nearby flare has
   no reply action: its poster is a throwaway name with no route to answer.
 - **Notifications:** friends flares notify like a message from that friend, with the same lock-screen
-  privacy setting; the text never shows more than the message setting allows (owner decision, question 6).
+  privacy setting; the text never shows more than the message setting allows.
   Nearby flares never notify.
 - **The policy flag.** The host calls `flare_policy(allowed)` at start from the stored settings and on
   every change (1.9). The engine starts with `allowed = false` until it is told otherwise, so a message
   that arrives before the host has spoken is refused, not accepted. `allowed` is `flare_on and not
   enhanced`, where `flare_on` is the stored choice (Enhanced security never rewrites it, so when Enhanced
-  security is switched off, `allowed` follows the stored choice again: owner answer).
+  security is switched off, `allowed` follows the stored choice again).
 - **When `allowed` is false** (Flare switched off, Enhanced security on, or after "Hide me now"):
   posting is disabled; **pending sends** are cancelled (the fan-out job stops, unsent manifest and piece
   rows are removed, as 4.4 items 3 and 4; the poster's own copy is hidden or deleted as 4.4 says). The
@@ -1712,11 +1652,9 @@ decision 1).
   The acknowledgement reveals only that a message arrived, as any message does.
 - **Held friends flares** are deleted when Enhanced security is switched on or on "Hide me now", never
   restored. A plain Flare switch-off cancels sends still pending and **hides** held flares at once (`off_hidden`, host
-  copies dropped, 4.4); **when Flare is switched on again they are shown again if they have not expired** (owner
-  answer; 1.9). Cancelled sends are not restored. Enhanced security off returns Flare to the stored `flare_on`,
+  copies dropped, 4.4); **when Flare is switched on again they are shown again if they have not expired** (1.9). Cancelled sends are not restored. Enhanced security off returns Flare to the stored `flare_on`,
   nothing more.
-- **Groups:** not in scope. "All friends" and chosen friends mean paired contacts, never a group (owner,
-  question 13).
+- **Groups:** not in scope. "All friends" and chosen friends mean paired contacts, never a group.
 
 ### 4.6 What the relay learns
 
@@ -1739,6 +1677,8 @@ The relay never sees the key (inside the end-to-end session) or the media.
 ## 5. Where the code goes
 
 ### 5.1 New code (no protected files)
+
+The modules listed here are the design; [`flare/README.md`](../../flare/README.md) lists them as built.
 
 A **new Rust crate `flare/`** at the repository root, beside `core/`, `endpoint/`, `groups/`
 (its own `Cargo.toml`, as the other crates have, no shared workspace). Not in `core/`,
@@ -1763,7 +1703,7 @@ Plan stage 3 (capture, tab, viewer) is UI under the open files in `AGENTS.md` (`
 `YapApp.kt`, `res/`, and a new `FlareScreen.kt` and capture class), which are not protected,
 and works against a fake feed.
 
-### 5.2 The host contract and the minimum hook points (plan stage 4; owner's approval first)
+### 5.2 The host contract and the minimum hook points (stage 4; protected files)
 
 **The contract between the engine and the host** (what the native calls carry). One thread in the
 host, the **flare thread**, makes every call, so the engine needs no locks and every step in 1.5 is
@@ -1776,7 +1716,7 @@ key. `wall_ms` is `System.currentTimeMillis()` and is used only to judge `posted
 boot the list uses `mono_ms`). Header seconds are `u32`; comparisons convert with `u64::from(s) * 1000` and
 `checked_sub`, and a `wall_ms` that does not fit a `u32` of seconds refuses to post. A wall clock that moves
 backwards cannot shorten or lengthen any retention in a running process, because retention uses `mono_ms`.
-The one exception is the hidden-poster list after a reboot (1.8, accepted by the owner).
+The one exception is the hidden-poster list after a reboot (1.8).
 
 *Inputs to the engine:* `Settings(flare_on, enhanced, nearby_on, flags)` (the merged record above), `HideMeNow`, `LinkUp(link, transport)`,
 `LinkDown(link)`, `Frame(link, type, bytes)`, `Overload(link)`, `Written(link, frame, millis, ok)`,
@@ -1817,7 +1757,7 @@ drains before the frame queue. It holds **state, not a history of events**, so i
   reports keyed by frame ID (at most 4, one per credit, applied once and then removed). A record that the
   engine has finished (`LinkDown` consumed) is removed with its reports and its queued frames, and a late
   report for a handle the engine no longer knows is ignored, so credits return exactly once.
-- **`Settings` and `HideMeNow` keep the latest value and latch their actions (new 3, v6 new 1).** The record holds the
+- **`Settings` and `HideMeNow` keep the latest value and latch their actions.** The record holds the
   latest `(flare_on, enhanced, nearby_on)` and a set of **latched flags** that are only ever added to until the
   engine consumes the record. Each is set by the events named, **whether or not nearby mode or friends mode was
   active at the time**:
@@ -1865,7 +1805,7 @@ touching the screen.
 in the **process-wide runtime that already exists: `SecureModel.get()`**, which `MeshService` already
 keeps alive in the background. The two stored switches (`flare_on`, default on, and `enhanced`) live in
 the app's settings, are read at start, and are sent to the engine as `Settings` before the first link or
-message is handled. **Start-up sequence** (the one order, owner answer on Enhanced security): (1) the vault
+message is handled. **Start-up sequence** (the one order): (1) the vault
 opens, runs the vault's pre-recovery pass, then `Store::recover()`, then the flare reconciliation and expiry sweep (4.4, "Start-up order"); (2) the host reads the
 stored `flare_on`, `enhanced`, `nearby_on`, `internet_on` and the hidden-poster list; (3) it sends
 `HiddenLoad`, then `Settings`, and calls `flare_policy(allowed)` with `allowed = flare_on and not enhanced`
@@ -1881,7 +1821,7 @@ message handled. So:
 | File | Exact change | Exact reason |
 | --- | --- | --- |
 | `MeshHub.kt` (`MeshFrames`) | add constants 32 to 36 | the numbers must exist where the readers can see them |
-| `MeshHub.kt` (`readLoop`) | the receive order of 1.10: read the type before charging, three-way flare gate for 32 to 36, per-type length checks before allocation, streaming discard, bounded callback queue; all other types unchanged | today an unknown type closes the link and the message gate is charged before the type is read |
+| `MeshHub.kt` (`readLoop`) | the receive order of 1.10: read the type before charging, three-way flare gate for 32 to 36, per-type length checks before allocation, streaming discard, bounded callback queue; all other types unchanged | an unknown type otherwise closes the link and the message gate is charged before the type is read |
 | `MeshHub.kt` (`Peer`, `watch`) | the write token in place of `synchronized(output)`, the bounded per-peer message queue and drain (32 frames and 1 MiB a peer, 128 and 8 MiB in all), the per-peer flare queue and writer on a separate pool, pacing, `Written` and `Dropped` reports, `writeKind` and the 8-second flare watchdog (1.11) | message priority cannot come from a separate executor alone |
 | `LocalMesh.kt` | pass the flare callback and link up/down events through to `MeshHub` | `LocalMesh` builds `MeshHub` and owns the `record` callback |
 | `FlareGate.kt` (new file) | the per-link and phone-wide gate with its three verdicts | `FloodGuard.kt` stays untouched |
@@ -1894,27 +1834,26 @@ message handled. So:
 | `AndroidManifest.xml` | none expected: the camera permission is held for pairing | listed only "if capture needs a new permission" |
 | Tests in `android/app/src/test/` and `androidTest/` | existing ones unchanged; new ones added beside them; **new native and host tests** (`flare/` tests, a JNI round trip, host inspection tests) | AGENTS.md says existing tests must pass unchanged |
 
-### 5.3 Friends work item: protected files (separate approval)
+### 5.3 Friends work item: protected files
 
-No open owner question blocks this item. It needs the owner's approval for the protected files only. **Item A below is a separate approval and a separate piece of work.**
+These are the changes to protected files. Items A, B and B2 below are fixes and upkeep for ordinary attachments, separate from Flare.
 
 | File | Exact change | Reason |
 | --- | --- | --- |
 | `core/src/attachment.rs` | `check_flare_manifest` only; `Yam1::encode`, `decode` and every existing test unchanged | 4.1 |
 | `endpoint/src/engine.rs` | kind 9 receive and `send_flare`; the `Collision` outcome (own acceptance record kept, no `flares` record, no change to the index) and the first-manifest-wins precedence of 4.4; `is_data` gains 9; `route` and `flare` on `Pending`; `route` on `Accepted` and `NewOutbox`; route-aware `queue`, `cached_response`, `take_new_outbox`, `pending`; an expiry argument to `encrypt`; the `flares` record list (received flares only; live, hidden, `off_hidden`, deleted, refused; keyed by contact and attachment ID; kept to the wire expiry, also through `flare_reconcile`), the `class` and `attachment` fields of `Accepted`, the attachment-class index, and the shared 2,048 budget with the 1,024 and 128 unclassified limits; fan-out jobs with one scheduler; `flare_next`, `prune_flares`; no `messages.len() < 512` test for kind 9 and class 1 pieces on receive, and none in `send_flare` (4.1; ordinary and class 2 paths unchanged); the `control_count() < 32` test on the first receipt and in `cached_response` for every class 1 and class 2 acceptance, whatever the route (the route stays as made at creation); `flare_outcome`, and the `cancel_friends_sends`, `hide_friends` and `delete_friends` actions; the `flare_policy` flag (default false); the deletion list returned from `step` | 4.1 to 4.5 |
-| `endpoint/src/vault.rs` | `prepare_flare` (one call to `prepare_attachment`, chat `flare.own`); `admit_flare` (the lookup and precheck, share check, intent row, `admit`, the post-commit cleanup, the non-consuming read of the chat's early rows (`read_early`, deleted only in the snapshot's transaction), the fallible `write_flare_piece` with its own whole-file check, and the four outcomes `Admitted`, `Refused`, `Collision` and `Failed` of 4.4, called from `step` before the snapshot and view); `attachment_owner(id) -> Result<Option<Owner>>` (one query on `attachments` through the store's existing connection); the pre-recovery pass before `Store::recover`, covering `deleting`, `pending` and incomplete own rows **and every flare-owned attachment in `Publishing`, a `live` received flare included (v10)**, and setting the attachment row to `Deleting` through `Store::conn` (4.4 "Start-up order"); the runtime cleanup when a later piece's `finish` or `publish` returns `Err`; the own-copy rules of 4.3 (a friend's permanent failure skips that friend only, a capacity failure leaves the friend waiting, and neither touches the shared copy; the cancel-first deletion policy); the `delete_attachment` wrapper that sends flare IDs to the tracked cleanup; `prepare_attachment`'s `keep_on_failure` argument for `prepare_flare`; the tracked cleanup through the merged `Store::delete` (`cleanup_bytes` and the `deleting` state in `flare_items`, retried by the periodic sweep and at open, bytes counted once in the flare share, the flare row kept while the store's row exists); `outbox_internet` table; partition in `sync_outbox` and `outbox_keys` pass over both tables; `fill_pending` by route; `flare_items` table (`pending`, `live`, `deleting`, `hidden`, `off_hidden`, chat, manifest hash, `owned`, cleanup bytes), the `attachment_owner` ownership check (`Store::state` is not used for it), the intent row committed before `admit` and the matching-ownership sweep at open; `flare_reconcile`; the flare share of attachment slots and bytes (4.3) checked before the intent row; `flare_shown` on switch-on, for received and own rows (own `off_hidden` set at switch-off and cleared at switch-on after the sweep); early-row purge; `flare_pump`; deletion order in `step` and the `flare_gone` list; expiry and hidden checks in `attachment_get` | 4.1 to 4.4. The piece-ownership check is **not** in this table: it is item A. Flare needs no change to `attachments.rs` beyond the test-only hook below; items A and B are merged, B2 is separate and item C is retired |
-| `endpoint/src/attachments.rs` | **no production change for Flare** (the deletion list and the charge record are the vault's `flare_items` table; ownership uses the public `Store::conn` and deletion uses the public `Store::delete`; the flare share is counted by the vault). The pre-existing deletion weakness was item B, which is merged. **One test-only addition (v10, new 3; owner decision, 20 December 2026, v11 new 3):** a `#[cfg(test)]` switch that makes the store's rename (in `publish` and in `recover`'s `Publishing` branch) return an error while set, so test 6.3.16 can reach the recovery rename. **The owner has allowed it**: it is compiled out of every build that ships and changes no production code. It stands apart from item B, which is merged, and no other change to `attachments.rs` is covered by that answer | smaller than version 2's `flare_expiry` column |
+| `endpoint/src/vault.rs` | `prepare_flare` (one call to `prepare_attachment`, chat `flare.own`); `admit_flare` (the lookup and precheck, share check, intent row, `admit`, the post-commit cleanup, the non-consuming read of the chat's early rows (`read_early`, deleted only in the snapshot's transaction), the fallible `write_flare_piece` with its own whole-file check, and the four outcomes `Admitted`, `Refused`, `Collision` and `Failed` of 4.4, called from `step` before the snapshot and view); `attachment_owner(id) -> Result<Option<Owner>>` (one query on `attachments` through the store's existing connection); the pre-recovery pass before `Store::recover`, covering `deleting`, `pending` and incomplete own rows **and every flare-owned attachment in `Publishing`, a `live` received flare included**, and setting the attachment row to `Deleting` through `Store::conn` (4.4 "Start-up order"); the runtime cleanup when a later piece's `finish` or `publish` returns `Err`; the own-copy rules of 4.3 (a friend's permanent failure skips that friend only, a capacity failure leaves the friend waiting, and neither touches the shared copy; the cancel-first deletion policy); the `delete_attachment` wrapper that sends flare IDs to the tracked cleanup; `prepare_attachment`'s `keep_on_failure` argument for `prepare_flare`; the tracked cleanup through `Store::delete` (`cleanup_bytes` and the `deleting` state in `flare_items`, retried by the periodic sweep and at open, bytes counted once in the flare share, the flare row kept while the store's row exists); `outbox_internet` table; partition in `sync_outbox` and `outbox_keys` pass over both tables; `fill_pending` by route; `flare_items` table (`pending`, `live`, `deleting`, `hidden`, `off_hidden`, chat, manifest hash, `owned`, cleanup bytes), the `attachment_owner` ownership check (`Store::state` is not used for it), the intent row committed before `admit` and the matching-ownership sweep at open; `flare_reconcile`; the flare share of attachment slots and bytes (4.3) checked before the intent row; `flare_shown` on switch-on, for received and own rows (own `off_hidden` set at switch-off and cleared at switch-on after the sweep); early-row purge; `flare_pump`; deletion order in `step` and the `flare_gone` list; expiry and hidden checks in `attachment_get` | 4.1 to 4.4. The piece-ownership check is **not** in this table: it is item A. Flare needs no change to `attachments.rs` beyond the test-only hook below; items A and B are in place, B2 is separate and item C is retired |
+| `endpoint/src/attachments.rs` | **no production change for Flare** (the deletion list and the charge record are the vault's `flare_items` table; ownership uses the public `Store::conn` and deletion uses the public `Store::delete`; the flare share is counted by the vault). The pre-existing deletion weakness was item B, which is fixed. **One test-only addition:** a `#[cfg(test)]` switch that makes the store's rename (in `publish` and in `recover`'s `Publishing` branch) return an error while set, so test 6.3.16 can reach the recovery rename. It is compiled out of every build that ships and changes no production code. It stands apart from item B, and Flare needs no other change to `attachments.rs` | smaller than a separate `flare_expiry` column |
 | `SecureModel.kt` (`pump()`) | skip stamping and the mesh for `"route":"internet"` packets; the `flare_policy` call and `flare_pump` call (**placed before the `local.isEmpty() && !nostrOn` return in `pump()`**, as B2's tick must be, so expiry deletion also runs with no links and internet off while the app is awake); handle `flare_gone` and `flare_shown` before showing any view (viewer, decoded images, temporary files, generation check on retrievals) | 4.2, 4.4 and 4.5 |
 | `native/android/src` | pass `flare_policy`, `prepare_flare` and `flare_pump` through the existing operation path | 4.5 |
 
-**Item A: piece ownership in ordinary attachments. DONE: built and merged in `db24d6a` (v10, new 4).** It was a
-separate approval and a fix to a pre-existing problem, not a Flare feature. It is kept here as completed prerequisite
-coverage, and the friends work item depends on it. Before A, `apply_event` checked only that an attachment with the ID
+**Item A: piece ownership in ordinary attachments. Built.** It fixes a problem that was there before
+Flare, and friends flares depend on it. Before it, `apply_event` checked only that an attachment with the ID
 existed before `write_piece`; `write_piece` and `drain_early` did not compare the sending contact with the
 attachment's chat; and early pieces were held as `early.<id>.<offset>` with no contact. No cryptographic weakness was
 claimed.
 
-What the merged code does (`endpoint/src/vault.rs`, checked read-only):
+What the code does (`endpoint/src/vault.rs`):
 
 | Where | What it does now |
 | --- | --- |
@@ -1929,41 +1868,37 @@ What the merged code does (`endpoint/src/vault.rs`, checked read-only):
 never replace it with a member's contact ID. This is an existing event contract, not group governance. The Flare path
 keeps the same meaning (`write_flare_piece` and `read_early` take the same `chat`).
 
-**Item B: ordinary attachment deletion keeps both filenames. DONE: built and merged (`7413afc`, merge `afa3ef8`; v12, new 1).**
-It was a separate approval and a fix to a pre-existing problem, not a Flare feature. The earlier weakness (one name
+**Item B: ordinary attachment deletion keeps both filenames. Built.**
+It fixes a problem that was there before Flare. The earlier weakness (one name
 removed, unlink errors ignored, the charge released regardless, a failed publication rename leaving the staging file
-untracked) is gone. What the merged code does (`endpoint/src/attachments.rs`, checked read-only):
+untracked) is gone. What the code does (`endpoint/src/attachments.rs`):
 
 | Where | What it does now |
 | --- | --- |
 | `Store::delete` | commits the row as `Deleting` with a delete mark for each name (staging and final), tries **both**, counts only not-found as removed. Both gone: removes the row, the marks and the one charge in a single transaction and returns `Ok`. Otherwise returns `Err::Io` and keeps the row, the marks and the charge. A repeated call is safe |
 | `Store::recover` | first retries every `Deleting` row and every mark no row accounts for, and never stops start-up on a failure; its orphan walk treats every name in any row, and every surviving mark, as named; the charge is recounted from the rows that remain |
-| `Store::retry_deleting(&mut self) -> R<usize>` | public; at most 16 `Deleting` rows a call, in attachment-ID order after an in-memory cursor, wrapping; the cursor moves past every row attempted, so an obstructed row cannot hold the batch; returns how many remain. **Nothing in production calls it** |
+| `Store::retry_deleting(&mut self) -> R<usize>` | public; at most 16 `Deleting` rows a call, in attachment-ID order after an in-memory cursor, wrapping; the cursor moves past every row attempted, so an obstructed row cannot hold the batch; returns how many remain. Item B2 calls it |
 | `endpoint/tests/attachment_store.rs` | a failed unlink keeps marks and charge, by direct retry and by reopen; a failed publication rename then delete; bounded, fair `retry_deleting` |
 
 B changes neither `vault.rs`, `SecureModel.kt` nor the native bridge, and it promises retry **at open** and **when
 `retry_deleting` is called**, not periodic retry. Flare relies on this contract (4.4) and needs no further change to
 `attachments.rs` for it.
 
-**Item B2: the periodic caller of `Store::retry_deleting` (separate, small, owner approval needed; B is merged;
-not a dependency of Flare).** `Store::retry_deleting` exists, but nothing calls it; B2 supplies the caller.
+**Item B2: the periodic caller of `Store::retry_deleting`. Built**, as the vault operation
+`attachment_maintain`. Flare does not depend on it.
 
-There is **no existing vault maintenance to extend** (v10, new 4). The only `prune` is the engine's `State::prune`
-(`engine.rs:310`), which holds no attachment store, and `Vault::open` is the only place that runs `Store::recover`.
-B2 therefore adds a new, additive operation.
+It is its own operation: the engine's `State::prune` holds no attachment store, and `Vault::open` is the only place
+that runs `Store::recover`.
 
 | File | Exact change | Reason |
 | --- | --- | --- |
 | `endpoint/src/vault.rs` | a **new vault maintenance operation** (for example `maintain`), handled by `Vault::execute` under the serial step like any other operation. It calls `Store::retry_deleting` at most once a minute by the vault's own clock and ignores the result except to log a count. Nothing else runs in it | ordinary deletions that failed are retried while the app runs, not only at the next open |
-| `SecureModel.kt` (`pump()`) | call that operation from the existing three-second timer path **before** the `local.isEmpty() && !nostrOn` return (`pump()` returns there with no local links and internet off, and calls `pending` only when something is queued), so it runs with no queued packets and with transports off. It runs only while the process is alive, the endpoint is open and the host is awake (the timer at `SecureModel.kt:278-284` runs only `if (awake && initialized && !closed)`). It promises no progress while the app is stopped | today nothing runs the vault between messages |
-| `native/android/src` | **no change**: `lib.rs:104-109` already forwards any operation to `Vault::execute` | no new JNI entry point |
+| `SecureModel.kt` (`pump()`) | call that operation from the existing three-second timer path **before** the `local.isEmpty() && !nostrOn` return (`pump()` returns there with no local links and internet off, and calls `pending` only when something is queued), so it runs with no queued packets and with transports off. It runs only while the process is alive, the endpoint is open and the host is awake (the timer runs only `if (awake && initialized && !closed)`). It promises no progress while the app is stopped | today nothing runs the vault between messages |
+| `native/android/src` | **no change**: `lib.rs` already forwards any operation to `Vault::execute` | no new JNI entry point |
 | tests | with Flare absent: an initially failing unlink, the obstruction removed, **no reopen, no queued packet, no local link and internet off, run through the host and vault path rather than a direct call**, and the quota released only after both names are removed; **with more than 16 `Deleting` rows, the first batch permanently obstructed and a later row unblocked, successive ticks (no reopen) retry that later row within `ceil(n / 16)` ticks**; the once-a-minute limit holds across calls | proves the actual caller and its progress |
 
-B2 touches protected files and is not built until the owner approves it. Until it lands, ordinary deletion is retried
-only at open, and Flare's own sweep retries its own `deleting` rows.
-
-**Item C: retired (v12, new 1).** It proposed that `Store::recover`'s orphan walk skip an obstructed orphan so that one
-stuck file could not stop the app opening. With B merged the walk treats every name in any attachment row, and every
+**Item C: retired.** It proposed that `Store::recover`'s orphan walk skip an obstructed orphan so that one
+stuck file could not stop the app opening. With B in place the walk treats every name in any attachment row, and every
 surviving mark, as named, so an obstructed file of a `Deleting` row no longer stops open. The pre-recovery pass keeps
 every Flare file named by its row until both files are gone, so Flare creates no orphan. What would remain is an unmarked
 file in `files/` that no row names and that cannot be unlinked, which neither Flare nor B produces. That is an
@@ -1991,7 +1926,7 @@ Test vectors are fixed byte strings in the crate's tests, so another implementat
    last-chunk size (256,000 gives 16 chunks, last 10,240); chunks in order assemble and the hash
    matches. A raw chunking helper is also tested at 262,080 bytes (16 chunks, last 16,320), but
    the admission rule refuses a 256,001-byte clip header. A maximum flare is 256,404 bytes as wire records.
-6. State machine: one test per row of the table in 1.6, including the rows added in version 3 (an unsolicited
+6. State machine: one test per row of the table in 1.6, including (an unsolicited
    head or chunk in `none` and `D`, a head or chunk for a queued entry, an unknown status in every state, the
    no-strike clock rows against the strike `captured at` row), trailing chunks after `FLARE_STOP` within and
    beyond the allowance of 1.6 (a paced maximum clip with the `FLARE_STOP` delayed: chunks arriving on both sides of 5 seconds give no strike; the 18th frame, or one at 121 seconds, is a strike), a busy answer with a non-zero map, a busy back-off and the three-busy limit, and strikes:
@@ -2084,23 +2019,23 @@ Test vectors are fixed byte strings in the crate's tests, so another implementat
     closed while the engine is held up leave at most 24 records and 144 entries; a handle closed before its
     `LinkUp` was consumed never reaches the engine; a late `Written` for a finished handle is ignored and each
     credit returns once; a settings record with `clear_nearby` discards earlier-numbered queued
-    frames. **Latched transitions (new 3), each with the consumer held up, media, queued frames and a pending
+    frames. **Latched transitions, each with the consumer held up, media, queued frames and a pending
     inspection already present:** Flare off then on; nearby off then on; Enhanced on then off; "Hide me now"
     then Flare on; each leaves the clearing done (media, key, queued frames, cancelled and hidden state, hidden
     list as the table in 1.9 says), a new session, a stale `Inspected` ignored, the final value applied, and the
-    lane at its bound. Applying the merged record gives the same state as applying the changes one by one. **Cancellation (v6 new 1), with friends fan-out jobs and already encrypted pending rows queued, and with nearby messaging off as well as on:** Enhanced on then off; "Hide me now" then Flare on; Flare off then on. In each, every job and pending row is gone and none restarts after the final value is applied; the full endpoint state equals that of applying the changes one at a time.
+    lane at its bound. Applying the merged record gives the same state as applying the changes one by one. **Cancellation, with friends fan-out jobs and already encrypted pending rows queued, and with nearby messaging off as well as on:** Enhanced on then off; "Hide me now" then Flare on; Flare off then on. In each, every job and pending row is gone and none restarts after the final value is applied; the full endpoint state equals that of applying the changes one at a time.
 21. **Hidden-poster list:** `HiddenLoad` of a list with expired and live entries keeps only the live; a hide
     survives a simulated restart (`HiddenSave` then `HiddenLoad`) for its full 6 hours and ends at 6 hours;
-    the 256th and a 257th hide: the 257th drops the entry hidden longest ago and keeps all others; **hidden time (new 7):** a hide made at 12:00 with the wall
+    the 256th and a 257th hide: the 257th drops the entry hidden longest ago and keeps all others; **hidden time:** a hide made at 12:00 with the wall
     clock moved back to 10:00 at real 14:00 and the process restarted (same boot) still ends at real 18:00; repeated
     rollbacks and restarts do not move it; a forward jump does not end it early; after a simulated **reboot** the
     entry ends at its saved wall-clock end clamped to `now + 6 hours`, and the test records the actual elapsed time
-    and that the fallback may exceed 6 hours from the hide after a backward jump and end early after a forward jump (the owner-accepted behaviour; the expected result follows it and never goes beyond 6 hours from loading); "Hide me now" and Enhanced security
+    and that the fallback may exceed 6 hours from the hide after a backward jump and end early after a forward jump (the accepted behaviour; the expected result follows it and never goes beyond 6 hours from loading); "Hide me now" and Enhanced security
     save an empty list; only keys and times are in the saved list.
 
 Nothing here claims radio, battery, audit or anonymity results (`AGENTS.md`).
 
-### 6.2 Plan stage 4: mesh wiring (protected files; owner approval first)
+### 6.2 Plan stage 4: mesh wiring (protected files)
 
 1. **The existing mesh and message tests pass unchanged**, JVM and instrumented.
 2. With nearby mode inactive (Flare off, Enhanced on, or the nearby switch off) a phone receives types 32 to
@@ -2178,22 +2113,22 @@ Depends on attachments being as described in 4.1.
    unchanged `Yam1::decode` still refuses leftover bytes; `check_flare_manifest` field limits just in and
    just out (photo 102,400, clip 256,000, wrong MIME, thumbnail present, name present); all existing
    attachment encodings and tests unchanged; 256,064 encrypted bytes is 5 pieces.
-3. **Vault path end to end (v9, new 4):** prepare (one prepared file for many friends); receive admission through
+3. **Vault path end to end:** prepare (one prepared file for many friends); receive admission through
    `admit_flare` and `read_early` called from `Vault::step`, pieces out of order (some early, some late), publication
    through `write_flare_piece`, restart, and playback through `attachment_get` and the JNI, each on a flare. An
    **ordinary attachment control** goes through `apply_event` and `write_piece` as before and completes. Assert that
    a flare never reaches `apply_event`'s manifest arm, `write_piece` or the ordinary completion helper (the test
    fails if either is entered for a kind 9), and that the ordinary control never enters `admit_flare`.
-4. **Expiry and crash reconciliation** (4.4): **ownership (new 5):** an ordinary attachment, published and
+4. **Expiry and crash reconciliation** (4.4): **ownership:** an ordinary attachment, published and
    still receiving, with a reused ID in a kind 9 from the same contact (`Collision`) and from another contact (`Refused`) is refused with
    no intent row, and neither it, its file, its rows nor its quota change, including after a crash at the intent
    boundary, after `admit` returns `Duplicate`, and after a snapshot failure; recovery deletes a flare file only for
-   a row with the same chat and manifest hash. **Failure after commit (v6 new 2, v7 new 1 and 2):** fault injection makes `File::create` and then `sync_all` fail inside `Store::admit` after its commit; the vault looks with `attachment_owner`, cleans up the row it finds (same chat and manifest hash), and only then removes the intent row; where `Store::delete` returns `Err::Io` as well the intent row stays as `deleting` and the store row stays `Deleting` with its marks and charge; once the obstruction is removed and the store reopened, no attachment row, file, mark or quota charge survives, before and after the expiry; the precheck never deletes a foreign attachment. **Lookup failures (v7 new 1):** `attachment_owner` is made to return `Err` (a) at the precheck, (b) after an `admit` that committed its row and then failed, and (c) in the open sweep. In (a) no intent row is written, nothing is acknowledged and the outcome is `Failed`; in (b) the intent row stays, nothing is acknowledged and the sweep finishes the cleanup once the lookup works; in (c) the row is kept and retried. Reopen before and after the expiry: no foreign attachment, file or quota changes, no owned attachment loses its marker, and an existing row with a **different** chat or manifest hash is never deleted (the intent row alone is removed). **File removal (v7 new 2):** (i) a real unlink failure (the staging or final file is replaced by a non-empty directory of the same name so `remove_file` fails with an error other than not-found) during a flare deletion: `Store::delete` returns `Err::Io`, the store row stays `Deleting` with both marks and its charge, the `flare_items` row stays `deleting` with its bytes in the flare share, the vault removes and moves nothing, and the next sweep (which calls `Store::delete` again) or a reopen (`Store::recover`) finishes the store's deletion once the obstruction is removed, after which the flare row goes; (ii) a failed publication rename (fault after the final name is recorded) followed by deletion in the same process: `Store::delete` removes the staging file named in the row and nothing is left behind; (iii) a not-found name counts as removed (the store's rule); (iv) **bytes counted once (v12, new 1):** throughout (i) the flare share counts the attachment once (`cleanup_bytes`) and the store's counter keeps its charge, neither is released until both files are gone, and the two are never added. In every case, after the retries, neither a staging nor a final file is left that no row names, and no flare row is dropped while the store's row exists. **Reconciliation (new 6):** a live record with no row becomes
+   a row with the same chat and manifest hash. **Failure after commit:** fault injection makes `File::create` and then `sync_all` fail inside `Store::admit` after its commit; the vault looks with `attachment_owner`, cleans up the row it finds (same chat and manifest hash), and only then removes the intent row; where `Store::delete` returns `Err::Io` as well the intent row stays as `deleting` and the store row stays `Deleting` with its marks and charge; once the obstruction is removed and the store reopened, no attachment row, file, mark or quota charge survives, before and after the expiry; the precheck never deletes a foreign attachment. **Lookup failures:** `attachment_owner` is made to return `Err` (a) at the precheck, (b) after an `admit` that committed its row and then failed, and (c) in the open sweep. In (a) no intent row is written, nothing is acknowledged and the outcome is `Failed`; in (b) the intent row stays, nothing is acknowledged and the sweep finishes the cleanup once the lookup works; in (c) the row is kept and retried. Reopen before and after the expiry: no foreign attachment, file or quota changes, no owned attachment loses its marker, and an existing row with a **different** chat or manifest hash is never deleted (the intent row alone is removed). **File removal:** (i) a real unlink failure (the staging or final file is replaced by a non-empty directory of the same name so `remove_file` fails with an error other than not-found) during a flare deletion: `Store::delete` returns `Err::Io`, the store row stays `Deleting` with both marks and its charge, the `flare_items` row stays `deleting` with its bytes in the flare share, the vault removes and moves nothing, and the next sweep (which calls `Store::delete` again) or a reopen (`Store::recover`) finishes the store's deletion once the obstruction is removed, after which the flare row goes; (ii) a failed publication rename (fault after the final name is recorded) followed by deletion in the same process: `Store::delete` removes the staging file named in the row and nothing is left behind; (iii) a not-found name counts as removed (the store's rule); (iv) **bytes counted once:** throughout (i) the flare share counts the attachment once (`cleanup_bytes`) and the store's counter keeps its charge, neither is released until both files are gone, and the two are never added. In every case, after the retries, neither a staging nor a final file is left that no row names, and no flare row is dropped while the store's row exists. **Reconciliation:** a live record with no row becomes
    `deleted` or `refused`, keeps its wire expiry, and a previously unseen piece, a fresh manifest envelope and a
    regenerated receipt are still classified and routed (internet-only) before and after another restart.
    Crash injection after the intent row, `admit`, each
    `write_range`, `publish`, the snapshot commit and the `live` update, for a received flare, **and for the publish of
-   a later piece of a flare already `live` (v10, new 1; see 6.3.16 (e3))**, and after
+   a later piece of a flare already `live` (see 6.3.16 (e3))**, and after
    publication for `prepare_flare`; each is reopened after `E` and files, `flare_items` rows and quota are all gone, and the engine record is gone once the wire expiry has also passed (equal to `E` with aligned clocks, up to 5 minutes later with a poster clock ahead), with no file left that no row names, and a failed snapshot store rolls back
    the `pending` row and file; the envelope expiry equals `posted + 24 h` for every friend including one queued late;
    expiry during receiving (cancelled and deleted), during publication, across a restart after the expiry
@@ -2209,12 +2144,12 @@ Depends on attachments being as described in 4.1.
    its wire expiry (tested with a poster 5 minutes ahead, so wire expiry is 5 minutes after local `E`), and
    after eviction pressure (many refusals and 8-per-friend cap evictions) the same new piece and new manifest
    are still refused**; a piece before any manifest is held by the early store and gone within the hour, and
-   purged if its manifest is refused. **Unclassified pieces (new 2):** a day of 820 maximum clips whose
+   purged if its manifest is refused. **Unclassified pieces:** a day of 820 maximum clips whose
    manifests are all delayed (4,100 pieces) never takes more than 1,024 class 2 records phone-wide or 128 for
    one contact, the rest are refused unacknowledged and accepted after their manifests arrive; a late kind 5
    manifest moves its pieces to class 0 and frees budget; a late kind 9 manifest moves them to class 1 and is
    refused unacknowledged if the budget cannot hold it with them; the early store overflowing at 40 rows
-   does not change the engine count; **receipt route and class are different things (new 7):** a receipt made for a class 2 piece keeps route 0 after its manifest arrives, after a restart and on replay, while a piece that arrives after a known flare manifest gets route 1; reclassification changes only the acceptance class and the capacity test; **control share (new 3):** with manifests withheld, unknown pieces from many contacts stop being accepted at `control_count() = 32`, and regenerated class 2 receipts stop there too, before and after reclassification to class 1 and to class 0 and across a restart, while an ordinary message still gets its receipt; **early-store limit (new 7):** with 40 early rows held, one more acknowledged piece is dropped and its replay does not restore it (asserted as the pre-existing limit, not a guarantee);
+   does not change the engine count; **receipt route and class are different things:** a receipt made for a class 2 piece keeps route 0 after its manifest arrives, after a restart and on replay, while a piece that arrives after a known flare manifest gets route 1; reclassification changes only the acceptance class and the capacity test; **control share:** with manifests withheld, unknown pieces from many contacts stop being accepted at `control_count() = 32`, and regenerated class 2 receipts stop there too, before and after reclassification to class 1 and to class 0 and across a restart, while an ordinary message still gets its receipt; **early-store limit:** with 40 early rows held, one more acknowledged piece is dropped and its replay does not restore it (asserted as the pre-existing limit, not a guarantee);
    ordinary messages keep 2,048 records while incoming flares, unknown pieces and the 2,048 budget are full;
    received flares at the budget while own posts are made (own posts add no record).
 6. **Policy:** with `flare_policy(false)`, a kind 9 is acknowledged and not stored, a **`refused` flare record is kept** to its wire expiry (so late pieces and a fresh manifest are still refused), there is no event and nothing viewable, and an **ordinary attachment whose piece arrives before its manifest is completed
@@ -2222,23 +2157,23 @@ Depends on attachments being as described in 4.1.
    called `flare_policy` the engine refuses kind 9. Enhanced on: posting disabled, pending sends cancelled,
    held flares deleted, nothing restored when it is switched off, **and Flare back on if the stored `flare_on`
    was on (off if it was off)**. Flare switched off by the user: pending sends cancelled, held flares hidden
-   at once (`off_hidden`) and **shown again when Flare is switched on if not yet expired** (owner answer); tested for
+   at once (`off_hidden`) and **shown again when Flare is switched on if not yet expired**; tested for
    off then on, off then restart then on, expiry while off (swept, never shown), a flare hidden individually
    before the switch-off (stays hidden), a flare still being received at switch-off (deleted, not shown),
-   cancelled sends (stay cancelled) and Enhanced security (deletes held flares; nothing shown afterwards). **Own copies (new 6):** a completed own post and a cancelled own send are each hidden at switch-off and shown again at switch-on, across off then on, off then restart then on, expiry while off (swept, not shown), Enhanced security and "Hide me now" (deleted, not shown), and an individually hidden own post (stays hidden); an own row whose fan-out job has already finished is restored too, and no job or unsent row comes back.
+   cancelled sends (stay cancelled) and Enhanced security (deletes held flares; nothing shown afterwards). **Own copies:** a completed own post and a cancelled own send are each hidden at switch-off and shown again at switch-on, across off then on, off then restart then on, expiry while off (swept, not shown), Enhanced security and "Hide me now" (deleted, not shown), and an individually hidden own post (stays hidden); an own row whose fan-out job has already finished is restored too, and no job or unsent row comes back.
 7. **Fan-out:** 64 friends, the first 37 offline and the rest online: the later friends receive within the
    10-minute hold of the first wave; friends flares never hold more than 224 data rows; the history stays
    under 512 with no flare rows; incoming flares stop being accepted at `control_count() = 32` while ordinary
    receipts still fit; one friend failing does not stop the others; a friend skipped for a permanent failure
-   is counted; **capacity is not failure (v10, new 2):** with the outgoing data rows filled by ordinary messages so that
+   is counted; **capacity is not failure:** with the outgoing data rows filled by ordinary messages so that
    a friend's rows no longer fit, that friend stays *waiting* (not *skipped*), their staged rows are rolled back, the
    shared source, own row and quota charge are untouched, and no cleanup runs; when receipts free rows the friend is
-   queued and completes, also with a restart between the two; **full history (v11, new 1):** with 512 delivered
+   queued and completes, also with a restart between the two; **full history:** with 512 delivered
    ordinary messages and an empty outbox, a flare is queued for every friend and completes, no ordinary message is
    deleted, a kind 9 and a known-flare kind 6 piece are accepted and receipted on the receiving side, while an
    early (class 2) piece and an ordinary attachment piece are still refused by today's check; with the outbox
    genuinely full the friend waits and resumes when receipts free rows, also across a restart; a friend still not started 2 hours after posting is
-   marked "not sent"; **shared source (v9, new 2):** friend A succeeds, friend B's send fails and friend C is still *waiting*:
+   marked "not sent"; **shared source:** friend A succeeds, friend B's send fails and friend C is still *waiting*:
    B is *skipped*, C is sent from the same file, the own row stays `live`, the file and its quota charge are
    untouched, and the poster can still view the own copy and have it restored by a Flare switch-on, also across a
    restart between scheduling turns, until `E`; cancel removes unsent rows only; a fifth unfinished job is refused; **four jobs of 64 friends
@@ -2254,20 +2189,20 @@ Depends on attachments being as described in 4.1.
    each close an open viewer, drop decoded images and temporary files, and ignore a retrieval that was in
    flight (its late success is deleted, not shown), before the screen reports done; a viewer open at `E` is
    closed at `E`.
-10. **Attachment share (new 8):** with 32 incomplete flares on the phone (and separately 4 from one friend), an
+10. **Attachment share:** with 32 incomplete flares on the phone (and separately 4 from one friend), an
    ordinary attachment is prepared, received and sent normally and no ordinary file is deleted; with ordinary
    attachments filling the slots, a flare is refused as "no room" and acknowledged; the flare byte share of one
    quarter of the limit holds for received and own flares, incomplete and held, and ordinary attachments keep
    three quarters.
 11. Upload counts follow `1 + ceil(encrypted size / 61,440)` per friend. Upload bytes are reported as
    measured figures, not asserted.
-12. **Piece ownership (item A, done and merged in `db24d6a`; these tests exist in `vault.rs` and are kept as the completed prerequisite list; runs without Flare):** an ordinary attachment from contact X receiving pieces: (a) pieces from X after the manifest are written, and the same bytes from contact Y with the same ID are refused and change nothing; (b) pieces from X **before** the manifest are held as early rows under X and drained when X's manifest arrives, while pieces from Y before X's manifest are held under Y, are not drained into X's attachment, and are dropped if Y's own manifest never comes; (c) a manifest from Y with the same ID is refused by the existing duplicate check and does not drain X's rows; (d) each case again with a restart between every step; (e) early rows in the old form (no chat) are deleted at open and never drained; (f) the 40-row limit and the one-hour keep still hold; (g) **group regression:** a group attachment, whose event `contact` field carries the group chat ID, receives its pieces before and after its manifest through the same helper and completes, and a piece from another group chat or contact with the same ID is refused; the key and the stored chat use the field's value unchanged; (h) a failed read of the stored chat (an `Err`) writes nothing and drops the piece without deleting anything.
+12. **Piece ownership (item A; these tests exist in `vault.rs`; runs without Flare):** an ordinary attachment from contact X receiving pieces: (a) pieces from X after the manifest are written, and the same bytes from contact Y with the same ID are refused and change nothing; (b) pieces from X **before** the manifest are held as early rows under X and drained when X's manifest arrives, while pieces from Y before X's manifest are held under Y, are not drained into X's attachment, and are dropped if Y's own manifest never comes; (c) a manifest from Y with the same ID is refused by the existing duplicate check and does not drain X's rows; (d) each case again with a restart between every step; (e) early rows in the old form (no chat) are deleted at open and never drained; (f) the 40-row limit and the one-hour keep still hold; (g) **group regression:** a group attachment, whose event `contact` field carries the group chat ID, receives its pieces before and after its manifest through the same helper and completes, and a piece from another group chat or contact with the same ID is refused; the key and the stored chat use the field's value unchanged; (h) a failed read of the stored chat (an `Err`) writes nothing and drops the piece without deleting anything.
 
-13. **Cleanup against the merged store (v7 new 2, v12 new 1):** covered with 6.3.4 and 6.3.16. The merged item B tests (`endpoint/tests/attachment_store.rs`: a failed unlink and a failed publication rename then delete, each retried by a direct `Store::retry_deleting` call and by reopen, and the bounded, fair retry of 40 `Deleting` rows with the first 16 obstructed) cover the store on **ordinary** attachments and are not repeated. Flare's runs assert that the vault agrees with that contract: an `Err::Io` leaves the store row, marks and charge and the flare row `deleting`; `Ok` has released the store's charge before the flare row goes; no untracked file and no early release of either count. Periodic retry through `retry_deleting` is tested only under item B2, because no production caller exists; Flare's own sweep is tested here.
-14. **Early-piece drain at admission (v7 new 3):** with Flare on and no other change: (a) all 5 pieces of a maximum clip arrive before the manifest, then the manifest: the flare is admitted, drained, published and viewable after the view, and the early rows are gone; (b) mixed order (2 pieces early, the manifest, 3 pieces late); (c) the drain completes the file during `admit_flare` and the process restarts before the snapshot stores, so the open sweep removes the half-admitted file with the intent row still in force and no unmarked file, **the early rows are still present**, and the retried manifest drains them again and the flare completes and publishes **with no new piece event**; (d) a storage error injected on the third of five drained pieces (after two succeeded) returns `Failed`, acknowledges nothing, leaves all five early rows, and the retried manifest is admitted cleanly with no leftover file or quota and completes from the same rows; (d2) `publish` succeeds and the snapshot commit then fails: the same result; (d3) a write error from `write_flare_piece` is distinguished from `Dropped` and from `WholeFileFailed` in the returned result; (e) the drain completes a file that fails the whole-file check, or the flare's `E` has passed: the outcome is `Refused`, the file is cleaned up, the record is `refused`, that chat's early rows for the ID are purged; (f) a refused manifest (policy off, cap, share, no room) purges only that chat's early rows; (g) in every case a **second chat's early rows with the same ID are untouched**, are not drained into the first chat's flare and age out normally; (h) an exact replay of an acknowledged piece does not recreate the piece event, so the order tests above are the only route to completion.
-15. **ID collision with an ordinary attachment (v7 new 4):** an ordinary kind 5 manifest from contact X with ID I, one piece, then a kind 9 from X with the same ID I, then the remaining pieces: the kind 9 is acknowledged (its own record class 1, route 1, internet-only receipt) and no `flares` record and no flare intent exist; the ordinary attachment completes and publishes normally, its file, rows and quota unchanged by the collision, before and after a restart between each step; no ownership transfer. The same sequence with the kind 9 arriving **before** the ordinary manifest is refused as a duplicate by the flare record (first manifest wins), also after a restart. Repeat with the kind 9 from another contact Y: it is `Refused` with a record under Y's key, X's remaining pieces still complete, and Y's pieces for the ID are dropped. Also: the index entry is expired but the attachment is still held: the vault's lookup gives `Collision`, with the same result. Known deleted-flare suppression tests (6.3.5) still pass.
-16. **Start-up order and resumable cleanup (v8 new 1 and 2, v9 new 1, v10 new 1 and 3):** (a) an outstanding unlink failure (the staging or final name replaced by a non-empty directory) during a flare deletion, so `Store::delete` returned `Err::Io` and the store row is `Deleting`: reopen **while the obstruction remains**, repeatedly; each open completes, ordinary messaging works, the flare is unavailable, the flare row stays `deleting` with its bytes in the flare share, the store row, both marks and the store charge are unchanged and no file is moved, and once the obstruction is removed the next open or sweep ends the store's deletion (both files, row, marks and charge) and then the flare row and its `cleanup_bytes`; (b) an `Err::Db` from the call, or a failed `attachment_owner`, is not taken for an unlink failure or for absence: the flare row, the store row and the charge are kept and nothing is moved or released; an injected `Err::NoSuchAttachment` is re-checked with `attachment_owner` and ends the flare row only if that now returns no row; (c) crash injection after each of cleanup steps 2, 3 and 4. For **step 3 with a genuinely successful deletion** (no obstruction; crash immediately after `Store::delete` returns `Ok`, before the flare row is removed), reopen: the `deleting` row has no attachment row, `Store::delete` is skipped, no file work is done, the flare row goes and `cleanup_bytes` is released, and the store holds no row, mark or charge. For **step 3 with an unlink failure** (crash after `Store::delete` returns `Err::Io`), reopen with the obstruction still there and then without it: the first open keeps the flare row `deleting` and the store row, marks and charge, the second ends the store's deletion and then the flare row. After step 2 and after step 4 each repeat the same; at no point is the flare share below the bytes the store still charges for the same attachment; (d) a lookup `Err` during the repeat keeps the flare row and the charge; a different current owner for the ID is never deleted: the flare row alone is removed and its `cleanup_bytes` released; **(e) interrupted publication (v9, new 1):** for a received flare and, separately, for `prepare_flare`, process death (i) immediately after `PublishRowCommitted` (final name recorded, nothing renamed) and (ii) after a publication rename error, before any cleanup began; each reopened **with the fault still active** (see (e2) for the fixtures): open succeeds, the pass has saved the charge and set the attachment row `Deleting`, `Store::recover` removes both files and then the row, marks and charge, ordinary messaging works, and with an obstruction (the directory fixture) the row, marks and charge stay across repeated opens until it is removed; **early rows for the ID are still present** and the retried manifest drains them again; an ordinary attachment in the same database is untouched and an ordinary attachment mid-publication still recovers as before. **(e2) Fixtures (v10, new 3):** (i) *directory fixture*: the final name is occupied by a non-empty directory. This tests unlink failure, the retained store row and repeated opens, and nothing about the recovery rename (recovery sees the final name and marks the row `Published`); (ii) *rename-failure fixture*: the final name is **absent**, the staging file is **present**, and the test-only fault of 5.3 makes the store's rename fail, so recovery really calls `fs::rename`. **Control:** the unchanged store with no pass fails `Vault::open` with the "attachment recovery" error at that rename. With the pass: before `Store::recover` the attachment row is `Deleting` (or gone), open succeeds, ordinary messaging works, no file is recreated, and cleanup completes where removal is possible. Run (ii) for a pending received flare, for an incomplete own preparation, and for **(e3) the live later-piece case (v10, new 1):** the manifest arrives first and the flare goes `live` and `Receiving` with some pieces; later pieces arrive; the last one is made to die at `PublishRowCommitted`, and separately to fail its rename; reopen with the fault still active in each of **three explicit clock cases (v11, new 2)**, `E` the local expiry and `W` the wire expiry (4.4; the envelope check `header.expires_ms > now` runs before the acceptance cache): **(1) `now < E`** (poster clock aligned): open succeeds, selector (d) has saved the charge, the row is `deleting` and then gone, the engine record is `deleted` with both expiries kept, a late piece and a fresh manifest for the ID are acknowledged and dropped, no file is recreated, and a healthy `live` flare and an ordinary attachment beside it are untouched; **(2) `E <= now < W`**, which exists only with a poster clock up to five minutes ahead (`E = now_at_receipt + 24 h`, `W` later): the same suppression holds and the media stays unavailable, the record and acknowledgements as in (1); **(3) `now >= W`**: the record and its acceptance entries are removed at `W`, a late piece and a fresh manifest are refused by the envelope check **without acknowledgement and without a vault event**, and nothing is recreated. Case (2) uses its own fixture (poster five minutes ahead) and is not asserted for an aligned clock. Suppression retention is not extended and the envelope check is not weakened to fit these cases. The same failure **without a restart** (a later piece whose `publish` returns `Err`) runs the tracked cleanup in the same step and reports the ID in `flare_gone`. No part of (e2) or (e3) needs C (retired); they run against merged B. The owner has allowed the test-only fault (5.3), so the control and every rename-failure case of (ii) and (e3) are **required**, not optional; (f) crash between the pass's steps 2 and 3 (charge saved, attachment row not yet `Deleting`): the next open finishes it; (g) a file that nothing can remove (the directory fixture, with every removal failing): open **succeeds**, because the store keeps the row `Deleting` with its marks and its orphan walk skips the named file; the row, marks and charge stay and nothing is released, and a later open removes them once the obstruction is gone. An unnamed, unmarked obstructed file is not produced by Flare and is not tested; (h) an `attachment_owner` `Err` and a different owner leave the attachment row and its files alone. None of these needs C (retired); they run against merged B.
-17. **Helper deletions (v8 new 4):** (a) late-piece whole-file failure: the last piece of a flare fails the whole-file check, with an unlink failure injected: `Store::finish` deletes no attachment row, the vault's tracked cleanup calls `Store::delete`, which returns `Err::Io`; the store row stays `Deleting` with both marks and its charge, the flare row stays `deleting` and its bytes stay counted, in the same process and after a restart, and once the obstruction is removed the next sweep or open ends both and releases each count once; (b) own preparation failure with an unlink obstruction, the same states, and (c) with a failed publication rename (staging name and new final name both in the row): `prepare_flare` leaves the row, the cleanup calls `Store::delete`, which tries both names (removing both on success, or keeping the `Deleting` row and marks under an obstruction), with no file left that no row names; (d) **a failed `send_flare` for one friend runs no cleanup (v9, new 2, v10, new 2, v11, new 1):** a permanent failure leaves the own row, file and charge, marks only that friend *skipped*, and a capacity failure (including the outbox full while history is also full) marks nobody and leaves them *waiting*; a full history alone causes neither; and later friends are sent from the same file; the tracked cleanup runs after `prepare_flare` only for an **abandoned creation** (a crash or failure before the row is `live`, rolled back at once or at open) and for the own-copy deletion policy (expiry, individual delete, "Hide me now", Enhanced security), where the job is cancelled first so a waiting friend never reads a removed file; (e) every `Store::delete` call in `vault.rs` is checked to go through `delete_attachment`, and a flare ID passed to it runs the tracked cleanup while an ordinary ID behaves as before; (f) these run against the merged store (item B) and need no further store change.
+13. **Cleanup against the merged store:** covered with 6.3.4 and 6.3.16. The item B tests (`endpoint/tests/attachment_store.rs`: a failed unlink and a failed publication rename then delete, each retried by a direct `Store::retry_deleting` call and by reopen, and the bounded, fair retry of 40 `Deleting` rows with the first 16 obstructed) cover the store on **ordinary** attachments and are not repeated. Flare's runs assert that the vault agrees with that contract: an `Err::Io` leaves the store row, marks and charge and the flare row `deleting`; `Ok` has released the store's charge before the flare row goes; no untracked file and no early release of either count. Periodic retry through `retry_deleting` is tested under item B2; Flare's own sweep is tested here.
+14. **Early-piece drain at admission:** with Flare on and no other change: (a) all 5 pieces of a maximum clip arrive before the manifest, then the manifest: the flare is admitted, drained, published and viewable after the view, and the early rows are gone; (b) mixed order (2 pieces early, the manifest, 3 pieces late); (c) the drain completes the file during `admit_flare` and the process restarts before the snapshot stores, so the open sweep removes the half-admitted file with the intent row still in force and no unmarked file, **the early rows are still present**, and the retried manifest drains them again and the flare completes and publishes **with no new piece event**; (d) a storage error injected on the third of five drained pieces (after two succeeded) returns `Failed`, acknowledges nothing, leaves all five early rows, and the retried manifest is admitted cleanly with no leftover file or quota and completes from the same rows; (d2) `publish` succeeds and the snapshot commit then fails: the same result; (d3) a write error from `write_flare_piece` is distinguished from `Dropped` and from `WholeFileFailed` in the returned result; (e) the drain completes a file that fails the whole-file check, or the flare's `E` has passed: the outcome is `Refused`, the file is cleaned up, the record is `refused`, that chat's early rows for the ID are purged; (f) a refused manifest (policy off, cap, share, no room) purges only that chat's early rows; (g) in every case a **second chat's early rows with the same ID are untouched**, are not drained into the first chat's flare and age out normally; (h) an exact replay of an acknowledged piece does not recreate the piece event, so the order tests above are the only route to completion.
+15. **ID collision with an ordinary attachment:** an ordinary kind 5 manifest from contact X with ID I, one piece, then a kind 9 from X with the same ID I, then the remaining pieces: the kind 9 is acknowledged (its own record class 1, route 1, internet-only receipt) and no `flares` record and no flare intent exist; the ordinary attachment completes and publishes normally, its file, rows and quota unchanged by the collision, before and after a restart between each step; no ownership transfer. The same sequence with the kind 9 arriving **before** the ordinary manifest is refused as a duplicate by the flare record (first manifest wins), also after a restart. Repeat with the kind 9 from another contact Y: it is `Refused` with a record under Y's key, X's remaining pieces still complete, and Y's pieces for the ID are dropped. Also: the index entry is expired but the attachment is still held: the vault's lookup gives `Collision`, with the same result. Known deleted-flare suppression tests (6.3.5) still pass.
+16. **Start-up order and resumable cleanup:** (a) an outstanding unlink failure (the staging or final name replaced by a non-empty directory) during a flare deletion, so `Store::delete` returned `Err::Io` and the store row is `Deleting`: reopen **while the obstruction remains**, repeatedly; each open completes, ordinary messaging works, the flare is unavailable, the flare row stays `deleting` with its bytes in the flare share, the store row, both marks and the store charge are unchanged and no file is moved, and once the obstruction is removed the next open or sweep ends the store's deletion (both files, row, marks and charge) and then the flare row and its `cleanup_bytes`; (b) an `Err::Db` from the call, or a failed `attachment_owner`, is not taken for an unlink failure or for absence: the flare row, the store row and the charge are kept and nothing is moved or released; an injected `Err::NoSuchAttachment` is re-checked with `attachment_owner` and ends the flare row only if that now returns no row; (c) crash injection after each of cleanup steps 2, 3 and 4. For **step 3 with a genuinely successful deletion** (no obstruction; crash immediately after `Store::delete` returns `Ok`, before the flare row is removed), reopen: the `deleting` row has no attachment row, `Store::delete` is skipped, no file work is done, the flare row goes and `cleanup_bytes` is released, and the store holds no row, mark or charge. For **step 3 with an unlink failure** (crash after `Store::delete` returns `Err::Io`), reopen with the obstruction still there and then without it: the first open keeps the flare row `deleting` and the store row, marks and charge, the second ends the store's deletion and then the flare row. After step 2 and after step 4 each repeat the same; at no point is the flare share below the bytes the store still charges for the same attachment; (d) a lookup `Err` during the repeat keeps the flare row and the charge; a different current owner for the ID is never deleted: the flare row alone is removed and its `cleanup_bytes` released; **(e) interrupted publication:** for a received flare and, separately, for `prepare_flare`, process death (i) immediately after `PublishRowCommitted` (final name recorded, nothing renamed) and (ii) after a publication rename error, before any cleanup began; each reopened **with the fault still active** (see (e2) for the fixtures): open succeeds, the pass has saved the charge and set the attachment row `Deleting`, `Store::recover` removes both files and then the row, marks and charge, ordinary messaging works, and with an obstruction (the directory fixture) the row, marks and charge stay across repeated opens until it is removed; **early rows for the ID are still present** and the retried manifest drains them again; an ordinary attachment in the same database is untouched and an ordinary attachment mid-publication still recovers as before. **(e2) Fixtures:** (i) *directory fixture*: the final name is occupied by a non-empty directory. This tests unlink failure, the retained store row and repeated opens, and nothing about the recovery rename (recovery sees the final name and marks the row `Published`); (ii) *rename-failure fixture*: the final name is **absent**, the staging file is **present**, and the test-only fault of 5.3 makes the store's rename fail, so recovery really calls `fs::rename`. **Control:** the unchanged store with no pass fails `Vault::open` with the "attachment recovery" error at that rename. With the pass: before `Store::recover` the attachment row is `Deleting` (or gone), open succeeds, ordinary messaging works, no file is recreated, and cleanup completes where removal is possible. Run (ii) for a pending received flare, for an incomplete own preparation, and for **(e3) the live later-piece case:** the manifest arrives first and the flare goes `live` and `Receiving` with some pieces; later pieces arrive; the last one is made to die at `PublishRowCommitted`, and separately to fail its rename; reopen with the fault still active in each of **three explicit clock cases**, `E` the local expiry and `W` the wire expiry (4.4; the envelope check `header.expires_ms > now` runs before the acceptance cache): **(1) `now < E`** (poster clock aligned): open succeeds, selector (d) has saved the charge, the row is `deleting` and then gone, the engine record is `deleted` with both expiries kept, a late piece and a fresh manifest for the ID are acknowledged and dropped, no file is recreated, and a healthy `live` flare and an ordinary attachment beside it are untouched; **(2) `E <= now < W`**, which exists only with a poster clock up to five minutes ahead (`E = now_at_receipt + 24 h`, `W` later): the same suppression holds and the media stays unavailable, the record and acknowledgements as in (1); **(3) `now >= W`**: the record and its acceptance entries are removed at `W`, a late piece and a fresh manifest are refused by the envelope check **without acknowledgement and without a vault event**, and nothing is recreated. Case (2) uses its own fixture (poster five minutes ahead) and is not asserted for an aligned clock. Suppression retention is not extended and the envelope check is not weakened to fit these cases. The same failure **without a restart** (a later piece whose `publish` returns `Err`) runs the tracked cleanup in the same step and reports the ID in `flare_gone`. No part of (e2) or (e3) needs C (retired); they run against item B. The test-only fault (5.3) exists, so the control and every rename-failure case of (ii) and (e3) are **required**, not optional; (f) crash between the pass's steps 2 and 3 (charge saved, attachment row not yet `Deleting`): the next open finishes it; (g) a file that nothing can remove (the directory fixture, with every removal failing): open **succeeds**, because the store keeps the row `Deleting` with its marks and its orphan walk skips the named file; the row, marks and charge stay and nothing is released, and a later open removes them once the obstruction is gone. An unnamed, unmarked obstructed file is not produced by Flare and is not tested; (h) an `attachment_owner` `Err` and a different owner leave the attachment row and its files alone. None of these needs C (retired); they run against item B.
+17. **Helper deletions:** (a) late-piece whole-file failure: the last piece of a flare fails the whole-file check, with an unlink failure injected: `Store::finish` deletes no attachment row, the vault's tracked cleanup calls `Store::delete`, which returns `Err::Io`; the store row stays `Deleting` with both marks and its charge, the flare row stays `deleting` and its bytes stay counted, in the same process and after a restart, and once the obstruction is removed the next sweep or open ends both and releases each count once; (b) own preparation failure with an unlink obstruction, the same states, and (c) with a failed publication rename (staging name and new final name both in the row): `prepare_flare` leaves the row, the cleanup calls `Store::delete`, which tries both names (removing both on success, or keeping the `Deleting` row and marks under an obstruction), with no file left that no row names; (d) **a failed `send_flare` for one friend runs no cleanup:** a permanent failure leaves the own row, file and charge, marks only that friend *skipped*, and a capacity failure (including the outbox full while history is also full) marks nobody and leaves them *waiting*; a full history alone causes neither; and later friends are sent from the same file; the tracked cleanup runs after `prepare_flare` only for an **abandoned creation** (a crash or failure before the row is `live`, rolled back at once or at open) and for the own-copy deletion policy (expiry, individual delete, "Hide me now", Enhanced security), where the job is cancelled first so a waiting friend never reads a removed file; (e) every `Store::delete` call in `vault.rs` is checked to go through `delete_attachment`, and a flare ID passed to it runs the tracked cleanup while an ordinary ID behaves as before; (f) these run against the store with item B and need no further store change.
 
 ### 6.4 Plan stage 3: capture and encoders (UI files)
 
@@ -2278,20 +2213,17 @@ Depends on attachments being as described in 4.1.
    the pixels and absent from every header and manifest field; the size ceilings apply after it is drawn.
 3. Old or gallery images are refused; metadata is gone.
 
-## 7. Open questions for the owner, each with a recommended answer
+## 7. Open questions
 
-One question remains. **No rule in this document depends on the answer**; the text says which existing
-owner rule stands until it is answered. (The reboot rule for hidden posters and the test-only rename fault were
-answered on 20 December 2026 and are recorded as owner decisions in 1.8 and 5.3.)
+One question remains. **No rule in this document depends on the answer.**
 
-| # | Question | Recommended answer |
+| # | Question | Suggested answer |
 | --- | --- | --- |
-| 1 | **Clip captions need a decode and encode pass** (section 3), which is more heat and time than a caption on a photo. If the three-phone check shows it too slow or too hot, may captions on clips be dropped while photos keep them? Until then captions stay on both, as decided (Q9) | **Yes, as a fallback only** if the measured cost is bad; otherwise keep captions on both, as you decided |
+| 1 | **Clip captions need a decode and encode pass** (section 3), which is more heat and time than a caption on a photo. If the three-phone check shows it too slow or too hot, should captions on clips be dropped while photos keep them? Until then captions stay on both | **Yes, as a fallback only** if the measured cost is bad; otherwise keep captions on both |
 
 ## 8. What this spec does not do
 
-It does not choose or add any codec, change any code, claim any measurement on a phone,
-claim an audit, a cryptographic review or anonymity. It does not alter the nearby messaging
-system. It does not decide any cryptographic policy as final: the signature, the header, the flare
-ID and the throwaway key are proposals for review, and every one needs that review before stage 2 code.
-The outside reviews of versions 1 to 6 did not assess cryptography either.
+It adds no codec and claims no measurement on a phone, audit, cryptographic review or anonymity. It
+does not change how nearby messaging treats messages. It does not settle any cryptographic policy:
+the signature, the header, the flare ID and the throwaway key are proposals, and every one needs a
+cryptographic review. Flare stays in debug builds until then.
