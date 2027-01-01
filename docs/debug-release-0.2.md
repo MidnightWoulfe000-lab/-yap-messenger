@@ -1,53 +1,25 @@
-# Yap 0.2.0 debug
+# Yap debug builds: installing and limits
 
-This Android build integrates experimental encrypted one-to-one messaging, durable
-queues, local mesh transport and an optional private internet relay. It is for
-development testing. It has not received an independent security audit.
+For anyone installing Yap to try it. Every build so far is a debug build (0.9.x), for development testing. It has not had an independent security audit, so don't rely on it for anything sensitive or dangerous. The file is named after the first encrypted release, 0.2.
 
 ## Install and pair
 
-Install `yap-0.2.0-debug.apk` on both phones. Android 8 or newer is required;
-encrypted local mesh requires Android 10 or newer and Bluetooth support for LE
-L2CAP. Both phones must keep Yap open. Enable local mesh in Network → Connections
-and grant Bluetooth permissions. No public internet relay is configured.
+1. Download `yap-debug-<number>.apk` from the [debug-latest release](https://github.com/MidnightWoulfe000-lab/-yap-messenger/releases/tag/debug-latest) on each phone and open it.
+2. Android 8 or newer is needed. Nearby messaging over Bluetooth needs Android 10 or newer.
+3. Set your name, then turn on nearby messaging and allow what Android asks for.
+4. Add a friend in person: hold the phones back to back, or scan each other's QR codes.
 
-Choose **Pair a contact**. Compare the displayed fingerprints in person, scan
-each other's pairing codes and confirm. Both people must complete this step.
-If discovery cannot exchange the public bundles, use **Share package**, paste
-the other phone's package under manual pairing, then exchange **Share pairing
-reply** packages. Only confirm a package whose key you have checked with its
-owner. Keep both phones connected until the contact reports ready.
+Messages can be up to 4,096 UTF-8 bytes. Waiting messages survive a restart, and sending again does not encrypt them again. A message that another phone has only carried is not delivered: **Delivered** needs an authenticated receipt from your friend's phone. There are no read receipts.
 
-Open the paired contact's conversation. Messages support up to 4,096 UTF-8 bytes.
-Queued ciphertext survives restart; retry does not encrypt it again. **Relayed**
-means custody only. **Delivered** requires an authenticated recipient receipt.
-There is no read receipt. Retiring a session rejects its old keys and hints;
-already forwarded ciphertext cannot be recalled.
-
-**Removed on 7 December 2026:** the old operator-provisioned TLS relay (the
-`wss://host:port/yap/v1` address under Connections, its credential and the `relay-server/`
-crate) no longer exists. Messages over the internet now use public Nostr relays through Tor
-(see the README and [internet-v2-stage2.md](proposals/internet-v2-stage2.md)).
-
-The old unencrypted 20-byte Bluetooth chat has been removed; all messaging uses the
-encrypted endpoint. Design preview screens use labelled sample data and cannot send.
+Updates are covered in [updating debug builds](debug-updates.md).
 
 ## Boundaries
 
-- Multi-phone LE L2CAP exchange and physical A–B–C forwarding still require real
-  Android hardware testing. Emulator endpoint/relay tests do not establish radio
-  range, interoperability or battery behaviour.
-- Operation is foreground only. iOS, groups, attachments, multi-device access,
-  lost-device recovery and remote revocation are unavailable.
-- Group voting thresholds, objection duration and partition conflict rules still
-  need a project decision before implementation.
-- Losing Android Keystore keys makes saved identity/history inaccessible. Backup
-  and transfer are disabled; storage corruption or missing keys fail closed.
-- This debug APK is signed with the project's private key from CI (see [signing.md](signing.md)); a local build uses Android's own debug key and includes arm64-v8a and x86_64
-  native libraries. It is not a production release or a guarantee of safety for
-  sensitive communication.
+- Radio range, battery use and behaviour across many phone models haven't been measured. Emulator tests don't show any of these. The [main README](../README.md#what-doesnt-yet) lists what has not been tried on real phones.
+- There is no iPhone version, and one identity lives on one phone.
+- Keys and history are lost if the phone's key store loses them. Only the profile backup can be restored, never messages. Without a backup, a lost phone means starting again.
+- If storage is damaged or a key is missing, Yap stays locked and resets nothing.
+- Some group rules are still open. See [group mechanics](GROUP_MECHANICS.md).
+- CI signs the published APK with a private key (see [signing](signing.md)). It contains arm64-v8a and x86_64 native libraries.
 
-The reviewed endpoint contract is [android-endpoint-v1.md](android-endpoint-v1.md).
-Test evidence is recorded in [debug-verification-0.2.md](debug-verification-0.2.md).
-The accompanying source archive includes build scripts and dependency versions.
-The JNI endpoint links AGPL-3.0-only libsignal; the relay core is GPL-3.0-only.
+The first release's encryption contract is the [endpoint contract](android-endpoint-v1.md), and its test results are in [0.2 verification](debug-verification-0.2.md). The Android native code links libsignal, which is AGPL-3.0-only.

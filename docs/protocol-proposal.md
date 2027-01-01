@@ -1,12 +1,21 @@
 # Encrypted mesh and internet messaging: proposal
 
-Status: revised after the supplied 24 November 2026 audit and authorised for
-implementation. The relay foundation and internet prototype are implemented;
-endpoint/mobile integration decisions remain open. See the
-[implementation notes](messaging-implementation.md) and [audit response](protocol-audit-response.md).
-This is an implementation plan and threat-model outline, not a finished
-cryptographic specification or a completed implementation audit. No new security
-guarantees apply to the Android prototype. Changes below are proposals for review.
+The first design for Yap's encrypted messaging, written before it was built, for anyone who
+wants the reasoning behind it. It is not a finished cryptographic specification or an audit.
+
+**Where it stands.** The direction was followed: libsignal, pairing in person, envelopes
+that carrying phones can't read, and authenticated receipts are built. Several details came
+out differently, and the later documents and the code win:
+
+- Pairing: [encrypted pairing](proposals/encrypted-pairing.md) and [tap to pair](nfc-tap-to-pair.md).
+- Envelope layout, copying and carrying: [mesh v3.1](proposals/local-mesh-v3.1-group-envelopes.md).
+- Addresses now change every hour: [rotating address labels](proposals/rotating-address-labels.md).
+- Storage and limits: [local storage](proposals/local-storage-v1.md).
+- Internet: public Nostr relays through Tor, not a self-hosted relay ([Internet v2](proposals/internet-v2.md)).
+- Groups, attachments and backup have since been designed and built.
+
+Not independently audited. No result is recorded for the trials in "First milestone".
+How 13 review findings on it were handled is in the [audit response](protocol-audit-response.md).
 
 ## First milestone
 
@@ -112,12 +121,11 @@ explicit in-person re-pairing, never an automatic name-based update. For the
 first milestone, a broken session requires re-pairing too. Disable sending through
 the retired session. No phone number or central key directory is introduced.
 
-Still required before crypto integration: select and pin a library version;
+Needed before crypto integration (since specified in the documents above): select and pin a library version;
 define canonical contact-bundle encoding, freshness and one-time-prekey handling;
 define fingerprint/QR verification; specify the library's complete session
 lifecycle and malformed-input limits; and document key erasure and recovery
-behaviour. Require review of that concrete integration specification. Approving
-this milestone plan alone does not approve unspecified cryptographic details.
+behaviour, and review that concrete integration specification.
 
 Persist session updates and outgoing ciphertext atomically before transmission.
 Persist incoming session advancement, deduplication and the received message
@@ -258,54 +266,13 @@ must remain distinguishable in UI state.
 
 ## Internet path
 
-Propose an explicitly configured, user-controlled WebSocket relay over TLS for
-the first internet test. No public service, address book or default hosted
-infrastructure is introduced. Local Bluetooth messaging must work without it.
-
-The relay stores and forwards the same opaque envelopes; it never holds endpoint
-decryption keys. TLS protects a network link, while endpoint encryption protects
-the message from the relay. A relay can drop, delay, replay and observe traffic.
-It sees client IP addresses and routing metadata. Do not describe this as anonymous.
-
-Before implementing the service, specify endpoint registration, destination-token
-ownership, connection authentication, mailbox access, custody acknowledgements,
-quotas and expiry. A destination token alone must not authorise mailbox retrieval
-or deletion. Require valid TLS certificates, bounded frames, connection limits,
-backoff, and an explicit user action to configure a remote endpoint. Do not
-implement a general-purpose network proxy or claim peer-to-peer internet routing.
+This proposed a self-hosted WebSocket relay over TLS. It was built, then removed in favour of
+public Nostr relays through Tor ([Internet v2](proposals/internet-v2.md)).
 
 ## Verification and implementation order
 
-1. Review milestone scope, proposed limits, pairing model and internet relay role.
-2. Complete and review the concrete crypto/dependency, envelope and storage
-   specification: sender lookup, compact QR commitment and roles, deduplication
-   keys, cache admission/eviction, clock policy, backup/restore and the iOS
-   distribution basis. Record accepted decisions and unresolved evidence.
-3. Add a pinned crypto dependency and interoperability/vector tests. Exercise
-   A–C pairing, re-pairing, malformed messages, tampering and replay rejection.
-   Record the pin's negotiated ratchets and maximum measured bundle, ciphertext,
-   session, skipped-key and SPQR state sizes against storage/parser limits. Treat
-   representative measurements as evidence, not a proof of every worst case.
-4. Build transactional persistence and crash tests. Test crash points between
-   encryption, session-state commit, queue insertion, reception and receipt creation.
-   Include concurrent session operations, prekey consumption, disk-full rollback,
-   receipt retransmission, cloud restore and old device-transfer restore attempts.
-5. Prototype L2CAP on real phones, then connect the reviewed envelope through
-   an explicitly negotiated BLE service and a stream adapter that preserves record
-   boundaries. Test partial reads, coalesced reads, backpressure and disconnects.
-   Keep the existing legacy Bluetooth prototype available during migration.
-6. Test a direct encrypted exchange on two phones, then A–B–C with B restarting,
-   duplicate/reordered transfers, forged IDs, cache flooding, full queues and expiry.
-   Assert only A/C hold endpoint keys, altered copies cannot poison the genuine
-   envelope, cache churn does not produce duplicate chat entries, and new valid
-   work remains admissible when only the recent cache is full.
-7. Implement the configured TLS WebSocket relay and test a mixed Bluetooth/internet
-   path, transport switching, duplicate suppression and internet loss.
-8. Review the resulting threat model and release claims before wider distribution.
-
-Simulator tests establish core behaviour; physical phones establish radio and
-lifecycle behaviour. Foreground operation is the first target. Background relay
-support and iOS interoperability require their own real-device evidence.
+This set the order of the first build work, which is done. What is next is in the
+[development plan](development-plan.md).
 
 ## Threats and limits of this milestone
 
@@ -325,17 +292,7 @@ observer are outside this milestone and must not appear as working features.
 
 ## Current implementation evidence
 
-- The Rust core has replaced the simulation with transactional bounded custody,
-  ID-plus-immutable-envelope-digest indexing, bounded LRU/rate state, expiry and
-  validated envelope/stream codecs. Tests cover the audited poisoning/cache cases.
-- Framing is not called by Android; the existing 20-byte BLE chat is unchanged.
-- A private TLS WebSocket service and client are implemented. A pinned-Signal
-  experiment sends real ciphertext through a restarted relay and local TLS hops,
-  with an encrypted return receipt. Endpoint stores remain in memory; no production
-  secure mobile exchange or physical multi-hop mesh is demonstrated by that test.
-- A user-supplied proposal audit was received on 24 November 2026 and is tracked
-  in the response linked above. Reviewer independence and methodology have not
-  been established; no implementation security audit has been completed.
+See the [implementation notes](messaging-implementation.md).
 
 [PQXDH specification]: https://signal.org/docs/specifications/pqxdh/
 [Double Ratchet specification]: https://signal.org/docs/specifications/doubleratchet/

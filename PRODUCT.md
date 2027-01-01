@@ -8,7 +8,7 @@ android
 
 ## Users
 
-Two audiences, treated as equally important (confirmed by the owner):
+Two audiences, equally important:
 
 - Everyday people in patchy-network situations: friends and groups at events, festivals, travel or outages who want free chat that does not depend on the internet.
 - People who cannot trust the network, such as places where connections are blocked or watched, for whom privacy and leaving no trail matter most.
@@ -21,24 +21,24 @@ Yap is a free, open-source messenger that works with or without the internet. Ph
 
 ## Positioning
 
-Offline-first, mesh-carried messaging with in-person QR pairing and no trackable identifiers: nothing sent to nearby strangers is permanent, and identity keys are only shared with a phone that scanned your code. Tagline: "Nobody gets to silence you."
+Offline-first, mesh-carried messaging with in-person pairing and no trackable identifiers: nothing sent to nearby strangers is permanent, and identity keys are only shared with friends you add. Tagline: "Nobody gets to silence you."
 
 ## Operating Context
 
-- One-to-one chats are end-to-end encrypted (Signal protocol via libsignal, post-quantum key). Contacts are added by scanning each other's QR codes in person; both phones confirm.
-- Nearby messaging runs over Bluetooth and Wi-Fi together behind a single "nearby messaging" switch, keeps running in the background, and relays through other Yap phones (up to 8 hops, 24 hours).
-- Notifications are plain ("New message"), never showing sender or content.
-- An optional self-hosted internet relay exists; it may be replaced by Tor.
+- One-to-one and group chats are end-to-end encrypted (Signal protocol via libsignal, post-quantum key). Friends are added in person by tapping phones or scanning QR codes, or from a shared group.
+- Nearby messaging runs over Bluetooth and Wi-Fi together behind a single "nearby messaging" switch, keeps running in the background, and passes messages through other Yap phones (up to 8 hops, 24 hours).
+- Messages can also go over the internet through public Nostr relays and Tor.
+- Notifications are plain ("New message") and don't show the text unless the person turns that on.
 
 ## Capabilities and Constraints
 
-- Android only for now (confirmed). iOS is an open question because of background limits.
-- This is a dev build, not ready for real-world use. No independent security audit; little real-phone testing.
-- Protected code: the nearby messaging, mesh, crypto, relay and Rust code must not be changed by UI work (see AGENTS.md).
+- Android only. No iPhone version is planned; outside contributors are welcome to make one.
+- Debug builds at 0.9.x, not ready for real-world use. No independent security audit; little real-phone testing.
+- Protected code: the nearby messaging, mesh, crypto, storage and Rust code must not be changed by UI work (see AGENTS.md).
 - Never invent nearby devices, distances, delivery confirmations or relay routes; the Network screen shows only verified facts. Sample data appears only in the labelled design preview.
-- Cryptographic and group-governance policy must not be invented; group chats are not built yet.
+- Cryptographic and group-governance policy must not be invented.
 - Friend-labelled nodes in the Network view are possible only for paired contacts, because link IDs rotate every 10-20 minutes.
-- Project rule: rounded rectangles for buttons, not pills (chips are the exception in the redesign).
+- Rounded rectangles for buttons, not pills (see the design system).
 - Some phone brands kill background apps; users may need to disable battery saving for Yap.
 
 ## Brand Commitments
@@ -46,12 +46,12 @@ Offline-first, mesh-carried messaging with in-person QR pairing and no trackable
 - Name: Yap. Voice: plain British English, direct, no jargon.
 - Identity colours: ink black, electric lime, cobalt, restrained coral (tokens in docs/design-system.md).
 - The wordmark goes through the single `Wordmark` composable; a supplied logo image replaces the typed one.
-- QR codes do not use a white background (earlier design decision); a multicoloured QR matching the style is welcome if it still scans.
+- QR codes do not use a white background; a multicoloured QR matching the style is welcome if it still scans.
 
 ## Evidence on Hand
 
 - README.md, docs/ARCHITECTURE.md, docs/SECURITY.md, docs/design-system.md, docs/audit/2026-11-25-security-audit.md.
-- A five-sheet redesign mockup set held by the owner; the design direction in docs/design-system.md is the approved reference unless the owner says otherwise.
+- A five-sheet redesign mockup set, which I keep outside the repository; the design direction in docs/design-system.md is the reference.
 - No real user testimonials, usage data or independent audit exist; do not fabricate them.
 
 ## Product Principles

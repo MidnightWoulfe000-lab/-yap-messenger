@@ -1,12 +1,11 @@
 # Signing key for Yap builds
 
-Yap's CI builds are signed with a private key that only the owner holds. The key is never
-stored in the repository. This replaces the old public `android/app/debug.keystore`, which
-is deleted. Anyone could sign an app with that key, and old copies of it stay public in the
-repository history.
+CI signs Yap's builds with a private key that only I hold. The key is never stored in the
+repository. It replaced a public key, `android/app/debug.keystore`, which is deleted: anyone
+could sign an app with it, and old copies of it remain in the repository history.
 
-This page is a set of steps for the owner to follow by hand. Nothing here has been run, and
-no key has been created or handled by anyone but the owner.
+This page says how signing works and how to set the key up, for me or for anyone who forks
+Yap and wants their own signed builds.
 
 ## How it works
 
@@ -23,7 +22,7 @@ no key has been created or handled by anyone but the owner.
 - `DebugUpdater` still refuses an update whose signing key differs from the installed app.
   On Android 8.0 and 8.1 it skips its own pre-check, and Android's installer enforces the key.
 
-## Steps for the owner
+## Setting up a key
 
 1. **Make the key** (once, on a machine you trust). Choose strong passwords and keep a note
    of the alias:
