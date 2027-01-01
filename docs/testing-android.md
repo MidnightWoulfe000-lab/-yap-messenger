@@ -1,29 +1,24 @@
 # Testing Yap on Android
 
-We have added an automated Android build to GitHub Actions. It compiles the debug app and saves an APK as a workflow artifact.
+Checks to run on real phones and on an emulator, for anyone changing Yap. Emulators have no Bluetooth or Wi-Fi radio links and no NFC, so nearby messaging and tapping need real phones. A successful build proves only that the code compiles.
 
 ## Getting the APK
 
-1. Open the **Actions** tab in our GitHub repository.
-2. Select **Android debug build** and open a successful run.
-3. Download the **yap-android-debug** artifact.
-4. Extract the ZIP and install the APK on two Android phones.
-
-Android may ask you to allow installs from your browser or file manager. Only install test builds from our own repository. Debug APKs are not production releases.
+Install the latest build from the repository's [debug-latest release](https://github.com/MidnightWoulfe000-lab/-yap-messenger/releases/tag/debug-latest), or take the **yap-android-debug** artifact from a run of **Android debug build** under the Actions tab. Android may ask you to allow installs from your browser or file manager. Only install builds from this repository.
 
 ## Two-phone messaging check
 
-1. Turn on Bluetooth on both phones.
-2. Open Yap on both phones and grant the requested permissions: Nearby Devices on Android 12+, or Location on Android 8–11 for BLE scanning.
-3. In **Network**, open the top-right connection controls and tap **Make this phone discoverable** on both phones. Wait for confirmation.
-4. On phone A, open **Chats → Nearby Yap phone**, type `Hi from A` and tap **Send**.
-5. Keep both apps on screen. Phone B should show the incoming text. Phone A should show **Bluetooth acknowledged**, which confirms a GATT write, not end-user delivery or reading.
-6. Repeat from B to A, then try a 20-byte message and five emoji (20 UTF-8 bytes). Six emoji must disable Send and show the byte-limit error. The keyboard Send action must also respect this limit.
-7. Turn Bluetooth off on the sender and try sending. The draft should remain available for retry. Turn Bluetooth on, make both phones discoverable again and retry.
+1. Install the same build on both phones and set up a name on each.
+2. On both, turn on nearby messaging and allow what Android asks for.
+3. Add each other as friends by tapping the phones together. Repeat once with **No NFC? Use a QR code**.
+4. Send messages both ways. Each should show **Delivered** only after the other phone has it.
+5. Send a photo, a voice note and a file.
+6. Close Yap on one phone and send to it from the other. Check the notification shows no name or text.
+7. Turn nearby messaging off and send over the internet. The message should still arrive, more slowly.
 
 ## Nearby messaging over Wi-Fi
 
-This tests the paired, encrypted chat (not the legacy Bluetooth chat). See [local mesh v2](proposals/local-mesh-v2.md).
+This tests encrypted chat between two friends. Turn **Messages over the internet** off first. See [local mesh v2](proposals/local-mesh-v2.md).
 
 1. **Same Wi-Fi:** connect both phones to the same Wi-Fi network. Turn mobile data off to prove no internet is used. Bluetooth can be off.
 2. On both phones open **Connections** and tap **Turn on nearby messaging**. Refusing the Bluetooth prompt must still turn on Wi-Fi.
@@ -55,7 +50,7 @@ Tests Wi-Fi Aware and Wi-Fi Direct. See [local mesh v3](proposals/local-mesh-v3-
 
 ## On-screen (instrumented) tests
 
-Run them with `./gradlew :app:connectedDebugAndroidTest` against one booted emulator. We use an Android 9 (API 28) Pixel 4 image.
+Run them with `./gradlew :app:connectedDebugAndroidTest` against one booted emulator. I use an Android 9 (API 28) Pixel 4 image.
 
 - The test runner (`YapTestRunner`) sets text size to 1.0 and turns Android's animations off for the run, then puts the old values back. A text size left at 2.0 on a shared emulator once caused about thirty failures.
 - If you start tests with `adb shell am instrument`, name `org.yapmessenger.app.test/org.yapmessenger.app.YapTestRunner`, or those settings are not set.
@@ -73,22 +68,16 @@ Run them with `./gradlew :app:connectedDebugAndroidTest` against one booted emul
 
 ## Compose interface checks
 
-Run the [local build and test commands](../android/README.md#build-and-automated-checks) before committing. CI builds the APK, runs unit tests and lint, and compiles the device tests. Run device tests separately with a connected emulator or phone.
+Run the [local build and test commands](../android/README.md#build) before committing. CI builds the APK, runs unit tests and lint, and compiles the device tests. Run device tests separately with a connected emulator or phone.
 
-- System Back: Bluetooth controls → conversation → Chats; Network/Settings → Chats. With the keyboard open, Back should dismiss it first.
-- Try a small phone, landscape and 200% font size. Scroll to the discoverability button and settings text; keep the composer above the keyboard.
+- System Back returns from a page to the one before it, ending at Chats. With the keyboard open, Back closes the keyboard first.
+- Try a small phone, landscape and 200% font size. Scroll through the connection controls and settings text; keep the composer above the keyboard.
 - Try Android's Remove animations setting. No decorative loops should run.
-- Confirm the network view shows no invented peers, distances or routes, and that the chat/avatar implies no verified identity or live connection.
-- Check that the local phone stays at the centre of the network, before and after observing or connecting to a peer. Technical explanations belong in connection/privacy details; the main screens should not repeat prototype banners.
-- Tap a real outgoing message to inspect its timeline. Acknowledged writes must leave **Delivered → Recipient receipt not confirmed**. Failed/interrupted attempts must retain their draft and never become confirmed deliveries.
-- Open **Settings → Preview the full design**. Check all six screens against the [approved v2 reference](../design/proposals/yap-refined-six-screen-v2.png). Confirm that the sample banner stays visible, mesh links are solid lime, and internet links are dashed cobalt with text labels. Exit preview and confirm live history is intact.
-- In preview, Send and Clear this session must be disabled, and no discoverability action may invoke Bluetooth. Groups and membership requests remain read-only examples.
-- Rotate while composing a real message. The route and draft should survive; an active send that stops must be shown as unconfirmed.
+- Confirm the Network screen shows no invented peers, distances or routes, and that a chat or avatar implies no verified identity or live connection.
+- Check that the local phone stays at the centre of the network picture, before and after a peer connects.
+- Open a sent message's details. A message that was only passed on must not show as delivered.
+- Open **Settings → Preview the full design**. Check all six screens against the [approved v2 reference](../design/proposals/yap-refined-six-screen-v2.png). Confirm that the sample banner stays visible, mesh links are solid lime, and internet links are dashed cobalt with text labels. Exit preview and confirm your own history is intact. The preview is in debug builds only.
+- In preview, sending and clearing must be disabled, and nothing may turn on a radio. Sample groups and join requests are read-only.
+- Rotate while composing a message. The page and draft should survive.
 
-If it fails, record the phone models, Android versions and the message displayed in Yap. This helps us fix real compatibility issues rather than guessing.
-
-## Important
-
-The APK exchanges short, user-written BLE messages with no saved history, authentication or encryption. There are no user accounts, encrypted rooms or relay routes. Do not rely on it for private conversations.
-
-A successful cloud build proves the code compiled. It does not prove that Bluetooth works correctly on real phones.
+If something fails, record the phone models, Android versions and the message Yap showed.

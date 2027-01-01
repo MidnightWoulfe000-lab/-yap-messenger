@@ -1,19 +1,12 @@
 # Response to the encrypted messaging proposal audit
 
-The supplied **Audit encrypted mesh and internet messaging proposal**, dated
-24 November 2026, identifies 13 findings. The [revised proposal](protocol-proposal.md)
-addresses them as design changes or explicit evidence requirements. This is not
-a claim that the whole secure mobile milestone is complete. Subsequent authorised
-work has implemented the relay/store/stream foundation, TLS WebSocket service,
-encrypted endpoint and Android debug integration; see the
-[implementation notes](messaging-implementation.md) and
-[reviewed endpoint contract](android-endpoint-v1.md).
-The original attached Word document has not been altered.
-The original Rust ID-only/unbounded simulation has been replaced. Poisoning,
-cache-churn and restart tests now exercise the implemented relay policy. Endpoint
-identity, staged crypto stores, Keystore snapshots and mobile integration now
-have emulator evidence. Physical mesh, independent audit, groups, iOS and recovery
-remain outside the debug release's verified scope.
+A review of the [encrypted messaging proposal](protocol-proposal.md), dated 24 November
+2026, raised 13 findings. This records how each was answered, for anyone checking the
+reasoning. It was a review of a design, not an independent audit of the app.
+
+The responses below are as first written. The relay and TLS service they mention have since
+been removed, and later documents (listed at the top of the proposal) replace several of the
+plans. The [implementation notes](messaging-implementation.md) describe the code today.
 
 ## Findings and disposition
 
@@ -44,24 +37,16 @@ reviewer and are not treated as measurements of Yap.
 
 ## What may proceed
 
-The user authorised implementation of the revised design. The core relay and
-private internet service are implemented, with a pinned cryptographic feasibility
-test. Production endpoint integration still requires concrete pairing/receipt
-encoding, staged durable endpoint stores, mobile key protection and distribution
-review. Approval of the direction and passing prototype tests do not establish
-that the resulting mobile implementation is secure.
+The revised design was built. Passing tests do not show that the result is secure; that needs
+an independent audit.
 
 ## Checks performed
 
-The Android debug build and all nine Android unit tests pass after the
-manifest/resource change. Lint completes with no errors, seven warnings and two
-informational findings in unchanged code/configuration. The merged debug manifest references both rule files.
-A local XML check confirms all nine documented app-data domains are excluded in
-the legacy rules and each modern cloud/device-transfer section. Local Markdown
-links and explicit references were checked. No cryptographic-state restore test
-or physical-device transfer test has been run; the required session store does
-not exist yet. These checks do not establish end-to-end backup exclusion on OEM
-devices or validate the proposed mesh and crypto design.
+At the time, the Android debug build and unit tests passed after the backup-rule change, and
+a local XML check confirmed that all nine documented app-data domains were excluded from
+cloud backup and device transfer. No restore or transfer test was run on a phone. The backup
+rules have since changed to allow the profile backup file
+([backup specification](proposals/profile-backup-spec-v1.md)).
 
 ## Sources checked
 
