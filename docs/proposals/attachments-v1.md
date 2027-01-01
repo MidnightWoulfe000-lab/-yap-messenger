@@ -1,30 +1,26 @@
-# Proposal: photos, voice notes and files
+# Photos, voice notes and files
 
-**Current status (4 December 2026): built and in the debug app, not independently audited. The status line below is kept as the review history.**
+This is how Yap sends attachments, written for anyone working on Yap or checking what it does.
 
-**Status: draft for review; do not implement.** Revised after Codex's fifth to sixteenth reviews (the fifteenth and sixteenth by Gemini) of the
-v3.1 update (28 November 2026; the sixteenth added the manifest encoding and the piece content type) and needs another review. Per `AGENTS.md` this adds new encrypted
-content and new frames, so it must be reviewed before any code is written. It ships in
-the same update as [local mesh v3.1](local-mesh-v3.1-group-envelopes.md) and
-[local storage](local-storage-v1.md) (owner, 27 November 2026).
+- **Decided:** photos, voice notes and files are all supported. Small ones travel through the mesh like messages. Big ones are a later update.
+- **Built:** small attachments, in one-to-one chats and groups. It is in the debug app. It was reviewed with AI tools, not independently audited.
+- **Not built:** big attachments (§3).
+- **Where the app differs from this text:** voice notes are recorded as AAC at 24 kbit/s, not the Opus at 16 kbit/s in §2.
 
-**Audience: reviewers, maintainers and coding agents.**
-
-## Owner decisions (27 November 2026)
+## What is decided
 
 - Photos, voice notes and files are all supported.
 - **Small attachments travel through the mesh, big ones only directly.** A compressed
   photo or a short voice note is carried by strangers like a message. Anything bigger
   only moves when the two phones are linked to each other. (Big ones are a later
-  update; see the next decision.)
-- **Big attachments move to a later update** (owner, 28 November 2026, after the sixth
-  review found that only big attachments depend on the still unwritten direct
-  channel). This update sends only small attachments (§2): photos, voice notes up to
+  update; see the next point.)
+- **Big attachments are a later update**, because only they depend on a direct
+  channel that is not written yet. For now Yap sends only small attachments (§2): photos, voice notes up to
   60 seconds and files whose encrypted size is at most 262,144 bytes. Choosing a
   bigger file shows "Big files are coming in a later update", and nothing is sent.
-  §3 stays here as the plan for that later update, is **not part of this update**
+  §3 stays here as the plan for that later update, is **not built**
   and is not ready for review: its channel and `FILE_*` encodings are unwritten.
-  Recognition (local mesh v3.1 Part 3) starts no direct transfer in this update, and
+  Recognition (local mesh v3.1 Part 3) starts no direct transfer for now, and
   the frame types 13 and 14 are not used.
 
 ## Problem
@@ -67,9 +63,9 @@ The **message** that announces it is an ordinary end-to-end encrypted text messa
 - for photos, a thumbnail of at most 4 KB; for voice notes, the length; for files, the
   name (at most 255 bytes) and type;
 - whether it is small (mesh) or big (direct; big manifests are refused in this update,
-  see "Owner decisions").
+  see "What is decided").
 
-**Encoding** (sixteenth review A1). The manifest is one binary record, all integers
+**Encoding.** The manifest is one binary record, all integers
 big-endian:
 
 | Field | Bytes |
@@ -93,8 +89,7 @@ big-endian:
 | MIME type, ASCII | length |
 
 Lengths are checked with checked arithmetic, and a manifest with trailing bytes, an
-unknown kind or size class, or a length over its limit is refused. **Also refused** (build
-question 2, owner approved): a thumbnail on anything but a photo, a non-zero voice length on
+unknown kind or size class, or a length over its limit is refused. **Also refused:** a thumbnail on anything but a photo, a non-zero voice length on
 anything but a voice note, and size class 1 with an encrypted size over 262,144. An empty
 name or MIME type is allowed. In a group it is
 the payload of `YGM1` kind 2 ([group encryption](group-encryption-v1.md) §5a). In a
@@ -116,13 +111,13 @@ that does not match the hash in the manifest is refused, whoever sent it.
 
 ### 2. Small attachments: through the mesh
 
-- **What counts as small:** an encrypted file of at most **262,144 bytes** (about 262 KB; owner decision, 29 November 2026: this stays exactly 262,144 bytes, a fixed technical size like the 4,096-byte pages, because the STREAM chunk arithmetic depends on it) (§6), so a
+- **What counts as small:** an encrypted file of at most **262,144 bytes** (about 262 KB; this stays exactly 262,144 bytes, a fixed technical size like the 4,096-byte pages, because the STREAM chunk arithmetic depends on it) (§6), so a
   prepared file of at most 262,080 bytes (four segments' tags fit in the rest). A photo is
   resized to at most 1,600 pixels on its longest side and compressed to fit. A voice
   note is at most **60 seconds**, recorded as Opus at 16 kbit/s (about 120 KB).
 - **Pieces.** 60 KiB is **61,440 bytes**; a **zero-length piece is refused**, and once the
   manifest is known a piece whose stated total differs from the manifest's encrypted size is
-  refused (build question 3, owner approved). The encrypted file is cut into at most 5 pieces of up to 60 KiB, by byte
+  refused. The encrypted file is cut into at most 5 pieces of up to 60 KiB, by byte
   offset, independently of the 64 KiB segments. Each piece travels in its own envelope,
   addressed with the same label as a message from that sender would be (rotating
   address labels §3, or the sender's group label) and wrapped with the outer layer.
@@ -164,8 +159,8 @@ that does not match the hash in the manifest is refused, whoever sent it.
 
 ### 3. Big attachments: directly between the two phones
 
-**Not in this update** (owner, 28 November 2026). Kept as the plan for a later update;
-see "Owner decisions".
+**Not built.** Kept as the plan for a later update;
+see "What is decided".
 
 - **What counts as big:** anything over 262,144 bytes, up to **100 MB**, including full-size
   photos and any file.
@@ -233,8 +228,7 @@ native ingress limit of 1 MB a minute or reduce last-copy radio traffic.
 - A manifest larger than the limits in §6, or for which there is no space, is shown as
   "Too big to receive" and nothing is reserved.
 - At most 8 incomplete attachments per chat and 64 per phone. **Incomplete means every
-  attachment not yet Published, including Resetting, Publishing and Deleting** (owner-approved,
-  29 November 2026). Incomplete small
+  attachment not yet Published, including Resetting, Publishing and Deleting**. Incomplete small
   attachments are deleted when their envelopes expire. *Later update:* incomplete big
   ones are deleted when their sender's announcing message is 7 days old.
 - *Later update:* at most 2 big transfers run at once, each with one stream.
@@ -257,8 +251,7 @@ native ingress limit of 1 MB a minute or reduce last-copy radio traffic.
   ranges, which were saved only after their bytes were synced; Checking goes back to
   Receiving; Resetting and Publishing are finished as local storage §7a says; every
   attachment is charged exactly once until its row is gone, recounted from all rows
-  that are not gone. (Fixed in the sixth-review response: the earlier "from Receiving
-  attachments only" contradicted local storage §7a.)
+  that are not gone.
 - Tests: power loss after a chunk is written but before its range is saved, and after
   the range is saved; a partial file with recorded ranges; failed final validation,
   then a retry, then a second failure; a crash during publication and during deletion;
@@ -299,7 +292,7 @@ native ingress limit of 1 MB a minute or reduce last-copy radio traffic.
 - **Screens:** attach and record buttons, photo preview, progress and status for small
   attachments, and the "Big files are coming in a later update" message. Made on the UI branch once the data exists.
 
-## Open questions for the reviewer
+## Open questions for a reviewer
 
 1. `StreamBE32` over XChaCha20-Poly1305 with 64 KiB segments, and the manifest checks
    (§1).
@@ -330,16 +323,16 @@ native ingress limit of 1 MB a minute or reduce last-copy radio traffic.
 - A crafted image or audio file over the size or pixel limits is refused before
   decoding.
 
-**Later update tests** (not part of this update; eighth review finding 6):
+**Later update tests** (not part of the current build):
 - The 100 MB (100,000,000-byte) ceiling and its boundary on the encrypted size.
 - A 100 MB file moves directly, survives the link dropping three times,
   and resumes from the last confirmed chunk.
 - With recognition hidden, big transfers wait and say why; a group of 10
   with a connected pairing graph: every member gets a big file.
 
-## Implementation steps (after approval)
+## Implementation steps
 
-*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
+Steps 1, 2 and 4 are built. Step 3 is the later update.
 
 1. Endpoint (Rust): file encryption, announcement messages, pieces, reassembly.
 2. Android: photo preparation and metadata removal, voice recording, file picking,
