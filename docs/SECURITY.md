@@ -12,6 +12,8 @@ This is the security direction for Yap: its goals, the threats it has to face, t
 - Store-and-forward resilience to outages and partitions, with bounded resource use.
 - Minimise exposure of message content and metadata. Offline mesh cannot guarantee anonymity or conceal radio proximity.
 
+Backup and restore (Off, Easy or Strict) is built in debug builds. Messages are never in a backup, and there is no real-phone result yet. Some warnings exist in the engine but have no screen, such as a friend rejecting a new phone notice ("This wasn't them").
+
 ## Threats to address
 - Malicious nearby peers, impersonation, replay, forged messages, compromised relay nodes, malicious group members, stolen or compromised devices, spam and resource exhaustion.
 - Network partition, delayed messages, conflicting group governance updates and hostile attempts to manipulate approvals or votes.

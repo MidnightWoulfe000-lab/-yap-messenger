@@ -180,25 +180,26 @@ class FlareClipCaptionTest {
         val before = facts(source)
         val (out, result) = encode(source, "Best act of the night")
         val after = facts(out)
-        assertEquals(640 to 480, after.width to after.height)
+        assertEquals("trimmed to 9:16, held sideways", 640 to 360, after.width to after.height)
         assertEquals("video/avc", after.videoMime); assertEquals("audio/mp4a-latm", after.audioMime); assertEquals(2, after.tracks)
         assertTrue("duration ${after.durationMs} against ${before.durationMs}", abs(after.durationMs - before.durationMs) <= 200)
         assertTrue("${after.frames} frames in ${after.durationMs} ms", after.frames <= after.durationMs * 15 / 1000 + 1 && after.frames >= 40)
         assertTrue(out.length() in 1..256_000L); assertEquals(out.length(), result.bytes)
         assertNull(after.location)
-        assertTrue("the band darkens the middle", dark(after.frame.getPixel(4, 240)))
+        assertTrue("the band darkens the middle", dark(after.frame.getPixel(4, 180)))
         assertTrue("the top is untouched", close(after.frame.getPixel(4, 20), background))
         assertTrue("there is white writing in the band", whites(after.frame, 0.42f, 0.58f) > 30)
         // The band is still there near the end.
         val retriever = MediaMetadataRetriever().apply { setDataSource(out.absolutePath) }
-        assertTrue(dark(retriever.getFrameAtTime(2_700_000, MediaMetadataRetriever.OPTION_CLOSEST)!!.getPixel(4, 240)))
+        assertTrue(dark(retriever.getFrameAtTime(2_700_000, MediaMetadataRetriever.OPTION_CLOSEST)!!.getPixel(4, 180)))
         retriever.release()
         assertEquals("nothing is left but the master and the result", listOf(source.name, out.name).sorted(), files())
     }
 
     @Test fun theClipLooksLikeThePreview() {
         val source = master(seconds = 1)
-        val preview = FlareCaptions.draw(facts(source).frame, "Same words here 🎉", 0.3f)!!
+        val preview = FlareImage.crop(facts(source).frame).copy(Bitmap.Config.ARGB_8888, true)
+        FlareCaptions.paint(android.graphics.Canvas(preview), preview.width, preview.height, "Same words here 🎉", 0.3f)
         val result = facts(encode(source, "Same words here 🎉", 0.3f).first).frame
         assertEquals(preview.width to preview.height, result.width to result.height)
         var different = 0
@@ -210,7 +211,7 @@ class FlareClipCaptionTest {
     @Test fun theCaptionIsUprightWhateverWayTheFramesAreStored() {
         for (rotation in listOf(90, 180, 270)) {
             val source = master(seconds = 1, rotation = rotation, marker = true)
-            val before = facts(source).frame
+            val before = FlareImage.crop(facts(source).frame)
             val (out, _) = encode(source, "Up is up", position = 0f)
             val after = facts(out)
             assertEquals("rotation $rotation", rotation, after.rotation)
@@ -322,7 +323,7 @@ class FlareClipCaptionTest {
         assertTrue("WebP in its simple form, on every Android version", FlareImage.isSimpleWebp(bytes))
         assertFalse(FlareImage.hasMetadata(bytes)); assertFalse(String(bytes, Charsets.ISO_8859_1).contains("TestMake"))
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        assertEquals(960 to 1280, decoded.width to decoded.height)
+        assertEquals(720 to 1280, decoded.width to decoded.height)
         assertTrue(dark(decoded.getPixel(4, 640)))
         assertTrue(whites(decoded, 0.45f, 0.55f) > 100)
         assertEquals(listOf(original.name, FlareOutgoing.file(draft).name).sorted(), files())
@@ -358,7 +359,7 @@ class FlareClipCaptionTest {
     private fun typeCaption(text: String) {
         compose.onNodeWithTag("flare-aa").performClick()
         compose.onNodeWithTag("flare-caption").performTextInput(text)
-        compose.onNodeWithTag("flare-caption-done").performClick()
+        compose.onNodeWithTag("flare-caption").performImeAction()
     }
     private fun send() {
         compose.onNodeWithTag("flare-send").performClick()
@@ -507,7 +508,7 @@ class FlareClipCaptionTest {
             val sent = FlareOutgoing.file(draft).readBytes()
             assertArrayEquals("already in the wire's shape", sent, FlareProbe.plainPhoto(sent))
             val header = FlareProbe.facts(sent) {}
-            assertEquals(960 to 1280, header.getInt("width") to header.getInt("height"))
+            assertEquals(720 to 1280, header.getInt("width") to header.getInt("height"))
             assertArrayEquals(sent, arrivesNearby(FlareKind.Photo, sent))
             FlareOutgoing.discard(draft)
         }

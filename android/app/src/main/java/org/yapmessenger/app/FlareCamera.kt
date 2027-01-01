@@ -131,6 +131,9 @@ internal class FlareCamera(
         } catch (_: Exception) { onError("The camera could not start.") }
     }
 
+    /** Whether a picture has to be turned a quarter to stand upright, so that its sides change places. */
+    fun quarterTurned(rotation: Int): Boolean = orientation(sensorOrientation, rotation, front) % 180 != 0
+
     /**
      * Takes a still: focus and exposure get a short, bounded time to settle, then the camera takes a full picture. [done] is called once
      * on the main thread with the encoded picture and the moment it was taken, or null when nothing could be taken.
@@ -210,7 +213,7 @@ internal class FlareCamera(
 
     /**
      * Starts recording the master to [file]. Sound is recorded only when [withAudio] (the person allowed the microphone). A clip's
-     * picture is a different shape from a photo's, so the preview changes to it: [onStarted] comes once frames are being recorded.
+     * stream may be a different shape from a photo's, and [size] says which: [onStarted] comes once frames are being recorded.
      */
     fun startClip(file: File, withAudio: Boolean, rotation: Int, onStarted: () -> Unit, onStopped: () -> Unit) {
         val camera = device ?: return

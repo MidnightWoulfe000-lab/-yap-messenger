@@ -33,7 +33,7 @@ class FlareCaptureUiTest {
 
     private class FakeDevice(private val clock: () -> Long) : FlareCaptureDevice {
         override var ready by mutableStateOf(true)
-        override val aspect = 0.75f
+        override val aspect = 9f / 16f
         override val canSwitch = true
         override var problem by mutableStateOf("")
         var stops = 0
@@ -99,7 +99,7 @@ class FlareCaptureUiTest {
         assertEquals(FlareKind.Photo, taken!!.kind)
     }
 
-    @Test fun aHoldRecordsAClipWithTheRingAndSecondsAndNoSwitchButton() {
+    @Test fun aHoldRecordsAClipWithTheRingAndNoSwitchButton() {
         show()
         compose.onNodeWithTag("flare-switch-camera").assertIsDisplayed()
         holdDown()
@@ -107,7 +107,8 @@ class FlareCaptureUiTest {
         compose.onNodeWithTag("flare-switch-camera").assertDoesNotExist()
         record(7_500)
         assertEquals(0.5f, ring(), 0.04f)
-        compose.onNodeWithTag("flare-capture-seconds").assertTextEquals("7 s of 15 s")
+        compose.onNodeWithText("of 15 s", substring = true).assertDoesNotExist()
+        assertEquals("Recording, 15 seconds at most", shutter.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         assertNull(taken)
         lift()
         assertEquals(FlareKind.Clip, taken!!.kind)
@@ -258,6 +259,35 @@ class FlareCaptureUiTest {
         compose.runOnUiThread { permissions.cameraNeedsSettings = true }
         compose.onNodeWithText("Open settings").performClick()
         assertEquals(1, permissions.settingsOpened)
+    }
+
+    private fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    @Test fun thePictureIsAsWideAsTheScreenAllowsAndStartsAtTheTop() {
+        show()
+        val screen = bounds("flare-capture")
+        val picture = bounds("fake-preview")
+        assertEquals(9f / 16f, picture.width / picture.height, 0.01f)
+        val close = compose.onNodeWithContentDescription("Close the camera").fetchSemanticsNode().boundsInRoot
+        assertTrue("the close button floats on it", picture.top <= close.top && close.bottom <= picture.bottom)
+        // Either as wide as the screen, or fitted by height with the hint just under it.
+        if (picture.width < screen.width - 2) assertTrue(bounds("flare-capture-hint").top - picture.bottom < picture.height * 0.05f)
+    }
+
+    @Test fun onASmallScreenWithLargeTextTheButtonsStayWhollyOnThePicture() {
+        compose.setContent {
+            val width = compose.activity.resources.displayMetrics.widthPixels
+            CompositionLocalProvider(LocalDensity provides Density(width / 320f, 2f)) {
+                YapTheme { FlareCaptureScreen(ClipVideo.Avc, {}, {}, permissions, device) { now } }
+            }
+        }
+        val picture = bounds("fake-preview")
+        for (tag in listOf("flare-shutter", "flare-switch-camera")) {
+            val button = bounds(tag)
+            assertTrue("$tag $button on $picture", button.left >= picture.left && button.right <= picture.right && button.top >= picture.top && button.bottom <= picture.bottom)
+            compose.onNodeWithTag(tag).assertIsDisplayed()
+        }
+        compose.onNodeWithTag("flare-capture-hint").assertIsDisplayed()
     }
 
     @Test fun theControlsFitAtTwiceTheTextSize() {

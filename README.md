@@ -113,10 +113,10 @@ Everything here is in the debug build.
 - A different name in each group, if you want to hide your real one.
 - **Enhanced security**: one master switch that sets every protection on its page to the most private, with a separate toggle for each.
 - Keys and history are encrypted on the phone. **Clear message history** clears one-to-one and group chats.
-- **Backup** of your profile, friends and groups (never messages): Off, Easy (Android's encrypted backup, Android 12 or later) or Strict (sealed with a recovery code only you hold).
+- **Backup and restore** of your profile, friends and groups (never messages): Off, Easy (Android's encrypted backup, Android 12 or later) or Strict (sealed with a recovery code only you hold).
 
 **Flare** (debug builds only): photos and clips of up to 15 seconds.
-- A full-width camera with one button: tap for a photo, hold for a clip. You type the caption on the picture.
+- A full-width, 9:16 camera with one button: tap for a photo, hold for a clip. You type the caption on the picture and can drag it up or down.
 - Flares show as a row of circles at the top of Chats.
 - Post to everyone nearby, to your friends, or to friends you choose.
 - Flares to friends travel over the internet only and last 24 hours. Flares to everyone nearby pass from phone to phone.
@@ -128,6 +128,7 @@ Everything here is in the debug build.
 - **Limited testing on real phones.** I have tried nearby messaging on my own phones, including a message passed through a middle phone and with the app in the background. I have also tried tap to pair, and messages and wake-ups over the internet between two phones. Range, battery use, crowds and other phone models haven't been measured. Most other features are checked only by automated tests and on an emulator.
 - **No real-phone test recorded yet:** joining a group with one tap, adding a friend from a group, backup and restore, Flare, ntfy as a separate app (UnifiedPush), and direct phone-to-phone through Tor (an option that is off by default).
 - **No attachments over about 256 KB.**
+- **Backup is unfinished.** Some warnings exist underneath but have no screen yet. For example, a friend can't say "this wasn't them" when someone comes back on a new phone.
 - **Android only.** Android 8 or newer; nearby messaging over Bluetooth needs Android 10. I have no plans for an iPhone version, but contributors are welcome to make one.
 - **Not on the Play Store.** Some phones show a Play Protect warning when you install it, most likely because tap to pair uses NFC card emulation.
 - Without a backup, losing your phone means losing your friends, groups and history.

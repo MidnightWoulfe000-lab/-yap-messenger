@@ -21,7 +21,7 @@ Being built is not the same as being proven. The [main README](../README.md#what
 
 - **Wake-ups through Google push**, with ntfy for people who don't want Google. This comes with a Play Store build beside the fully open one ([Internet v2](proposals/internet-v2.md)).
 - **Backup, stages 5 to 7** ([specification](proposals/profile-backup-spec-v1.md), section 17): a place you choose, moving from phone to phone, and group tests on real phones.
-- **Backup's rough edges:** nothing has been tried on a real phone. Restoring a Strict backup could not be shown on the emulator, and several Android versions were not run ([notes](audit/2026-12-16-backup-android-b3.md)).
+- **Backup's rough edges:** nothing has been tried on a real phone. Some warnings exist in the engine but have no screen yet, such as rejecting a friend's new phone notice ("This wasn't them") or saying one identity is on two phones. Restoring a Strict backup could not be shown on the emulator, and several Android versions were not run ([notes](audit/2026-12-16-backup-android-b3.md)).
 - **Flare:** higher quality flares to friends over the internet, and night mode and HDR for the camera.
 - **Measurements:** battery, radio range, and behaviour with several phones and many phone models.
 

@@ -15,9 +15,14 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +34,7 @@ import java.io.File
 internal interface FlareCaptureDevice {
     /** The preview is up and a picture can be taken. */
     val ready: Boolean
-    /** Width over height of what the preview shows now; it is also the shape of what is saved. */
+    /** Width over height of what the preview shows, which is also the shape of what is saved: 9:16, or 16:9 held sideways. */
     val aspect: Float
     /** There is a camera on each side of the phone. */
     val canSwitch: Boolean
@@ -100,7 +105,9 @@ internal fun rememberCapturePermissions(): FlareCapturePermissions {
 /** Yap's own camera ([FlareCamera]) with its preview and the files it writes. */
 private class CameraDeviceForFlare(private val context: Context, private val video: ClipVideo?, private val scope: CoroutineScope) : FlareCaptureDevice {
     override var ready by mutableStateOf(false); private set
-    override var aspect by mutableFloatStateOf(3f / 4f); private set
+    override var aspect by mutableFloatStateOf(if (FlareCamera.displayRotation(context) % 2 == 1) 16f / 9f else 9f / 16f); private set
+    /** The shape of the camera's whole picture as it stands on the screen; the preview shows its middle. */
+    private var whole by mutableFloatStateOf(aspect)
     override val canSwitch = FlareCamera.hasBothSides(context)
     private var front by mutableStateOf(false)
     private var camera: FlareCamera? = null
@@ -118,6 +125,7 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
         made = FlareCamera(texture.context, texture, video, { message -> texture.post { if (camera === made) trouble(message) } }, front)
         camera = made
         made.open { if (camera === made) { turn(texture, texture.width, texture.height); shape(); ready = true } }
+        shape()
     }
 
     private fun trouble(message: String) {
@@ -141,15 +149,17 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
     override fun retry() { release(); start() }
 
     private fun shape() {
-        val size = camera?.size ?: return
-        val sideways = FlareCamera.displayRotation(context) % 2 == 1
-        aspect = if (sideways) size.width.toFloat() / size.height else size.height.toFloat() / size.width
+        val cam = camera ?: return
+        val turned = cam.quarterTurned(FlareCamera.displayRotation(context))
+        whole = if (turned) cam.size.height.toFloat() / cam.size.width else cam.size.width.toFloat() / cam.size.height
+        aspect = if (whole > 1) 16f / 9f else 9f / 16f
     }
 
     @Composable
     override fun Preview(modifier: Modifier) {
         key(front) {
-            AndroidView(
+            // The view has the camera's own shape, so nothing is stretched, and what hangs over [modifier]'s shape is clipped away.
+            FlareCover(whole, modifier) { sized -> AndroidView(
                 factory = { ctx ->
                     TextureView(ctx).apply {
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -157,7 +167,11 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
                                 view = this@apply
                                 if (!stopped) { camera?.close(); open(this@apply) }
                             }
-                            override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = turn(this@apply, w, h)
+                            override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) {
+                                // A TextureView asks for buffers of its own size when it changes; the camera's size is the one wanted.
+                                camera?.size?.let { s.setDefaultBufferSize(it.width, it.height) }
+                                turn(this@apply, w, h)
+                            }
                             override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
                                 if (view === this@apply) { release(); view = null }
                                 return true
@@ -166,8 +180,8 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
                         }
                     }
                 },
-                modifier = modifier
-            )
+                modifier = sized
+            ) }
         }
     }
 
@@ -206,6 +220,7 @@ private class CameraDeviceForFlare(private val context: Context, private val vid
         clip = file
         this.failed = { message -> dropClip(); failed(message) }
         cam.startClip(file, withAudio, FlareCamera.displayRotation(context), { if (clip === file) { shape(); started() } }) { scope.launch(Dispatchers.Main) { if (clip === file) limit() } }
+        shape()
     }
 
     override fun stopClip(): FlareDraft? {
@@ -233,4 +248,13 @@ internal fun rememberFlareCamera(video: ClipVideo?): FlareCaptureDevice {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     return remember { CameraDeviceForFlare(context, video, scope) }
+}
+
+/** [content] given the size that covers this space in the shape [aspect], centred, with what hangs over clipped. */
+@Composable
+internal fun FlareCover(aspect: Float, modifier: Modifier, content: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        val (width, height) = FlareImage.cover(maxWidth.value, maxHeight.value, aspect)
+        content(Modifier.requiredSize(width.dp, height.dp))
+    }
 }

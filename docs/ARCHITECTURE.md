@@ -18,7 +18,7 @@ This is what Yap is meant to be and how it is put together, for anyone changing 
 
 ## Identity and membership
 - A pseudonymous cryptographic identity, not a phone number.
-- **One device per identity.** There are no second devices. Without a backup, a lost or replaced phone starts a new identity and pairs again. Restoring a [profile backup](proposals/profile-backup-spec-v1.md) moves the identity to the new phone.
+- **One device per identity.** There are no second devices. Without a backup, a lost or replaced phone starts a new identity and pairs again. Restoring a [profile backup](proposals/profile-backup-spec-v1.md) moves the identity to the new phone. Backup is built in debug builds, never includes messages, and has no real-phone result yet.
 - Group membership is cryptographically authenticated. Seeing a Bluetooth device says nothing about who it is.
 
 ## Group governance direction

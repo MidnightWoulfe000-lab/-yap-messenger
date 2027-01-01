@@ -1,96 +1,52 @@
-# Flare: codec feasibility notes
+# Flare: codec notes
 
-**Status: stage 1 research for the owner. Nothing here changes the app, and no codec has been
-added.** It supports [the Flare plan](flare-v1.md) (sections "Media" and question 10). It
-decides nothing: the owner's rule is "existing open-source codecs only", and this note
-only says what that would mean.
+These notes are the research behind [Flare's](flare-v1.md) choice of photo and video formats, for
+anyone who wants to know why it does not use AV1.
 
-Labels used throughout: **Desktop** (measured here on a Windows PC with ffmpeg 9.1, 12
-threads), **Published** (a source linked), **Recalled** (from memory of upstream projects,
-not re-checked online; check the upstream licence files before any codec is added).
-Nothing here was measured on a phone.
+**Result:** Flare uses the encoders and decoders built into Android and adds no codec library. Clips
+are HEVC where the phone has a hardware HEVC encoder and H.264 otherwise, with AAC sound. Photos are
+WebP, with JPEG as a fallback. This is built, in debug builds. **Nothing here was measured on a
+phone.**
+
+Labels used below: **Desktop** means measured on a Windows PC with ffmpeg 9.1 and 12 threads,
+**Published** means a linked source, and **Recalled** means from memory of the upstream projects,
+not checked.
 
 ## 1. Licences
 
-Yap is GPL-3.0 for the core and AGPL-3.0 for the endpoint and Android native code (`LICENSE`,
-`LICENSE-AGPL-3.0`, README). `docs/licences` currently holds only the Outfit font licence.
-
-| Library | Use | Licence (Recalled) | Next to Yap's licence |
-| --- | --- | --- | --- |
-| SVT-AV1 | AV1 encoder | BSD-3-Clause-Clear plus the AOMedia Patent License 1.0 | BSD-style, compatible with GPL-3.0 and AGPL-3.0 as a dependency. The patent licence needs reading by the owner (it ends if you sue over AV1 patents). |
-| libaom | AV1 reference encoder and decoder | BSD-2-Clause plus the AOMedia Patent License 1.0 | Same as above. |
-| dav1d | AV1 decoder | BSD-2-Clause | Compatible. |
-| libavif | AVIF still images (wraps an AV1 codec) | BSD-2-Clause; bundled helpers such as libyuv are BSD-style | Compatible. |
-| Opus (libopus) | audio | BSD-3-Clause with patent grants from the contributors | Compatible. |
-
-All five are permissive and, as Recalled, can sit under GPL or AGPL code. What would need
-doing: ship their licence texts in `docs/licences` and the app's licence screen, and have the
-owner decide about the AOMedia patent licence. Separately, outside patent-pool claims about
-AV1 exist; I have not researched them, and they are a question for whoever reviews the
-decision, not something to assume away.
+No codec library is added, so there are no new licences to carry. For the record, the libraries I
+looked at (SVT-AV1, libaom, dav1d, libavif and libopus) are all under BSD-style licences that fit
+with Yap's GPL-3.0 and AGPL-3.0 (Recalled). The AV1 ones also carry the AOMedia patent licence.
 
 ## 2. Android support
 
-- **Decoding AV1 video.** Android's media formats table lists AV1 decode from Android 10
-  ([Android media formats](https://developer.android.com/guide/appendix/media-formats)).
-  Google has also rolled out a software AV1 decoder based on dav1d: it reached Android 12
-  and later devices through a Google Play system update from March 2024, apps need to opt in,
-  and software AV1 decoding was reported as required from Android 14, with most devices managing
-  720p30 in software
+AV1 (a newer video format that makes smaller files) was the first idea.
+
+- **Playing AV1** would have been manageable. Android lists AV1 decoding from Android 10
+  ([Android media formats](https://developer.android.com/guide/appendix/media-formats)), and a
+  software decoder has been rolled out to Android 12 and later
   ([9to5Google](https://9to5google.com/2024/04/19/android-av1-software-decoder/),
   [Android Central](https://www.androidcentral.com/phones/google-confirms-software-based-av1-decoder-switch)).
-  Hardware AV1 decode arrived with the Dimensity 1000 and Snapdragon 8 Gen 2 on those
-  reports. Playing a 480p clip is therefore a small job; bundling dav1d ourselves would
-  remove the dependence on the system update.
-- **Decoding AVIF photos.** AVIF in the Android framework is reported as arriving with
-  Android 12 ([CNX Software](https://www.cnx-software.com/2021/02/23/encoding-and-decoding-avif-pictures-with-open-source-software-libraries/));
-  I did not confirm how it decodes. libavif has an Android JNI wrapper, so older phones
-  would need that, or dav1d directly.
-- **Hardware AV1 encoders are rare.** The one chip I found confirmed was Google's Tensor G3
-  (Pixel 8 series): the code supports hardware AV1 encoding, but Google reportedly did not
-  use it for the camera
-  ([Notebookcheck](https://www.notebookcheck.net/Source-code-confirms-Google-Tensor-G3-as-the-first-smartphone-SoC-to-have-hardware-accelerated-AV1-encoding-support.806980.0.html)).
-  Android Authority reports that Snapdragon 8 Gen 2 and other chips still record in HEVC, and
-  a Google engineer called the AV1 encoder complicated, with less benefit on mobile than HEVC
-  ([Android Authority](https://www.androidauthority.com/qualcomm-av1-encoding-3271556/)).
-  I could not find a current list of 2025 to 2026 phones with an AV1 encoder, so the
-  share of phones with one is **unknown**. Treat it as a small minority until the
-  real-phone test (section 5) says otherwise. The owner's phone is not known to have one.
-- **MediaCodec.** `MediaCodec` exposes whatever encoders the vendor registers
-  (`MediaCodecList` with `video/av01`), and software encoders are not part of the platform,
-  so on phones with no AV1 encoder an app must bring its own (SVT-AV1 or libaom, built for
-  Android with the NDK). The platform does include hardware or software H.264 and, on most
-  phones, HEVC encoders (Recalled).
+- **AVIF photos** are reported to be built in from Android 12
+  ([CNX Software](https://www.cnx-software.com/2021/02/23/encoding-and-decoding-avif-pictures-with-open-source-software-libraries/)),
+  which I did not confirm.
+- **Making AV1 is the problem.** Hardware AV1 encoders are rare. The one chip I found confirmed was
+  Google's Tensor G3
+  ([Notebookcheck](https://www.notebookcheck.net/Source-code-confirms-Google-Tensor-G3-as-the-first-smartphone-SoC-to-have-hardware-accelerated-AV1-encoding-support.806980.0.html)),
+  and other chips still record in HEVC
+  ([Android Authority](https://www.androidauthority.com/qualcomm-av1-encoding-3271556/)). The share
+  of phones with one is unknown.
 
-### The fallback for phones with no AV1 encoder
-
-Three options exist; this note does not choose.
-
-1. **Software AV1 in the app (SVT-AV1 or libaom).** Meets "existing open-source codecs only"
-   and works on every phone, but the encode time and heat on a phone are **unmeasured**. On
-   the desktop (below) SVT-AV1 took 1.4 to 3.4 seconds for the clips and libaom 24 to 50
-   seconds on 12 threads and 49 to 110 seconds on one thread; a phone is much slower than
-   this desktop, and by an unknown factor. libaom looks too slow; SVT-AV1 may be viable.
-2. **Photos only on those phones** (question 10, answer A). Photos encode in about a second on
-   the desktop. They still receive and play everything.
-3. **Hardware H.264 or HEVC via MediaCodec.** Fast and cool, available on nearly all
-   phones, and the system encoders are "existing" codecs, but it changes the format: at the
-   same bit rate, H.264 and HEVC are less efficient than AV1. On the desktop at about
-   100 kbit/s, 15 seconds came to 232 KB (x264 veryfast) and 195 KB (x265 veryfast) against
-   200 KB (SVT-AV1), with no quality comparison done, so the sizes only show the same
-   ballpark at an equal target, not equal quality. A hardware encoder's rate control also
-   varies by phone. Receivers would need to decode more than one format (the phones can),
-   and HEVC has its own licensing questions in a free app. Not an "AV1 only" outcome, so
-   it would revisit the wording of the owner decision. **Not decided here.**
+Without one, an app has to bring its own software encoder, which means unknown heat and encoding
+time, or leave those phones able to post photos only. Hardware H.264, and on most phones HEVC
+(Recalled), is fast, cool and already there. That is why Flare uses them.
 
 ## 3. Desktop measurement
 
-**Desktop figures only. They say nothing about phones.** ffmpeg 9.1 (a winget "full
-build") with libsvtav1 (SVT-AV1 4.3), libaom, x264, x265 and libopus was already on this
-machine, so no binary was downloaded. Source: a synthetic Mandelbrot zoom at 854x480, 15 fps,
-which is not real footage (real camera video with noise and motion usually costs more bits
-at the same quality). Video only, target 100 kbit/s, keyframe every 10 seconds. Windows
-PC, 12 threads unless stated.
+**These are desktop figures and say nothing about phones.** The source was a synthetic Mandelbrot
+zoom at 854x480 and 15 frames a second, not real footage. Real camera video with noise and motion
+usually needs more bits for the same quality. Video only, target 100 kbit/s, a keyframe every 10
+seconds.
 
 | Encoder and settings | 15 s clip | Encode time | 30 s clip | Encode time |
 | --- | --- | --- | --- | --- |
@@ -101,48 +57,33 @@ PC, 12 threads unless stated.
 | x264 veryfast (comparison) | 232,116 B | 0.8 s | 392,527 B | 1.9 s |
 | x265 veryfast (comparison) | 194,703 B | 2.4 s | 384,654 B | 7.1 s |
 
-- The plan's "about 190 KB for 15 seconds" is **video only**. It lands at 200 to 223 KB here, so
-  the plan is about 5 to 15% optimistic on this content.
-- **Audio is not in those sizes.** Opus in the same test: 15 seconds of pink noise came to
-  11,150 B at a nominal 8 kbit/s, 19,084 B at 12 and 25,476 B at 16 (noise is harder than
-  speech, so these are rough). Budget about 15 to 30 KB per 15 seconds for audio, so a clip
-  is about 215 to 250 KB, not 190. The simulation uses 190 KB; this would push loads up by
-  about 15 to 25%.
-- **Photos**, a synthetic noisy 1600x1200 Mandelbrot (3.7 MB as PNG): AVIF with libaom was
-  163 KB at CRF 30 and 115 KB at CRF 40 (1.2 to 1.8 s); with SVT-AV1 at CRF 40, 46 KB (1.0 s);
-  JPEG at similar settings 238 KB. The plan's 50 to 100 KB is plausible but depends on
-  resolution and settings, and a smooth synthetic image says little about real photos.
-- Quality was not measured (no PSNR or visual comparison), so "same size" does not mean
-  "same quality" between codecs. Decode speed was not measured.
+- Audio is not in those sizes. Opus came to about 11 to 25 KB per 15 seconds of pink noise at
+  8 to 16 kbit/s. AAC, which Flare uses, was not measured.
+- Still photos, from a noisy 1600x1200 synthetic image: AVIF was 46 to 163 KB depending on encoder
+  and settings, and JPEG 238 KB at similar settings. WebP was not measured.
+- Quality was not compared, so the same size does not mean the same picture between codecs. Decoding
+  speed was not measured.
 
-## 4. What this means for the plan
+## 4. What this means for Flare
 
-- AV1 at about 100 kbit/s gives the plan's sizes on the desktop. Clip size is closer to
-  215 to 250 KB once audio is included.
-- Whether phones can encode AV1 in a few seconds without overheating is the open question
-  and only the owner's phone test answers it. Photos-only on weaker phones remains the safe
-  fallback.
-- The fallback to H.264 or HEVC hardware encoding trades the "AV1 everywhere" rule for speed;
-  it is the owner's call.
+- A 15-second clip of about 190 KB of video is plausible at 100 kbit/s, and larger with sound. Flare
+  caps a clip at 256,000 bytes, chooses the bitrate from its length and encodes again if the file
+  comes out too big.
+- A hardware encoder's rate control varies between phones, so the real sizes need phone tests.
+- A phone that can receive a clip but not play it says so.
 
-## 5. Real-phone codec test: what to measure (owner, stage 1)
+## 5. Real-phone codec test: what to measure
 
-Use at least three phones, with and without a hardware AV1 encoder, ideally one old and low-end.
-Record phone model, Android version, chipset, and room temperature.
+Use at least three phones, ideally including an old, cheap one. Record the model, Android version,
+chipset and room temperature.
 
-- [ ] Does `MediaCodecList` list a `video/av01` encoder (hardware or software)? Name it.
-- [ ] Which decoders are listed for `video/av01`, and is the dav1d one in use?
-- [ ] Does the phone decode AVIF natively (Android 12 and later), or only with a bundled library?
-- [ ] Encode time for a 15-second and a 30-second 480p, 15 fps clip, at about 100 kbit/s, with a
-      hardware encoder (if any), with SVT-AV1 in software, and with hardware H.264 or HEVC.
-- [ ] Output sizes with audio included (Opus at 12 and 16 kbit/s), against 190 KB and 380 KB.
-- [ ] Photo to AVIF: time and size at the settings chosen.
-- [ ] Does an unplugged, mid-battery phone get hot? Surface temperature and any throttling
-      after three encodes in a row; battery percentage used for one clip.
-- [ ] Can the screen and camera stay responsive during encoding (does the encode block capture)?
-- [ ] Decode and play: smooth at 15 fps on each phone, including the oldest; CPU load and heat.
-- [ ] Do clips with real motion (people, lights, a crowd) hold about 100 kbit/s, and how do they look
-      against the synthetic figures above?
-- [ ] Time from tapping post to the clip being ready to send, at the longest allowed length.
-- [ ] Metadata check: the re-encoded file carries no location, device or time tags.
-- [ ] For each phone, the longest clip length that encodes in an acceptable time (sets question 9).
+- [ ] Which H.264 and HEVC encoders are there, and are they hardware ones?
+- [ ] Encoding time for a 15-second clip, with and without a caption.
+- [ ] Output sizes with sound, against the 256,000-byte limit.
+- [ ] Photo to WebP: time and size, and whether the JPEG fallback is ever needed.
+- [ ] Heat, throttling and battery use after three clips in a row.
+- [ ] Do the screen and camera stay responsive while encoding?
+- [ ] Is playback smooth on each phone, including the oldest?
+- [ ] Do clips with real motion (people, lights, a crowd) look acceptable at the size limit?
+- [ ] Time from tapping send to the flare being ready.
+- [ ] Does the finished file carry any location, device or time tags?

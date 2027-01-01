@@ -20,6 +20,7 @@ import android.media.MediaCodecList
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.ui.graphics.toArgb
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -101,6 +102,28 @@ internal object FlareImage {
         flat.setHasAlpha(false)
         return flat
     }
+
+    /**
+     * The part of a camera picture [width] by [height] that a flare keeps: its middle, 9:16 for an upright picture and 16:9 for one
+     * held sideways. The preview covers that shape with the same middle (see [cover]), so what is shown is what is saved.
+     */
+    fun kept(width: Int, height: Int): Pair<Int, Int> {
+        val wide = if (width > height) 16 else 9
+        val high = 25 - wide
+        return if (width.toLong() * high > height.toLong() * wide) Math.round(height * wide / high.toFloat()) to height
+        else width to Math.round(width * high / wide.toFloat())
+    }
+
+    /** [source] (upright) trimmed to [kept], equally at both sides. */
+    fun crop(source: Bitmap): Bitmap {
+        val (width, height) = kept(source.width, source.height)
+        return if (width == source.width && height == source.height) source
+        else Bitmap.createBitmap(source, (source.width - width) / 2, (source.height - height) / 2, width, height)
+    }
+
+    /** The size a picture of shape [aspect] (width over height) takes to cover a [width] by [height] space, centred and clipped by it. */
+    fun cover(width: Float, height: Float, aspect: Float): Pair<Float, Float> =
+        if (aspect > width / height) height * aspect to height else width to width / aspect
 
     /** Any encoded picture decoded and turned upright by its orientation tag, or null when the bytes are not a picture. */
     fun upright(bytes: ByteArray, maxEdge: Int = FlareProfile.Standard.photoLongEdge): Bitmap? {
@@ -307,7 +330,7 @@ internal enum class CaptionCheck { Ok, Empty, TooLong }
 /**
  * Snapchat-style captions (owner decision, 20 December 2026): text drawn onto the photo, or onto every frame of a clip, while it is
  * encoded, so the flare format is unchanged. At most 80 characters, shown on one or two lines in a translucent band that can sit
- * anywhere from the top to the bottom. The preview, the photo and the clip all draw it with [paint].
+ * anywhere from the top to the bottom. The screen, the photo and the clip all draw it with [paint].
  */
 internal object FlareCaptions {
     const val MAX_CHARS = 80
@@ -316,7 +339,10 @@ internal object FlareCaptions {
     private const val LAYOUT_WIDTH = 1000
 
     /** Spaces and line breaks are squeezed to single spaces and other control characters dropped, so what is counted is what is drawn. */
-    fun clean(text: String) = text.replace(Regex("\\s+"), " ").filterNot { it.isISOControl() }.trim()
+    fun clean(text: String) = typed(text).trim()
+
+    /** As [clean], but keeping a space at the end, so that the cursor moves when one is typed. A space at the end wraps nothing. */
+    private fun typed(text: String) = text.replace(Regex("\\s+"), " ").filterNot { it.isISOControl() }.trimStart()
 
     /** Characters as the specification counts them (Unicode scalar values), so an emoji is not counted twice. */
     fun count(text: String) = text.codePointCount(0, text.length)
@@ -336,28 +362,54 @@ internal object FlareCaptions {
 
     fun check(text: String): CaptionCheck = clean(text).let { if (it.isEmpty()) CaptionCheck.Empty else if (count(it) > MAX_CHARS) CaptionCheck.TooLong else CaptionCheck.Ok }
 
-    /** Draws the band onto a picture [width] by [height]. [position] is 0 (band at the top) to 1 (band at the bottom). */
-    fun paint(canvas: Canvas, width: Int, height: Int, text: String, position: Float) {
-        val line = clean(text)
-        val pad = LAYOUT_WIDTH * 0.04f
+    private const val PAD = LAYOUT_WIDTH * 0.04f
+
+    private fun layout(line: String): StaticLayout {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             color = Color.WHITE; textSize = LAYOUT_WIDTH * 0.055f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val layout = StaticLayout.Builder.obtain(line, 0, line.length, paint, (LAYOUT_WIDTH - 2 * pad).toInt())
+        return StaticLayout.Builder.obtain(line, 0, line.length, paint, (LAYOUT_WIDTH - 2 * PAD).toInt())
             .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(MAX_LINES).setEllipsize(TextUtils.TruncateAt.END).build()
-        val scale = width.toFloat() / LAYOUT_WIDTH
-        val band = (layout.height + 2 * pad) * scale
-        val top = (position.coerceIn(0f, 1f) * (height - band)).coerceAtLeast(0f)
-        canvas.drawRect(0f, top, width.toFloat(), top + band, Paint().apply { color = Color.argb(165, 0, 0, 0) })
-        canvas.save(); canvas.translate(0f, top); canvas.scale(scale, scale); canvas.translate(pad, pad); layout.draw(canvas); canvas.restore()
     }
 
-    /** A copy of the picture with the caption on it, for the preview. Returns null if the text is refused. */
-    fun draw(source: Bitmap, text: String, position: Float): Bitmap? {
-        if (check(text) != CaptionCheck.Ok) return null
-        val out = source.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-        paint(Canvas(out), out.width, out.height, text, position)
-        return out
+    /** Where the band's top goes on a picture [height] tall: [position] is 0 (band at the top) to 1 (band at the bottom). */
+    fun top(height: Float, band: Float, position: Float): Float = (position.coerceIn(0f, 1f) * (height - band)).coerceAtLeast(0f)
+
+    /** The band's top and height on a picture [width] by [height]. */
+    fun band(width: Int, height: Int, text: String, position: Float): Pair<Float, Float> {
+        val band = (layout(typed(text)).height + 2 * PAD) * width / LAYOUT_WIDTH
+        return top(height.toFloat(), band, position) to band
+    }
+
+    /**
+     * How far the band has to be lifted, while it is typed into, to stand clear of the keyboard: [top] and [band] are on the picture,
+     * which starts [pictureTop] down the window. The picture itself stays where it is.
+     */
+    fun lift(top: Float, band: Float, pictureTop: Float, keyboardTop: Float): Float = (pictureTop + top + band - keyboardTop).coerceIn(0f, top)
+
+    /** The place in [text] nearest a tap at [x], [y] on the band of a picture [width] wide. */
+    fun cursorAt(width: Int, text: String, x: Float, y: Float): Int {
+        val layout = layout(typed(text))
+        val scale = width.toFloat() / LAYOUT_WIDTH
+        val at = layout.getOffsetForHorizontal(layout.getLineForVertical((y / scale - PAD).toInt()), x / scale - PAD)
+        return (0..text.length).firstOrNull { typed(text.substring(0, it)).length >= at } ?: text.length
+    }
+
+    /** Draws the band onto a picture [width] by [height], with a text cursor before character [cursor] while it is being typed. */
+    fun paint(canvas: Canvas, width: Int, height: Int, text: String, position: Float, cursor: Int? = null) {
+        val layout = layout(if (cursor == null) clean(text) else typed(text))
+        val scale = width.toFloat() / LAYOUT_WIDTH
+        val band = (layout.height + 2 * PAD) * scale
+        val top = top(height.toFloat(), band, position)
+        canvas.drawRect(0f, top, width.toFloat(), top + band, Paint().apply { color = Color.argb(165, 0, 0, 0) })
+        canvas.save(); canvas.translate(0f, top); canvas.scale(scale, scale); canvas.translate(PAD, PAD); layout.draw(canvas)
+        if (cursor != null) {
+            val at = typed(text.substring(0, cursor.coerceIn(0, text.length))).length.coerceAtMost(layout.text.length)
+            val line = layout.getLineForOffset(at)
+            val x = layout.getPrimaryHorizontal(at)
+            canvas.drawRect(x - 3f, layout.getLineTop(line).toFloat(), x + 3f, layout.getLineBottom(line).toFloat(), Paint().apply { color = Lime.toArgb() })
+        }
+        canvas.restore()
     }
 
     /** A camera picture with the caption burned in and encoded once. Null when the caption is refused or the bytes are no picture. */
