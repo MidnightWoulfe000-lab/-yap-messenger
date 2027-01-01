@@ -1,7 +1,20 @@
-# Proposal: typed storage schema and small-request native API (gate 1, first output)
+# Typed storage schema and small-request native API
 
-*Status: draft for review, 28 November 2026. Written by Build agent 2 for the planner.
-Not implemented, not audited, not integrated. Nothing in this file is approved.*
+This lists every table, column and maximum in Yap's two databases, and the requests that cross
+the native bridge. It is for anyone changing the storage code.
+
+**Status: partly in use. Reviewed with AI tools, not independently audited.** The tables are
+created by `storage/src/schema_endpoint.sql` and `schema_carrier.sql`, and where they differ
+from this file, the SQL is what the app runs.
+
+- The app writes the outbox, group log, join request, attachment, Flare and carrier tables.
+  Identity, contacts, sessions, history and received records are still one snapshot row in
+  `meta`, so their tables here are not used yet.
+- The app's files are not named as below: the endpoint database is `endpoint-v2.db` and the
+  carrier database `carrier-v3.db`.
+- The SQL has tables added since, such as `carrier_stamps`, `flare_items` and
+  `outbox_internet`, which this file doesn't list.
+- Measurements (§6) were made on a desktop and an x86_64 emulator, not a real phone.
 
 This is the "complete typed schema" that [local storage §2a](local-storage-v1.md) says is
 **gate 1's first output**, with the **small-request native API** that §2a pairs with it.
@@ -32,7 +45,7 @@ their 68-byte layout and this file does not repeat it.
 - **Times** are `INTEGER` milliseconds of **working time** (§8), never the raw phone clock.
 - **Identifiers.** Identity key: 33 bytes (libsignal serialised form). Group ID: 16. Message
   ID, attachment ID, request ID, offer ID piece: as each proposal states. Relay key: 48 bytes.
-  **Key width rule** (planner, item 2): `groups/src/keys.rs` defines a `MemberKey` as the member's libsignal identity key **without its `0x05` type byte**. Every group table (`group_*`, `catchup_*`, `scramble_handled`, `history.sender` for group messages, `rate_counters` subjects) stores **32 bytes**. 33 bytes are stored only where a libsignal API needs the identity (`identity`, `contacts`, `sessions`, one-to-one `history.chat_id`, `received.sender`, `pairing.peer_identity`). Convert by adding or removing the single byte `0x05`; a stored 32-byte key never carries it.
+  **Key width rule**: `groups/src/keys.rs` defines a `MemberKey` as the member's libsignal identity key **without its `0x05` type byte**. Every group table (`group_*`, `catchup_*`, `scramble_handled`, `history.sender` for group messages, `rate_counters` subjects) stores **32 bytes**. 33 bytes are stored only where a libsignal API needs the identity (`identity`, `contacts`, `sessions`, one-to-one `history.chat_id`, `received.sender`, `pairing.peer_identity`). Convert by adding or removing the single byte `0x05`; a stored 32-byte key never carries it.
 - **Record versions.** Every exact-bytes column (§2a part 2) has a sibling `*_ver INTEGER`
   with value 1; a reader refuses a value it does not know.
 - **Libsignal records** are opaque `BLOB`s in libsignal's own serialisation (§2a part 3).
@@ -72,7 +85,7 @@ their 68-byte layout and this file does not repeat it.
 | `clock.last_working_ms` | last working time returned (§8 rule 1), saved with the next commit | 8 |
 | `clock.floor_ms` | the committed floor the endpoint leads with (§8 rule 5) | 8 |
 | `clock.pending_jump_prompt` | 0/1: the forward-jump question is open (§8 rule 2) | 8 |
-| `erasure.pending_since_ms` | the "erasure pending" marker (§5, nineteenth review A3); row absent when clear | 8 |
+| `erasure.pending_since_ms` | the "erasure pending" marker (§5); row absent when clear | 8 |
 | `limit.messages_bytes`, `limit.attachments_bytes` | the user-visible limits (starting values 2 GB, 5 GB) | 8 |
 | `space.shared.outbox`, `.received`, `.seen_last_copies`, `.pending_inputs`, `.work_records` | running byte counts for the shared tables (§5) | 8 each |
 | `space.chat.<hex>` | running byte count for one chat (history and attachments); `<hex>` is the chat ID (contact identity 33 bytes → 66 hex digits, or group ID 16 → 32) | key 76 chars; value 8 |
@@ -147,7 +160,7 @@ sweeps; no hint index exists: the envelope's `sender_hint` is 16 random bytes pe
 | Column | Type | Max | Notes |
 | --- | --- | --- | --- |
 | `contact` | BLOB | 33 | the contact's identity; one session per contact (§3) |
-| `record` | BLOB | **512,000** | libsignal session record, 512 KB, **enforced by the adapter**: a larger record is refused and the transaction rolls back (owner decision, 28 November 2026, below) |
+| `record` | BLOB | **512,000** | libsignal session record, 512 KB, **enforced by the adapter**: a larger record is refused and the transaction rolls back (§6, below) |
 | `updated_ms` | INTEGER | 8 | |
 
 Max row 512,045. The estimate rule gives 272 pages for one such row (§5). Archived sessions
@@ -229,7 +242,7 @@ History is read page by page in descending `seq`.
 
 ### 1.9 `outbox`, `outbox_state` and `outbox_reservations`
 
-*Changed after the first measurement (planner, 28 November 2026, part B1):* the fields that change after an
+*Changed after the first measurement:* the fields that change after an
 envelope is written live in a small side table, so reserving an offer never rewrites the 64 KiB row.
 Before the change, a 64-entry reservation cost 1,143 pages (over the 1,024 allowance) because updating
 one small column rewrote the whole row.
@@ -252,7 +265,7 @@ Max row about 65,700. Indexes: `outbox_expiry(expires_ms)`; `outbox_page(created
 `copies_available` and `copies_spent` 0..255 (reserved copies live in `outbox_reservations`; available + reserved + spent never exceeds starting copies); `retired` 0/1, cancelled logically by a retirement mark (§5).
 
 `outbox_reservations(offer_id BLOB, entry INTEGER, relay_key BLOB, given INTEGER, PRIMARY KEY (offer_id, entry)) STRICT, WITHOUT ROWID`: offer ID 8, entry 0..63, relay key 48, given 0..255.
-At most 768 rows in total, whatever the number of links (mesh v3.1 §1.4; owner decision, 29 November 2026). A reservation found at start counts as spent.
+At most 768 rows in total, whatever the number of links (mesh v3.1 §1.4). A reservation found at start counts as spent.
 Index: `outbox_res_key(relay_key)`.
 
 ### 1.10 `received`
@@ -306,7 +319,7 @@ Indexes on `group_log`: `group_log_waiting(group_id, applied, waiting_since_ms)`
 
 ### 1.13 `group_state` and its companions
 
-*Answered (planner, 28 November 2026, items 3 and 4):* group state is **not** one serialised
+*Answered:* group state is **not** one serialised
 blob. Every structure that can grow with the group is split into **one row per entry**, keyed
 by (group, structure ID, member). The Rust `groups/` structs are the reference; each field below
 is a column or a row, and no row holds a list. Arithmetic at `MAX_MEMBERS` = 128 and 32-byte
@@ -340,13 +353,13 @@ overriders of one objection. `role`: 1 electorate, 2 supporter (revocation, sett
 objector, `n1` members at objection time). At most 128 rows per role and scope; at most 16 objections
 per proposal (`MAX_REJECTIONS`).
 
-`group_state_text(group_id BLOB, struct_key BLOB, scope BLOB, reason TEXT, PRIMARY KEY (group_id, struct_key, scope)) STRICT, WITHOUT ROWID`: the objection reason, UTF-8, **at most 1,000 bytes** (`MAX_REASON_BYTES`), in its own row as planner item 3 requires.
+`group_state_text(group_id BLOB, struct_key BLOB, scope BLOB, reason TEXT, PRIMARY KEY (group_id, struct_key, scope)) STRICT, WITHOUT ROWID`: the objection reason, UTF-8, **at most 1,000 bytes** (`MAX_REASON_BYTES`), in its own row (open question 3, answered below).
 
 `group_members(group_id BLOB, member BLOB, sponsor BLOB NULL, joined_at BLOB, status INTEGER, revoked_by BLOB NULL, is_admin INTEGER, depth INTEGER, PRIMARY KEY (group_id, member)) STRICT, WITHOUT ROWID`: one row per member ever in the group (at most 128 active; revoked members stay for the log's rules). `member` 32, `sponsor` 32, `joined_at` 32, `revoked_by` 32, `status` 0 active or 1 revoked, `depth` the `JoinRecord` depth. About 190 bytes. Index: `group_members_status(group_id, status)`.
 
 `group_member_terms(group_id BLOB, member BLOB, term_no INTEGER, sponsor BLOB NULL, joined_at BLOB, revocation BLOB, PRIMARY KEY (group_id, member, term_no)) STRICT, WITHOUT ROWID`: one row per earlier term (item 4: "give earlier terms one row each"). About 190 bytes. The number of earlier terms per member is not bounded by the proposals; it is bounded by the log (each term needs a revocation event).
 
-`group_heads(group_id BLOB, head BLOB, PRIMARY KEY (group_id, head)) STRICT, WITHOUT ROWID`: the event hashes at the current heads, 32 bytes each, **provisional ceiling 64 rows per group, for measurement only; to be settled in the group review** (planner item 4).
+`group_heads(group_id BLOB, head BLOB, PRIMARY KEY (group_id, head)) STRICT, WITHOUT ROWID`: the event hashes at the current heads, 32 bytes each, **provisional ceiling 64 rows per group, for measurement only; to be settled in the group review** (open question 4).
 
 The shortcut in §6 of the storage proposal ("only when it is provably the same") writes the rows an event changes: typically one or two `group_state` rows, a few `group_state_entries` rows and the `group_heads` change. Step 2 measures that.
 
@@ -384,7 +397,7 @@ monthly (replaced monthly, kept 24 hours after replacement, or longer if pinned)
 | `bundle_bytes` | BLOB | **1,784** | stated: the exact `YGK1` record (group §3.2) |
 | `created_ms`, `replaced_ms`, `pinned_until_ms` | INTEGER | 8 | `pinned_until_ms` is the friend-request retention end; a pin is released only then |
 
-At most 25 pins at once (pairing §5); the cap counts bundles with an active pin, and a second pin on a bundle only extends it (owner-approved, 29 November 2026). Index: `group_prekeys_sweep(replaced_ms, pinned_until_ms)`.
+At most 25 pins at once (pairing §5); the cap counts bundles with an active pin, and a second pin on a bundle only extends it. Index: `group_prekeys_sweep(replaced_ms, pinned_until_ms)`.
 
 `group_used_base_keys(group_id BLOB, bundle_id INTEGER, member BLOB, base_key BLOB, used_ms INTEGER, PRIMARY KEY (group_id, bundle_id, member, base_key)) STRICT, WITHOUT ROWID`: the durable record of
 base keys used with each last-resort pre-key (`mark_kyber_pre_key_used`). `member` is 32,
@@ -458,7 +471,7 @@ than the current hour are deleted. Maximum rows: one per distinct sender seen th
 | `generation` | INTEGER | u32 | |
 | `digest_count`, `digests` | INTEGER / BLOB | 1..4 / **128** | stated: at most 4 SHA-256 digests (4 × 32); the oldest is replaced when full |
 | `ack` | BLOB | proposed ceiling 65,536 | the acknowledgement sent, exact bytes *(OQ 6)* |
-| `distribution_id`, `signing_public` | BLOB | 16 / 33 | with `generation` (4, the key column) these are the **53-byte comparison data** (nineteenth review A1); all public, no hash of any secret |
+| `distribution_id`, `signing_public` | BLOB | 16 / 33 | with `generation` (4, the key column) these are the **53-byte comparison data**; all public, no hash of any secret |
 | `latest_creation_ms` | INTEGER | 8 | the record is kept until `now > latest_creation_ms + 32 days` |
 | `ack_sent_ms` | INTEGER NULL | 8 | resent at most once an hour |
 
@@ -558,7 +571,7 @@ once a minute).
 (about 840 KB), because beyond 12,000 eligible identities they take turns. Rewritten each
 hour. Reserved outer tries are 2 per unit of share, so at most 24,000 an hour in total.
 
-**The rollover is done in batches** (planner, 28 November 2026, part B2). Rewriting all 12,000 shares in one
+**The rollover is done in batches**. Rewriting all 12,000 shares in one
 transaction cost 345 pages, over the essential allowance of 320. Instead, each batch is its own transaction of
 **at most 2,000 shares**, in identity order: it rewrites the next 2,000 `epoch_shares` rows after
 `epoch_state.rollover_cursor` (an identity key, 33 bytes) and sets the cursor to the last one in the **same commit**. When
@@ -624,18 +637,18 @@ Index: `temp_offers_deadline(deadline_ms)`.
 
 ### 2.11a `join_requests` (`YGJ1` kind 1)
 
-*Owner-approved, 29 November 2026:* the verified join request's exact bytes, keyed by (group ID, candidate member key, attempt ID), so the follow-on resumes from the saved bytes after a restart.
+The verified join request's exact bytes, keyed by (group ID, candidate member key, attempt ID), so the follow-on resumes from the saved bytes after a restart.
 `join_requests(group_id BLOB, candidate BLOB, attempt_id BLOB, request BLOB, request_ver INTEGER, state INTEGER, created_ms INTEGER, deadline_ms INTEGER, evidence_until_ms INTEGER, PRIMARY KEY (group_id, candidate, attempt_id)) STRICT, WITHOUT ROWID`.
-`state`: 0 pending (bytes kept), 1 published, 2 cancelled or expired (bytes deleted, evidence kept). `deadline_ms` is the attempt's 10-minute deadline; `evidence_until_ms` is the deadline plus 24 hours, after which the row is deleted. Index `join_requests_evidence(evidence_until_ms)`. Not yet in the gate 1 schema SQL.
-*Owner-approved, 29 November 2026:* the row has no job-kind column; the kind is derived from the log (no `Genesis` yet means a `Genesis` job, otherwise a `Propose`). A new group's settings are not kept in this row: they come from the `group_create` request that started the group, and a `Genesis` job reads them from there.
+`state`: 0 pending (bytes kept), 1 published, 2 cancelled or expired (bytes deleted, evidence kept). `deadline_ms` is the attempt's 10-minute deadline; `evidence_until_ms` is the deadline plus 24 hours, after which the row is deleted. Index `join_requests_evidence(evidence_until_ms)`. 
+The row has no job-kind column; the kind is derived from the log (no `Genesis` yet means a `Genesis` job, otherwise a `Propose`). A new group's settings are not kept in this row: they come from the `group_create` request that started the group, and a `Genesis` job reads them from there.
 
-### 2.11b `group_create` (draft for owner review)
+### 2.11b `group_create` (draft)
 
-*Draft for owner review, 29 November 2026; not an owner decision.* The settings a new group's `Genesis` uses are kept from the `group_create` request that started the group, so a `Genesis` job can resume after a restart.
+*A draft, not yet settled.* The settings a new group's `Genesis` uses are kept from the `group_create` request that started the group, so a `Genesis` job can resume after a restart.
 `group_create(group_id BLOB PRIMARY KEY, settings BLOB, settings_ver INTEGER, created_ms INTEGER) STRICT, WITHOUT ROWID`: group ID 16, `settings` the `Settings` encoding (9 bytes today), `settings_ver` 1, `created_ms` 8. One row per group being created.
-*Not decided here:* when the row is deleted (for example once `Genesis` is published), whether it needs a state or deadline column, and how it relates to a temporary group's settings (which `Genesis` takes from the `AcceptOffer`). The harness SQL carries this table with the same comment.
+*Not decided here:* when the row is deleted (for example once `Genesis` is published), whether it needs a state or deadline column, and how it relates to a temporary group's settings (which `Genesis` takes from the `AcceptOffer`). The SQL carries this table with the same comment.
 
-*Sweeps (owner-approved, 29 November 2026):* every expiry sweep in the completion table runs on start-up and then hourly.
+*Sweeps:* every expiry sweep in the completion table runs on start-up and then hourly.
 
 ### 2.12 Records that are not tables
 
@@ -653,7 +666,7 @@ and recreated empty, without stopping the app.
 
 ### 3.1 `carrier_rows` and `carrier_state`
 
-*Changed after the first measurement (planner, 28 November 2026, part B1):* the same split as the outbox.
+*Changed after the first measurement:* the same split as the outbox.
 Reserving a 64-entry offer used to cost 1,129 pages (over 1,024) because each reservation rewrote a 64 KiB row.
 
 `carrier_rows(relay_key BLOB PRIMARY KEY, class INTEGER, starting_copies INTEGER, expires_ms INTEGER, ciphertext BLOB) STRICT, WITHOUT ROWID`: **written once, deleted at expiry or eviction, never updated.**
@@ -686,7 +699,7 @@ and eviction), `carrier_own(kind, accepted_ms) WHERE kind = 2`, `carrier_owner(o
 
 ### 3.2 `carrier_reservations`
 
-`carrier_reservations(offer_id BLOB, entry INTEGER, relay_key BLOB, given INTEGER, PRIMARY KEY (offer_id, entry)) STRICT, WITHOUT ROWID`: the same shape as `outbox_reservations`. At most 768 rows in total, whatever the number of links (owner decision, 29 November 2026). A reservation left by a crash counts as spent at start.
+`carrier_reservations(offer_id BLOB, entry INTEGER, relay_key BLOB, given INTEGER, PRIMARY KEY (offer_id, entry)) STRICT, WITHOUT ROWID`: the same shape as `outbox_reservations`. At most 768 rows in total, whatever the number of links. A reservation left by a crash counts as spent at start.
 
 ### 3.3 `carrier_counters` (the own counter and quotas)
 
@@ -772,7 +785,7 @@ pinned libsignal and reported as a **measurement**, never adopted as a limit. Re
 
 ## 6. Measured results (step 2, 28 November 2026)
 
-**Owner decisions, 28 November 2026.** (1) The app's `SessionStore` adapter refuses any commit that would store a libsignal session or sender-key record over 512 KB; the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its serialised bytes are not edited. Cost: a contact whose session passes the bound stops delivering until the session is replaced. *Open note, not a decision:* no per-contact set-up limit exists yet (`FINDINGS.md` point 4). (2) The sender-key hand-over accept has its own allowance of **352 pages**, just above the measured worst case of 344. Every other allowance stays as it is. The harness checks both (`oversized_session_and_sender_key_records_are_refused_and_roll_back`; the hand-over cases compare against 352).
+**Two limits decided after the first measurements.** (1) The app's `SessionStore` adapter refuses any commit that would store a libsignal session or sender-key record over 512 KB; the transaction rolls back and delivery from that contact stalls until the session is replaced. libsignal is not patched and its serialised bytes are not edited. Cost: a contact whose session passes the bound stops delivering until the session is replaced. *Open note, not a decision:* no per-contact set-up limit exists yet (`FINDINGS.md` point 4). (2) The sender-key hand-over accept has its own allowance of **352 pages**, just above the measured worst case of 344. Every other allowance stays as it is. The harness checks both (`oversized_session_and_sender_key_records_are_refused_and_roll_back`; the hand-over cases compare against 352).
 
 Full tables: `experiments/sqlcipher-store/results/schema-measurements.md` (desktop `x86_64-pc-windows-msvc`) and `emulator-schema-measurements.md` (emulator, x86_64, Android 15 API 35, not a real phone; the `yap_test` AVD; `TEMP_STORE=3`, LibTomCrypt 1.18.2; run on 28 November 2026, 130 s, PASS, exit 0, **on the 46-table schema, before `join_requests` and `group_create` were added; not re-run since**); libsignal sizes in `experiments/libsignal-record-sizes/results/record-sizes.md` (desktop only). Not a real phone, not arm64 (built, not run), not real flash, not an audit.
 
@@ -781,36 +794,38 @@ Full tables: `experiments/sqlcipher-store/results/schema-measurements.md` (deskt
 - libsignal record maxima (answer to question 5): identity public 33, private 32, one-time pre-key 71, signed pre-key 137, Kyber pre-key 4,812. A **session record exceeds the stated 512 KB**: 156,589 bytes with one 2,000-key gap, 909,514 after five archived set-ups, **6,179,989** at libsignal's 40 archived states. Writing that costs 1,692 pages. A sender-key record reached **389,790** bytes (5 chains, 2,000-key gaps). Yap must enforce its own size limit, or the 512 KB figure does not hold.
 - Over a class allowance in the current desktop run: only the hand-over accept, 340 pages (rolled back 330) against essential 320. It is now measured against its own 352-page allowance and fits (340 and 330; the report was re-run after the change). The epoch rollover is now batched: one 2,000-share batch costs 61 pages. A 64-entry offer reserved from the outbox costs 27 pages and on the carrier 22 (limit 1,024).
 - Fixed-size cleanup: 200 history rows in one batch cost 262 pages; one 512 KB session delete 135.
-- Not measurable under the bound: writing a 6,179,989-byte session cost 1,692 pages and a 19,131,707-byte one 4,954; under owner decision 1 such records are refused, not written.
+- Not measurable under the bound: writing a 6,179,989-byte session cost 1,692 pages and a 19,131,707-byte one 4,954; under limit 1 above such records are refused, not written.
 - The write-ahead log was reused after a passive checkpoint; installing the hook set `wal_autocheckpoint` to 0 and no automatic checkpoint ran.
 
 ---
 
 ## Answers and remaining open questions
 
-The planner answered the first 20 questions on 28 November 2026. Each answer is applied above
-and marked *answered*. They are kept here in the order asked, so a reviewer can see what changed.
+The first 20 questions are answered, and each answer is applied above. They are kept here in
+their original order because the file refers to them by number. Questions 15 and 21 to 23 are
+still open.
 
-1. **Contacts: 128.** *Answered (planner, 28 November 2026):* the v3.1 limit is 128; the 64 in the endpoint contract describes today's code. Applied in `contacts`.
-2. **Key width.** *Answered (planner, 28 November 2026):* a `MemberKey` is the libsignal identity key without its `0x05` type byte. All group tables store 32 bytes; 33 only where a libsignal API needs the identity. Rule written in section 0.
-3. **Group state over 8 KiB.** *Answered (planner, 28 November 2026):* split to one row per entry, keyed by (group, structure ID, member); reason text in its own row. Applied in section 1.13.
-4. **Group-state encoding and heads.** *Answered (planner, 28 November 2026):* typed rows, not a blob; a provisional ceiling of 64 current heads for measurement only, **to be settled in the group review**; no `kind 7`; one row per earlier term. Applied in section 1.13.
-5. **Opaque libsignal record maxima.** *Answered (planner, 28 November 2026):* measure in step 2 and then state them. See the results.
-6. **Exact-byte records.** *Answered (planner, 28 November 2026):* a 65,536-byte ceiling is fine; typical sizes are measured too. See the results.
-7. **Pairing.** *Answered (planner, 28 November 2026):* at most 2 retained attempts; discovery commitment 33 bytes; a local `attempt_id` is fine.
-8. **History status and route.** *Answered (planner, 28 November 2026):* status `queued`, `sent`, `acknowledged`, `failed`, `received`. Route fields from mesh v3.1 Part 2: `hops_left` (0 to 8) and the 17-byte receipt payload. Part 2 defines both, so the 64-byte placeholder is dropped.
-9. **Profile switches.** *Answered (planner, 28 November 2026):* only the switches the proposals name: `recognition_enabled` and `refuse_when_full`; the per-friend switch is `contacts.recognition`. "Hide me now" is an action, not a column.
-10. **Recognition sending generation.** *Answered (planner, 28 November 2026):* mesh v3.1 §3.3 says "the phone keeps a sending generation number": phone-wide, so a `meta` key.
-11. **Cleanup cursor.** *Answered (planner, 28 November 2026):* keep (table and key).
-12. **Counter windows.** *Answered (planner, 28 November 2026):* fixed windows matching the epoch; rows bounded by contacts plus group members; `group_pending` kinds from group §5a's tags.
-13. **`group_received` quota.** *Answered (planner, 28 November 2026):* per-group accounting.
-14. **`scramble_handled`.** *Answered (planner, 28 November 2026):* durable, 24 hours.
-15. **Native bridge details.** *Answered (planner, 28 November 2026):* wait for B15. **Still open.**
-16. **`YGX1` offers and the pairing queue.** *Answered (planner, 28 November 2026):* both durable. Offers in `temp_group_offers`; the queue in `pairing_queue`, deleted on cancel or expiry.
-17. **Quotas.** *Answered (planner, 28 November 2026):* `received` and `work_records` count in the shared message counts; `group_received` and `catchup_*` per group; `rate_counters`, `epoch_shares` and `pins` count in the essential reserve. Others follow their owner (`history` and `attachments` per chat; `group_*` per group).
-18. **`sender_hint`.** *Answered (planner, 28 November 2026):* checked against the proposals. Rotating address labels §3 makes the header's `sender_hint` **16 random bytes per envelope**, so nothing is stored per contact. Column dropped.
-19. **Cross-store atomicity.** *Answered (planner, 28 November 2026):* fine as it is.
-20. **Text limit.** *Answered (planner, 28 November 2026):* 4,096 bytes, the `YEP1` text body (1 to 4,096 UTF-8 bytes), inherited by group kind 1.
+1. **Contacts: 128.**
+1. **Contacts: 128.** *Answered:* the v3.1 limit is 128; the 64 in the endpoint contract describes today's code. Applied in `contacts`.
+2. **Key width.** *Answered:* a `MemberKey` is the libsignal identity key without its `0x05` type byte. All group tables store 32 bytes; 33 only where a libsignal API needs the identity. Rule written in section 0.
+3. **Group state over 8 KiB.** *Answered:* split to one row per entry, keyed by (group, structure ID, member); reason text in its own row. Applied in section 1.13.
+4. **Group-state encoding and heads.** *Answered:* typed rows, not a blob; a provisional ceiling of 64 current heads for measurement only, **to be settled in the group review**; no `kind 7`; one row per earlier term. Applied in section 1.13.
+5. **Opaque libsignal record maxima.** *Answered:* measure in step 2 and then state them. See the results.
+6. **Exact-byte records.** *Answered:* a 65,536-byte ceiling is fine; typical sizes are measured too. See the results.
+7. **Pairing.** *Answered:* at most 2 retained attempts; discovery commitment 33 bytes; a local `attempt_id` is fine.
+8. **History status and route.** *Answered:* status `queued`, `sent`, `acknowledged`, `failed`, `received`. Route fields from mesh v3.1 Part 2: `hops_left` (0 to 8) and the 17-byte receipt payload. Part 2 defines both, so the 64-byte placeholder is dropped.
+9. **Profile switches.** *Answered:* only the switches the proposals name: `recognition_enabled` and `refuse_when_full`; the per-friend switch is `contacts.recognition`. "Hide me now" is an action, not a column.
+10. **Recognition sending generation.** *Answered:* mesh v3.1 §3.3 says "the phone keeps a sending generation number": phone-wide, so a `meta` key.
+11. **Cleanup cursor.** *Answered:* keep (table and key).
+12. **Counter windows.** *Answered:* fixed windows matching the epoch; rows bounded by contacts plus group members; `group_pending` kinds from group §5a's tags.
+13. **`group_received` quota.** *Answered:* per-group accounting.
+14. **`scramble_handled`.** *Answered:* durable, 24 hours.
+15. **Native bridge details.** *Answered:* wait for B15. **Still open.**
+16. **`YGX1` offers and the pairing queue.** *Answered:* both durable. Offers in `temp_group_offers`; the queue in `pairing_queue`, deleted on cancel or expiry.
+17. **Quotas.** *Answered:* `received` and `work_records` count in the shared message counts; `group_received` and `catchup_*` per group; `rate_counters`, `epoch_shares` and `pins` count in the essential reserve. Others follow their owner (`history` and `attachments` per chat; `group_*` per group).
+18. **`sender_hint`.** *Answered:* checked against the proposals. Rotating address labels §3 makes the header's `sender_hint` **16 random bytes per envelope**, so nothing is stored per contact. Column dropped.
+19. **Cross-store atomicity.** *Answered:* fine as it is.
+20. **Text limit.** *Answered:* 4,096 bytes, the `YEP1` text body (1 to 4,096 UTF-8 bytes), inherited by group kind 1.
 
 **New open questions raised by applying the answers**
 
@@ -819,9 +834,9 @@ and marked *answered*. They are kept here in the order asked, so a reviewer can 
 23. **Group-state field coverage.** The `group_state` columns were written from the Rust structs in `groups/src/state.rs` at this commit. If those structs change, the typed rows change with them; the group review should confirm the list, in particular the settings-vote and warning column use.
 
 
-## Owner-approved answers to the gate 3 and gate 6 questions (29 November 2026)
+## Further rules for gate 3 and gate 6
 
-The build agents' open questions were answered by the owner on 29 November 2026. Each item below is owner-approved, 29 November 2026 unless it says otherwise.
+These settle details the sections above leave open.
 
 - **Epoch plan across restarts (§2.4, gate 6 A Q2).** Store a small plan hash, or freeze the served list in `epoch_shares` before any share is used, so a contact added or removed mid-rollover cannot change the window after a restart.
 - **Per-sender shared gate scope (§2.3, A Q8).** Scope 10 in §2.3 already covers the shared inner gate per sender and total; the build used scope 1 as its own stand-in, which is set-up attempts. Use scope 10 at integration.

@@ -1,10 +1,21 @@
 # Internet v2, stage 2: wake-ups, showing the route, and direct through Tor
 
-**Status: approved to build by the owner (6 December 2026). Not independently reviewed.**
-Follows [stage 1](internet-v2-stage1.md), which the owner confirmed between two phones on
-6 December 2026. No new cryptography: everything below carries the same sealed envelopes,
-or sends small values to friends inside the existing end-to-end encrypted session, the same
-way name and photo updates already travel.
+This adds to [stage 1](internet-v2-stage1.md): how a phone is woken for new messages, what
+Message details says about the route, a direct phone-to-phone route, and faster, more reliable
+relay use. It is for anyone working on `internet/` and the internet parts of the app. There is
+no new cryptography: everything carries the same sealed envelopes, or sends small values to
+friends inside the existing end-to-end encrypted session, as name and photo updates do.
+
+**Status: built and in the app (debug builds). Reviewed with AI tools, not independently
+audited.**
+
+- Tried on my phones: built-in wake-ups, and messages and a photo arriving almost at once with
+  the receiving phone closed.
+- Not yet tried between two phones: UnifiedPush, the direct route, Message details' route line,
+  relay health and onion relays.
+- Left: Google push, large photos over the internet, and mesh phones passing on strangers'
+  messages.
+- Shortcomings: battery use isn't measured; onion service hosting in Arti is experimental.
 
 ## 1. Message details show how a message travelled
 
@@ -16,14 +27,13 @@ way name and photo updates already travel.
     direct hand-over). More than one can be true.
 - Message details shows one plain line, for example "Came over the internet (through Tor)"
   or "Sent nearby and over the internet". Nothing is shown when the route is not known
-  (older messages). No hop counts, devices or relay names are invented or shown.
+  (older messages). It names no devices or relays.
 
 ## 2. Wake-ups: UnifiedPush or built-in
 
 - Settings, Network & connections: **Wake-ups** with three choices: **Just Yap** (as stage 1:
   every 30 s while open, every 15 min in the background with the mesh service),
-  **UnifiedPush** (needs a distributor app such as ntfy; Yap explains this and links to it) and
-  **Built-in (no extra app)**, added on the owner's decision of 6 December 2026.
+  **UnifiedPush** (needs a distributor app such as ntfy; Yap explains this and links to it) and **Built-in (no extra app)**.
   Default: UnifiedPush when a distributor is installed, otherwise Built-in.
 - With UnifiedPush on, Yap registers with the distributor and gets an endpoint URL. It sends
   that URL to friends **paired in person only** (the same rule as name updates), as a small
@@ -37,7 +47,7 @@ way name and photo updates already travel.
   through Tor) or why. Anyone holding the URL could wake the phone; only friends get it, and
   the phone limits how often a wake-up makes it collect.
 - **Built-in (no extra app):** Yap itself keeps one quiet connection to a public ntfy server
-  (ntfy.envs.net by default, one constant in the code; through Tor on 6 December 2026 ntfy.sh took 2 of 10 posts and ntfy.envs.net 10 of 10) and listens on its own private topic.
+  (ntfy.envs.net by default, one constant in the code; in my test through Tor ntfy.sh took 2 of 10 posts and ntfy.envs.net 10 of 10) and listens on its own private topic.
   - The topic is 40 random URL-safe characters made on the phone when the user switches to
     Built-in, and again on **New address**. Its address (`https://ntfy.envs.net/<topic>`) goes to
     friends exactly like a UnifiedPush address (the same `push_endpoint_set`, the same hidden
@@ -72,7 +82,7 @@ way name and photo updates already travel.
 
 - While Yap is open (and for a short while after a wake-up), the phone runs a Tor onion
   service through Arti and can be reached at its onion address.
-- **The address (open question 1 in Internet v2), decided for stage 2:** one onion address
+- **The address (open question 1 in Internet v2):** one onion address
   per phone, replaced with a new one every week and whenever the user turns the feature off
   and on. It is sent only to friends paired in person, in the same hidden-message way as the
   push URL. Relays never see it. It is never sent to group-only contacts.
@@ -94,19 +104,17 @@ way name and photo updates already travel.
   not listed.
 - Receiving: the onion service accepts only sealed envelopes, size-limited and rate-limited,
   and passes them to the endpoint's existing `receive`, which ignores anything it cannot open.
-- Setting: **Direct through Tor (fallback)**, under Messages over the internet. **Off by default
-  as an emergency fallback (owner's decision, 6 December 2026):** the relays are fast enough that
+- Setting: **Direct through Tor (fallback)**, under Messages over the internet. **Off by default, as an emergency fallback:** the relays are fast enough that
   keeping an onion service and warm connections open costs more battery than it saves. The
   setting reads "Only when both phones are open. Uses more battery." Nothing else about direct
   changes when it is turned on.
-- Costs stated honestly: it keeps a Tor connection open while Yap is open (battery, not yet
+- Cost: it keeps a Tor connection open while Yap is open (battery, not yet
   measured), and onion service hosting in Arti is still marked experimental by the Tor
   Project.
 
-## Speed (7 December 2026 branch; not yet tried on real phones)
+## Speed
 
-The owner saw about 4 to 5 seconds from Send to the message being relayed, and 12 to 42 seconds
-from a wake-up to the messages being collected. Nothing changes in the formats, the relay
+Before this work I saw about 4 to 5 seconds from Send to the message being relayed, and 12 to 42 seconds from a wake-up to the messages being collected. Nothing changes in the formats, the relay
 ranking, the relay counts, or the rule of one Tor isolation group per label.
 
 Sending:
@@ -124,9 +132,7 @@ Sending:
   in the same hour. A read-only endpoint operation giving the sending label would make it work
   for the first message too (needs a separate review; not done).
 
-Live subscriptions (owner-approved 7 December 2026; not yet tried on real phones): the owner's
-logs showed a collect taking 12 to 28 seconds after a wake-up, and a wake-up that arrived during
-a running round was lost. So Yap now keeps live relay requests open for a window. Each hot label
+Live subscriptions: my phones' logs showed a collect taking 12 to 28 seconds after a wake-up, and a wake-up that arrived during a running round was lost. So Yap keeps live relay requests open for a window. Each hot label
 has a request open on the first three relays of its ranking, on that label's own isolation group
 (so its own circuit, as before), and stays open after the stored envelopes, so a new one reaches
 the phone as the relay receives it. Envelopes are checked exactly as a collect checks them, shown
@@ -152,11 +158,9 @@ Logged (durations and counts only): send pressed to offered, thread wait, Tor re
 second relay, the wake-up's start and length, woken to first envelope, woken to round finished.
 
 Measured on the emulator (API 35, stated as emulator): Tor ready from launch 7.7 s, now
-started at launch rather than at the first send. The emulator has no friends, so a real
-send, the per-relay times and the wake-up round could not be measured; the before numbers are
-the owner's phone logs above, and no after numbers on real phones exist yet.
+started at launch rather than at the first send. The emulator has no friends, so a real send, the per-relay times and the wake-up round could not be measured there. The before numbers are from my phone logs above. On real phones I saw messages, and a photo, arrive almost at once, but I haven't recorded timings.
 
-## Relay health and onion relays (owner-approved 7 December 2026; not yet tried on real phones)
+## Relay health and onion relays (not yet tried on real phones)
 
 Two changes to the relay client. Nothing changes in the envelope, event tags, labels,
 encryption, the one Tor isolation group per label, the post count (3), the collect count (5) or
@@ -250,8 +254,7 @@ that a hanging onion service is never dialled by real traffic, that a probe trie
 `wss`, that a proved route is used, and that a failing preferred route falls back at once.
 
 An address may only be added when it can be sourced (the relay's NIP-11 document, or its
-operator's own documentation), with the source in a comment beside it. Checked on 7 December
-2026 by fetching `https://<host>` with `Accept: application/nostr+json` for all 16 relays:
+operator's own documentation), with the source in a comment beside it. Checked by fetching `https://<host>` with `Accept: application/nostr+json` for all 16 relays:
 
 | Relay | Onion address | Source |
 | --- | --- | --- |
@@ -270,4 +273,4 @@ possible later hardening.
 ## Tests
 
 Unit tests for each piece, a fake-relay test for wake-up sending, a local test of the direct
-hand-over without Tor, and the owner's two-phone test before anything is called working.
+hand-over without Tor, and a two-phone test before anything is called working.

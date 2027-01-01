@@ -1,13 +1,13 @@
 # Local mesh v4: link topology for large crowds
 
-**Status: shelved (project owner, 27 November 2026): in simulation it made delivery worse, and no fix has been found yet. Mesh v3.1 does not depend on it.** Earlier status: draft proposal; the owner answered the open questions on 26 November 2026 (see
-[Decisions](#decisions-26-november-2026)). Nothing here is implemented. Parameter values
-are starting guesses to be tested in simulation, not decisions. The cryptographic details
-still need a written specification and review before any code.**
+**Status: an idea only, and shelved.** Nothing here is built. In simulation it made delivery
+worse and I haven't found a fix. Nothing else depends on it, including
+[mesh v3.1](local-mesh-v3.1-group-envelopes.md).
 
-**Audience: the project owner, coding agents and maintainers.** Read with
-[local-mesh-v2.md](local-mesh-v2.md) (link IDs, privacy rule) and
-[local-mesh-v3-proximity-wifi.md](local-mesh-v3-proximity-wifi.md) (Aware and Direct).
+It is a way of choosing which nearby phones to link to, so that a crowd of hundreds stays one
+connected mesh. Read it with [local mesh v2](local-mesh-v2.md) and
+[v3](local-mesh-v3-proximity-wifi.md). All numbers are starting guesses, and the cryptography
+would need a written specification and review before any code.
 
 ## Why
 
@@ -31,7 +31,7 @@ is fine. In a crowd of hundreds it goes wrong in three ways:
 4. No new permanent or trackable data sent to strangers (the v2 rule).
 5. Bluetooth links that already work are never disturbed for an attempt that may fail.
 
-## What we know about the radios (measured 26 November 2026)
+## What I know about the radios (measured on my phones)
 
 | | Links per phone | Shared with | App can ask the phone? |
 |---|---|---|---|
@@ -80,10 +80,10 @@ Details:
 - **Soften it when slots are free.** A phone below its target T accepts anyone, 2-hop or
   not. The rule only applies once a phone is at or above T. This keeps small groups
   well connected and only shapes the mesh when slots are scarce.
-- **Exception: a weak path (decided).** If the route to a 2-hop phone runs over a weak
+- **Exception: a weak path.** If the route to a 2-hop phone runs over a weak
   link, a direct link is allowed. "Weak" is still to define (see
   [Still to define](#still-to-define)).
-- **Exception: a single bridge (decided).** If B is the *only* route between A and D,
+- **Exception: a single bridge.** If B is the *only* route between A and D,
   losing B splits them, so A may also link to D directly, unless A is close to its cap.
   Near the cap, free slots are kept for farther connections.
 
@@ -94,14 +94,12 @@ slot, the phone drops its least useful other link to free a slot again. "Least u
 a link to a phone that is also reachable another way within two hops, oldest first.
 A newcomer can therefore always get in, and the mesh keeps rewiring.
 
-### 4. Rewiring through link ID rotation (decided)
+### 4. Rewiring through link ID rotation
 
 Random rewiring is what keeps large networks connected and paths short. Link IDs already
 rotate every 10 to 20 minutes for privacy, and every link drops and re-forms then, with
 the 2-hop rule and the reserved slot shaping the new links. That is the rewiring; there
-is no separate timer. Only if the simulation shows the mesh still clumps between
-rotations should a separate rotation every **P** minutes (starting guess: 5 to 10, with
-jitter, never a phone's only route to anyone) be reconsidered.
+is no separate timer. A separate "drop one link every few minutes" would add interruptions for little gain. Only if a simulation shows the mesh still clumps between rotations should a separate rotation every **P** minutes (starting guess: 5 to 10, with jitter, never a phone's only route to anyone) be reconsidered.
 
 ### Radio roles
 
@@ -110,9 +108,7 @@ jitter, never a phone's only route to anyone) be reconsidered.
 - **Wi-Fi Aware** carries long links: to phones Bluetooth cannot reach, or reaches only
   with weak signal (signal strength is available at discovery). These are the links the
   2-hop rule favours, and they are what turn islands into one mesh.
-- **Aware takes over from Bluetooth when Bluetooth is weak or unreliable (decided).** A
-  strong, stable Bluetooth link stays on Bluetooth, so Aware slots go to distance. Today's
-  code never lets Aware replace Bluetooth; this changes that once "weak" is defined.
+- **Aware takes over from Bluetooth when Bluetooth is weak or unreliable.** A strong, stable Bluetooth link stays on Bluetooth, so Aware slots go to distance. Today's code doesn't start Aware towards a phone already linked over Bluetooth; this would change that once "weak" is defined.
 - **Wi-Fi Direct** stays a fallback for phones without Aware.
 
 ## Privacy
@@ -137,21 +133,17 @@ Proposed way to send less:
 - Links are not encrypted at the link layer, and link IDs are broadcast in Bluetooth and
   Aware adverts. Without further protection, someone nearby who records adverts **and**
   sniffs the A–B link can recompute the link key and test every advertised ID. That
-  rebuilds the local graph. The owner asked for the exchange to be encrypted to close this
-  for passive listeners (decision 1). An active attacker in the middle of an
-  unauthenticated link would still see it.
+  rebuilds the local graph. The exchange should therefore be encrypted, to close this for passive listeners: for example a fresh key agreement on every link (never reused, nothing permanent) that encrypts the `NEIGHBOURS` frame. That would not stop an active attacker sitting between two phones, because links are unauthenticated.
 - A rejection itself tells the rejected phone "you are within two hops of me".
-- The owner accepted sharing digests under the v2 rule (decision 1). Per
-  [AGENTS.md](../../AGENTS.md), no cryptographic detail here is decided until the scheme
-  is specified and reviewed.
+- I am content to share digests with direct neighbours under the v2 rule. No cryptographic detail here is decided until the scheme is specified and reviewed.
 
 **Fallback without any sharing:** drop the 2-hop rule, keep target T, reserve R and
 random rotation. That has weaker shaping but sends nothing new. The simulation should
 measure how much the 2-hop rule actually adds over this.
 
-## Protocol change (if approved)
+## Protocol change
 
-- New frame type `NEIGHBOURS` (9) in `MeshFrames`: a list of digests, at most 12, sent on
+- Frame type 9 has since been taken by `GROUP_ENVELOPE`, so this would need a new number. New frame type `NEIGHBOURS` (9) in `MeshFrames`: a list of digests, at most 12, sent on
   link up and when the sender's links change, rate-limited.
 - `MeshHub` keeps, per link, the latest digest set and answers "is this ID within two
   hops?". Peers on older builds simply never send it and count as having no neighbours.
@@ -170,40 +162,10 @@ You cannot test hundreds of phones by hand, so in order:
    - how long a newcomer takes to join
    - how the mesh recovers when a share of phones leave
 
-   The existing `experiments/signal-mesh` package is a cryptography test, not a network
-   simulator, so this would be new.
-2. **Pick T and R** from the simulation results, and check whether link ID rotation
-   alone rewires the mesh enough (decision 4).
+   
+2. **Pick T and R** from the simulation results, and check whether link ID rotation alone rewires the mesh enough.
 3. **Phones.** Three or more phones in a line, then a small group. Check the nearby log
-   for rejections, rotations and the reserved slot. Note that multi-hop delivery has not
-   yet been tested on physical phones at all.
-
-## Decisions (26 November 2026)
-
-The owner's answers to the questions this draft raised. Where the answer leaves a detail
-to define, the detail is listed under [Still to define](#still-to-define).
-
-1. **Neighbour digests: yes, encrypted if possible.** Sharing neighbour digests with
-   direct neighbours is acceptable under the v2 rule. The exchange should also be
-   encrypted so that a passive listener cannot recompute the digests (see the known
-   limits under [Privacy](#privacy)). One direction to specify: an ephemeral key
-   agreement on every link (fresh keys per link, never reused, nothing permanent) that
-   encrypts the `NEIGHBOURS` frame. That stops passive sniffing but not an active
-   attacker sitting between two phones, because links are unauthenticated. The scheme
-   needs a written specification and review before code, per [AGENTS.md](../../AGENTS.md).
-2. **Refuse links within two hops, unless the existing path is really weak.** If the
-   route to a 2-hop phone runs over a weak link, a direct link is allowed.
-3. **A second route to a phone reachable through only one neighbour: yes, unless the
-   phone is close to its cap.** Near the cap, free slots are kept for farther
-   connections.
-4. **No separate link rotation: link ID rotation does the rewiring.** Link ID rotation
-   already drops and re-forms every link every 10 to 20 minutes, and the 2-hop rule and
-   reserved slot shape the links as they re-form. A separate "drop one link every few
-   minutes" would add interruptions for little gain. The simulation should still confirm
-   that ID rotation alone rewires the mesh enough.
-5. **Aware takes over from Bluetooth when Bluetooth is weak or unreliable.** That is what
-   Aware is for. A strong, stable Bluetooth link to a close phone stays on Bluetooth, so
-   Aware slots are kept for distance.
+   for rejections, rotations and the reserved slot. 
 
 ## Still to define
 
@@ -212,8 +174,8 @@ to define, the detail is listed under [Still to define](#still-to-define).
   - Bluetooth signal strength (RSSI) below a threshold, measured at discovery and on the
     link.
   - A link that dropped and re-formed several times within a few minutes.
-  - For decision 2, a phone only measures its own links. Judging the far half of a route
+  - For the weak-path exception, a phone only measures its own links. Judging the far half of a route
     (B to D) would need B to share a coarse quality flag with its digests.
-- **"Close to its cap"** for decision 3: for example within one slot of the reserve.
-- **The encryption scheme** for decision 1: key agreement, cipher, and how it fits the
+- **"Close to its cap"** for the single-bridge exception: for example within one slot of the reserve.
+- **The encryption scheme** for the neighbour exchange: key agreement, cipher, and how it fits the
   existing frame format. To be specified and reviewed separately.

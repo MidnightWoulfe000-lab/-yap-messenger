@@ -1,12 +1,22 @@
 # Yap design direction
 
+How Yap should look and behave, for anyone changing its screens. The app follows this today;
+Android only.
+
 ## The idea
 
-**A living network meets a new internet.** Yap should feel youthful and alive without becoming a sci-fi dashboard. Messaging comes first. The network is visible when it helps people understand whether their messages can travel.
+**A living network meets a new internet.** Yap should feel youthful and alive without becoming a
+sci-fi dashboard. Messaging comes first. The network is visible when it helps people understand
+whether their messages can travel.
 
-Our implementation reference is the **approved refined six-screen concept, v2**, based on the original concept: [view the design](../design/proposals/yap-refined-six-screen-v2.png). It preserves the original visual identity. The user approved the v2 framed message timeline and a network visualisation that distinguishes local mesh from internet links.
-
-The board uses sample data and includes planned features. It does not authorise new cryptography, routing, receipt or group-governance protocols.
+The reference is the refined six-screen concept, v2:
+[view the design](../design/proposals/yap-refined-six-screen-v2.png). I chose its framed message
+timeline and a network picture that tells local mesh links from internet links apart. The board
+uses sample data and includes features that don't exist. It does not authorise new cryptography,
+routing, receipt or group-governance protocols. Since then the look has been polished: a black
+base with a faint lime glow, raised gradient cards with hairline borders, per-friend avatar
+colours (lime, cobalt, coral, violet) and a large logo on Chats, drawn by the single `Wordmark`
+composable. This polish wins over the board where they differ.
 
 ## Starting colours
 
@@ -18,9 +28,12 @@ The board uses sample data and includes planned features. It does not authorise 
 | Cobalt | `#314CFF` |
 | Coral accent | `#FF7958` |
 
-These are starting brand tokens, not a complete accessible palette. Test contrast on actual surfaces before using any pairing.
+These are the brand tokens, not a complete accessible palette. Test contrast on actual
+surfaces before using any pairing. The app's ink background is `#06080E`, deeper than the token
+above, so that the network picture and lime controls stand out.
 
-The native implementation keeps the original Android type family and weights, with outline icons, quieter surfaces and inset separators. The ink background is deeper than the initial token so the network fabric and lime controls have clearer contrast. Settings uses a plain heading and grouped rows; the detached corner flourish has been removed.
+Yap keeps the Android type family and weights, with outline icons, quiet surfaces and inset
+separators. Settings uses a plain heading and grouped rows.
 
 ## Shape and type tokens
 
@@ -33,18 +46,31 @@ All in `YapTheme.kt`. Use these instead of writing a radius or a font size by ha
 ## Layout and interaction
 
 - Primary navigation: Chats, Network and Settings. Groups live within Chats.
-- Keep the chat list compact, with the wordmark, search, new chat and All/Groups/Unread filters. Conversations and detail screens use Back navigation without the primary tab bar.
+- Keep the chat list compact, with the logo, search, new chat and the All, Unread, Favourites
+  and Groups filters, plus any tabs you make yourself. Conversations and detail screens use Back
+  navigation without the tab bar.
+- **No pills.** Filters are text tabs with a lime underline, status is plain text with a dot,
+  buttons and the composer are rounded rectangles, and the navigation is a flat bar with a lime
+  marker above the selected tab.
 - Conversations should be immediately usable, with a clear composer and readable bubbles.
-- Network view: display only verified facts from the actual connection layer. Discovery does not equal trust.
-- The living network visualisation is a signature of Yap. A continuous, gently moving particle fabric surrounds the centred local phone, with peers arranged around it. Solid lime links denote local connections; dashed cobalt links denote internet connections. A text legend accompanies the links being shown. Node positions are abstract, not geographical distances. Respect both Android's Remove animations setting and the in-app Reduce motion control.
-- Live mode currently shows only local Bluetooth observations. Do not draw persistent connections after a write disconnects, or invent peers, relays or internet links. A received message does not establish an authenticated identity.
-- Message journey: show as an optional detail view. Display local events that were observed; show route information only when routing data exists.
-- Use the approved rounded, lime-framed vertical timeline. Live message details show observed local attempt and Bluetooth acknowledgement times, with recipient delivery explicitly unconfirmed. Do not call an attempt a queued message when no queue exists. The completed Queued/Sent to peer/Delivered journey belongs to the labelled future-state preview until its supporting protocol exists.
-- Prefer restrained pulses and transitions; honour reduced-motion settings. The rules and numbers are in the Motion section below.
+- Network screen: show only facts from the real connection layer. Finding a phone does not mean
+  trusting it. Never invent peers, relays or internet links, and don't keep drawing a connection
+  after it has dropped.
+- The living network picture is a signature of Yap: a gently moving particle fabric around your
+  phone, with rings around "You" and peers arranged around it. Solid lime links are local;
+  dashed periwinkle links are internet. A text legend goes with the links shown. Positions are
+  abstract, not distances. Respect both Android's Remove animations setting and the in-app
+  Reduce motion switch.
+- Message details uses the rounded, lime-framed vertical timeline. Show only what was observed,
+  and route information only when it was recorded.
+- Prefer restrained pulses and transitions. The rules and numbers are under Motion below.
 - Use scalable text, adequate contrast and Android touch targets of at least 48dp.
-- Keep queued, relayed, acknowledged and delivered states distinct. A BLE write acknowledgement is not proof a person received or read a message.
+- Keep queued, relayed, acknowledged and delivered apart. A link acknowledging a write is not
+  proof that a person received or read a message.
 
-Primary screens use short product labels. Connection limits, identity checks and security details remain available in Connections and Privacy & identity, rather than repeated prototype banners, geometry explanations or planned-transport legends. Live status still distinguishes a connected phone from one seen recently. Preview sample labels and unconfirmed recipient receipts remain explicit.
+Main screens use short product labels. Connection limits, identity checks and security details
+live in Connections and Privacy & identity, not in repeated banners. Live status tells a
+connected phone apart from one seen recently.
 
 ## Motion
 
@@ -73,48 +99,44 @@ All the numbers live in `YapMotion` (`YapMotion.kt`). Nothing in a screen types 
 
 **Other rules.** Menus fade with a small slide and a 40 ms stagger in, and fade together out. Expand rows use expand plus fade (200 ms in, 120 ms out). Lists that change use `animateItem` (the chat list). Onboarding steps, the lock screen and the swap into the app use the sibling fade. Full-screen dialog windows measure their own bars (`rememberDialogBarCover`), because Android 15 reports no insets inside them.
 
-## Live mode and design preview
+## Design preview
 
-The app starts in live Bluetooth mode. **Settings → Preview the full design** opens a read-only sample experience covering all six screens. Keep the **Design preview · Sample data** banner visible on every preview screen and provide Exit preview. Preview controls must never send Bluetooth messages, change live message history, or imply that group, attachment, internet or mesh transport features are implemented.
+In debug builds, **Settings, Preview the full design** opens a read-only sample experience. Keep
+the **Design preview · Sample data** banner visible on every preview screen and offer Exit
+preview. Preview must never send anything or change real message history.
 
-Settings rows should lead to useful controls or honest explanations of unavailable capabilities. No enabled controls that silently do nothing. Message history stays in memory for the app session and survives activity recreation; there is no saved history.
+Settings rows should lead to useful controls or an honest explanation of what isn't available.
+No enabled controls that silently do nothing.
 
-## Build sequence
+## Onboarding and profile
 
-1. Implement shared colour, spacing and typography tokens.
-2. Build a static Chats screen and Conversation screen with clearly labelled sample data.
-3. Wire real Bluetooth status and incoming messages into the interface.
-4. Build a Network view based on real discovery events.
-5. Test on different Android screen sizes and with large font settings.
-6. Carry the same design language to iOS without copying Android-specific interaction patterns.
-
-This is a design specification, not a claim that these screens or secure features are already implemented.
-
-## Facelift, November 2026
-
-The user approved a refined direction that keeps the original identity (black, electric lime, cobalt, coral) and makes it more polished:
-
-- **Black base** (`#06080E`) with a faint lime glow, raised gradient cards with hairline borders, and per-friend avatar colours (lime, cobalt, coral, violet).
-- **A much larger wordmark** on Chats. The user supplied a new logo image to replace the typed one; it goes through the single `Wordmark` composable.
-- **No pills.** Filters are text tabs with a lime underline, status is plain text with a dot, buttons and the composer are rounded rectangles, and the navigation is a flat bar with a lime marker above the selected tab. Avoid chips and fully rounded buttons.
-- **Network screen:** a centred layout with rings around "You", solid lime local links and dashed periwinkle internet links. As before, show only verified connections; the sample network exists only in the labelled preview.
-- **Onboarding and profile:** first-run onboarding and a local profile (name and avatar colour, stored on the phone only and never sent to contacts).
-
-This supersedes the earlier mockup for look and feel. The rules about honest network state, receipts and sample data still apply.
+First-run onboarding sets up a local profile: a name and an avatar. Friends you add receive your
+name and picture inside the encrypted chat.
 
 ## GIFs and stickers from the keyboard
 
-Owner decision, 3 December 2026: Yap has no GIF or sticker search and contacts no GIF or sticker service. Pictures come from the keyboard (its GIF and sticker buttons, through the message field's rich-content route) or from the gallery.
+Yap has no GIF or sticker search and contacts no GIF or sticker service. Pictures come from the
+keyboard (its GIF and sticker buttons, through the message field's rich-content route) or from
+the gallery.
 
-- **GIFs** are sent unchanged as a file attachment of type `image/gif`, so they stay animated. They have the same size limit as a photo (about 250 KB).
-- **Stickers** are sent unchanged as a file attachment of type `image/webp` or `image/png`, named `sticker.webp` or `sticker.png`. The sending phone makes this choice only for pictures that came from the keyboard and are transparent or animated; anything from the gallery is a photo.
-- **How the other phone knows.** The attachment format has no field for "sticker", and adding one would mean changing the protected `core/` code, so none was added. The receiving phone decides from the attachment itself: the file kind, a `sticker.` name and a WebP or PNG type (`AttachmentRef.isSticker`). It does not guess from the picture's contents. A person who sends an ordinary file with that name and type will therefore see it drawn as a sticker.
-- **In the chat:** a GIF loops inside a normal bubble. A sticker has no bubble or background and is about 160 dp square, with the time and status small underneath. With system animations off both show their first frame and a tap plays them.
-- **Chat list and notifications** say "GIF" or "Sticker". Forwarding re-sends the same name and type, so a forwarded GIF or sticker keeps its kind.
+- **GIFs** are sent unchanged as a file attachment of type `image/gif`, so they stay animated.
+  They have the same size limit as a photo (about 250 KB).
+- **Stickers** are sent unchanged as a file attachment of type `image/webp` or `image/png`,
+  named `sticker.webp` or `sticker.png`. The sending phone does this only for pictures that came
+  from the keyboard and are transparent or animated; anything from the gallery is a photo.
+- **How the other phone knows.** The attachment format has no field for "sticker". The
+  receiving phone decides from the file kind, a `sticker.` name and a WebP or PNG type
+  (`AttachmentRef.isSticker`), not from the picture. An ordinary file with that name and type
+  will therefore be drawn as a sticker.
+- **In the chat:** a GIF loops inside a normal bubble. A sticker has no bubble or background and
+  is about 160 dp square, with the time and status small underneath. With system animations off
+  both show their first frame and a tap plays them.
+- **Chat list and notifications** say "GIF" or "Sticker". Forwarding sends the same name and
+  type again, so a forwarded GIF or sticker keeps its kind.
 
 ## Flare
 
-Flare has no tab of its own (31 December 2026). It lives in a row of circles on the dark stage of Chats, above search:
+Flare has no tab of its own. It lives in a row of circles on the dark stage of Chats, above search:
 
 - "Your flare" first. A tap opens the camera, or plays your own live flares with a plus badge for the camera. Press and hold opens the Flare page.
 - One "Nearby" circle with a bolt, a count and a cobalt (`BlueGlow`) ring. Chats never shows a stranger's picture or name.

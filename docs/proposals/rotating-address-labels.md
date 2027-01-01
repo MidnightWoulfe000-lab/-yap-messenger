@@ -1,39 +1,61 @@
-# Proposal: rotating message address labels
+# Rotating message address labels
 
-**Current status (4 December 2026): built and in the debug app, not independently audited. Differences are in the "As built" note below. The status line below is kept as the review history.**
+This specifies how envelopes are addressed so that phones carrying them can't link them to a
+person. It is for anyone working on the endpoint's addressing. It is audit finding 1b.
 
-**Status: revised after two reviews, then touched again after Codex's fifth to sixteenth reviews (the fifteenth to seventeenth by Gemini, the eighteenth by Codex) of
-the v3.1 update (28 November 2026; the sixteenth added the content type byte to §5; the eighteenth changed the starting week in §1 and pointed §3 and §4 to the exact group label); do not implement yet and it needs another review.** Per `AGENTS.md` this changes
-how envelopes are addressed (a cryptographic protocol change), so it must be reviewed
-before any code is written. Tracks audit finding 1b. Codex reviewed it twice on 27
-November 2026 together with [local mesh v3.1](local-mesh-v3.1-group-envelopes.md); this
-revision answers the second review
-([response](../audit/2026-11-27-local-mesh-v3.1-second-response.md)) and needs another
-review. It ships in the same update as mesh v3.1, [encrypted pairing](encrypted-pairing.md)
-and group encryption.
+**Status: built and running in the app (debug builds). Reviewed with AI tools, not
+independently audited.**
 
-**As built (4 December 2026).** The owner approved the build and the changes to the protected endpoint and `SecureModel.kt` code it needs. What exists:
+- **Decided:** weekly pair secrets, hourly labels, and an outer wrapper around the libsignal
+  message (§1 to §5).
+- **Built:** all of that for chat, receipts, extras, reactions and attachments between friends.
+- **Left:** a clock-jump confirmation (local storage §8) and raising the contact limit from 64.
+- **Shortcomings:** messages in the same pair, direction and hour share a label; timing and size
+  are not hidden; a copied phone keeps working out later labels until you remove the friend
+  (§1).
+- It has only been tested by automated tests, not checked separately on real phones.
 
-- Weekly pair secrets per contact (`Contact.secrets`), seeded from the signed pair secret and starting week, stepped forward in `prune` (every transaction), never backwards, at most 520 steps (more is logged as a clock error and left alone), and each week deleted 26 hours after it ends (never the newest).
-- Hourly labels (`HMAC-SHA256(labelKey, "dest" || direction || epoch)[0..16]`) with a random `sender_hint`, and the libsignal message wrapped in the kind `0x03` outer layer under that week's label key, bound to the header. Chat, receipts, extras, reactions and attachments use it. The session bootstrap (kinds 3 and 4) is unchanged: it still goes by route and hint on the pairing link, or inside group pieces for friends added through a group. A phone with no secret for the week refuses to send ("This friend needs pairing again").
-- Receiving: a label-addressed envelope must be created within 25 hours before to 1 hour after the receiver's hour, no more than 5 minutes ahead, and not expired. Each non-hidden contact with a secret for the creation week is tried; more than four matches counts as none. On this path kinds 3 and 4 are refused, and on the route path only kinds 3 and 4 are accepted. A matched envelope that fails to open or decrypt is dropped with no state change. `group_label_known` also reports such an envelope as ours; the Android host's mesh and internet paths both ask it.
+## As built
 
-What differs from this proposal:
+- Weekly pair secrets per contact (`Contact.secrets`), seeded from the signed pair secret and
+  starting week, stepped forward in `prune` (every transaction), never backwards, at most 520
+  steps (more is logged as a clock error and left alone), and each week deleted 26 hours after
+  it ends (never the newest).
+- Hourly labels (`HMAC-SHA256(labelKey, "dest" || direction || epoch)[0..16]`) with a random
+  `sender_hint`, and the libsignal message wrapped in the kind `0x03` outer layer under that
+  week's label key, bound to the header. The session bootstrap (kinds 3 and 4) still goes by
+  route and hint on the pairing link, or inside group pieces for friends added through a group.
+  A phone with no secret for the week refuses to send ("This friend needs pairing again").
+- Receiving: a label-addressed envelope must be created within 25 hours before to 1 hour after
+  the receiver's hour, no more than 5 minutes ahead, and not expired. Each non-hidden contact
+  with a secret for the creation week is tried; more than four matches counts as none. On this
+  path kinds 3 and 4 are refused, and on the route path only kinds 3 and 4 are accepted. A
+  matched envelope that fails to open or decrypt is dropped with no state change.
+  `group_label_known` also reports such an envelope as ours; the Android host's mesh and
+  internet paths both ask it.
 
-- **No cached table.** The expected label is worked out per received envelope, from that envelope's own creation hour and week, instead of a cached 27-hour table. It costs one key derivation and one HMAC per contact per envelope, and nothing is stored or rebuilt.
-- **No clock-jump confirmation.** The 2-day confirmation before a forward time jump deletes secrets (local storage §8) is not built.
-- **The contact limit stays 64**, not 128.
-- **The internet relay stays off**; its receive path now asks the same label check instead of comparing the route.
-- Test vectors for the weekly step, `labelKey` and tag are in `endpoint/src/labels.rs` (computed independently with Python). The kind `0x03` outer layer vectors in `experiments/outer-layer-vectors/` were not extended.
+Where it differs from the design below:
 
-Code: `endpoint/src/labels.rs` (pure functions and unit tests), `endpoint/src/engine/labelled.rs` (secrets, matching, wrapping), and the changes in `encrypt`, `receive`, `receive_from` and `prune` in `endpoint/src/engine.rs`. Tests: `endpoint/tests/rotating_labels.rs`, plus a friends-through-group case in `endpoint/tests/friends_through_group.rs`.
+- **No cached table** (§4). The expected label is worked out per received envelope, from that
+  envelope's own creation hour and week. It costs one key derivation and one HMAC per contact
+  per envelope, and nothing is stored or rebuilt.
+- **No clock-jump confirmation.** The 2-day confirmation before a forward time jump deletes
+  secrets (local storage §8) is not built.
+- **The contact limit is 64**, not 128.
+- Test vectors for the weekly step, `labelKey` and tag are in `endpoint/src/labels.rs`
+  (computed independently with Python). The kind `0x03` outer layer vectors in
+  `experiments/outer-layer-vectors/` were not extended.
 
-**Audience: maintainers, reviewers and coding agents.**
+Code: `endpoint/src/labels.rs` (pure functions and unit tests), `endpoint/src/engine/labelled.rs`
+(secrets, matching, wrapping), and `encrypt`, `receive`, `receive_from` and `prune` in
+`endpoint/src/engine.rs`. Tests: `endpoint/tests/rotating_labels.rs`, plus a friends-through-group
+case in `endpoint/tests/friends_through_group.rs`.
 
 ## Problem
+## Problem
 
-Every envelope header carries two values in clear:
-- `destination`: the recipient's 16-byte route token. Permanent, the same for every
+Before this change every envelope header carried two values in clear:
+- `destination`: the recipient's 16-byte route token. It was permanent, the same for every
   message to that person from anyone.
 - `sender_hint`: a 16-byte value fixed per pair of contacts.
 
@@ -80,8 +102,7 @@ validated the confirmations but is not yet Ready holds nothing it can use. No la
 today's empty first session message (kind 03) and its cached reply stay as they are.
 The initiator also sends the **starting week number**, and both confirmations sign it
 together with the secret, so the two phones always agree which week the secret belongs
-to, even if they pair either side of a week boundary. **The starting week is the week
-containing the initiator's working time minus 5 minutes** (eighteenth review A5), not
+to, even if they pair either side of a week boundary. **The starting week is the week containing the initiator's working time minus 5 minutes**, not
 simply the week of its clock. Each phone stores the secret with that starting week and
 at once **steps forward** to the week of its own working time, never backwards, so it
 holds a secret for its own current week. That guarantees it: the initiator's current
@@ -143,12 +164,10 @@ whoever holds it holds everything made from it.
   only way to shut them out.
 - They cannot work out earlier weeks' secrets once those are deleted, so labels from
   before then stay unlinkable to them.
-- This gives up one thing an earlier draft offered: sending a fresh random secret each
-  week could shut out someone who copied only the pair secret. The review pointed out
-  that a full copy of a phone also includes the libsignal session, which would let a
-  passive copier read the new secret anyway until the session recovers. In return,
-  stepping removes the risk of the two phones disagreeing about which secret is live
-  (owner, 27 November 2026).
+- Sending a fresh random secret each week could shut out someone who copied only the pair
+  secret. But a full copy of a phone also includes the libsignal session, which would let a
+  passive copier read the new secret anyway until the session recovers. Stepping instead
+  removes the risk of the two phones disagreeing about which secret is live.
 
 *Why not derive it from the identity keys:* an X25519 result of the two identity keys
 never changes, so anyone who ever gets either identity private key can recompute it,
@@ -162,9 +181,7 @@ channel, on a direct local link between the two phones. This is enforced in how
 packets are routed, not inferred from what a packet contains: pairing packets go in a
 separate queue bound to the attempt's current authenticated link (the first one, or the
 link of a successful resume handshake, encrypted pairing §3), and never enter the
-outbox, a carrier's store, any other link or the internet relay. Today `SecureModel.pump()` confines only signed
-confirmations (through `linkFor()`) and sends other pending packets, including the
-bootstrap, to every local link and the internet relay; that changes.
+outbox, a carrier's store, any other link or the internet. 
 
 If the pairing link closes before the phone is Confirmed, the attempt is cancelled; from
 Confirmed until the deadline it may resume on another authenticated link, and it is
@@ -184,7 +201,7 @@ when the sender's identity key is the smaller of the two (comparing the canonica
 33-byte identity keys as unsigned bytes), `0x02` otherwise, so the two directions of a
 conversation never share a label. **Group labels** have no direction and use their own
 domain string; their exact derivation is in
-[group encryption](group-encryption-v1.md) §3.4 (eighteenth review A2).
+[group encryption](group-encryption-v1.md) §3.4.
 
 The header's `destination` field carries `tag`. The `sender_hint` field becomes 16
 random bytes per envelope: the tag already tells the recipient which contact sent it.
@@ -196,7 +213,7 @@ incoming-direction tag for every epoch from 25 hours before its current hour to 
 after it, inclusive (27 epochs), each made with the right week's secret. At 128
 contacts that is 3,456 entries (about 55 KB of tags before map overhead). Group labels
 are a separate table, derived as in
-[group encryption](group-encryption-v1.md) §3.4 (eighteenth review A2).
+[group encryption](group-encryption-v1.md) §3.4.
 
 - **When it changes.** Entries for a contact are added as soon as pairing completes and
   removed as soon as the contact is removed, not at the next hourly rebuild. A
@@ -219,7 +236,7 @@ checks, and today's check against creation times in the future, still apply.
 
 Every one-to-one libsignal message (chat and receipts) is wrapped once more before it
 goes in the envelope, with the outer layer from group encryption §3.4. **The first
-plaintext byte inside the wrapper is the content type** (sixteenth review A4): `0x01`
+plaintext byte inside the wrapper is the content type**: `0x01`
 for a libsignal message (everything here) and `0x02` for an attachment piece (group
 encryption §5a), and `0x02` is allowed under this contact outer key (kind `0x03`) but
 refused under an inbox key:
@@ -245,13 +262,13 @@ and the existing vectors move to the 70-byte binding.
 - **The QR's bundle commitment** (32 bytes, sent in `PAIR_FIND`) is used only to find
   the pairing link (§2; encrypted pairing §3). It is not a destination, and no
   envelope destination is taken from the QR.
-- **Internet relay server:** off in this update and shown in the app as "Coming soon"
-  (owner, 27 November 2026). Nothing is sent to or fetched from it, so no fixed mailbox
-  value reaches nearby traffic. Its return needs its own design.
-- **Route token:** no longer shown in Connections while the internet relay is off.
-- **Contacts:** the limit goes up from 64 to 128, with the related limits in mesh v3.1
+- **Internet:** the old relay server is gone. Messages over the internet use the same
+  rotating labels ([internet v2](internet-v2.md)), so no fixed mailbox value reaches nearby
+  traffic.
+- **Route token:** not shown in Connections.
+- **Contacts:** the limit is to go up from 64 to 128, with the related limits in mesh v3.1
   §3.5.
-- **Compatibility:** none. Every phone is updated and re-paired in this update.
+- **Compatibility:** none. Every phone is updated and re-paired with this change.
 
 ### 7. Group members you have not paired with
 
@@ -260,8 +277,7 @@ secret with you, so nothing in this proposal applies to the one-to-one pieces be
 you. Those pieces never use a pair secret, even between members who are also paired
 contacts:
 
-- Pieces are addressed and wrapped with the group's own keys (owner, 27 November
-  2026): each member's **inbox key**, published in their join request and replaced at
+- Pieces are addressed and wrapped with the group's own keys: each member's **inbox key**, published in their join request and replaced at
   each of their key changes ([group encryption §3.11](group-encryption-v1.md)).
   Strangers see only random-looking labels. Other members could tell who a piece is
   for; they already know who the members are.
@@ -273,10 +289,10 @@ contacts:
   removed.
 
 These pieces travel inside group batches (mesh v3.1 §1.5) and are written up fully in
-the group encryption proposal. Group members are never added to the contact list or
+the group encryption specification. Being in a group adds nobody to the contact list or
 the label table here.
 
-## Risks and open questions for the reviewer
+## Risks and open questions
 
 1. The pair secret (§1): is a secret set up inside encrypted pairing and stepped
    forward weekly with HKDF sound? Is losing recovery from a copied pair secret
@@ -322,10 +338,12 @@ the label table here.
   before any libsignal state changes; tampering with `created_ms` or `destination`
   fails.
 
-## Implementation steps (after approval)
+## Implementation steps
 
-*Subordinate to the gates:* these steps do not start until the gates they depend on pass (local mesh v3.1, "Gates before integration").
+These did not start until the gates they depend on passed
+([mesh v3.1](local-mesh-v3.1-group-envelopes.md), "Gates before integration").
 
+1. Endpoint (Rust):
 1. Endpoint (Rust): pair secret per contact from encrypted pairing, weekly step and
    deletion; derived keys; tag derivation; header construction; outer wrapper.
 2. Endpoint: match table, `receive` lookup and label recomputation.

@@ -1,29 +1,30 @@
 # Android endpoint v1 debug implementation contract
 
-This contract extends the reviewed relay proposal into the Android debug build.
-It is an experimental one-device-per-identity, one-to-one protocol adapter using
-the exact libsignal revision already tested. It is not an independent security
-audit or a specification for group governance, recovery or device revocation.
+This is the contract between the Android app and the Rust endpoint that does the messaging and
+cryptography. It is for anyone changing either side. It covers one device per identity.
+
+**Status: what the debug app runs, reviewed with AI tools and not independently audited.** It is
+not a specification for group governance, recovery or device revocation. Pairing now follows
+[encrypted pairing](proposals/encrypted-pairing.md), storage follows
+[local storage](proposals/local-storage-v1.md) (partly built) and nearby links follow
+[local mesh v2](proposals/local-mesh-v2.md).
 
 ## Native boundary and durable state
 
-An AGPL native adapter links the pinned libsignal and the GPL Yap message core.
-Android invokes it through JNI on one serial worker. Operations take a complete
-versioned endpoint snapshot and return a replacement snapshot plus public results.
-Every cryptographic mutation is staged in the operation's private copy. An error
-returns no replacement. Android encrypts and atomically commits a successful
-snapshot before sending a ciphertext, acknowledging reception or updating history.
+An AGPL native adapter links the pinned libsignal and the GPL Yap message core. Android invokes
+it through JNI on one serial worker with small requests and gets small results back. The
+endpoint owns an encrypted SQLCipher database; the host supplies the database key, and nothing
+is returned before the commit. Every cryptographic change is committed before a ciphertext is
+sent, a reception acknowledged or history updated. An error changes nothing.
 
-The snapshot contains identity/session/prekey records, verified contacts, pairing
-attempts, outgoing ciphertext, accepted-message digests, exact receipt ciphertext
-and history. All secret records and history are protected at rest by AES-GCM with
-an Android Keystore-generated nonexportable AES-256 key and a fresh platform nonce.
-The file format is `YKS1`, a 12-byte IV and authenticated ciphertext, with fixed AAD
-`Yap endpoint snapshot v1`. Use AtomicFile in noBackupFilesDir. Missing keys for an
-existing snapshot, failed tags, unknown versions or clock rollback fail closed;
-never silently replace a restored/corrupt identity. No secrets enter logs, saved
-instance state or diagnostics. Restoring a prior snapshot on the same compromised
-device is outside the stated guarantees.
+The engine's state (identity, session and prekey records, verified contacts, pairing attempts,
+outgoing ciphertext, accepted-message digests, exact receipt ciphertext and history) is one
+snapshot row inside that database. The database keys are wrapped with AES-GCM under a
+non-exportable Android Keystore key, and the files are in `noBackupFilesDir`. Missing keys for an
+existing database, failed tags, unknown versions or clock rollback fail closed; never silently
+replace a restored or corrupt identity. No secrets enter logs, saved instance state or
+diagnostics. Restoring an older copy on the same compromised device is outside the stated
+guarantees.
 
 Limit contacts to 64, pending pairing offers to four, saved history to 512 messages,
 outgoing records to 512 (448 text and 64 control) and authenticated text dedup entries to 4096 for the 24-hour
@@ -34,37 +35,26 @@ consumption share the same atomic snapshot.
 
 ## Pairing
 
-Each fresh pairing attempt reserves new classical and post-quantum one-time
-prekeys, an identity-signed classical prekey and an identity-signed PQ prekey.
-The public bundle uses the binary schema below. Require exact canonical lengths,
-byte-for-byte re-encoding and valid libsignal bundle signatures.
+Pairing uses a `yap:v2:` QR code (or an NFC tap) and an encrypted Noise channel over one nearby
+link. The byte formats and steps are in [encrypted pairing](proposals/encrypted-pairing.md).
+What the rest of this contract relies on:
 
-The QR is `yap:v1:` plus base64url-no-padding of: `YPR1`, 33-byte public identity,
-16-byte random attempt nonce, SHA-256 of `Yap public bundle v1\0` followed by the
-exact public-bundle bytes, and a 16-byte public destination token. The full bundle
-travels over a local connection or an explicitly shared pairing file; it is not
-placed inside the QR. Attempts expire after ten minutes unless already bound to
-an accepted contact. Keys reserved for accepted attempts remain until consumed.
-Regeneration never reuses a one-time prekey or silently changes an existing contact.
-
-Both participants scan/enter each other's QR and explicitly confirm. Before
-creating a session, exchange identity signatures over `Yap pairing confirmation
-v1\0`, followed by the two complete committed public bundles in lexicographic
-identity-key order, each prefixed with a four-byte length. This binds identities,
-attempts, routing tokens and the receiver-assigned random sender lookup hints in
-the bundles. Identity signatures use libsignal's existing signing API; no custom
-cipher or key schedule is introduced. Each attempt binds to one remote identity.
-Equal identities abort. The smaller identity key alone initiates PQXDH using
-process_prekey_bundle. Do not send user text until both confirmations validate.
-The other participant accepts its first authenticated prekey message using its
-reserved keys. The one-time classical/PQ consumption is committed with acceptance.
-
-Contact IDs are hex SHA-256 of the canonical public identity. Signal addresses use
-that contact ID and device ID 1, including the local address expected by the pin.
-A different key is a different contact; there is no name-based replacement.
-The sender hint is a fresh random 128-bit value assigned by each receiver during
-pairing and bound by the transcript. Exactly one verified contact may own a hint.
-Broken sessions require explicit re-pairing; no directory or automatic key reset.
+- Each fresh attempt reserves new classical and post-quantum one-time prekeys, an
+  identity-signed classical prekey and an identity-signed PQ prekey. Regeneration never reuses a
+  one-time prekey or silently changes an existing contact.
+- The public bundle uses the binary schema below. Require exact canonical lengths, byte-for-byte
+  re-encoding and valid libsignal bundle signatures. Attempts expire after ten minutes unless
+  already bound to an accepted contact. Keys reserved for accepted attempts remain until
+  consumed.
+- Equal identities abort. The smaller identity key alone initiates PQXDH using
+  `process_prekey_bundle`. Do not send user text until both confirmations validate. The one-time
+  classical and PQ consumption is committed with acceptance.
+- Contact IDs are hex SHA-256 of the canonical public identity. Signal addresses use that contact
+  ID and device ID 1, including the local address expected by the pin. A different key is a
+  different contact; there is no name-based replacement.
+- The sender hint is a fresh random 128-bit value assigned by each receiver during pairing.
+  Exactly one verified contact may own a hint. Broken sessions require explicit re-pairing; no
+  directory or automatic key reset.
 
 ## Messages and receipts
 
@@ -76,13 +66,15 @@ The authenticated plaintext is `YEP1`, the 70-byte immutable Header binding, and
 - kind `02`, the original 16-byte message ID, with no trailing bytes;
 - kind `03`, an empty encrypted session bootstrap; or
 - kind `04`, the bootstrap's 16-byte ID, an encrypted bootstrap acknowledgement;
-- kind `05` (proposed, not built: attachments v1), a `YAM1` attachment manifest
-  ([attachments](proposals/attachments-v1.md) §1), self-delimiting, with no trailing
-  bytes.
+- kind `05`, a `YAM1` attachment manifest ([attachments](proposals/attachments-v1.md) §1),
+  self-delimiting, with no trailing bytes. Attachment pieces and the message extras use further
+  kinds, described in their own specifications.
 
 Reject unknown kinds, trailing bytes, bad UTF-8 and binding mismatches before
-committing staged state. Select one session by the previously verified hint;
-unknown hints never trigger contact creation or trial decryption across contacts.
+committing staged state. Messages between friends are addressed with an hourly label and wrapped in an outer layer
+([rotating address labels](proposals/rotating-address-labels.md)). Only the session set-up
+messages are selected by the previously verified hint, and unknown hints never trigger contact
+creation or trial decryption across contacts.
 Use secure randomness for IDs, hints and tokens. Default envelope lifetime is
 24 hours and initial hop budget eight. Permit at most five minutes of future
 creation-time skew; expired messages are not decrypted or acknowledged.
@@ -116,38 +108,17 @@ phone, `them` in a one-to-one chat, or the member key in a group). A one-to-one
 
 ## Transports and UI
 
-> **Superseded for local transports by [local mesh v2](proposals/local-mesh-v2.md).**
-> v2 adds Wi-Fi, replaces the routing token on the link with a rotating random link
-> ID, and stops broadcasting pairing bundles. The paragraphs below describe v1.
+Nearby transport is described in [local mesh v2](proposals/local-mesh-v2.md) and
+[v3](proposals/local-mesh-v3-proximity-wifi.md): Bluetooth and Wi-Fi under a rotating random
+link ID, with no pairing bundle broadcast. The old unencrypted chat has been removed, and so has
+the old internet relay. Never infer recipient delivery from a nearby, internet or relay custody
+success. Queued data survives a restart.
 
-The old unencrypted chat that used a separate GATT service has been removed. Local discovery
-uses UUID `a6f0c9e1-5b2d-4f8e-9a17-3c6d0e2b4201`; its metadata characteristic
-`a6f0c9e1-5b2d-4f8e-9a17-3c6d0e2b4202` contains version byte 1, a two-byte PSM
-and the 16-byte routing token. Android 10+ uses LE L2CAP CoC with bounded framed
-records. The link itself is not identity verification; QR commitments and endpoint
-encryption supply that layer. A relay cannot read messages destined elsewhere.
-
-Link records carry a one-byte operation followed by bounded data: hello/routing,
-public bundle, signed pairing confirmation, opaque envelope, and durable-custody
-key acknowledgement. Never infer recipient delivery from Bluetooth, internet or
-relay custody success. Close malformed/oversized sessions; bound connections,
-requests, retries and relay memory/disk. Only honour custody acknowledgements for
-keys actually offered on that connection. Foreground discovery and periodic retry
-stop when the app leaves the foreground; queued data survives restart.
-
-Internet uses the already implemented TLS WebSocket protocol, configured URL,
-credential and local mailbox token. Android's client must retain certificate and
-hostname validation and reject plaintext URLs. No relay is enabled by default.
-Registered relay mailbox tokens must match the phone's public routing token;
-bearer credentials authorise mailbox access, not peer identity. A recipient's
-envelope and receipt can cross either path without changing ID/ciphertext.
-
-The approved dark/lime/cobalt UI remains. Chats list real paired contacts, with
-pairing/queued/error/delivered states driven by stored events. Settings exposes
-the local pairing QR, scanner/manual entry, fingerprint, relay configuration,
-retry and storage controls. Preview stays read-only and labelled. Display an
-experimental-build security explanation in privacy details; do not imply an audit
-or background/iOS/group capability that has not been implemented and verified.
+The dark, lime and cobalt UI is described in the [design system](design-system.md). Chats list
+real paired contacts, with pairing, queued, error and delivered states driven by stored events.
+Preview stays read-only and labelled. Show an experimental-build security explanation in privacy
+details; do not imply an audit, or iOS or background capability that has not been built and
+checked.
 
 ### Messages over the internet (stage 1)
 
@@ -206,9 +177,10 @@ the library type byte), and identity signature (64). All integers are big-endian
 The total is 1883 bytes. Reject extra bytes, duplicate/zero hints or destinations,
 wrong device IDs, invalid signatures and lifetime other than ten minutes.
 Domain separators in this document end in an actual NUL byte, never backslash-zero.
-The signed confirmation is `YPC1`, the signer's 33-byte identity and 64-byte
-signature over the ordered, length-prefixed complete bundles defined above.
-Only a locally confirmed candidate for that identity/transcript can accept it.
+The signed confirmation is `YPC1`, the signer's 33-byte identity and 64-byte signature; the
+signed bytes (`Yap pairing confirm v2`) are in
+[encrypted pairing](proposals/encrypted-pairing.md). Only a locally confirmed candidate for that
+identity and transcript can accept it.
 
 Persist attempt phases: offered, locally confirmed, mutually confirmed,
 bootstrapping, established, expired and cancelled. Binding an offered nonce to one
@@ -251,11 +223,9 @@ receiver hint selects the new session. Dedup keys include contact ID, local
 receiver-hint generation and message ID. Different identity keys always remain
 different contacts, even when display names match.
 
-One serial Android transaction encompasses current-snapshot read, native staging,
-encryption, AtomicFile.finishWrite and only then in-memory state/UI/network
-publication. Encryption, write or sync failure calls failWrite, retains the old
-snapshot in memory and emits no ciphertext/ack. Bound the native request to 12 MiB
-before JSON parsing and its result snapshot to 8 MiB before publication. Each
+One serial worker does every write: the endpoint commits the database transaction and only then
+publishes state to the UI or the network. A failed write keeps the old state and emits no
+ciphertext or acknowledgement. Bound the native request to 12 MiB before JSON parsing and the snapshot to 8 MiB. Each
 serialized session is at most 512 KiB; larger library state fails the operation.
 
 Apply process-global decryption admission before JNI: at most 120 envelopes and
@@ -279,8 +249,7 @@ is throttled. No acknowledgement is issued for unverified/evicted replay bytes.
 Persist the maximum effective Unix time with every committed snapshot. During a
 process, the controller derives effective time from max(previous effective time,
 wall time, startup wall time plus elapsedRealtime). Startup with a wall time older than the stored maximum
-fails closed with a visible clock error; correcting time re-enables opening the
-same state. No automatic identity reset or retention renewal is permitted.
+fails closed with a visible clock error; correcting time re-enables opening the same state. No automatic identity reset or retention renewal is permitted.
 
 ## Verification
 
