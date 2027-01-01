@@ -6,11 +6,15 @@ Read it with the [endpoint contract](../android-endpoint-v1.md) and audit findin
 the [security audit](../audit/2026-11-25-security-audit.md). The typed tables are in
 [storage schema](storage-schema-v1.md).
 
-**Status: built and in the app (debug builds). Reviewed with AI tools, not independently
-audited.**
+**Status: partly built, and what is built is in the app (debug builds). Reviewed with AI
+tools, not independently audited.**
 
-- **Built:** two SQLCipher databases owned by the Rust endpoint, saved all or nothing.
-- **Not built:** the question before a large forward clock jump (§8).
+- **Built:** two SQLCipher databases owned by the Rust endpoint, saved all or nothing, with
+  the outbox, group log, join requests, attachments and carried envelopes in their own tables.
+- **Not built:** identity, contacts, sessions, history and received records are still held as
+  one snapshot row, rewritten whole. So goals 1 and 4 are not met yet, and the old limits
+  still apply (64 contacts, 512 saved messages, 448 unsent, 4,096 remembered receipts, 8 MB).
+  The question before a large forward clock jump (§8) is not built either.
 - **Where the app differs from this text:** the databases are `endpoint-v2.db` and
   `carrier-v3.db`; one Android Keystore alias (`org.yapmessenger.database-keys-v2`) wraps both
   keys, in a `YKK2` layout, not the aliases and `YSK1`/`YCK1` files of §2 and §2a.

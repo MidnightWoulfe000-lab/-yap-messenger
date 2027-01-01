@@ -3,10 +3,13 @@
 This lists every table, column and maximum in Yap's two databases, and the requests that cross
 the native bridge. It is for anyone changing the storage code.
 
-**Status: built and in the app, in an adjusted form. Reviewed with AI tools, not independently
-audited.** The tables are created by `storage/src/schema_endpoint.sql` and
-`schema_carrier.sql`, and where they differ from this file, the SQL is what the app runs.
+**Status: partly in use. Reviewed with AI tools, not independently audited.** The tables are
+created by `storage/src/schema_endpoint.sql` and `schema_carrier.sql`, and where they differ
+from this file, the SQL is what the app runs.
 
+- The app writes the outbox, group log, join request, attachment, Flare and carrier tables.
+  Identity, contacts, sessions, history and received records are still one snapshot row in
+  `meta`, so their tables here are not used yet.
 - The app's files are not named as below: the endpoint database is `endpoint-v2.db` and the
   carrier database `carrier-v3.db`.
 - The SQL has tables added since, such as `carrier_stamps`, `flare_items` and
