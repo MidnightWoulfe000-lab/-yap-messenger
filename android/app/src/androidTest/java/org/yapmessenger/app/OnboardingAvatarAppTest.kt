@@ -101,8 +101,8 @@ class OnboardingAvatarAppTest {
         val file = File(folder, "onboarding-photo.jpg")
         file.outputStream().use { Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }
         val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
-        // Android 9 has no photo picker, so the request goes to the document picker.
-        val filter = IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply { addDataType("image/*") }
+        // Android 9 has no photo picker, so the request goes to the document picker there.
+        val filter = IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply { addAction("android.provider.action.PICK_IMAGES"); addDataType("image/*") }
         val picker = instrumentation.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)), true)
         val model = SecureModel.get(context.applicationContext as Application)
         try {
