@@ -1648,7 +1648,16 @@ pub async fn transact(
             json!({})
         }
         "clear_history" => {
-            state.messages.clear();
+            // Friends' profile files are not chat messages: they stay, as in "clear_chat".
+            state.messages.retain(|m| {
+                m.attachment
+                    .as_ref()
+                    .is_some_and(|a| is_profile_file(&a.name))
+            });
+            let groups: Vec<String> = state.groups.keys.chats.keys().cloned().collect();
+            for group in groups {
+                state.group_clear_chat(&group);
+            }
             state.flare_clear_history();
             json!({})
         }
